@@ -56,6 +56,10 @@ Reference implementation lives in `src/engine/experimental_asr.py`, `src/engine/
    - **GPU mode (NVIDIA CUDA / Apple Silicon MLX)**: run per-chunk alignment in a single ordered background `ThreadPoolExecutor(max_workers=1)` while GPU Whisper processes the next chunk -> live UI streaming matches final cuts **1:1** with near-zero overhead.
    - **CPU-only mode (AMD GPU / Intel iGPU / no NVIDIA)**: run per-chunk alignment **synchronously right after each chunk** (never compete with CPU Whisper threads for the same CPU cores / L3 cache) -> still streams aligned chunks live into the UI without thread thrashing!
    - Per-word stretch/squash armor + Window-Level Abort Guard: trust confident CTC (`avg_prob >= 0.12`, calibrated for MMS-FA) even when Whisper drifted `> 1 s`; whenever ANY fallback to Whisper occurs, ALWAYS apply **`+0.133 s`** Whisper bias compensation.
+   - **Internal-Silence Valley Guard & Acoustic-Pause CTC Window Split (MUST ADD BEFORE `main`)**:
+     - Diagnosed real bug on `TESTOWY VOICEOVER.mov` (`already.` `245.209-245.411s` -> `Even` `245.411-246.393s`): when the end vowel of word A (`/i:/` in `already`) matches the start vowel of word B (`Even`) across a pause inside the same CTC window, Viterbi steals the tail of word A and stretches word B across `600 ms` of dead silence (slipping under `max_ok_dur = 1.15s`).
+     - **Fix 1 (`Internal-Silence Guard`)**: Because no single spoken word in any language contains `>= 180 ms` of dead silence in its middle, inspect each CTC word span `[ctc_s, ctc_e]` against the chunk's local adaptive silence mask: if an internal dead-silence valley `>= 180 ms` splits the word into two voiced islands, return the leading voiced island to the previous word (extending `prev.end` cleanly to the silence onset) and snap the current word's `start` to the voiced island AFTER the silence valley!
+     - **Fix 2 (Acoustic-Pause CTC Window Split)**: Also split CTC alignment groups at real acoustic silence pauses (`>= 250 ms` on the audio waveform, especially after sentence-ending punctuation `.?!`), so words separated by a pause never share the same CTC window and cannot physically steal adjacent vowels.
    - **Adaptive Waveform Zero-Energy Edge Walker (`_refine_pause_border_edges_waveform`)**:
      - Runs live per chunk on **pause-bordering words ONLY (`gap >= 120 ms`)**.
      - Computes local chunk noise floor + `speech_p85` (2.5 ms RMS + HF >2 kHz energy).
@@ -137,6 +141,7 @@ Reference implementation lives in `src/engine/experimental_asr.py`, `src/engine/
 
 1. Write automated regression tests in `tests/test_asr_v2_pipeline.py` and `tests/test_waveform_word_editing.py` covering:
    - Adaptive waveform edge walker (pause-bordering vs mid-sentence untouched, quiet vs noisy floor),
+   - Internal-Silence Valley Guard & acoustic-pause CTC split (verify `already.` + 600ms pause + `Even` never steals `already.`'s tail vowel),
    - Adaptive `VADGuard` (quiet `-45 dB` speech recovered), `LoopGuard`, `dedup_phantom_echo_words`, phantom phrase filter,
    - Phase G tech-token merge + non-tech stutter guard,
    - Whisper fallback `+133 ms` compensation + `words_data[0]` metadata contract,
