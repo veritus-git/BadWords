@@ -1018,6 +1018,14 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 chunked_words = self._chunk_raw_words(
                     all_words, filler_words, _silence_prefs, quick=True, safe_sanitizer=use_exp_engine
                 )
+                if chunked_words:
+                    chunked_words[0]["meta_exp_engine"] = exp_engine_id
+                    if exp_engine_id == "exp_wav2vec2_onnx":
+                        chunked_words[0]["meta_exp_align"] = "wav2vec2_onnx_int8"
+                    elif exp_engine_id == "exp_dsp_snap":
+                        chunked_words[0]["meta_exp_align"] = "dsp_2.5ms"
+                    else:
+                        chunked_words[0]["meta_exp_align"] = "whisper_dtw"
                 
                 callback_chunk({
                     "idx": c_idx,
@@ -1556,7 +1564,18 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
 
         offset_s = settings.get('offset', 0.133)
         pad_s = settings.get('ui_spin_pad', 0.0)
-        snap_max_s = 0.0 if settings.get('exp_lab_disable_snap', False) else settings.get('snap_max', 0.25)
+        is_ctc_aligned = (
+            bool(words_data)
+            and isinstance(words_data[0], dict)
+            and words_data[0].get('meta_exp_align') == 'wav2vec2_onnx_int8'
+        )
+        # Surgical wav2vec2 CTC timestamps already sit on exact 20ms word onsets:
+        # disable legacy 250ms silence-magnet snap by default so short mid-sentence words
+        # (like 'way') are never yanked forward, and live streaming matches final cuts 1:1.
+        if settings.get('exp_lab_disable_snap', False) or (is_ctc_aligned and not settings.get('exp_lab_force_snap_ctc', False)):
+            snap_max_s = 0.0
+        else:
+            snap_max_s = settings.get('snap_max', 0.25)
         
         do_silence_cut = settings.get('silence_cut', False)
         do_silence_mark = settings.get('silence_mark', False)
@@ -1753,15 +1772,12 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
         # Write exact final anchors back into EVERY source word.
         for w in processed_words:
             w_start_f = t2f(w.get('start', 0.0)) + offset_f
-            for s in silence_blocks_for_snap:
-                s_start_f = t2f(s['start'])
-                s_end_f = t2f(s['end'])
-                if abs(w_start_f - s_start_f) <= snap_f:
-                    w_start_f = s_start_f
-                    break
-                if abs(w_start_f - s_end_f) <= snap_f:
-                    w_start_f = s_end_f
-                    break
+            if snap_f > 0:
+                for s in silence_blocks_for_snap:
+                    s_end_f = t2f(s['end'])
+                    if abs(w_start_f - s_end_f) <= snap_f:
+                        w_start_f = s_end_f
+                        break
             if w_start_f < 0:
                 w_start_f = 0
             w['anchor_start'] = w_start_f / fps

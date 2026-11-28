@@ -1369,6 +1369,20 @@ class CompareEngine(CompareEngineBase):
                 if t_indices[i] != t_indices[i-1] + 1:
                     is_contiguous = False
                     break
+                # Never glue separate words across a silence/inaudible block, a >=0.35s pause,
+                # or an aborted stutter ending in '...' (e.g. 'ta...' + 1.5s pause + '...type')
+                r_prev = self.trans_indices[t_indices[i - 1]]
+                r_curr = self.trans_indices[t_indices[i]]
+                if r_curr != r_prev + 1:
+                    is_contiguous = False
+                    break
+                w_prev = self.words_data[r_prev]
+                w_curr = self.words_data[r_curr]
+                prev_txt = str(w_prev.get('text', '')).strip()
+                gap_s = float(w_curr.get('start', 0.0)) - float(w_prev.get('end', 0.0))
+                if gap_s >= 0.35 or prev_txt.endswith('...'):
+                    is_contiguous = False
+                    break
                     
             if is_contiguous:
                 merge_groups.append((s_idx, t_indices))

@@ -149,8 +149,8 @@ def extract_hotwords_v2(text: str, max_chars: int = 480) -> str:
     ))
     # 2. CamelCase words (e.g. BadWords, DaVinci, DeepFilterNet, MacBook, PySide6)
     candidates.extend(re.findall(r"\b[A-Za-z]*[a-z][A-Z][A-Za-z0-9]*\b", text))
-    # 3. Acronyms / all-caps (e.g. GPU, CPU, ONNX, VAD, CUDA, FPS, XML, DRT, CIDR, DNS)
-    candidates.extend(re.findall(r"\b[A-Z]{2,}[0-9]*\b", text))
+    # 3. Acronyms / all-caps (require >= 4 chars to avoid short trap words like TAB/IP/OK triggering loops)
+    candidates.extend(re.findall(r"\b[A-Z]{4,}[0-9]*\b", text))
     # 4. Multi-word capitalized phrases (e.g. DaVinci Resolve, NVIDIA GeForce, GTX 1080 Ti)
     for m in re.finditer(
         r"\b([A-Z][A-Za-z0-9]+(?:\s+(?:[A-Z][A-Za-z0-9]*|[0-9]+[A-Za-z]*)){1,3})\b",
@@ -203,6 +203,52 @@ def extract_hotwords_v2(text: str, max_chars: int = 480) -> str:
 # =============================================================================
 # 3. SAFE HALLUCINATION SANITIZER & LOOP DETECTOR
 # =============================================================================
+
+_PHANTOM_HALLUC_PHRASES = (
+    "thank you",
+    "thanks for watching",
+    "thank you for watching",
+    "thanks for listening",
+    "please subscribe",
+    "subtitles by",
+    "amara.org",
+    "zdjęcia i montaż",
+    "napisy stworzone",
+    "dziękuję za uwagę",
+    "dzięki za oglądanie",
+)
+
+
+def filter_phantom_and_unintelligible_segment(seg_words: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    Drops Whisper segments that are clearly unintelligible guesses or classic
+    YouTube phantom hallucinations ('Thank you.', 'Thanks for watching.'),
+    letting BadWords render an honest '(...)' inaudible marker instead of fake words.
+    """
+    if not seg_words:
+        return []
+
+    probs = [float(w.get("probability", 1.0)) for w in seg_words]
+    avg_prob = sum(probs) / max(1, len(probs))
+    min_prob = min(probs)
+
+    # 1. Whole segment is low-confidence mumbling/noise -> omit so BadWords marks '(...)'
+    if avg_prob < 0.35:
+        return []
+    if len(seg_words) <= 3 and avg_prob < 0.48:
+        return []
+
+    # 2. Classic phantom phrases ('That's it. Thank you. Thank you.', 'Thanks for watching!')
+    norm_seg = re.sub(r"[^\w\s]", " ", " ".join(str(w.get("word", "")) for w in seg_words).lower())
+    norm_seg = re.sub(r"\s+", " ", norm_seg).strip()
+    has_phantom = any(p in norm_seg for p in _PHANTOM_HALLUC_PHRASES)
+    if has_phantom:
+        # Drop if short/isolated or if any word in the segment was uncertain (prob < 0.45)
+        if len(seg_words) <= 8 or min_prob < 0.45 or avg_prob < 0.72:
+            return []
+
+    return seg_words
+
 
 def detect_hallucination_loop_spans(raw_words: List[Dict[str, Any]]) -> List[Tuple[int, int]]:
     """
@@ -979,13 +1025,24 @@ class Wav2Vec2OnnxAligner:
             if not token_ids or T < len(token_ids):
                 continue
 
+            # Pre-check: impossible speaking density (> 25 chars/sec) means Whisper text
+            # does not fit this audio window - keep Whisper timestamps safely!
+            if len(token_ids) > int(0.50 * T):
+                for w_idx in grp:
+                    out[w_idx]["_ctc_aligned"] = "whisper_fallback"
+                continue
+
             spans = _ctc_viterbi_align(log_probs, token_ids, self.blank_id)
             if not spans:
                 continue
 
+            proposed: List[Tuple[int, float, float, Any, bool]] = []
+            bad_in_window = 0
+
             for w_idx, ts, te, n_chars in word_tok_ranges:
                 valid = [sp for sp in spans[ts:te] if sp[0] >= 0]
                 if not valid:
+                    bad_in_window += 1
                     continue
                 sf = valid[0][0]
                 ef = valid[-1][1]
@@ -996,25 +1053,41 @@ class Wav2Vec2OnnxAligner:
 
                 orig_s, orig_e = raw_orig[w_idx]
 
-                # Armor 2: Per-word stretch & drift sanity check (protects against CIDR/khm stretch)
+                # Per-word stretch, squash & drift sanity check
                 max_ok_dur = max(1.15, 0.14 * n_chars + 0.45)
                 is_stretched = ctc_dur > max_ok_dur
-                is_wild_drift = (abs(ctc_s - orig_s) > 0.85 and avg_prob < 0.22)
-                is_squashed = (ctc_dur < 0.025 and n_chars >= 4)
+                is_wild_drift = (abs(ctc_s - orig_s) > 0.85 and avg_prob < 0.25)
+                is_squashed = (ctc_dur <= 0.030 and n_chars >= 3)
+                is_very_low_conf = (avg_prob < 0.10 and n_chars >= 3)
 
-                if is_stretched or is_wild_drift or is_squashed:
+                if is_stretched or is_wild_drift or is_squashed or is_very_low_conf:
+                    bad_in_window += 1
                     resc_s, resc_e = _rescue_stretched_word_dsp(
                         ctc_s, ctc_e, orig_s, orig_e, audio_16k, sr=sr, preroll_s=self.preroll_s
                     )
-                    out[w_idx]["start"] = resc_s
-                    out[w_idx]["end"] = resc_e
-                    out[w_idx]["_ctc_aligned"] = "dsp_rescued"
+                    proposed.append((w_idx, resc_s, resc_e, "dsp_rescued", True))
                 else:
                     new_s = max(0.0, ctc_s - self.preroll_s)
                     new_e = min(total_dur, max(new_s + 0.03, ctc_e + 0.015))
-                    out[w_idx]["start"] = round(new_s, 4)
-                    out[w_idx]["end"] = round(new_e, 4)
-                    out[w_idx]["_ctc_aligned"] = True
+                    proposed.append((w_idx, round(new_s, 4), round(new_e, 4), True, False))
+
+            # Window-Level Abort Guard: if >= 25% of words (or >= 3 words) failed alignment
+            # in this window, DO NOT corrupt the window! Keep original Whisper timestamps
+            # (with +0.133s Whisper-bias compensation so they align smoothly at 0ms offset).
+            n_tok_words = max(1, len(word_tok_ranges))
+            if (bad_in_window >= 3) or (n_tok_words >= 4 and (bad_in_window / float(n_tok_words)) >= 0.25):
+                for w_idx in grp:
+                    orig_s, orig_e = raw_orig[w_idx]
+                    comp_s = min(total_dur - 0.03, max(0.0, orig_s + 0.133))
+                    comp_e = min(total_dur, max(comp_s + 0.04, orig_e + 0.08))
+                    out[w_idx]["start"] = round(comp_s, 4)
+                    out[w_idx]["end"] = round(comp_e, 4)
+                    out[w_idx]["_ctc_aligned"] = "whisper_fallback"
+            else:
+                for w_idx, ns, ne, tag, _ in proposed:
+                    out[w_idx]["start"] = ns
+                    out[w_idx]["end"] = ne
+                    out[w_idx]["_ctc_aligned"] = tag
 
         # Armor 3: Strict monotonic non-overlap enforcement across all words
         for i in range(1, len(out)):
@@ -1169,6 +1242,19 @@ def _build_silero_chunks(audio_16k, sr=16000, min_dur=8.0, max_dur=22.0):
         clusters.append((c_start, c_end))
         i = best_j + 1
 
+    # Merge tiny < 4.0s orphan clusters (e.g. a 1.2s isolated stumble like 'The conq...')
+    # into their nearest neighbor so Whisper always has sentence context and avoids
+    # phantom 'Thank you.' hallucinations!
+    merged_clusters = []
+    for cs, ce in clusters:
+        if merged_clusters and (ce - cs) < 4.0 and (ce - merged_clusters[-1][0]) <= 26.5:
+            merged_clusters[-1] = (merged_clusters[-1][0], ce)
+        elif merged_clusters and (merged_clusters[-1][1] - merged_clusters[-1][0]) < 4.0 and (ce - merged_clusters[-1][0]) <= 26.5:
+            merged_clusters[-1] = (merged_clusters[-1][0], ce)
+        else:
+            merged_clusters.append((cs, ce))
+    clusters = merged_clusters
+
     # Non-overlapping slices bounded strictly by midpoints of inter-cluster silence pauses
     out = []
     for idx, (cs, ce) in enumerate(clusters):
@@ -1215,17 +1301,21 @@ def _run_whisper_slice(model, audio_array, s_t, e_t, keep_s, keep_e, is_last, la
     for seg in segments_gen:
         if not seg.words:
             continue
+        seg_kept = []
         for w in seg.words:
             ws = float(w.start) + s_t
             we = float(w.end) + s_t
             mid = 0.5 * (ws + we)
             if (keep_s <= mid < keep_e) or (is_last and mid >= keep_s):
-                words_out.append({{
+                seg_kept.append({{
                     "word": w.word,
                     "start": round(ws, 4),
                     "end": round(we, 4),
                     "probability": float(getattr(w, "probability", 1.0)),
                 }})
+        seg_kept = filter_phantom_and_unintelligible_segment(seg_kept)
+        if seg_kept:
+            words_out.extend(seg_kept)
     return words_out, det_lang
 
 
@@ -1237,6 +1327,7 @@ try:
         Wav2Vec2OnnxAligner,
         find_uncovered_vad_gaps,
         detect_hallucination_loop_spans,
+        filter_phantom_and_unintelligible_segment,
     )
 
     engine_id = {repr(engine_id)}
@@ -1343,8 +1434,40 @@ try:
             if c_idx == 0 and det_l:
                 detected_lang = det_l
 
-            # Per-Chunk Self-Healing VAD Coverage Guard:
-            # Automatically recovers genuine >= 2.0s audible speech drops or loop collapses
+            # 1. UNCONDITIONALLY strip Whisper hallucination loops (e.g. 'TAB, x74') BEFORE
+            #    wav2vec2 alignment! Never let a loop crush real words in an aligner window.
+            pre_loop_spans = detect_hallucination_loop_spans(chunk_words)
+            if pre_loop_spans:
+                loop_time_ranges = []
+                bad_idxs = set()
+                for la, lb in pre_loop_spans:
+                    for k in range(la, lb):
+                        bad_idxs.add(k)
+                    loop_time_ranges.append((
+                        float(chunk_words[la]["start"]),
+                        float(chunk_words[lb - 1]["end"]),
+                    ))
+                print(f"[ExpLab:LoopGuard] Stripped {{len(bad_idxs)}} looped hallucination token(s) in chunk {{c_idx+1}}: {{loop_time_ranges}}", flush=True)
+                chunk_words = [w for idx_w, w in enumerate(chunk_words) if idx_w not in bad_idxs]
+
+                # Attempt one clean deterministic recovery WITHOUT hotwords/stutter prompt on the stripped span.
+                # If recovery still loops or fails, leave it empty so BadWords shows honest '(...)' inaudible!
+                for ls, le in loop_time_ranges:
+                    if (le - ls) >= 1.2:
+                        rec_pad_s = max(keep_s, ls - 0.25)
+                        rec_pad_e = min(keep_e, le + 0.25)
+                        rec_w, _ = _run_whisper_slice(
+                            model, audio_array, rec_pad_s, rec_pad_e, ls - 0.10, le + 0.10, False,
+                            detected_lang, "", "", allow_temp_fallback=False
+                        )
+                        if rec_w and not detect_hallucination_loop_spans(rec_w):
+                            chunk_words.extend(rec_w)
+                            chunk_words.sort(key=lambda x: (x["start"], x["end"]))
+                            recovered_gaps_total += 1
+                            print(f"[ExpLab:LoopGuard] Cleanly recovered {{len(rec_w)}} word(s) after loop strip!", flush=True)
+
+            # 2. Per-Chunk Self-Healing VAD Coverage Guard:
+            # Automatically recovers genuine >= 2.0s audible speech drops
             # (strictly > -42dB & >= 2.0s so short breaths/pauses never trigger false hallucinations!)
             uncovered_gaps, loop_spans = find_uncovered_vad_gaps(
                 chunk_words, vad_intervals, keep_s, keep_e, audio_array, sr=16000, min_gap_s=2.0
@@ -1360,16 +1483,6 @@ try:
                         [], vad_intervals, keep_s, keep_e, audio_array, sr=16000, min_gap_s=2.0
                     )
 
-                # Strip corrupted loop tokens overlapping the gaps we are recovering
-                if loop_spans:
-                    cleaned_cw = []
-                    for w in chunk_words:
-                        wm = 0.5 * (float(w["start"]) + float(w["end"]))
-                        if any(ls - 0.1 <= wm <= le + 0.1 for ls, le in loop_spans):
-                            continue
-                        cleaned_cw.append(w)
-                    chunk_words = cleaned_cw
-
                 for gs, ge in uncovered_gaps:
                     rec_pad_s = max(keep_s, gs - 0.15)
                     rec_pad_e = min(keep_e, ge + 0.15)
@@ -1378,17 +1491,18 @@ try:
                         model, audio_array, rec_pad_s, rec_pad_e, gs - 0.05, ge + 0.05, False,
                         detected_lang, initial_prompt_str, hotwords_str, allow_temp_fallback=False
                     )
-                    # Check if Pass 1 still looped or covered < 25% of the missing span
                     rec_loops = detect_hallucination_loop_spans(rec_words)
                     rec_cov = sum(max(0.0, float(w["end"]) - float(w["start"])) for w in rec_words) if not rec_loops else 0.0
                     if not rec_words or rec_loops or rec_cov < 0.25 * (ge - gs):
-                        print(f"[ExpLab:VADGuard] Retrying {{gs:.2f}}s-{{ge:.2f}}s without stuttering prompt...", flush=True)
+                        print(f"[ExpLab:VADGuard] Retrying {{gs:.2f}}s-{{ge:.2f}}s without stuttering prompt/hotwords...", flush=True)
                         rec_words_fb, _ = _run_whisper_slice(
                             model, audio_array, rec_pad_s, rec_pad_e, gs - 0.05, ge + 0.05, False,
-                            detected_lang, "", hotwords_str, allow_temp_fallback=False
+                            detected_lang, "", "", allow_temp_fallback=False
                         )
                         if rec_words_fb and not detect_hallucination_loop_spans(rec_words_fb):
                             rec_words = rec_words_fb
+                        else:
+                            rec_words = []
                     if rec_words:
                         chunk_words = [
                             w for w in chunk_words

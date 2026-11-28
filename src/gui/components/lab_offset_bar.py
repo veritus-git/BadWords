@@ -218,6 +218,14 @@ class LabOffsetBarWidget(QFrame):
             align_note = str(words_data[0].get("meta_exp_align") or "")
             if eng_id:
                 self.set_engine_label(eng_id, align_note)
+                prefs = self._load_prefs()
+                is_ctc = (align_note == "wav2vec2_onnx_int8")
+                snap_on = bool(prefs.get("exp_lab_force_snap_ctc", False)) if is_ctc else (not bool(prefs.get("exp_lab_disable_snap", False)))
+                self._syncing = True
+                try:
+                    self.btn_snap.setChecked(snap_on)
+                finally:
+                    self._syncing = False
                 return
         prefs = self._load_prefs()
         self.set_engine_label(prefs.get("exp_asr_engine", "og_legacy"))
@@ -278,6 +286,13 @@ class LabOffsetBarWidget(QFrame):
         if self._syncing:
             return
         disable_snap = not bool(checked)
+        mw = self.main_window
+        if mw and hasattr(mw, "engine") and mw.engine and hasattr(mw.engine, "set_live_pref_override"):
+            mw.engine.set_live_pref_override("exp_lab_force_snap_ctc", bool(checked))
+            try:
+                mw.engine.save_preferences({"exp_lab_force_snap_ctc": bool(checked)})
+            except Exception:
+                pass
         self._apply_live_pref("exp_lab_disable_snap", disable_snap, debounce_save=False)
 
     def _get_waveform(self):
