@@ -1569,11 +1569,14 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             and isinstance(words_data[0], dict)
             and words_data[0].get('meta_exp_align') == 'wav2vec2_onnx_int8'
         )
-        # Surgical wav2vec2 CTC timestamps already sit on exact 20ms word onsets:
-        # disable legacy 250ms silence-magnet snap by default so short mid-sentence words
-        # (like 'way') are never yanked forward, and live streaming matches final cuts 1:1.
+        # Surgical wav2vec2 CTC timestamps already sit on exact 20ms word onsets AND
+        # run adaptive waveform zero-energy edge walking on pause borders:
+        # disable legacy silence-magnet snap by default so live streaming matches final
+        # cuts 1:1; if manually forced ON in the Lab bar, keep it gentle (<= 120ms).
         if settings.get('exp_lab_disable_snap', False) or (is_ctc_aligned and not settings.get('exp_lab_force_snap_ctc', False)):
             snap_max_s = 0.0
+        elif is_ctc_aligned:
+            snap_max_s = min(0.12, float(settings.get('snap_max', 0.25)))
         else:
             snap_max_s = settings.get('snap_max', 0.25)
         
@@ -1621,6 +1624,20 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             words_data = [w for w in words_data if w.get('start', 0.0) < audio_end_cap_s]
 
         silence_blocks_for_snap = [w for w in words_data if w.get('type') == 'silence']
+
+        # Track strict adjacency to silence blocks BEFORE stripping them:
+        # Only a word directly bordering a silence block may snap to THAT silence edge,
+        # preventing a nearby silence from yanking a second mid-sentence word!
+        prev_adj_sil_end_f = {}
+        next_adj_sil_start_f = {}
+        n_wd = len(words_data)
+        for idx_wd, w_item in enumerate(words_data):
+            if w_item.get('type') == 'silence':
+                continue
+            if idx_wd > 0 and words_data[idx_wd - 1].get('type') == 'silence':
+                prev_adj_sil_end_f[id(w_item)] = t2f(words_data[idx_wd - 1]['end'])
+            if idx_wd + 1 < n_wd and words_data[idx_wd + 1].get('type') == 'silence':
+                next_adj_sil_start_f[id(w_item)] = t2f(words_data[idx_wd + 1]['start'])
         
         chunks = []
         current_chunk = None
@@ -1663,18 +1680,18 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             block_start_f = current_time_f
             
             if i < len(chunks) - 1:
-                next_chunk_start = chunks[i+1]['words'][0]['start']
+                next_w0 = chunks[i+1]['words'][0]
+                prev_w_last = chunk['words'][-1]
+                next_chunk_start = next_w0['start']
                 cut_f = t2f(next_chunk_start) + offset_f
-                
-                for s in silence_blocks_for_snap:
-                    s_start_f = t2f(s['start'])
-                    s_end_f = t2f(s['end'])
-                    if abs(cut_f - s_start_f) <= snap_f:
-                        cut_f = s_start_f
-                        break
-                    if abs(cut_f - s_end_f) <= snap_f:
-                        cut_f = s_end_f
-                        break
+
+                if snap_f > 0:
+                    adj_sil_end = prev_adj_sil_end_f.get(id(next_w0))
+                    adj_sil_start = next_adj_sil_start_f.get(id(prev_w_last))
+                    if adj_sil_end is not None and abs(cut_f - adj_sil_end) <= snap_f:
+                        cut_f = adj_sil_end
+                    elif adj_sil_start is not None and abs(cut_f - adj_sil_start) <= snap_f:
+                        cut_f = adj_sil_start
                 
                 if cut_f < block_start_f: cut_f = block_start_f + 1
                 block_end_f = cut_f
@@ -1770,14 +1787,13 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             merged_ops.append(curr)
             
         # Write exact final anchors back into EVERY source word.
+        # Only snap a word whose immediate predecessor in words_data is a silence block.
         for w in processed_words:
             w_start_f = t2f(w.get('start', 0.0)) + offset_f
             if snap_f > 0:
-                for s in silence_blocks_for_snap:
-                    s_end_f = t2f(s['end'])
-                    if abs(w_start_f - s_end_f) <= snap_f:
-                        w_start_f = s_end_f
-                        break
+                adj_sil_end = prev_adj_sil_end_f.get(id(w))
+                if adj_sil_end is not None and abs(w_start_f - adj_sil_end) <= snap_f:
+                    w_start_f = adj_sil_end
             if w_start_f < 0:
                 w_start_f = 0
             w['anchor_start'] = w_start_f / fps

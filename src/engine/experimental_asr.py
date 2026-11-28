@@ -134,63 +134,75 @@ _STOPWORDS_CAP = {
 
 def extract_hotwords_v2(text: str, max_chars: int = 480) -> str:
     """
-    Extracts proper nouns, multi-word brand/product names, CamelCase identifiers,
-    alphanumeric model codes, acronyms, and file/path tokens for faster-whisper's
-    dedicated `hotwords` parameter (kept completely separate from initial_prompt).
+    Extracts hard structural technical tokens (paths, filenames, shortcuts,
+    alphanumeric model codes, IP/MAC addresses, CamelCase identifiers) FIRST,
+    followed by acronyms and proper nouns, for faster-whisper's dedicated
+    `hotwords` parameter (kept completely separate from initial_prompt).
     """
     if not text or not text.strip():
         return ""
 
-    candidates: List[str] = []
+    hard_tech: List[str] = []
+    soft_names: List[str] = []
 
-    # 1. Alphanumeric technical tokens (e.g. GTX, 1080Ti, 1080, CTranslate2, enp3s0, eno1)
-    candidates.extend(re.findall(
+    # 1. System paths and URLs (e.g. /etc/netplan, /usr/share/doc/netplan/examples/static.yaml)
+    hard_tech.extend(re.findall(r"(?<!\w)(?:/[a-zA-Z0-9_.-]+)+", text))
+    # 2. Files, domains & extensions (e.g. 50-cloud-init.yaml, static.yaml, google.com)
+    hard_tech.extend(re.findall(
+        r"\b[\w-]+\.(?:yaml|yml|txt|conf|exe|sh|json|xml|csv|log|py|js|cjs|cpp|h|com|org|net|io|pl|ogg|wav|mov|mp4|drt)\b",
+        text,
+    ))
+    # 3. Special character clusters (e.g. CTRL+K, CTRL+O, 50-cloud-init, C++, C#, /24)
+    hard_tech.extend(re.findall(r"(?<![\w/])[a-zA-Z0-9_]+[-+*/#]+[a-zA-Z0-9_]*(?![\w/])", text))
+    hard_tech.extend(re.findall(r"(?<!\w)/[0-9]{1,3}\b", text))
+    # 4. Alphanumeric technical tokens (e.g. 1080Ti, CTranslate2, enp3s0, eno1, eth0)
+    hard_tech.extend(re.findall(
         r"\b(?:[A-Za-z]+[0-9]+[A-Za-z0-9._-]*|[0-9]+[A-Za-z]+[A-Za-z0-9._-]*)\b", text
     ))
-    # 2. CamelCase words (e.g. BadWords, DaVinci, DeepFilterNet, MacBook, PySide6)
-    candidates.extend(re.findall(r"\b[A-Za-z]*[a-z][A-Z][A-Za-z0-9]*\b", text))
-    # 3. Acronyms / all-caps (require >= 4 chars to avoid short trap words like TAB/IP/OK triggering loops)
-    candidates.extend(re.findall(r"\b[A-Z]{4,}[0-9]*\b", text))
-    # 4. Multi-word capitalized phrases (e.g. DaVinci Resolve, NVIDIA GeForce, GTX 1080 Ti)
+    # 5. IPv4 / IPv6 / MAC addresses
+    hard_tech.extend(re.findall(r"\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b", text))
+    hard_tech.extend(re.findall(r"\b(?:[A-Fa-f0-9]{1,4}:){7}[A-Fa-f0-9]{1,4}\b", text))
+    hard_tech.extend(re.findall(r"\b(?:[0-9A-Fa-f]{2}[:-]){5}(?:[0-9A-Fa-f]{2})\b", text))
+    # 6. CamelCase identifiers (e.g. BadWords, DaVinci, DeepFilterNet, MacBook, PySide6)
+    hard_tech.extend(re.findall(r"\b[A-Za-z]*[a-z][A-Z][A-Za-z0-9]*\b", text))
+    # 7. Acronyms / all-caps (require >= 4 chars to avoid short trap words like TAB/IP/OK triggering loops)
+    hard_tech.extend(re.findall(r"\b[A-Z]{4,}[0-9]*\b", text))
+
+    # 8. Multi-word capitalized phrases ON THE SAME LINE ONLY (never cross newlines!)
     for m in re.finditer(
-        r"\b([A-Z][A-Za-z0-9]+(?:\s+(?:[A-Z][A-Za-z0-9]*|[0-9]+[A-Za-z]*)){1,3})\b",
+        r"\b([A-Z][A-Za-z0-9]+(?:[ \t]+(?:[A-Z][A-Za-z0-9]*|[0-9]+[A-Za-z]*)){1,3})\b",
         text,
     ):
         phrase = m.group(1).strip()
         first_tok = phrase.split()[0]
         if first_tok not in _STOPWORDS_CAP:
-            candidates.append(phrase)
-    # 5. Mid-sentence capitalized proper nouns (not following sentence-ending punctuation)
-    for m in re.finditer(r"(?<![.!?:\n]\s)(?<!^)\b([A-Z][a-z]{2,}[A-Za-z0-9]*)\b", text):
+            soft_names.append(phrase)
+    # 9. Mid-sentence capitalized proper nouns (same line only)
+    for m in re.finditer(r"(?<![.!?:\n][ \t])(?<![\n^])\b([A-Z][a-z]{2,}[A-Za-z0-9]*)\b", text):
         tok = m.group(1)
         if tok not in _STOPWORDS_CAP:
-            candidates.append(tok)
-    # 6. File extensions, paths & hyphenated technical names (e.g. /etc/netplan, static.yaml, 50-cloud-init.yaml)
-    candidates.extend(re.findall(r"(?<!\w)(?:/[a-zA-Z0-9_.-]+)+", text))
-    candidates.extend(re.findall(
-        r"\b[\w-]+\.(?:yaml|yml|txt|conf|exe|sh|json|xml|csv|log|py|js|cpp|h|com|org|net|io|pl|ogg|wav|mov|mp4|drt)\b",
-        text,
-    ))
-    candidates.extend(re.findall(r"\b[a-zA-Z0-9]+-[a-zA-Z0-9-]+\b", text))
+            soft_names.append(tok)
 
-    # Deduplicate preserving informative specificity (longer / multi-word first)
-    seen_lower = set()
-    cleaned: List[str] = []
-    for raw in candidates:
-        item = raw.strip(".,!?\"'()[]{}:;-")
-        if len(item) < 2 or item.isnumeric():
-            continue
-        low = item.lower()
-        if low in seen_lower or item in _STOPWORDS_CAP:
-            continue
-        seen_lower.add(low)
-        cleaned.append(item)
+    def _dedup_sort(raw_items: List[str], seen_lower: set) -> List[str]:
+        out_list: List[str] = []
+        for raw in raw_items:
+            item = raw.strip(".,!?\"'()[]{}:;-")
+            if len(item) < 2 or item.isnumeric():
+                continue
+            low = item.lower()
+            if low in seen_lower or item in _STOPWORDS_CAP:
+                continue
+            seen_lower.add(low)
+            out_list.append(item)
+        out_list.sort(key=lambda s: (-len(s), s.lower()))
+        return out_list
 
-    cleaned.sort(key=lambda s: (-len(s.split()), -len(s), s.lower()))
+    seen: set = set()
+    ordered = _dedup_sort(hard_tech, seen) + _dedup_sort(soft_names, seen)
 
     selected: List[str] = []
     total_len = 0
-    for item in cleaned:
+    for item in ordered:
         add_len = len(item) + (2 if selected else 0)
         if total_len + add_len > max_chars:
             continue
@@ -248,6 +260,57 @@ def filter_phantom_and_unintelligible_segment(seg_words: List[Dict[str, Any]]) -
             return []
 
     return seg_words
+
+
+def dedup_phantom_echo_words(words: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    Merges Whisper segment-boundary phantom echoes where a single spoken word was
+    split across two segments and emitted twice back-to-back with near-zero gap
+    (e.g. ' copy.' 185.601-185.727s + ' Copy.' 185.727-185.898s, total 0.297s).
+    Genuine human repetitions have either a pause > 45ms, physically realistic
+    combined duration (> max(0.38s, 0.105s * chars)), or high confidence on both.
+    """
+    if not words or len(words) < 2:
+        return words
+
+    def _norm(w: Dict[str, Any]) -> str:
+        return re.sub(r"[^\w]+", "", str(w.get("word", "")).lower())
+
+    out: List[Dict[str, Any]] = [dict(words[0])]
+    for raw_w in words[1:]:
+        cur = dict(raw_w)
+        prev = out[-1]
+        n1 = _norm(prev)
+        n2 = _norm(cur)
+
+        if n1 and n1 == n2 and len(n1) >= 3:
+            p_s = float(prev.get("start", 0.0))
+            p_e = float(prev.get("end", p_s))
+            c_s = float(cur.get("start", p_e))
+            c_e = float(cur.get("end", c_s))
+            gap = c_s - p_e
+            combined_dur = c_e - p_s
+            max_impossible_double = max(0.38, 0.105 * len(n1))
+
+            p1 = float(prev.get("probability", 1.0))
+            p2 = float(cur.get("probability", 1.0))
+            a1 = prev.get("_ctc_aligned")
+            a2 = cur.get("_ctc_aligned")
+            uncertain_or_rescued = (
+                min(p1, p2) < 0.65
+                or a1 in ("dsp_rescued", "whisper_fallback")
+                or a2 in ("dsp_rescued", "whisper_fallback")
+            )
+
+            if gap <= 0.045 and combined_dur <= max_impossible_double and uncertain_or_rescued:
+                prev["end"] = round(max(p_e, c_e), 4)
+                prev["probability"] = max(p1, p2)
+                if a1 is True or a2 is True:
+                    prev["_ctc_aligned"] = True
+                continue
+
+        out.append(cur)
+    return out
 
 
 def detect_hallucination_loop_spans(raw_words: List[Dict[str, Any]]) -> List[Tuple[int, int]]:
@@ -875,6 +938,159 @@ def _ctc_viterbi_align(log_probs: np.ndarray, token_ids: List[int], blank_id: in
     return spans
 
 
+def _refine_pause_border_edges_waveform(
+    words: List[Dict[str, Any]],
+    audio_16k: np.ndarray,
+    sr: int = 16000,
+) -> List[Dict[str, Any]]:
+    """
+    Adaptive Waveform Zero-Energy Edge Walker for pause-bordering CTC words ONLY.
+    - Leaves continuous mid-sentence words (gap < 120ms) 100% untouched.
+    - Adapts its silence floor to the local chunk's noise floor + speech level
+      so it works identically on quiet studio mics and noisier rooms.
+    - Gently walks slightly-late CTC word starts backwards (e.g. 'isn't' onset
+      clipped by 30-40ms) and slightly-early CTC word ends forwards (e.g. 'server'
+      trailing 'r') to the true local silence boundary (max 120ms shift).
+    """
+    if not words or audio_16k is None or len(audio_16k) < sr // 10:
+        return words
+
+    total_dur = len(audio_16k) / float(sr)
+    win_s = max(0.0, float(words[0].get("start", 0.0)) - 0.35)
+    win_e = min(total_dur, float(words[-1].get("end", win_s + 0.5)) + 0.35)
+    a0 = int(round(win_s * sr))
+    a1 = int(round(win_e * sr))
+    hop = max(1, int(sr * 0.0025))   # 2.5 ms step
+    win = max(hop, int(sr * 0.010))  # 10 ms RMS window
+    if a1 - a0 < win + hop * 4:
+        return words
+
+    seg = audio_16k[a0:a1]
+    n_frames = (len(seg) - win) // hop + 1
+    if n_frames < 8:
+        return words
+
+    idx = np.arange(n_frames)[:, None] * hop + np.arange(win)[None, :]
+    frames = seg[idx]
+    rms = np.sqrt(np.mean(frames * frames, axis=1) + 1e-12)
+    rms_db = 20.0 * np.log10(rms + 1e-9)
+
+    diff_frames = np.diff(frames, axis=1)
+    hf_rms = np.sqrt(np.mean(diff_frames * diff_frames, axis=1) + 1e-12)
+    hf_db = 20.0 * np.log10(hf_rms + 1e-9)
+
+    active_ref = rms_db[rms_db > -55.0]
+    speech_p85 = float(np.percentile(active_ref, 85)) if len(active_ref) > 10 else -20.0
+    hf_ref = hf_db[rms_db > -55.0]
+    hf_p85 = float(np.percentile(hf_ref, 85)) if len(hf_ref) > 10 else -24.0
+
+    quiet_mask = rms_db < (speech_p85 - 15.0)
+    if np.count_nonzero(quiet_mask) >= 10:
+        noise_floor = max(-82.0, min(-48.0, float(np.percentile(rms_db[quiet_mask], 20))))
+        hf_floor = max(-84.0, min(-50.0, float(np.percentile(hf_db[quiet_mask], 20))))
+    else:
+        noise_floor = -68.0
+        hf_floor = -70.0
+
+    sil_rms_thr = max(-60.0, min(-44.0, max(noise_floor + 12.0, speech_p85 - 30.0)))
+    sil_hf_thr = max(-62.0, min(-46.0, max(hf_floor + 12.0, hf_p85 - 30.0)))
+    is_active = (rms_db >= sil_rms_thr) | (hf_db >= sil_hf_thr)
+
+    dt = hop / float(sr)
+    half_win = 0.5 * (win / float(sr))
+
+    def _t2f(t: float) -> int:
+        return max(0, min(n_frames - 1, int(round((t - win_s - half_win) / dt))))
+
+    def _f2t(f: int) -> float:
+        return win_s + f * dt + half_win
+
+    n_words = len(words)
+    orig_bounds = [(float(w.get("start", 0.0)), float(w.get("end", 0.0))) for w in words]
+
+    for i, w in enumerate(words):
+        ws, we = orig_bounds[i]
+        if we <= ws:
+            continue
+
+        prev_end = float(words[i - 1]["end"]) if i > 0 else max(0.0, ws - 0.25)
+        next_start = orig_bounds[i + 1][0] if i + 1 < n_words else min(total_dur, we + 0.25)
+        gap_before = ws - prev_end
+        gap_after = next_start - we
+
+        # 1. Leading edge: ONLY if this word genuinely borders a pause (>= 120ms)
+        if gap_before >= 0.12:
+            f_s = _t2f(ws)
+            if is_active[f_s]:
+                # CTC landed slightly LATE inside speech (e.g. 'isn't' onset): walk backwards
+                # to the true silence floor (3 consecutive silent frames = 7.5ms).
+                min_t = max(prev_end + 0.025, ws - 0.12)
+                f_min = _t2f(min_t)
+                sil_run = 0
+                found_onset_f = None
+                for k in range(f_s - 1, f_min - 1, -1):
+                    if not is_active[k]:
+                        sil_run += 1
+                        if sil_run >= 3:
+                            found_onset_f = k + 3
+                            break
+                    else:
+                        sil_run = 0
+                if found_onset_f is not None:
+                    new_s = max(prev_end + 0.015, _f2t(found_onset_f) - 0.018)
+                    if new_s < ws:
+                        ws = new_s
+            elif (we - ws) >= 0.16:
+                # CTC landed EARLY inside >= 45ms of dead silence: trim gently forward
+                # while keeping a generous 25ms cushion before onset so quiet plosives stay safe.
+                max_t = min(we - 0.06, ws + 0.12)
+                f_max = _t2f(max_t)
+                act_run = 0
+                found_onset_f = None
+                for k in range(f_s, f_max + 1):
+                    if is_active[k]:
+                        act_run += 1
+                        if act_run >= 3:
+                            found_onset_f = k - 2
+                            break
+                    else:
+                        act_run = 0
+                if found_onset_f is not None:
+                    onset_t = _f2t(found_onset_f)
+                    if onset_t - ws >= 0.045:
+                        new_s = min(we - 0.05, onset_t - 0.025)
+                        if new_s > ws:
+                            ws = new_s
+
+        # 2. Trailing edge: ONLY if this word genuinely borders a pause (>= 120ms)
+        if gap_after >= 0.12:
+            f_e = _t2f(we)
+            if is_active[f_e]:
+                # CTC ended slightly EARLY while trailing sound still decays: walk forwards
+                # to the true silence floor (3 consecutive silent frames = 7.5ms).
+                max_t = min(next_start - 0.025, we + 0.12)
+                f_max = _t2f(max_t)
+                sil_run = 0
+                found_sil_f = None
+                for k in range(f_e + 1, f_max + 1):
+                    if not is_active[k]:
+                        sil_run += 1
+                        if sil_run >= 3:
+                            found_sil_f = k - 2
+                            break
+                    else:
+                        sil_run = 0
+                if found_sil_f is not None:
+                    new_e = min(next_start - 0.015, _f2t(found_sil_f) + 0.012)
+                    if new_e > we:
+                        we = new_e
+
+        w["start"] = round(max(0.0, ws), 4)
+        w["end"] = round(min(total_dur, max(w["start"] + 0.03, we)), 4)
+
+    return words
+
+
 class Wav2Vec2OnnxAligner:
     """
     Preloaded, reusable pure-ONNX wav2vec2 CTC forced aligner.
@@ -1026,9 +1242,14 @@ class Wav2Vec2OnnxAligner:
                 continue
 
             # Pre-check: impossible speaking density (> 25 chars/sec) means Whisper text
-            # does not fit this audio window - keep Whisper timestamps safely!
+            # does not fit this audio window - keep Whisper timestamps safely with +133ms comp!
             if len(token_ids) > int(0.50 * T):
                 for w_idx in grp:
+                    orig_s, orig_e = raw_orig[w_idx]
+                    comp_s = min(total_dur - 0.03, max(0.0, orig_s + 0.133))
+                    comp_e = min(total_dur, max(comp_s + 0.04, orig_e + 0.08))
+                    out[w_idx]["start"] = round(comp_s, 4)
+                    out[w_idx]["end"] = round(comp_e, 4)
                     out[w_idx]["_ctc_aligned"] = "whisper_fallback"
                 continue
 
@@ -1053,10 +1274,12 @@ class Wav2Vec2OnnxAligner:
 
                 orig_s, orig_e = raw_orig[w_idx]
 
-                # Per-word stretch, squash & drift sanity check
+                # Per-word stretch, squash & drift sanity check.
+                # Trust confident wav2vec2 (avg_prob >= 0.12) even if Whisper drifted > 1s,
+                # because Whisper itself often emits wild timestamps on pauses/retakes.
                 max_ok_dur = max(1.15, 0.14 * n_chars + 0.45)
                 is_stretched = ctc_dur > max_ok_dur
-                is_wild_drift = (abs(ctc_s - orig_s) > 0.85 and avg_prob < 0.25)
+                is_wild_drift = (abs(ctc_s - orig_s) > 1.35 and avg_prob < 0.12)
                 is_squashed = (ctc_dur <= 0.030 and n_chars >= 3)
                 is_very_low_conf = (avg_prob < 0.10 and n_chars >= 3)
 
@@ -1088,6 +1311,12 @@ class Wav2Vec2OnnxAligner:
                     out[w_idx]["start"] = ns
                     out[w_idx]["end"] = ne
                     out[w_idx]["_ctc_aligned"] = tag
+
+        # Armor 2.5: Adaptive Waveform Zero-Energy Edge Walker (pause-bordering words ONLY).
+        # Gently walks clipped CTC starts backwards (e.g. "isn't" onset) and clipped ends
+        # forwards to the chunk's local adaptive silence floor without touching continuous
+        # mid-sentence words, working identically in quiet studio and noisy room mics.
+        out = _refine_pause_border_edges_waveform(out, audio_16k, sr=sr)
 
         # Armor 3: Strict monotonic non-overlap enforcement across all words
         for i in range(1, len(out)):
@@ -1328,6 +1557,7 @@ try:
         find_uncovered_vad_gaps,
         detect_hallucination_loop_spans,
         filter_phantom_and_unintelligible_segment,
+        dedup_phantom_echo_words,
     )
 
     engine_id = {repr(engine_id)}
@@ -1386,6 +1616,9 @@ try:
             words_proc, used_onnx = align_state["aligner"].align_words(words_proc, audio_array, sr=16000)
             if used_onnx:
                 align_state["used_onnx"] = True
+
+        # Merge Whisper segment-boundary phantom echoes (e.g. single spoken 'copy' split into 'copy.' + 'Copy.')
+        words_proc = dedup_phantom_echo_words(words_proc)
 
         # Cross-chunk monotonic boundary guard
         prev_end = align_state["last_word_end"]

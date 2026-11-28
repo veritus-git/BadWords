@@ -1,7 +1,7 @@
 # BadWords Development State & Task Tracking
 
 > **Status**: Active  
-> **Last Updated**: 2026-11-27  
+> **Last Updated**: 2026-11-28  
 > **Active Environment**: Development Workspace (`.dev_workspace/`)  
 
 ---
@@ -17,7 +17,7 @@
 - **Next Pending Roadmap Item**:
   - ⬜ **Point 5** (*FFmpeg discovery, audio extraction, loudness normalization, silence detection & speech islands*).
 - **Active Local Lab Branch (`exp/asr-engine-lab`, `2026-11-28`, NOT pushed)**:
-  - Built in-app 4-engine ASR comparison sandbox (`src/engine/experimental_asr.py`: OG Legacy, Exp 1 Silero VAD + Whisper Opt, Exp 2 + pure-NumPy 2.5ms DSP Snap, Exp 3 + preloaded pure-ONNX wav2vec2 INT8 forced aligner streaming per-chunk on CPU in parallel with GPU Whisper, with Silero VAD drop-recovery guard and per-word stretch/drift armor) plus live real-time `Offset (ms)` calibration bar (`src/gui/components/lab_offset_bar.py`) and zoomed waveform word-cut overlay for direct PO testing.
+  - Built in-app 4-engine ASR comparison sandbox (`src/engine/experimental_asr.py`: OG Legacy, Exp 1 Silero VAD + Whisper Opt, Exp 2 + pure-NumPy 2.5ms DSP Snap, Exp 3 + preloaded pure-ONNX wav2vec2 INT8 forced aligner streaming per-chunk on CPU in parallel with GPU Whisper, deterministic `beam=1`/`temp=0.0`, Silero VAD zero-overlap 8-22s chunks, `LoopGuard` + `VADGuard`, adaptive pause-border waveform edge walker, phantom echo dedup, and high-confidence CTC trust with `+133ms` Whisper fallback compensation), strict adjacent-only `Silence snap` (`src/engine/audio_engine.py`), preserved Phase G technical-token auto-correction alongside non-tech stutter separation (`src/algorithms.py`), live real-time `Offset (ms)` calibration bar (`src/gui/components/lab_offset_bar.py`), and zoomed waveform word-cut overlay for direct PO testing.
 - **Recent Process / Rules Changes (`2026-11-26`)**:
   - Updated `.agents/rules/architecture.md` and `.agents/rules/lessons_and_standards.md` (`trigger: always_on`, both strictly `<4,000` chars) plus `docs/PO_STANDARDS.md` to mandate inspecting `raport/open/` on every code change (with a dedicated Polish user-impact/root-cause/fix section) unless PO opts out, and generating English `r/badwordsapp` devlog drafts in gitignored `devlogs/` via `.agents/skills/reddit-devlog/SKILL.md` (`scripts/capture_ui.py` for visual-change English screenshots).
   - Added `devlogs/` alongside `raport/` in `.gitignore`.

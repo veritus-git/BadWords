@@ -1358,10 +1358,16 @@ class CompareEngine(CompareEngineBase):
             s_to_t[s_idx].append(t_idx)
             
         merge_groups = []
+        import re
         for s_idx, t_indices in s_to_t.items():
             if not t_indices:
                 continue
             t_indices.sort()
+
+            script_raw_chk = self.script_tokens[s_idx]
+            is_tech_chk = bool(
+                re.search(r'[/.\\+\-_@#*]|\b[a-zA-Z]+[0-9]+|[0-9]+[a-zA-Z]+', script_raw_chk)
+            )
             
             # Check contiguity for merging
             is_contiguous = True
@@ -1369,20 +1375,26 @@ class CompareEngine(CompareEngineBase):
                 if t_indices[i] != t_indices[i-1] + 1:
                     is_contiguous = False
                     break
-                # Never glue separate words across a silence/inaudible block, a >=0.35s pause,
-                # or an aborted stutter ending in '...' (e.g. 'ta...' + 1.5s pause + '...type')
-                r_prev = self.trans_indices[t_indices[i - 1]]
-                r_curr = self.trans_indices[t_indices[i]]
-                if r_curr != r_prev + 1:
-                    is_contiguous = False
-                    break
-                w_prev = self.words_data[r_prev]
-                w_curr = self.words_data[r_curr]
-                prev_txt = str(w_prev.get('text', '')).strip()
-                gap_s = float(w_curr.get('start', 0.0)) - float(w_prev.get('end', 0.0))
-                if gap_s >= 0.35 or prev_txt.endswith('...'):
-                    is_contiguous = False
-                    break
+                # For regular non-technical words, never glue separate words across a
+                # silence/inaudible block, a >=0.35s pause, or an aborted stutter ending
+                # in '...' (e.g. 'ta...' + 1.5s pause + 'Type'). Technical tokens from
+                # the script (paths/filenames/shortcuts like '/etc/netplan', '01-netcfg.yaml',
+                # '/usr/share/doc/.../static.yaml', 'CTRL+K') are allowed to merge across
+                # brief pauses so Phase G smart auto-correction stays intact.
+                if not is_tech_chk:
+                    r_prev = self.trans_indices[t_indices[i - 1]]
+                    r_curr = self.trans_indices[t_indices[i]]
+                    if r_curr != r_prev + 1:
+                        is_contiguous = False
+                        break
+                    w_prev = self.words_data[r_prev]
+                    w_curr = self.words_data[r_curr]
+                    prev_txt = str(w_prev.get('text', '')).strip()
+                    curr_txt = str(w_curr.get('text', '')).strip()
+                    gap_s = float(w_curr.get('start', 0.0)) - float(w_prev.get('end', 0.0))
+                    if gap_s >= 0.35 or prev_txt.endswith('...') or curr_txt.startswith('...'):
+                        is_contiguous = False
+                        break
                     
             if is_contiguous:
                 merge_groups.append((s_idx, t_indices))
