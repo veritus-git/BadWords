@@ -6,7 +6,7 @@
 On-demand detailed verification standards and Product Owner engineering preferences for BadWords.
 
 ## 1. End-to-End & Empirical Verification Checklist
-- **UI / Dialogs / Animations:** Instantiate real `QApplication` + real widgets (`QT_QPA_PLATFORM=offscreen`), drive clicks, search, toggles, scaling (75%-200%), verify opacity/geometry/text contrast, and save PNG screenshots into `tests/artifacts/`. Visually inspect **every** PNG with `read_file`.
+- **UI / Dialogs / Animations:** Instantiate real `QApplication` + real widgets (`QT_QPA_PLATFORM=offscreen`), drive clicks, search, toggles, scaling (75%-200%), verify opacity/geometry/text contrast, and save PNG screenshots into `tests/artifacts/`. Visually inspect **every** PNG with `read_file`. Automatically prune unused screenshots and temporary audit artifacts `>= 2 days` old from `tests/artifacts/` so the directory never bloats.
 - **IPC / Bridge / Subprocesses / Launchers:** Execute real subprocess invocations, real atomic file roundtrips, and real Rust/C launcher checks (`cd installer && cargo check && cargo test`).
 - **Audio / FFmpeg / Export / XML / DRT:** Validate generated XML/FCPXML/OTIO/EDL structurally and verify exact frame math across drop-frame rates (`24000/1001`, `30000/1001`).
 - **Network / Relay / Crash Reports:** Keep `run_tests.py` offline-safe via mocked HTTP while testing real payload serialization/validation (`logs.zip` scrubbing, multipart headers) end-to-end.
