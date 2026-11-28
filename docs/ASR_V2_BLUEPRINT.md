@@ -52,7 +52,9 @@ Reference implementation lives in `src/engine/experimental_asr.py`, `src/engine/
    - **Safe Hallucination Sanitizer**: Never collapse genuine 2x-4x human retakes into `[x4]`.
    - **`dedup_phantom_echo_words`**: Merge Whisper segment-boundary single-word echoes (e.g. `' copy.'` + `' Copy.'` over `0.297 s` with `0 ms` gap and low prob / `dsp_rescued`) without touching real human repetitions.
 6. **Preloaded Async Per-Chunk ONNX Alignment + Adaptive Waveform Edge Walker**:
-   - Load ONNX session ONCE into CPU RAM (0 MB GPU VRAM) and run per-chunk alignment in a single ordered background `ThreadPoolExecutor(max_workers=1)` while GPU Whisper processes the next chunk -> live UI streaming matches final cuts **1:1** with near-zero overhead.
+   - Load ONNX session ONCE into CPU RAM (0 MB GPU VRAM).
+   - **GPU mode (NVIDIA CUDA / Apple Silicon MLX)**: run per-chunk alignment in a single ordered background `ThreadPoolExecutor(max_workers=1)` while GPU Whisper processes the next chunk -> live UI streaming matches final cuts **1:1** with near-zero overhead.
+   - **CPU-only mode (AMD GPU / Intel iGPU / no NVIDIA)**: run per-chunk alignment **synchronously right after each chunk** (never compete with CPU Whisper threads for the same CPU cores / L3 cache) -> still streams aligned chunks live into the UI without thread thrashing!
    - Per-word stretch/squash armor + Window-Level Abort Guard: trust confident CTC (`avg_prob >= 0.12`, calibrated for MMS-FA) even when Whisper drifted `> 1 s`; whenever ANY fallback to Whisper occurs, ALWAYS apply **`+0.133 s`** Whisper bias compensation.
    - **Adaptive Waveform Zero-Energy Edge Walker (`_refine_pause_border_edges_waveform`)**:
      - Runs live per chunk on **pause-bordering words ONLY (`gap >= 120 ms`)**.
@@ -117,7 +119,16 @@ Reference implementation lives in `src/engine/experimental_asr.py`, `src/engine/
 ### 4F. Word Splitting (Split One Swallowed/Merged Token into Multiple Words)
 - When Whisper/aligner merged multiple spoken words or a stutter under a single token (e.g., `"file"` spanning 2 seconds hiding `"file and it..."`), allow the user to **split that token** into 2+ words (entering the separated words, distributing initial boundaries proportionally or via local waveform energy, and immediately letting the user drag/fine-tune the split boundaries on the waveform).
 
-### 4G. Parked for a Later Phase (Do NOT Build in This Milestone)
+### 4G. Website, GitHub README & Installer Hardware Requirements Update
+- Because **`Whisper large-v3`** (~3.1 GB) + **ONNX Aligner** (`95 MB` EN / `317 MB` non-EN MMS-FA) become the default out-of-the-box setup, update **Minimum & Recommended System Requirements** across:
+  - `website/` (landing page + `/download/{windows,mac,linux}`),
+  - `README.md` on GitHub,
+  - Disk-space calculations in `installer/src/engine.rs` (`~6 GB` CPU/macOS, `~9 GB` NVIDIA CUDA).
+- Communicate transparently and clearly:
+  - **Recommended (Best Performance)**: Windows/Linux with **NVIDIA GPU (>= 6 GB VRAM, driver >= 525)** OR **macOS Apple Silicon (M1-M5, >= 16 GB Unified Memory)** + **16 GB RAM** + **~9 GB free SSD** (~6 GB on macOS).
+  - **Minimum (CPU Mode - incl. AMD / Intel GPUs)**: Works on CPU, but requires a **strong modern 6-8+ core CPU (AVX2)** + **16 GB RAM** (8 GB RAM is tight alongside DaVinci Resolve; users on weak machines can switch to a smaller model in Settings with the clear precision warning) + **~6 GB free SSD**.
+
+### 4H. Parked for a Later Phase (Do NOT Build in This Milestone)
 - Acoustic **Breath / Lip-Smack / Click Classifier** as a dedicated cuttable/markable class alongside Silence (keep architecture open for it, implement after ASR v2 + manual editing are shipped and cemented).
 
 ---
@@ -153,6 +164,7 @@ Chcemy wdrożyć produkcyjnie na `main` i zacementować (NIEZALEŻNIE od ROADMAP
 1. Nowy silnik ASR v2 (ONNX aligner: EN wav2vec2-base-960h-ONNX + reszta języków na żądanie MMS-FA-ONNX, adaptacyjny VADGuard, analiza fali na krawędziach pauz, brak starego Silence snap, pełna parzystość z mlx-whisper, auto-pobieranie ONNX + instalator/self-heal sprawdzający i doinstalowujący wszystkie zależności).
 2. Ukrycie wyboru modelu z ekranu powitalnego i przeniesienie go do Ustawień z jasnym opisem (domyślnie large-v3).
 3. Dopracowanie żółtych linii granic słów na fali + ręczne przesuwanie granic z kłódką (ochrona przed przeliczeniami + 3s debounce auto-lock) + edycja tekstu słów / rozwijanie (...) + rozbijanie słów na kilka.
+4. Aktualizacja minimalnych i zalecanych wymagań sprzętowych oraz miejsca na dysku (domyślny `large-v3` + ONNX aligner, jasno: NVIDIA / Apple Silicon M1-M5 zalecane, AMD/Intel GPU = tryb CPU wymagający mocnego procesora) w `website/`, `README.md` i `installer/src/engine.rs`.
 
 Najpierw wykonaj krótki audyt tylko do odczytu i zaproponuj podział wdrożenia na bezpieczne etapy (najpierw zacementowanie silnika + instalatora, potem funkcje ręcznej edycji na fali/transkrypcie), potwierdzając ze mną ewentualne szczegóły UX przed edycją plików.
 ```
