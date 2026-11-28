@@ -58,6 +58,10 @@ DEFAULT_SETTINGS = {
     "offset":               0.133,
     "pad":                  0.0,
     "snap_max":             0.25,
+    # ── Experimental ASR Lab (exp/asr-engine-lab) ───────────────────────────
+    "exp_asr_engine":       "og_legacy",
+    "exp_show_word_bounds": True,
+    "exp_lab_disable_snap": False,
     # ── Silence detection ───────────────────────────────────────────────────
     "silence_min_dur":      0.2,    # Minimum silence duration (seconds) for FFmpeg silencedetect
     "silence_threshold_db": -42.0,  # Silence threshold in dB (both standalone and post-transcript)

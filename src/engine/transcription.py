@@ -530,28 +530,37 @@ except Exception as e:
         return detail, "technical"
 
     def check_model_exists(self, model_name, use_mlx=False):
-        model_folder = os.path.join(self.models_dir, self.model_cache_folder(model_name, use_mlx))
-        snapshots_dir = os.path.join(model_folder, "snapshots")
-        if not os.path.isdir(snapshots_dir):
-            return False
-        for rev in os.listdir(snapshots_dir):
-            rev_dir = os.path.join(snapshots_dir, rev)
-            if not os.path.isdir(rev_dir):
-                continue
+        folder_name = self.model_cache_folder(model_name, use_mlx)
+        search_dirs = [self.models_dir]
+        if not use_mlx:
             try:
-                files = set(os.listdir(rev_dir))
+                from engine.experimental_asr import get_extra_whisper_model_dirs
+                search_dirs = get_extra_whisper_model_dirs(self.models_dir)
             except Exception:
+                pass
+        for base_dir in search_dirs:
+            model_folder = os.path.join(base_dir, folder_name)
+            snapshots_dir = os.path.join(model_folder, "snapshots")
+            if not os.path.isdir(snapshots_dir):
                 continue
-            if use_mlx:
-                has_cfg = "config.json" in files
-                has_weights = any(f.endswith((".safetensors", ".npz")) for f in files)
-                if has_cfg and has_weights:
-                    return True
-            else:
-                model_bin = os.path.join(rev_dir, "model.bin")
-                cfg_json = os.path.join(rev_dir, "config.json")
-                if os.path.isfile(model_bin) and os.path.getsize(model_bin) > 0 and os.path.isfile(cfg_json):
-                    return True
+            for rev in os.listdir(snapshots_dir):
+                rev_dir = os.path.join(snapshots_dir, rev)
+                if not os.path.isdir(rev_dir):
+                    continue
+                try:
+                    files = set(os.listdir(rev_dir))
+                except Exception:
+                    continue
+                if use_mlx:
+                    has_cfg = "config.json" in files
+                    has_weights = any(f.endswith((".safetensors", ".npz")) for f in files)
+                    if has_cfg and has_weights:
+                        return True
+                else:
+                    model_bin = os.path.join(rev_dir, "model.bin")
+                    cfg_json = os.path.join(rev_dir, "config.json")
+                    if os.path.isfile(model_bin) and os.path.getsize(model_bin) > 0 and os.path.isfile(cfg_json):
+                        return True
         return False
 
     # ── Apple Silicon GPU engine (mlx-whisper) ───────────────────────────────
@@ -755,7 +764,8 @@ elif sys.platform.startswith("linux"):
 
     def run_whisper(self, audio_path, model, lang, verbatim, device_mode, compute_type,
                     filler_words_list=None, initial_prompt=None, progress_callback=None,
-                    islands=None, chunk_callback=None):
+                    islands=None, chunk_callback=None, exp_engine_id="og_legacy",
+                    hotwords_str=""):
         """
         Modified v11.0: Uses stable-ts (stable_whisper) with faster-whisper backend.
         FIXED v11.2: Injects portable bin path to OS PATH for sub-dependencies.
@@ -770,14 +780,23 @@ elif sys.platform.startswith("linux"):
         json_output_path = os.path.join(output_dir, unique_name + ".json")
         runner_script_path = os.path.join(output_dir, f"fw_runner_{unique_name}.py")
 
+        if model == "large": model = "large-v3"
+        effective_models_dir = self.models_dir
+        try:
+            from engine.experimental_asr import find_whisper_models_dir
+            effective_models_dir = find_whisper_models_dir(
+                self.model_cache_folder(model, False), self.models_dir
+            )
+        except Exception:
+            pass
+
         safe_audio_path = self.os_doc.get_short_path(audio_path)
-        safe_models_dir = self.os_doc.get_short_path(self.models_dir)
+        safe_models_dir = self.os_doc.get_short_path(effective_models_dir)
         safe_libs_dir = self.os_doc.get_short_path(self.libs_dir)
         safe_bin_dir = self.os_doc.get_short_path(self.os_doc.bin_dir)
         safe_output_dir = self.os_doc.get_short_path(output_dir)
         safe_json_path = os.path.join(safe_output_dir, unique_name + ".json")
 
-        if model == "large": model = "large-v3"
         # macOS never supports CUDA; force CPU on Darwin even if settings contain 'GPU'
         fw_device = "cuda" if "GPU" in device_mode and not self.os_doc.is_mac else "cpu"
 
@@ -796,6 +815,8 @@ elif sys.platform.startswith("linux"):
                     progress_callback=progress_callback,
                     islands=islands,
                     chunk_callback=chunk_callback,
+                    exp_engine_id=exp_engine_id,
+                    hotwords_str=hotwords_str,
                 )
         
         prefs = self.os_doc.get_all_prefs()
@@ -856,11 +877,48 @@ elif sys.platform.startswith("linux"):
 
         # ── Chunked mode: in-memory NumPy slicing ────────────────────────────
         use_chunking = islands is not None and len(islands) > 1
+        use_exp_runner = False
+        try:
+            from engine.experimental_asr import (
+                is_experimental_engine,
+                build_experimental_runner_script,
+                get_wav2vec2_onnx_dirs,
+            )
+            use_exp_runner = is_experimental_engine(exp_engine_id)
+        except Exception:
+            use_exp_runner = False
+
         if self.use_mlx_for(device_mode):
             log_info(f"[MLX] Apple Silicon GPU engine: {MLX_MODEL_REPOS.get(model, MLX_MODEL_REPOS['large-v3'])}, "
                      f"{len(islands) if islands else 0} sound islands.")
             script_content = self._get_mlx_runner_code(audio_path, model, lang, initial_prompt_str,
                                                        islands, json_output_path, prefs)
+        elif use_exp_runner:
+            log_info(f"[ExpLab] Launching experimental engine runner: {exp_engine_id} (model={model}, device={fw_device}, compute={compute_type}).")
+            src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+            script_content = build_experimental_runner_script(
+                engine_id=exp_engine_id,
+                safe_audio_path=safe_audio_path,
+                safe_json_path=safe_json_path,
+                safe_models_dir=safe_models_dir,
+                safe_libs_dir=safe_libs_dir,
+                safe_bin_dir=safe_bin_dir,
+                src_dir=src_root,
+                model_size=model,
+                lang=lang,
+                fw_device=fw_device,
+                compute_type=compute_type,
+                initial_prompt_str=initial_prompt_str,
+                hotwords_str=hotwords_str or "",
+                optimal_cpu_threads=optimal_cpu_threads,
+                model_cpu_threads=model_cpu_threads,
+                worker_cnt=worker_cnt,
+                is_mac=self.os_doc.is_mac,
+                cuda_preinit_code=self._get_cuda_preinit_code(fw_device),
+                av_compat_code=self._get_av_compat_code(),
+                hf_win_snippet=_HF_WIN_NO_SYMLINK_SNIPPET,
+                onnx_dirs=get_wav2vec2_onnx_dirs(self.models_dir),
+            )
         elif use_chunking:
             log_info(f"[Chunked] {len(islands)} sound islands → in-memory NumPy slicing.")
             script_content = f"""# -*- coding: utf-8 -*-

@@ -53,6 +53,7 @@ from gui.widgets.buttons import ToggleSwitch, AnimatedPlayerButton, AudioToggleT
 from gui.widgets.sliders import JumpSlider
 from gui.components.video_preview import VideoPreviewWidget
 from gui.components.waveform_timeline import WaveformTimelineWidget
+from gui.components.lab_offset_bar import LabOffsetBarWidget
 from osdoc import log_info, log_error
 
 
@@ -428,6 +429,10 @@ class AudioPreviewWidget(QFrame):
 
         self.content_layout.addWidget(self.controls_widget)
 
+        # 5.5 Experimental ASR Lab: Live Offset Calibration Bar
+        self.lab_offset_bar = LabOffsetBarWidget(self.content_widget, main_window)
+        self.content_layout.addWidget(self.lab_offset_bar)
+
         # 6. Bottom Media Container: Video Preview + Timeline Preview (matching Screenshot 1!)
         self.media_container = QWidget()
         self.media_container.setObjectName("MediaContainer")
@@ -558,10 +563,13 @@ class AudioPreviewWidget(QFrame):
         self.video_preview_widget.setFixedHeight(target_h)
         self.video_preview_widget.setFixedWidth(vid_w)
         self.waveform_timeline.setFixedHeight(target_h)
+        self.media_container.setFixedHeight(target_h + config.S(10) if has_media else 0)
 
         if not getattr(self, "is_collapsed", False):
             self.content_widget.setMaximumHeight(16777215)
             self.content_widget.setMinimumHeight(0)
+            self.content_widget.adjustSize()
+            self.adjustSize()
             self.updateGeometry()
 
         self.update_tab_position()
@@ -822,6 +830,8 @@ class AudioPreviewWidget(QFrame):
 
     def _get_expanded_target_height(self) -> int:
         h = self.controls_widget.sizeHint().height()
+        if hasattr(self, "lab_offset_bar") and self.lab_offset_bar and self.lab_offset_bar.isVisible():
+            h += self.lab_offset_bar.height()
         if self.show_timeline or self.show_video:
             target_h, _ = self._get_media_target_size()
             h += target_h + config.S(14)
@@ -904,6 +914,8 @@ class AudioPreviewWidget(QFrame):
 
         self.lbl_status.show()
         self.controls_widget.hide()
+        if hasattr(self, "lab_offset_bar") and self.lab_offset_bar:
+            self.lab_offset_bar.hide()
         if self.slider_seek:
             self.slider_seek.hide()
         self.media_container.hide()
@@ -993,6 +1005,10 @@ class AudioPreviewWidget(QFrame):
         # Restore UI controls
         self.lbl_status.hide()
         self.controls_widget.show()
+        if hasattr(self, "lab_offset_bar") and self.lab_offset_bar:
+            self.lab_offset_bar.show()
+            self.lab_offset_bar.sync_from_prefs()
+            self.lab_offset_bar.set_engine_from_words(words)
         if self.slider_seek:
             self.slider_seek.show()
         self._apply_modularity_state()
@@ -1573,11 +1589,11 @@ class AudioPreviewWidget(QFrame):
         if not canvas or not getattr(canvas, "words_data", None):
             return
         offset_s = 0.0
-        if self.clean_ops and hasattr(self.main_window, "engine"):
+        if hasattr(self.main_window, "engine") and self.main_window.engine:
             prefs = self.main_window.engine.load_preferences() or {}
-            offset_s = prefs.get("offset", 0.133)
+            offset_s = float(prefs.get("offset", 0.133))
 
-        match_t = orig_t + 0.15 - offset_s
+        match_t = orig_t + 0.06 - offset_s
         found_idx = -1
         for i, w_item in enumerate(canvas.words_data):
             start_t = w_item.get("start", 0)

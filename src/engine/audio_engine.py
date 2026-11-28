@@ -729,41 +729,65 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             saved_prefs     = self.os_doc.get_all_prefs()
             saved_compute        = saved_prefs.get('ai_compute_type', '')
             user_custom_prompt   = saved_prefs.get('ai_initial_prompt', '').strip()
-            # Per-language prompt selection: respects custom user prompt first,
-            # then falls back to a language-specific verbatim prompt, then GOLDEN baseline.
-            # lang is resolved above (None = auto-detect, str = specific language code)
-            ai_initial_prompt = config.get_whisper_prompt_for_lang(lang, user_custom_prompt)
-            
-            # --- HOTWORDS INJECTION ---
-            expected_script = settings.get('expected_script', '').strip()
-            if expected_script:
-                hotwords_list = self._extract_hotwords(expected_script)
-                if hotwords_list:
-                    # Whisper token limit for initial prompt is ~224 tokens. 
-                    # We limit the added hotwords string to ~500 chars to be safe.
-                    # We prioritize longer words as they are usually more specific.
-                    hotwords_list.sort(key=len, reverse=True)
-                    injected_words = []
-                    current_len = 0
-                    for hw in hotwords_list:
-                        if current_len + len(hw) + 2 > 500: # +2 for comma and space
-                            break
-                        injected_words.append(hw)
-                        current_len += len(hw) + 2
-                    
-                    if injected_words:
-                        hotwords_str = ", ".join(injected_words)
-                        if ai_initial_prompt:
-                            # Sandwich the hotwords BEFORE the verbatim prompt.
-                            # Whisper's stylistic priming is strongly influenced by the END of the prompt.
-                            # By putting the stuttering prompt at the end, we preserve the verbatim transcription quality
-                            # while still injecting the technical vocabulary into the context.
-                            ai_initial_prompt = f"{hotwords_str}... {ai_initial_prompt}"
-                        else:
-                            ai_initial_prompt = f"{hotwords_str}."
-                        log_info(f"[Hotwords] Injected {len(injected_words)} hotwords into initial_prompt.")
 
-            log_info(f"[Prompt] lang={lang!r} → using {'custom' if user_custom_prompt else 'per-lang/golden'} prompt.")
+            # Experimental ASR Lab engine selection (branch: exp/asr-engine-lab)
+            from engine.experimental_asr import (
+                get_engine_profile,
+                is_experimental_engine,
+                get_clean_verbatim_prompt,
+                extract_hotwords_v2,
+            )
+            exp_engine_id = get_engine_profile(
+                settings.get('exp_asr_engine') or saved_prefs.get('exp_asr_engine', 'og_legacy')
+            )['id']
+            use_exp_engine = is_experimental_engine(exp_engine_id)
+            hotwords_str_native = ""
+
+            expected_script = settings.get('expected_script', '').strip()
+            if use_exp_engine:
+                # Experimental path: clean per-language verbatim prompt + dedicated hotwords channel
+                ai_initial_prompt = get_clean_verbatim_prompt(
+                    lang, user_custom_prompt, config.get_whisper_prompt_for_lang
+                )
+                if expected_script:
+                    hotwords_str_native = extract_hotwords_v2(expected_script)
+                    if hotwords_str_native:
+                        log_info(f"[ExpLab:{exp_engine_id}] Extracted native hotwords ({len(hotwords_str_native)} chars).")
+            else:
+                # Per-language prompt selection: respects custom user prompt first,
+                # then falls back to a language-specific verbatim prompt, then GOLDEN baseline.
+                # lang is resolved above (None = auto-detect, str = specific language code)
+                ai_initial_prompt = config.get_whisper_prompt_for_lang(lang, user_custom_prompt)
+                
+                # --- HOTWORDS INJECTION ---
+                if expected_script:
+                    hotwords_list = self._extract_hotwords(expected_script)
+                    if hotwords_list:
+                        # Whisper token limit for initial prompt is ~224 tokens. 
+                        # We limit the added hotwords string to ~500 chars to be safe.
+                        # We prioritize longer words as they are usually more specific.
+                        hotwords_list.sort(key=len, reverse=True)
+                        injected_words = []
+                        current_len = 0
+                        for hw in hotwords_list:
+                            if current_len + len(hw) + 2 > 500: # +2 for comma and space
+                                break
+                            injected_words.append(hw)
+                            current_len += len(hw) + 2
+                        
+                        if injected_words:
+                            hotwords_str = ", ".join(injected_words)
+                            if ai_initial_prompt:
+                                # Sandwich the hotwords BEFORE the verbatim prompt.
+                                # Whisper's stylistic priming is strongly influenced by the END of the prompt.
+                                # By putting the stuttering prompt at the end, we preserve the verbatim transcription quality
+                                # while still injecting the technical vocabulary into the context.
+                                ai_initial_prompt = f"{hotwords_str}... {ai_initial_prompt}"
+                            else:
+                                ai_initial_prompt = f"{hotwords_str}."
+                            log_info(f"[Hotwords] Injected {len(injected_words)} hotwords into initial_prompt.")
+
+            log_info(f"[Prompt] engine={exp_engine_id} lang={lang!r} -> using {'custom' if user_custom_prompt else 'per-lang/golden'} prompt.")
             algo_settings   = {k: saved_prefs[k] for k in (
                 'algo_fuzzy_threshold', 'algo_retake_lookahead',
                 'algo_distance_penalty', 'algo_anchor_depth',
@@ -991,7 +1015,9 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 for idx in sorted(accumulated_chunks.keys()):
                     all_words.extend(accumulated_chunks[idx])
                 
-                chunked_words = self._chunk_raw_words(all_words, filler_words, _silence_prefs, quick=True)
+                chunked_words = self._chunk_raw_words(
+                    all_words, filler_words, _silence_prefs, quick=True, safe_sanitizer=use_exp_engine
+                )
                 
                 callback_chunk({
                     "idx": c_idx,
@@ -1006,14 +1032,21 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             update_status(self.txt("status_whisper_init"))
             update_progress(-1)
             
+            # Experimental engines transcribe raw extracted audio (preserving quiet dynamics
+            # and avoiding FFmpeg loudnorm artifacts) while keeping normalized target_wav for
+            # legacy silence detection compatibility.
+            whisper_input_wav = current_wav_path if use_exp_engine else target_wav
+
             # Note: Bar remains indeterminate (from status_whisper_init above) until runner emits first progress
             json_path = self.run_whisper(
-                target_wav, model, lang, True, device_mode, fw_compute,
+                whisper_input_wav, model, lang, True, device_mode, fw_compute,
                 filler_words,
                 initial_prompt=ai_initial_prompt,
                 progress_callback=whisper_live_progress,
                 islands=islands,
                 chunk_callback=on_whisper_chunk,
+                exp_engine_id=exp_engine_id,
+                hotwords_str=hotwords_str_native,
             )
             
             if not json_path:
@@ -1041,11 +1074,14 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 data, silence_ranges, filler_words, fps, 
                 txt_inaudible,
                 expected_script=expected_script,
-                audio_duration=duration_s
+                audio_duration=duration_s,
+                safe_sanitizer=use_exp_engine,
             )
             
             if final_audio and os.path.exists(final_audio) and words_data:
                 words_data[0]['meta_audio_path'] = final_audio
+                words_data[0]['meta_exp_engine'] = data.get('exp_engine_id', exp_engine_id)
+                words_data[0]['meta_exp_align'] = data.get('exp_align_method', 'whisper_dtw')
                 if clips_info:
                     words_data[0]['clips_info'] = clips_info
                 if proxy_video_path:
@@ -1156,7 +1192,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
         return sorted(list(set(final_list)), key=str.casefold)
 
 
-    def _chunk_raw_words(self, all_raw_words, filler_words, prefs, quick=False):
+    def _chunk_raw_words(self, all_raw_words, filler_words, prefs, quick=False, safe_sanitizer=False):
         """Pass 1 (hallucination compressor), Pass 2 (smart chunking with lookahead),
         and Pass 3 (word structures with segment boundaries) used for both
         dynamic live streaming and final transcript creation.
@@ -1173,37 +1209,41 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             return re.sub(r'[^\w\s\'-]', '', txt.strip()).lower()
 
         # Pass 1: N-gram Hallucination Compressor
-        raw_words = [w.copy() for w in all_raw_words]
-        if raw_words:
-            start_i = max(0, len(raw_words) - 80) if quick else 0
-            for n in range(1, 6):
-                i = start_i
-                while i <= len(raw_words) - n * 2:
-                    ngram = [clean_for_match(w.get('word', '')) for w in raw_words[i:i+n]]
-                    if not any(ngram): 
+        if safe_sanitizer:
+            from engine.experimental_asr import sanitize_hallucinations_safe
+            raw_words = sanitize_hallucinations_safe(all_raw_words, quick=quick)
+        else:
+            raw_words = [w.copy() for w in all_raw_words]
+            if raw_words:
+                start_i = max(0, len(raw_words) - 80) if quick else 0
+                for n in range(1, 6):
+                    i = start_i
+                    while i <= len(raw_words) - n * 2:
+                        ngram = [clean_for_match(w.get('word', '')) for w in raw_words[i:i+n]]
+                        if not any(ngram): 
+                            i += 1
+                            continue
+                        
+                        repeats = 1
+                        curr_idx = i + n
+                        while curr_idx <= len(raw_words) - n:
+                            next_ngram = [clean_for_match(w.get('word', '')) for w in raw_words[curr_idx:curr_idx+n]]
+                            if next_ngram == ngram:
+                                repeats += 1
+                                curr_idx += n
+                            else:
+                                break
+                                
+                        threshold = 4 if n > 1 else 5
+                        if repeats >= threshold:
+                            merged_word_text = " ".join(w.get('word', '').strip() for w in raw_words[i : i+n])
+                            merged = raw_words[i].copy()
+                            merged['word'] = f"{merged_word_text} [x{repeats}]"
+                            merged['end'] = raw_words[curr_idx - 1].get('end', merged.get('end', 0))
+                            merged['_is_hallucination'] = True
+                            raw_words[i : curr_idx] = [merged]
+                        
                         i += 1
-                        continue
-                    
-                    repeats = 1
-                    curr_idx = i + n
-                    while curr_idx <= len(raw_words) - n:
-                        next_ngram = [clean_for_match(w.get('word', '')) for w in raw_words[curr_idx:curr_idx+n]]
-                        if next_ngram == ngram:
-                            repeats += 1
-                            curr_idx += n
-                        else:
-                            break
-                            
-                    threshold = 4 if n > 1 else 5
-                    if repeats >= threshold:
-                        merged_word_text = " ".join(w.get('word', '').strip() for w in raw_words[i : i+n])
-                        merged = raw_words[i].copy()
-                        merged['word'] = f"{merged_word_text} [x{repeats}]"
-                        merged['end'] = raw_words[curr_idx - 1].get('end', merged.get('end', 0))
-                        merged['_is_hallucination'] = True
-                        raw_words[i : curr_idx] = [merged]
-                    
-                    i += 1
 
         compressed_words = raw_words
 
@@ -1301,14 +1341,14 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
 
     def _build_data_structure(self, json_data, silence_ranges, filler_words, fps, 
                               txt_inaudible="inaudible",
-                              expected_script=None, audio_duration=None):
+                              expected_script=None, audio_duration=None, safe_sanitizer=False):
         prefs = self.os_doc.get_all_prefs()
         all_raw_words = []
         for seg in json_data.get('segments', []):
             for w in seg.get('words', []):
                 all_raw_words.append(w)
 
-        temp_words = self._chunk_raw_words(all_raw_words, filler_words, prefs)
+        temp_words = self._chunk_raw_words(all_raw_words, filler_words, prefs, safe_sanitizer=safe_sanitizer)
 
         # NOTE: Stretched-word inaudible detector removed (v14.1) — replaced by
         # gap-based inaudible detection below which has no false positives.
@@ -1516,7 +1556,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
 
         offset_s = settings.get('offset', 0.133)
         pad_s = settings.get('ui_spin_pad', 0.0)
-        snap_max_s = settings.get('snap_max', 0.25)
+        snap_max_s = 0.0 if settings.get('exp_lab_disable_snap', False) else settings.get('snap_max', 0.25)
         
         do_silence_cut = settings.get('silence_cut', False)
         do_silence_mark = settings.get('silence_mark', False)

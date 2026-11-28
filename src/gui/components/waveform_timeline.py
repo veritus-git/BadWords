@@ -153,6 +153,13 @@ class WaveformTimelineWidget(QWidget):
         self._words_data: Optional[List[Dict[str, Any]]] = None
         self._cut_ranges: List[Tuple[float, float, str]] = []  # (start_s, end_s, type)
         self._timeline_segments: List[Dict[str, Any]] = []
+        self._show_word_bounds: bool = True
+        if main_window and hasattr(main_window, "engine") and main_window.engine:
+            try:
+                _p = main_window.engine.load_preferences() or {}
+                self._show_word_bounds = bool(_p.get("exp_show_word_bounds", True))
+            except Exception:
+                pass
 
         # Live transcription boundary (seconds)
         self._transcribed_until_s: Optional[float] = None
@@ -374,6 +381,14 @@ class WaveformTimelineWidget(QWidget):
         self._recalculate_cut_ranges()
         self._needs_pixmap_rebuild = True
         self.update()
+
+    def set_show_word_bounds(self, enabled: bool) -> None:
+        """Toggles drawing live word cut anchors and labels on zoomed waveform."""
+        enabled = bool(enabled)
+        if self._show_word_bounds != enabled:
+            self._show_word_bounds = enabled
+            self._needs_pixmap_rebuild = True
+            self.update()
 
     def _recalculate_cut_ranges(self) -> None:
         """Extracts solid clip segments and cut ranges directly from engine calculation."""
@@ -902,6 +917,74 @@ class WaveformTimelineWidget(QWidget):
                 painter.drawLine(QPointF(x0, ry), QPointF(x0, ry + rh))
                 painter.drawLine(QPointF(x1, ry), QPointF(x1, ry + rh))
                 painter.restore()
+
+            # 5.5 Experimental Lab: Live Word Cut Anchors + Word Labels on Zoomed Waveform
+            if self._show_word_bounds and self._words_data and vis_dur <= 28.0:
+                real_words = [
+                    w for w in self._words_data
+                    if isinstance(w, dict) and w.get("type") not in ("silence", "inaudible") and str(w.get("text", "")).strip()
+                ]
+                if real_words:
+                    prefs_live = {}
+                    if self.main_window and hasattr(self.main_window, "engine") and self.main_window.engine:
+                        try:
+                            prefs_live = self.main_window.engine.load_preferences() or {}
+                        except Exception:
+                            prefs_live = {}
+                    live_off = float(prefs_live.get("offset", 0.133))
+                    show_raw_ghost = (vis_dur <= 10.0)
+
+                    w_font = config.make_font(config.UI_FONT_NAME, 7.5, bold=True)
+                    painter.setFont(w_font)
+                    w_fm = painter.fontMetrics()
+                    pill_h = float(w_fm.height() + config.S(2))
+                    last_label_right_x = -1e9
+
+                    anchor_pen = QPen(QColor(255, 206, 70, 215), 1.2, Qt.SolidLine)
+                    raw_pen = QPen(QColor(110, 225, 255, 130), 1.0, Qt.DotLine)
+                    shift_pen = QPen(QColor(110, 225, 255, 170), 1.2, Qt.SolidLine)
+
+                    for idx_w, w_item in enumerate(real_words):
+                        raw_s = float(w_item.get("start", 0.0))
+                        raw_e = float(w_item.get("end", raw_s + 0.05))
+                        anc_s = float(w_item.get("anchor_start", raw_s + live_off))
+                        if max(raw_e, anc_s) < t_start - 0.5 or min(raw_s, anc_s) > t_end + 0.5:
+                            continue
+
+                        x_anc = rx + ((anc_s - t_start) / vis_dur) * rw
+                        x_raw = rx + ((raw_s - t_start) / vis_dur) * rw
+
+                        if show_raw_ghost and abs(anc_s - raw_s) >= 0.012:
+                            if rx <= x_raw <= rx + rw:
+                                painter.setPen(raw_pen)
+                                painter.drawLine(QPointF(x_raw, ry + pill_h), QPointF(x_raw, ry + rh))
+                            # Top horizontal connector showing exact offset delta
+                            bx0 = max(rx, min(rx + rw, min(x_raw, x_anc)))
+                            bx1 = max(rx, min(rx + rw, max(x_raw, x_anc)))
+                            if bx1 - bx0 >= 1.5:
+                                painter.setPen(shift_pen)
+                                painter.drawLine(QPointF(bx0, ry + pill_h + 1.5), QPointF(bx1, ry + pill_h + 1.5))
+
+                        if rx <= x_anc <= rx + rw:
+                            painter.setPen(anchor_pen)
+                            painter.drawLine(QPointF(x_anc, ry), QPointF(x_anc, ry + rh))
+
+                            # Draw word text pill at top edge if room allows
+                            lbl_txt = str(w_item.get("text", "")).strip()
+                            if lbl_txt and x_anc >= last_label_right_x + float(config.S(3)):
+                                next_x = rx + rw
+                                if idx_w + 1 < len(real_words):
+                                    n_anc = float(real_words[idx_w + 1].get("anchor_start", real_words[idx_w + 1].get("start", raw_e) + live_off))
+                                    next_x = rx + ((n_anc - t_start) / vis_dur) * rw
+                                avail_w = min(float(config.S(95)), next_x - x_anc - float(config.S(3)))
+                                if avail_w >= float(config.S(20)):
+                                    elided = w_fm.elidedText(lbl_txt, Qt.ElideRight, int(avail_w - config.S(4)))
+                                    tw = float(w_fm.horizontalAdvance(elided) + config.S(6))
+                                    pill_rect = QRectF(x_anc + 1.5, ry + 2.0, tw, pill_h)
+                                    painter.fillRect(pill_rect, QColor(14, 16, 20, 185))
+                                    painter.setPen(QColor(255, 226, 130, 245))
+                                    painter.drawText(pill_rect, Qt.AlignCenter, elided)
+                                    last_label_right_x = x_anc + 1.5 + tw
 
             painter.restore()
         else:

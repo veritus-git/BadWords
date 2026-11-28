@@ -1015,7 +1015,7 @@ class WelcomePageView(QWidget):
         self._y_anim = None
 
         self.H_HEADER = config.S(110)
-        self.H_MAX_CONTENT = config.S(540)
+        self.H_MAX_CONTENT = config.S(610)
 
         from PySide6.QtWidgets import QScrollArea
         self._scroll = QScrollArea(self)
@@ -1153,10 +1153,10 @@ class WelcomePageView(QWidget):
             source_type = getattr(self.win, 'current_source_type', 'file')
 
         if not is_standalone:
-            content_h = config.S(322) if idx == 0 else config.S(404)
+            content_h = config.S(386) if idx == 0 else config.S(404)
         else:
             if idx == 0:
-                content_h = config.S(408)
+                content_h = config.S(472)
             else:
                 content_h = config.S(408) if source_type == 'file' else config.S(458)
 
@@ -1706,6 +1706,47 @@ def build_welcome_view(win) -> QWidget:
     vbox_model.addWidget(win._combo_model)
 
     win.settings_layout.addLayout(vbox_model)
+    win.settings_layout.addSpacing(config.S(14))
+
+    # ── 3.5 Experimental ASR Engine Selector (Branch: exp/asr-engine-lab) ────
+    from engine.experimental_asr import (
+        get_engine_labels,
+        get_engine_profile,
+        engine_id_from_label,
+    )
+    engine_items = get_engine_labels()
+    win._combo_exp_engine = CustomDropdown(engine_items)
+    win._combo_exp_engine.max_visible_items = 4
+    win._combo_exp_engine.setFixedHeight(config.S(30))
+    saved_exp_id = prefs.get("exp_asr_engine", "og_legacy")
+    saved_exp_prof = get_engine_profile(saved_exp_id)
+    win._combo_exp_engine.setText(saved_exp_prof["label"])
+    win._combo_exp_engine.setToolTip(saved_exp_prof["description"])
+
+    def _on_exp_engine_changed(lbl_val: str):
+        eid = engine_id_from_label(lbl_val)
+        prof = get_engine_profile(eid)
+        win._combo_exp_engine.setToolTip(prof["description"])
+        win.engine.save_preferences({"exp_asr_engine": eid})
+        ap = getattr(win, "audio_preview", None)
+        if ap and hasattr(ap, "lab_offset_bar") and ap.lab_offset_bar:
+            ap.lab_offset_bar.set_engine_label(eid)
+
+    win._combo_exp_engine.valueChanged.connect(_on_exp_engine_changed)
+
+    lbl_exp_engine = QLabel(win.txt("lbl_exp_asr_engine", "ASR Engine (Lab)"))
+    lbl_exp_engine.setFixedHeight(config.S(18))
+    lbl_exp_engine.setStyleSheet(
+        f"color: #5ce192; font-size: {config.FS_PX(9.5)}px; font-weight: 600;"
+        f" font-family: '{config.UI_FONT_NAME}'; background: transparent; padding: 0;"
+    )
+    vbox_exp = QVBoxLayout()
+    vbox_exp.setContentsMargins(0, 0, 0, 0)
+    vbox_exp.setSpacing(config.S(4))
+    vbox_exp.addWidget(lbl_exp_engine)
+    vbox_exp.addWidget(win._combo_exp_engine)
+
+    win.settings_layout.addLayout(vbox_exp)
     win.settings_layout.addSpacing(config.S(14))
 
     # ── 4. More Accurate Mode Toggle ──────────────────────────────────────────

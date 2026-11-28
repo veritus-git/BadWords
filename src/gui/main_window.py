@@ -3437,6 +3437,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             canvas = getattr(self, 'text_canvas', None)
             words = canvas.words_data if canvas else []
             self.audio_preview.waveform_timeline.set_words_data(words)
+            if hasattr(self.audio_preview, 'lab_offset_bar') and self.audio_preview.lab_offset_bar:
+                self.audio_preview.lab_offset_bar.set_engine_from_words(words)
 
     def _update_silence_stats(self, surviving_ops, cut_ops, total_dur):
         """Show how many pauses the current silence settings cut or mark, and how much time."""
@@ -4425,6 +4427,10 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         _device_val = _current_prefs.get('device', 'auto').upper()
         if _device_val == 'AUTO': _device_val = 'Auto'
         
+        from engine.experimental_asr import engine_id_from_label
+        raw_exp_engine = self._combo_exp_engine.text() if hasattr(self, '_combo_exp_engine') else 'og_legacy'
+        exp_engine_id = engine_id_from_label(raw_exp_engine)
+
         settings = {
             "lang": lang_code,
             "model": model,
@@ -4435,6 +4441,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             "expected_script": self.text_script.toPlainText(),
             "source_file": source_file_path,
             "source_files": source_files if is_file_source else None,
+            "exp_asr_engine": exp_engine_id,
         }
 
         # 4. Start QThread targeting self.engine.run_analysis_pipeline()
