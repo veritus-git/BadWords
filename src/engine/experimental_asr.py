@@ -44,7 +44,7 @@ EXP_ENGINE_PROFILES: List[Dict[str, Any]] = [
         "label": "Exp 1: Whisper Opt + Silero VAD",
         "short_label": "Exp 1: Silero VAD",
         "suggested_offset_ms": 133,
-        "description": "Raw audio + Silero VAD (12-20s) + beam=3 + VAD drop recovery + hotwords + safe retake preservation.",
+        "description": "Raw audio + zero-overlap Silero VAD (8-22s) + deterministic beam=1 + VAD guard + hotwords + safe retakes.",
     },
     {
         "id": "exp_dsp_snap",
@@ -417,7 +417,8 @@ def find_uncovered_vad_gaps(
             continue
         seg = audio_16k[a0:a1]
         rms_db = 20.0 * float(np.log10(float(np.sqrt(np.mean(seg * seg) + 1e-12)) + 1e-9))
-        if rms_db > -48.0:
+        # Require genuine audible speech energy (> -42 dB) so quiet breaths/room tone never trigger re-pass
+        if rms_db > -42.0:
             valid_gaps.append((gs, ge))
 
     return valid_gaps, loop_time_spans
@@ -1122,14 +1123,14 @@ if os.path.exists(src_dir) and src_dir not in sys.path:
 {av_compat_code}
 {hf_win_snippet}
 
-def _build_silero_chunks(audio_16k, sr=16000, min_dur=14.0, max_dur=23.0, overlap_s=1.25):
+def _build_silero_chunks(audio_16k, sr=16000, min_dur=8.0, max_dur=22.0):
     from faster_whisper.vad import get_speech_timestamps, VadOptions
     total_s = len(audio_16k) / float(sr)
     vad_opts = VadOptions(
-        threshold=0.20,
-        min_speech_duration_ms=100,
+        threshold=0.25,
+        min_speech_duration_ms=120,
         min_silence_duration_ms=250,
-        speech_pad_ms=350,
+        speech_pad_ms=200,
     )
     ts = get_speech_timestamps(audio_16k, vad_options=vad_opts, sampling_rate=sr)
     if not ts:
@@ -1139,58 +1140,69 @@ def _build_silero_chunks(audio_16k, sr=16000, min_dur=14.0, max_dur=23.0, overla
     if total_s <= max_dur:
         return [(0.0, total_s, 0.0, total_s)], islands
 
+    # Cluster into 8-22s groups split cleanly at the largest natural silence pause
+    # (same clean non-overlapping philosophy as OG BadWords -> ZERO seam duplicates!)
     clusters = []
     i = 0
     while i < len(islands):
         c_start = islands[i][0]
         j = i
-        best_j = i
-        best_gap = -1.0
+        candidates = []
         while j < len(islands) and (islands[j][1] - c_start) <= max_dur:
-            dur = islands[j][1] - c_start
-            if j == len(islands) - 1:
-                best_j = j
-                break
-            gap = islands[j + 1][0] - islands[j][1]
-            if dur >= min_dur and gap > best_gap:
-                best_gap = gap
-                best_j = j
-            elif best_gap < 0:
-                best_j = j
+            candidates.append(j)
             j += 1
+        if not candidates:
+            candidates = [i]
+
+        if candidates[-1] == len(islands) - 1:
+            best_j = candidates[-1]
+        else:
+            optimal = [
+                k for k in candidates
+                if (islands[k][1] - c_start) >= min_dur and (islands[k + 1][0] - islands[k][1]) >= 0.45
+            ]
+            safe = [k for k in candidates if (islands[k + 1][0] - islands[k][1]) >= 0.30]
+            pool = optimal or safe or candidates
+            best_j = max(pool, key=lambda k: islands[k + 1][0] - islands[k][1])
+
         c_end = islands[best_j][1]
         clusters.append((c_start, c_end))
         i = best_j + 1
 
+    # Non-overlapping slices bounded strictly by midpoints of inter-cluster silence pauses
     out = []
     for idx, (cs, ce) in enumerate(clusters):
         prev_ce = clusters[idx - 1][1] if idx > 0 else 0.0
         next_cs = clusters[idx + 1][0] if idx + 1 < len(clusters) else total_s
-        keep_s = 0.0 if idx == 0 else 0.5 * (prev_ce + cs)
-        keep_e = total_s if idx + 1 == len(clusters) else 0.5 * (ce + next_cs)
-        pad_s = max(0.0, cs - (overlap_s if idx > 0 else 0.35))
-        pad_e = min(total_s, ce + (overlap_s if idx + 1 < len(clusters) else 0.35))
-        out.append((pad_s, pad_e, keep_s, keep_e))
+        mid_left = 0.0 if idx == 0 else 0.5 * (prev_ce + cs)
+        mid_right = total_s if idx + 1 == len(clusters) else 0.5 * (ce + next_cs)
+        # Keep tiny clean silence margin (<= 0.20s) WITHOUT ever crossing into adjacent cluster speech!
+        pad_s = max(mid_left, cs - 0.20) if idx > 0 else max(0.0, cs - 0.25)
+        pad_e = min(mid_right, ce + 0.20) if idx + 1 < len(clusters) else min(total_s, ce + 0.25)
+        out.append((pad_s, pad_e, mid_left, mid_right))
     return out, islands
 
 
-def _run_whisper_slice(model, audio_array, s_t, e_t, keep_s, keep_e, is_last, lang_arg, prompt_str, hotwords_str):
+def _run_whisper_slice(model, audio_array, s_t, e_t, keep_s, keep_e, is_last, lang_arg, prompt_str, hotwords_str, allow_temp_fallback=False):
     s_idx = max(0, int(round(s_t * 16000)))
     e_idx = min(len(audio_array), int(round(e_t * 16000)))
     chunk_audio = audio_array[s_idx:e_idx]
     if len(chunk_audio) < 400:
         return [], lang_arg
+    # Deterministic beam=1 + temp=0.0 preserves stutters/retakes (like 'file. And it...'),
+    # eliminates random sampling drift across runs, prevents 'Thanks for watching!' outro
+    # hallucinations, and runs ~2x faster than beam=3!
     tx_kwargs = dict(
-        beam_size=3,
+        beam_size=1,
         patience=1.0,
         language=lang_arg,
         initial_prompt=prompt_str or None,
         condition_on_previous_text=False,
         vad_filter=False,
-        temperature=(0.0, 0.2, 0.4, 0.6),
-        no_speech_threshold=0.85,
-        log_prob_threshold=-1.2,
-        compression_ratio_threshold=2.8,
+        temperature=(0.0, 0.2) if allow_temp_fallback else 0.0,
+        no_speech_threshold=0.70,
+        log_prob_threshold=-0.85,
+        compression_ratio_threshold=2.6,
         no_repeat_ngram_size=0,
         word_timestamps=True,
     )
@@ -1256,7 +1268,7 @@ try:
 
     print("[ExpLab] Decoding raw 16kHz audio and running Silero VAD...", flush=True)
     audio_array = decode_audio({repr(safe_audio_path)}, sampling_rate=16000)
-    chunks, vad_intervals = _build_silero_chunks(audio_array, sr=16000, min_dur=14.0, max_dur=23.0, overlap_s=1.25)
+    chunks, vad_intervals = _build_silero_chunks(audio_array, sr=16000, min_dur=8.0, max_dur=22.0)
     total_chunks = len(chunks)
     total_dur = max(0.1, len(audio_array) / 16000.0)
     print(f"[ExpLab] Silero VAD built {{total_chunks}} smart chunk(s) & {{len(vad_intervals)}} speech island(s) over {{total_dur:.2f}}s.", flush=True)
@@ -1332,9 +1344,10 @@ try:
                 detected_lang = det_l
 
             # Per-Chunk Self-Healing VAD Coverage Guard:
-            # Automatically recovers any >= 1.25s speech interval skipped or loop-corrupted by Whisper!
+            # Automatically recovers genuine >= 2.0s audible speech drops or loop collapses
+            # (strictly > -42dB & >= 2.0s so short breaths/pauses never trigger false hallucinations!)
             uncovered_gaps, loop_spans = find_uncovered_vad_gaps(
-                chunk_words, vad_intervals, keep_s, keep_e, audio_array, sr=16000, min_gap_s=1.25
+                chunk_words, vad_intervals, keep_s, keep_e, audio_array, sr=16000, min_gap_s=2.0
             )
             if uncovered_gaps:
                 # If Whisper skipped > 70% of the chunk's speech, its few remaining words are
@@ -1344,7 +1357,7 @@ try:
                 if chunk_vad_dur >= 4.0 and uncov_dur >= 0.70 * chunk_vad_dur:
                     chunk_words = []
                     uncovered_gaps, loop_spans = find_uncovered_vad_gaps(
-                        [], vad_intervals, keep_s, keep_e, audio_array, sr=16000, min_gap_s=1.25
+                        [], vad_intervals, keep_s, keep_e, audio_array, sr=16000, min_gap_s=2.0
                     )
 
                 # Strip corrupted loop tokens overlapping the gaps we are recovering
@@ -1358,26 +1371,25 @@ try:
                     chunk_words = cleaned_cw
 
                 for gs, ge in uncovered_gaps:
-                    rec_pad_s = max(0.0, gs - 0.25)
-                    rec_pad_e = min(total_dur, ge + 0.25)
+                    rec_pad_s = max(keep_s, gs - 0.15)
+                    rec_pad_e = min(keep_e, ge + 0.15)
                     print(f"[ExpLab:VADGuard] Recovering skipped speech {{gs:.2f}}s-{{ge:.2f}}s ({{ge-gs:.2f}}s)...", flush=True)
                     rec_words, _ = _run_whisper_slice(
                         model, audio_array, rec_pad_s, rec_pad_e, gs - 0.05, ge + 0.05, False,
-                        detected_lang, initial_prompt_str, hotwords_str
+                        detected_lang, initial_prompt_str, hotwords_str, allow_temp_fallback=False
                     )
-                    # Check if Pass 1 still looped or covered < 35% of the missing span
+                    # Check if Pass 1 still looped or covered < 25% of the missing span
                     rec_loops = detect_hallucination_loop_spans(rec_words)
                     rec_cov = sum(max(0.0, float(w["end"]) - float(w["start"])) for w in rec_words) if not rec_loops else 0.0
                     if not rec_words or rec_loops or rec_cov < 0.25 * (ge - gs):
                         print(f"[ExpLab:VADGuard] Retrying {{gs:.2f}}s-{{ge:.2f}}s without stuttering prompt...", flush=True)
                         rec_words_fb, _ = _run_whisper_slice(
                             model, audio_array, rec_pad_s, rec_pad_e, gs - 0.05, ge + 0.05, False,
-                            detected_lang, "", hotwords_str
+                            detected_lang, "", hotwords_str, allow_temp_fallback=False
                         )
                         if rec_words_fb and not detect_hallucination_loop_spans(rec_words_fb):
                             rec_words = rec_words_fb
                     if rec_words:
-                        # Remove any stale words strictly inside [gs, ge] before inserting recovered words
                         chunk_words = [
                             w for w in chunk_words
                             if not (gs <= 0.5 * (float(w["start"]) + float(w["end"])) <= ge)
