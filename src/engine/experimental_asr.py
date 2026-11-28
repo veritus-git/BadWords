@@ -11,9 +11,11 @@ DESCRIPTION:
 Self-contained experimental speech recognition and word-alignment engines for
 in-app A/B comparison against the legacy BadWords pipeline:
   - og_legacy:         Current BadWords pipeline (FFmpeg normalize + -42dB + beam=1)
-  - exp_silero_opt:    Silero VAD ONNX (15-26s) + tuned Whisper + hotwords_v2 + safe sanitizer
+  - exp_silero_opt:    Silero VAD ONNX (12-20s) + tuned Whisper + VAD recovery guard + safe sanitizer
   - exp_dsp_snap:      Exp 1 + pure-NumPy 2.5ms acoustic onset/offset boundary snapper
-  - exp_wav2vec2_onnx: Exp 1 + pure-ONNX (onnxruntime) CTC Viterbi forced alignment (zero PyTorch)
+  - exp_wav2vec2_onnx: Exp 1 + preloaded pure-ONNX (onnxruntime) CTC forced aligner
+                       with per-chunk async streaming (CPU ONNX parallel with GPU Whisper)
+                       and per-word drift/stretch armor (zero PyTorch).
 """
 
 from __future__ import annotations
@@ -42,7 +44,7 @@ EXP_ENGINE_PROFILES: List[Dict[str, Any]] = [
         "label": "Exp 1: Whisper Opt + Silero VAD",
         "short_label": "Exp 1: Silero VAD",
         "suggested_offset_ms": 133,
-        "description": "Raw audio + Silero VAD (0.20, 15-26s) + beam=3 + temp fallback + hotwords + safe retake preservation.",
+        "description": "Raw audio + Silero VAD (12-20s) + beam=3 + VAD drop recovery + hotwords + safe retake preservation.",
     },
     {
         "id": "exp_dsp_snap",
@@ -56,7 +58,7 @@ EXP_ENGINE_PROFILES: List[Dict[str, Any]] = [
         "label": "Exp 3: Whisper Opt + wav2vec2 ONNX",
         "short_label": "Exp 3: wav2vec2 ONNX",
         "suggested_offset_ms": 0,
-        "description": "Exp 1 + pure onnxruntime CTC forced alignment (surgical word bounds, zero PyTorch).",
+        "description": "Exp 1 + preloaded async per-chunk onnxruntime CTC aligner with drift/stretch armor (0ms offset).",
     },
 ]
 
@@ -141,13 +143,13 @@ def extract_hotwords_v2(text: str, max_chars: int = 480) -> str:
 
     candidates: List[str] = []
 
-    # 1. Alphanumeric technical tokens (e.g. GTX, 1080Ti, 1080, CTranslate2, v3, RTX4090)
+    # 1. Alphanumeric technical tokens (e.g. GTX, 1080Ti, 1080, CTranslate2, enp3s0, eno1)
     candidates.extend(re.findall(
         r"\b(?:[A-Za-z]+[0-9]+[A-Za-z0-9._-]*|[0-9]+[A-Za-z]+[A-Za-z0-9._-]*)\b", text
     ))
     # 2. CamelCase words (e.g. BadWords, DaVinci, DeepFilterNet, MacBook, PySide6)
     candidates.extend(re.findall(r"\b[A-Za-z]*[a-z][A-Z][A-Za-z0-9]*\b", text))
-    # 3. Acronyms / all-caps (e.g. GPU, CPU, ONNX, VAD, CUDA, FPS, XML, DRT, API, MLX)
+    # 3. Acronyms / all-caps (e.g. GPU, CPU, ONNX, VAD, CUDA, FPS, XML, DRT, CIDR, DNS)
     candidates.extend(re.findall(r"\b[A-Z]{2,}[0-9]*\b", text))
     # 4. Multi-word capitalized phrases (e.g. DaVinci Resolve, NVIDIA GeForce, GTX 1080 Ti)
     for m in re.finditer(
@@ -163,12 +165,13 @@ def extract_hotwords_v2(text: str, max_chars: int = 480) -> str:
         tok = m.group(1)
         if tok not in _STOPWORDS_CAP:
             candidates.append(tok)
-    # 6. File extensions & technical dotted names (e.g. settings.json, faster-whisper)
+    # 6. File extensions, paths & hyphenated technical names (e.g. /etc/netplan, static.yaml, 50-cloud-init.yaml)
+    candidates.extend(re.findall(r"(?<!\w)(?:/[a-zA-Z0-9_.-]+)+", text))
     candidates.extend(re.findall(
         r"\b[\w-]+\.(?:yaml|yml|txt|conf|exe|sh|json|xml|csv|log|py|js|cpp|h|com|org|net|io|pl|ogg|wav|mov|mp4|drt)\b",
         text,
     ))
-    candidates.extend(re.findall(r"\b[a-zA-Z]+-[a-zA-Z0-9-]+\b", text))
+    candidates.extend(re.findall(r"\b[a-zA-Z0-9]+-[a-zA-Z0-9-]+\b", text))
 
     # Deduplicate preserving informative specificity (longer / multi-word first)
     seen_lower = set()
@@ -198,17 +201,73 @@ def extract_hotwords_v2(text: str, max_chars: int = 480) -> str:
 
 
 # =============================================================================
-# 3. SAFE HALLUCINATION SANITIZER (FIXES LEGACY [x4] RETAKE COLLAPSE)
+# 3. SAFE HALLUCINATION SANITIZER & LOOP DETECTOR
 # =============================================================================
+
+def detect_hallucination_loop_spans(raw_words: List[Dict[str, Any]]) -> List[Tuple[int, int]]:
+    """
+    Finds index ranges (start_idx, end_idx_exclusive) inside raw_words that are
+    obvious Whisper decoding loops (e.g. '-k' x111 or 'Khm,' x6).
+    Genuine 2x-4x human retakes are NOT flagged.
+    """
+    if not raw_words:
+        return []
+
+    def _norm(txt: str) -> str:
+        return re.sub(r"[^\w\s'-]", "", str(txt or "").strip()).lower()
+
+    spans: List[Tuple[int, int]] = []
+    used = [False] * len(raw_words)
+
+    for n in range(1, 5):
+        i = 0
+        while i <= len(raw_words) - n * 2:
+            if any(used[i : i + n]):
+                i += 1
+                continue
+            ngram = [_norm(w.get("word", "")) for w in raw_words[i : i + n]]
+            if not any(ngram):
+                i += 1
+                continue
+            repeats = 1
+            curr = i + n
+            while curr <= len(raw_words) - n and not any(used[curr : curr + n]):
+                if [_norm(w.get("word", "")) for w in raw_words[curr : curr + n]] == ngram:
+                    repeats += 1
+                    curr += n
+                else:
+                    break
+
+            min_rapid = 5 if n == 1 else 5
+            hard_rep = 8 if n == 1 else 7
+            is_loop = False
+            if repeats >= hard_rep:
+                is_loop = True
+            elif repeats >= min_rapid:
+                span_s = max(
+                    0.0,
+                    float(raw_words[curr - 1].get("end", 0.0)) - float(raw_words[i].get("start", 0.0)),
+                )
+                avg_tok_s = span_s / max(1, repeats * n)
+                if avg_tok_s <= (0.28 if n == 1 else 0.20):
+                    is_loop = True
+
+            if is_loop:
+                spans.append((i, curr))
+                for k in range(i, curr):
+                    used[k] = True
+                i = curr
+            else:
+                i += 1
+    return spans
+
 
 def sanitize_hallucinations_safe(raw_words: List[Dict[str, Any]], quick: bool = False) -> List[Dict[str, Any]]:
     """
     Replaces BadWords' aggressive [x4] compressor for experimental engines.
     Genuine human retakes (e.g. 3-4 takes of 'When you click start' spoken at normal
     human cadence with pauses) are NEVER collapsed.
-    Only rapid, robotic Whisper decoding loops are collapsed:
-      - 1-gram repeated >= 6 times with avg token duration < 0.25s (or >= 10x any speed)
-      - 2..5-gram repeated >= 5 times with rapid avg duration < 0.20s/word (or >= 8x any speed)
+    Only rapid, robotic Whisper decoding loops are collapsed.
     """
     words = [w.copy() for w in raw_words]
     if not words:
@@ -249,8 +308,6 @@ def sanitize_hallucinations_safe(raw_words: List[Dict[str, Any]], quick: bool = 
                 )
                 total_toks = repeats * n
                 avg_tok_s = span_s / max(1, total_toks)
-                # Real human retakes take ~0.28s-0.80s per word + pauses between takes;
-                # Whisper hallucination loops pack tokens rapidly (<0.20-0.24s/tok).
                 max_loop_tok_s = 0.24 if n == 1 else 0.20
                 if avg_tok_s <= max_loop_tok_s:
                     should_collapse = True
@@ -269,7 +326,105 @@ def sanitize_hallucinations_safe(raw_words: List[Dict[str, Any]], quick: bool = 
 
 
 # =============================================================================
-# 4. LOCAL MODEL CACHE DISCOVERY (DEV ZERO-REDOWNLOAD)
+# 4. SILERO VAD COVERAGE GUARD (AUTO-RECOVERY FOR DROPPED WHISPER CHUNKS)
+# =============================================================================
+
+def find_uncovered_vad_gaps(
+    chunk_words: List[Dict[str, Any]],
+    vad_intervals: List[Tuple[float, float]],
+    keep_s: float,
+    keep_e: float,
+    audio_16k: np.ndarray,
+    sr: int = 16000,
+    min_gap_s: float = 1.25,
+) -> Tuple[List[Tuple[float, float]], List[Tuple[float, float]]]:
+    """
+    Compares transcribed words inside [keep_s, keep_e) against Silero VAD speech
+    intervals to detect speech spans that Whisper silently skipped (timestamp jump)
+    or corrupted with a hallucination loop.
+
+    Returns:
+      - uncovered_gaps: list of (gap_start_s, gap_end_s) >= min_gap_s needing recovery
+      - loop_time_spans: list of (start_s, end_s) belonging to detected loop tokens
+    """
+    loop_idx_spans = detect_hallucination_loop_spans(chunk_words)
+    loop_idx_set = set()
+    loop_time_spans: List[Tuple[float, float]] = []
+    for a, b in loop_idx_spans:
+        for k in range(a, b):
+            loop_idx_set.add(k)
+        ls = float(chunk_words[a].get("start", 0.0))
+        le = float(chunk_words[b - 1].get("end", ls))
+        loop_time_spans.append((ls, le))
+
+    # Build covered time spans from healthy (non-loop) words with +/- 0.45s margin
+    covered: List[Tuple[float, float]] = []
+    for idx, w in enumerate(chunk_words):
+        if idx in loop_idx_set:
+            continue
+        ws = float(w.get("start", 0.0))
+        we = float(w.get("end", ws))
+        # Ignore pathologically stretched single words (> 3.0s) from masking missing speech
+        if (we - ws) > 3.0:
+            covered.append((max(keep_s, ws - 0.35), min(keep_e, ws + 0.85)))
+            covered.append((max(keep_s, we - 0.85), min(keep_e, we + 0.35)))
+        else:
+            covered.append((max(keep_s, ws - 0.45), min(keep_e, we + 0.45)))
+
+    covered.sort()
+    merged_cov: List[Tuple[float, float]] = []
+    for cs, ce in covered:
+        if not merged_cov or cs > merged_cov[-1][1]:
+            merged_cov.append((cs, ce))
+        else:
+            merged_cov[-1] = (merged_cov[-1][0], max(merged_cov[-1][1], ce))
+
+    # Subtract covered intervals from each VAD speech interval inside [keep_s, keep_e)
+    raw_gaps: List[Tuple[float, float]] = []
+    for vs, ve in vad_intervals:
+        s0 = max(keep_s, vs)
+        e0 = min(keep_e, ve)
+        if e0 - s0 < min_gap_s:
+            continue
+        cur = s0
+        for cs, ce in merged_cov:
+            if ce <= cur:
+                continue
+            if cs >= e0:
+                break
+            if cs > cur:
+                raw_gaps.append((cur, cs))
+            cur = max(cur, ce)
+        if e0 > cur:
+            raw_gaps.append((cur, e0))
+
+    # Merge nearby uncovered gaps (separated by < 0.7s) and verify audible RMS > -48 dB
+    raw_gaps.sort()
+    merged_gaps: List[Tuple[float, float]] = []
+    for gs, ge in raw_gaps:
+        if not merged_gaps or gs > merged_gaps[-1][1] + 0.70:
+            merged_gaps.append((gs, ge))
+        else:
+            merged_gaps[-1] = (merged_gaps[-1][0], max(merged_gaps[-1][1], ge))
+
+    valid_gaps: List[Tuple[float, float]] = []
+    for gs, ge in merged_gaps:
+        if (ge - gs) < min_gap_s:
+            continue
+        a0 = max(0, int(round(gs * sr)))
+        a1 = min(len(audio_16k), int(round(ge * sr)))
+        if a1 <= a0 + 160:
+            continue
+        seg = audio_16k[a0:a1]
+        rms_db = 20.0 * float(np.log10(float(np.sqrt(np.mean(seg * seg) + 1e-12)) + 1e-9))
+        if rms_db > -48.0:
+            valid_gaps.append((gs, ge))
+
+    return valid_gaps, loop_time_spans
+
+
+# =============================================================================
+# 5. LOCAL MODEL CACHE DISCOVERY (DEV ZERO-REDOWNLOAD)
 # =============================================================================
 
 def get_extra_whisper_model_dirs(primary_models_dir: str) -> List[str]:
@@ -284,7 +439,6 @@ def get_extra_whisper_model_dirs(primary_models_dir: str) -> List[str]:
     env_extra = os.environ.get("BADWORDS_EXTRA_MODELS_DIR", "").strip()
     if env_extra and os.path.isdir(env_extra) and env_extra not in dirs:
         dirs.append(env_extra)
-    # Dev scratch cache (created during Stage 2 benchmark; completely outside git repo)
     scratch_cache = (
         "/home/linux/.gemini/antigravity/brain/"
         "6a262b69-a219-4bd9-996c-82327df84d49/scratch/models"
@@ -326,27 +480,16 @@ def get_wav2vec2_onnx_dirs(primary_models_dir: str) -> List[str]:
 
 
 # =============================================================================
-# 5. DSP WAVEFORM BOUNDARY SNAPPER (PURE NUMPY, ZERO EXTRA MODELS)
+# 6. DSP WAVEFORM BOUNDARY SNAPPER (PURE NUMPY, ZERO EXTRA MODELS)
 # =============================================================================
 
-def snap_words_dsp(words: List[Dict[str, Any]], audio_16k: np.ndarray, sr: int = 16000) -> List[Dict[str, Any]]:
-    """
-    Refines Whisper word boundaries using fine 2.5ms broadband RMS + high-frequency
-    (>2 kHz) fricative energy envelopes directly from the 16kHz audio array.
-    - Snaps pause-initial or pre-speech early Whisper starts onto true acoustic onset
-      with a 25ms pre-roll cushion (protects unvoiced s/t/k/p attacks).
-    - Trims abnormally stretched word tails back to acoustic decay + 35ms cushion.
-    - Leaves smooth continuous mid-sentence transitions undisturbed.
-    - Stamps `word_rms_db` metadata on every word.
-    """
-    if not words or audio_16k is None or len(audio_16k) < sr // 10:
-        return words
-
-    hop = max(1, int(sr * 0.0025))   # 2.5 ms resolution (40 samples @ 16kHz)
-    win = max(hop, int(sr * 0.010))  # 10 ms analysis window
+def _compute_local_voiced_envelope(audio_16k: np.ndarray, sr: int = 16000) -> Tuple[np.ndarray, np.ndarray, float]:
+    """Computes 2.5ms broadband RMS dB and boolean voiced mask over an audio slice."""
+    hop = max(1, int(sr * 0.0025))   # 2.5 ms
+    win = max(hop, int(sr * 0.010))  # 10 ms
+    if len(audio_16k) < win:
+        return np.array([-90.0]), np.array([False]), hop / float(sr)
     n_frames = max(1, (len(audio_16k) - win) // hop + 1)
-
-    # Vectorized broadband RMS + first-difference HF (~>2kHz sibilants/plosives)
     idx = np.arange(n_frames)[:, None] * hop + np.arange(win)[None, :]
     frames = audio_16k[idx]
     rms = np.sqrt(np.mean(frames * frames, axis=1) + 1e-12)
@@ -356,20 +499,111 @@ def snap_words_dsp(words: List[Dict[str, Any]], audio_16k: np.ndarray, sr: int =
     hf_rms = np.sqrt(np.mean(diff_frames * diff_frames, axis=1) + 1e-12)
     hf_db = 20.0 * np.log10(hf_rms + 1e-9)
 
-    # Adaptive speech level reference (85th percentile of active audio > -55 dB)
     active = rms_db[rms_db > -55.0]
-    speech_p85 = float(np.percentile(active, 85)) if len(active) > 20 else -20.0
+    speech_p85 = float(np.percentile(active, 85)) if len(active) > 10 else -20.0
     onset_rms_thr = max(-52.0, speech_p85 - 24.0)
     hf_active = hf_db[rms_db > -55.0]
-    hf_p85 = float(np.percentile(hf_active, 85)) if len(hf_active) > 20 else -24.0
+    hf_p85 = float(np.percentile(hf_active, 85)) if len(hf_active) > 10 else -24.0
     onset_hf_thr = max(-56.0, hf_p85 - 26.0)
 
     is_voiced = (rms_db >= onset_rms_thr) | (hf_db >= onset_hf_thr)
-    dt = hop / float(sr)
+    return rms_db, is_voiced, hop / float(sr)
+
+
+def _rescue_stretched_word_dsp(
+    ws: float,
+    we: float,
+    raw_ws: float,
+    raw_we: float,
+    audio_16k: np.ndarray,
+    sr: int = 16000,
+    preroll_s: float = 0.025,
+) -> Tuple[float, float]:
+    """
+    Rescues a word that CTC stretched across an internal pause/stutter (e.g. 'CIDR'
+    spanning 2.54s because Whisper dropped a stuttered 'C... using').
+    Locates the cleanest voiced burst inside [ws, we] closest to Whisper's own span
+    and trims away the leading silence/dropped-stutter gap.
+    """
     total_dur = len(audio_16k) / float(sr)
+    pad_s = max(0.0, min(ws, raw_ws) - 0.15)
+    pad_e = min(total_dur, max(we, raw_we) + 0.15)
+    a0 = int(round(pad_s * sr))
+    a1 = int(round(pad_e * sr))
+    if a1 - a0 < int(sr * 0.05):
+        return raw_ws, raw_we
+
+    _, is_voiced, dt = _compute_local_voiced_envelope(audio_16k[a0:a1], sr=sr)
+    n_f = len(is_voiced)
+    if n_f < 6:
+        return raw_ws, raw_we
+
+    # Extract contiguous voiced islands (bridging brief <60ms consonant dips)
+    bridge_f = max(1, int(round(0.060 / dt)))
+    filled = is_voiced.copy()
+    i = 0
+    while i < n_f:
+        if not filled[i]:
+            j = i
+            while j < n_f and not filled[j]:
+                j += 1
+            if i > 0 and j < n_f and (j - i) <= bridge_f:
+                filled[i:j] = True
+            i = j
+        else:
+            i += 1
+
+    islands: List[Tuple[float, float]] = []
+    i = 0
+    while i < n_f:
+        if filled[i]:
+            j = i
+            while j < n_f and filled[j]:
+                j += 1
+            if (j - i) >= 4:  # >= 10ms voiced burst
+                islands.append((pad_s + i * dt, pad_s + j * dt))
+            i = j
+        else:
+            i += 1
+
+    if not islands:
+        return raw_ws, raw_we
+
+    # Pick the voiced island closest to the END of the stretched span (where the true
+    # final spoken word sits before the next word, e.g. 'CIDR' right before 'notation')
+    target_mid = 0.5 * (raw_ws + raw_we)
+    in_span = [isl for isl in islands if isl[1] >= ws - 0.05 and isl[0] <= we + 0.05]
+    cands = in_span or islands
+    # Prefer the last voiced island if the stretch was caused by a dropped pre-stutter
+    best = max(cands, key=lambda isl: (isl[1] <= we + 0.08, -abs(0.5 * (isl[0] + isl[1]) - max(target_mid, we - 0.25))))
+    new_s = max(0.0, best[0] - preroll_s)
+    new_e = min(total_dur, max(new_s + 0.04, best[1] + 0.02))
+    return round(new_s, 4), round(new_e, 4)
+
+
+def snap_words_dsp(words: List[Dict[str, Any]], audio_16k: np.ndarray, sr: int = 16000) -> List[Dict[str, Any]]:
+    """
+    Refines Whisper word boundaries using fine 2.5ms broadband RMS + high-frequency
+    (>2 kHz) fricative energy envelopes directly from the 16kHz audio array.
+    Operates cleanly on either a full track or a single streaming chunk.
+    """
+    if not words or audio_16k is None or len(audio_16k) < sr // 10:
+        return words
+
+    total_dur = len(audio_16k) / float(sr)
+    # Slice local audio region around the provided words so per-chunk snapping is O(chunk_dur)
+    win_s = max(0.0, float(words[0].get("start", 0.0)) - 0.6)
+    win_e = min(total_dur, float(words[-1].get("end", win_s + 0.5)) + 0.6)
+    a0 = int(round(win_s * sr))
+    a1 = int(round(win_e * sr))
+    if a1 - a0 < int(sr * 0.05):
+        return words
+
+    rms_db, is_voiced, dt = _compute_local_voiced_envelope(audio_16k[a0:a1], sr=sr)
+    n_frames = len(rms_db)
 
     def _t2f(t: float) -> int:
-        return max(0, min(n_frames - 1, int(round(t / dt))))
+        return max(0, min(n_frames - 1, int(round((t - win_s) / dt))))
 
     out = [dict(w) for w in words]
     for i, w in enumerate(out):
@@ -383,20 +617,17 @@ def snap_words_dsp(words: List[Dict[str, Any]], audio_16k: np.ndarray, sr: int =
         seg_rms = rms_db[f0 : min(n_frames, f1 + 1)]
         w["word_rms_db"] = round(float(np.max(seg_rms)) if len(seg_rms) else -90.0, 1)
 
-        prev_end = float(out[i - 1]["end"]) if i > 0 else 0.0
+        prev_end = float(out[i - 1]["end"]) if i > 0 else win_s
         next_start = float(out[i + 1]["start"]) if i + 1 < len(out) else total_dur
         gap_before = ws - prev_end
         gap_after = next_start - we
 
-        # 1. Onset snapping: snap when word starts after a pause (>= 100ms) OR
-        #    Whisper placed the start inside silence while real energy starts later.
         search_from_t = max(prev_end, ws - (0.08 if gap_before >= 0.10 else 0.02))
         search_to_t = min(we - 0.02, ws + 0.55) if (we - ws) > 0.12 else min(next_start - 0.02, ws + 0.25)
         if gap_before >= 0.10 or (not is_voiced[f0] and (we - ws) >= 0.18):
             sf0 = _t2f(search_from_t)
             sf1 = _t2f(max(search_from_t, search_to_t))
             if sf1 > sf0:
-                # Find first sustained voiced run (>= 3 consecutive 2.5ms frames = 7.5ms)
                 sub = is_voiced[sf0 : sf1 + 1]
                 onset_rel = None
                 run = 0
@@ -409,14 +640,11 @@ def snap_words_dsp(words: List[Dict[str, Any]], audio_16k: np.ndarray, sr: int =
                     else:
                         run = 0
                 if onset_rel is not None:
-                    true_onset_t = (sf0 + onset_rel) * dt
-                    # 25ms pre-roll safety cushion bounded by previous word end
+                    true_onset_t = win_s + (sf0 + onset_rel) * dt
                     snapped_s = max(prev_end, true_onset_t - 0.025)
                     if snapped_s < we - 0.03:
                         ws = snapped_s
 
-        # 2. Tail trimming: if word spans > 0.45s and ends in silence before a gap,
-        #    pull end back to real acoustic decay + 35ms cushion.
         if (we - ws) > 0.45 and gap_after >= 0.08 and not is_voiced[_t2f(we)]:
             tf0 = _t2f(ws + 0.05)
             tf1 = _t2f(we)
@@ -424,7 +652,7 @@ def snap_words_dsp(words: List[Dict[str, Any]], audio_16k: np.ndarray, sr: int =
                 sub = is_voiced[tf0 : tf1 + 1]
                 voiced_idxs = np.nonzero(sub)[0]
                 if len(voiced_idxs) > 0:
-                    last_voiced_t = (tf0 + int(voiced_idxs[-1])) * dt
+                    last_voiced_t = win_s + (tf0 + int(voiced_idxs[-1])) * dt
                     snapped_e = min(we, last_voiced_t + 0.035)
                     if snapped_e > ws + 0.05:
                         we = snapped_e
@@ -432,7 +660,6 @@ def snap_words_dsp(words: List[Dict[str, Any]], audio_16k: np.ndarray, sr: int =
         w["start"] = round(max(0.0, ws), 4)
         w["end"] = round(max(w["start"] + 0.02, min(total_dur, we)), 4)
 
-    # Final monotonic non-overlap guard
     for i in range(1, len(out)):
         if out[i]["start"] < out[i - 1]["end"]:
             mid = round(0.5 * (out[i]["start"] + out[i - 1]["end"]), 4)
@@ -445,7 +672,7 @@ def snap_words_dsp(words: List[Dict[str, Any]], audio_16k: np.ndarray, sr: int =
 
 
 # =============================================================================
-# 6. PURE-ONNX + PURE-NUMPY WAV2VEC2 CTC FORCED ALIGNER (ZERO PYTORCH)
+# 7. PRELOADED PURE-ONNX WAV2VEC2 CTC FORCED ALIGNER WITH PER-WORD ARMOR
 # =============================================================================
 
 _EN_UNITS = [
@@ -514,7 +741,8 @@ def _int_to_words_pl(n: int) -> str:
 
 
 def _expand_digits_for_ctc(word_text: str, lang: str) -> str:
-    """Expands integer tokens (e.g. '1080', '10', '4') into spoken characters so CTC aligns numbers."""
+    """Expands integer tokens and path separators into spoken tokens for CTC alignment."""
+    txt = re.sub(r"[/\\._+-]+", " ", str(word_text or ""))
     conv = _int_to_words_pl if lang == "pl" else _int_to_words_en
 
     def _repl(m):
@@ -523,22 +751,19 @@ def _expand_digits_for_ctc(word_text: str, lang: str) -> str:
         except Exception:
             return " "
 
-    return re.sub(r"\d+", _repl, word_text)
+    return re.sub(r"\d+", _repl, txt)
 
 
 def _ctc_viterbi_align(log_probs: np.ndarray, token_ids: List[int], blank_id: int) -> List[Tuple[int, int, float]]:
     """
     Pure-NumPy CTC forced alignment (Viterbi trellis over log-probabilities).
-    `log_probs`: shape (T, V) float32
-    `token_ids`: list of N target character token IDs (non-blank)
-    Returns list of (start_frame, end_frame, avg_prob) for each token in token_ids.
+    Returns list of (start_frame, end_frame, avg_prob) for each target character token.
     """
     T, _ = log_probs.shape
     N = len(token_ids)
     if N == 0 or T < N:
         return []
 
-    # Expanded CTC state sequence: [b, c0, b, c1, b, ..., c_{N-1}, b], length S = 2*N + 1
     S = 2 * N + 1
     states = np.full(S, blank_id, dtype=np.int32)
     states[1::2] = np.asarray(token_ids, dtype=np.int32)
@@ -551,7 +776,6 @@ def _ctc_viterbi_align(log_probs: np.ndarray, token_ids: List[int], blank_id: in
     if S > 1:
         trellis[0, 1] = log_probs[0, states[1]]
 
-    # Precompute skip-blank mask (can jump s-2 -> s when s is odd and states[s] != states[s-2])
     idx_all = np.arange(S)
     can_skip = np.zeros(S, dtype=bool)
     for s in range(2, S):
@@ -562,11 +786,9 @@ def _ctc_viterbi_align(log_probs: np.ndarray, token_ids: List[int], blank_id: in
         prev = trellis[t - 1]
         emit = log_probs[t, states]
 
-        # Option 0: stay at s
         best_val = prev.copy()
         best_src = idx_all.copy()
 
-        # Option 1: advance from s - 1
         cand1 = np.empty(S, dtype=np.float64)
         cand1[0] = neg_inf
         cand1[1:] = prev[:-1]
@@ -574,7 +796,6 @@ def _ctc_viterbi_align(log_probs: np.ndarray, token_ids: List[int], blank_id: in
         best_val = np.where(better1, cand1, best_val)
         best_src = np.where(better1, idx_all - 1, best_src)
 
-        # Option 2: skip blank from s - 2 (only allowed on distinct consecutive chars)
         cand2 = np.full(S, neg_inf, dtype=np.float64)
         cand2[2:] = prev[:-2]
         better2 = can_skip & (cand2 > best_val)
@@ -584,7 +805,6 @@ def _ctc_viterbi_align(log_probs: np.ndarray, token_ids: List[int], blank_id: in
         trellis[t] = best_val + emit
         backptr[t] = best_src
 
-    # Backtrack from best valid ending state (last char or final blank)
     cur_s = S - 1
     if S >= 2 and trellis[T - 1, S - 2] > trellis[T - 1, S - 1]:
         cur_s = S - 2
@@ -594,7 +814,6 @@ def _ctc_viterbi_align(log_probs: np.ndarray, token_ids: List[int], blank_id: in
         path[t] = cur_s
         cur_s = int(backptr[t, cur_s])
 
-    # Extract frame spans for each target token state s = 2*k + 1
     spans: List[Tuple[int, int, float]] = []
     for k in range(N):
         target_s = 2 * k + 1
@@ -609,6 +828,211 @@ def _ctc_viterbi_align(log_probs: np.ndarray, token_ids: List[int], blank_id: in
     return spans
 
 
+class Wav2Vec2OnnxAligner:
+    """
+    Preloaded, reusable pure-ONNX wav2vec2 CTC forced aligner.
+    Designed to stay resident in RAM across an entire transcription session and
+    align each chunk on CPU concurrently while GPU Whisper processes the next chunk.
+    Includes per-word drift & stretch armor with localized DSP rescue.
+    """
+
+    def __init__(self, lang: Optional[str], onnx_dirs: List[str], preroll_s: float = 0.025):
+        import json
+
+        self.lang_key = "pl" if str(lang or "").lower().startswith("pl") else "en"
+        self.preroll_s = float(preroll_s)
+        self.available = False
+        self.sess = None
+        self.vocab: Dict[str, int] = {}
+        self.blank_id = 0
+        self.delim_tok = "|"
+        self.delim_id: Optional[int] = None
+        self.do_normalize = True
+        self.is_upper_vocab = False
+
+        model_path = None
+        meta_path = None
+        for d in onnx_dirs:
+            mp = os.path.join(d, f"wav2vec2_{self.lang_key}_int8.onnx")
+            jp = os.path.join(d, f"wav2vec2_{self.lang_key}_meta.json")
+            if os.path.isfile(mp) and os.path.isfile(jp):
+                model_path = mp
+                meta_path = jp
+                break
+
+        if not model_path or not meta_path:
+            return
+
+        try:
+            import onnxruntime as ort
+            with open(meta_path, "r", encoding="utf-8") as f:
+                meta = json.load(f)
+            self.vocab = meta["vocab"]
+            self.blank_id = int(meta.get("pad_token_id", 0))
+            self.delim_tok = meta.get("word_delimiter_token", "|")
+            self.delim_id = self.vocab.get(self.delim_tok)
+            self.do_normalize = bool(meta.get("do_normalize", True))
+            self.is_upper_vocab = any(k.isupper() for k in self.vocab.keys() if len(k) == 1 and k.isalpha())
+
+            sess_opts = ort.SessionOptions()
+            # Keep 1-2 CPU threads free for GPU feeder & UI IPC while saturating remaining cores
+            cpu_cnt = os.cpu_count() or 4
+            sess_opts.intra_op_num_threads = max(1, min(6, cpu_cnt - 1))
+            sess_opts.inter_op_num_threads = 1
+            providers = ["CPUExecutionProvider"]
+            self.sess = ort.InferenceSession(model_path, sess_options=sess_opts, providers=providers)
+            self.available = True
+        except Exception:
+            self.available = False
+            self.sess = None
+
+    def align_words(
+        self,
+        words: List[Dict[str, Any]],
+        audio_16k: np.ndarray,
+        sr: int = 16000,
+    ) -> Tuple[List[Dict[str, Any]], bool]:
+        """
+        Aligns a list of words (either one streaming chunk or a whole file) using tight
+        utterance chunking (<= 12s, split at >= 0.28s pauses) + per-word stretch/drift armor.
+        """
+        if not words or audio_16k is None or len(audio_16k) < sr // 10:
+            return words, self.available
+        if not self.available or self.sess is None:
+            return snap_words_dsp(words, audio_16k, sr=sr), False
+
+        total_dur = len(audio_16k) / float(sr)
+        out = [dict(w) for w in words]
+        raw_orig = [(float(w.get("start", 0.0)), float(w.get("end", 0.0))) for w in out]
+
+        # Armor 1: Tight utterance grouping (split at any pause >= 0.28s or max 12s window)
+        groups: List[List[int]] = []
+        cur_grp: List[int] = []
+        for idx, w in enumerate(out):
+            if not cur_grp:
+                cur_grp = [idx]
+                continue
+            prev_e = float(out[cur_grp[-1]].get("end", 0.0))
+            grp_s = float(out[cur_grp[0]].get("start", 0.0))
+            cur_s = float(w.get("start", prev_e))
+            cur_e = float(w.get("end", cur_s))
+            if (cur_s - prev_e >= 0.28 and (prev_e - grp_s) >= 1.2) or (cur_e - grp_s >= 12.0):
+                groups.append(cur_grp)
+                cur_grp = [idx]
+            else:
+                cur_grp.append(idx)
+        if cur_grp:
+            groups.append(cur_grp)
+
+        for grp in groups:
+            g_start = max(0.0, float(out[grp[0]].get("start", 0.0)) - 0.30)
+            g_end = min(total_dur, float(out[grp[-1]].get("end", g_start + 0.5)) + 0.30)
+            if g_end - g_start < 0.08:
+                continue
+
+            s0 = int(round(g_start * sr))
+            s1 = int(round(g_end * sr))
+            chunk = audio_16k[s0:s1].astype(np.float32, copy=False)
+            if len(chunk) < 400:
+                continue
+
+            if self.do_normalize:
+                mean = float(np.mean(chunk))
+                var = float(np.var(chunk))
+                chunk = (chunk - mean) / float(np.sqrt(var + 1e-7))
+
+            logits = self.sess.run(None, {"input_values": chunk[None, :]})[0][0]
+            max_l = np.max(logits, axis=-1, keepdims=True)
+            lse = max_l + np.log(np.sum(np.exp(logits - max_l), axis=-1, keepdims=True) + 1e-12)
+            log_probs = (logits - lse).astype(np.float32)
+            T = log_probs.shape[0]
+            if T < 2:
+                continue
+            frame_dur = (len(chunk) / float(sr)) / float(T)
+
+            token_ids: List[int] = []
+            word_tok_ranges: List[Tuple[int, int, int, int]] = []  # (w_idx, ts, te, n_chars)
+
+            for w_idx in grp:
+                raw_txt = str(out[w_idx].get("word", "")).strip()
+                expanded = _expand_digits_for_ctc(raw_txt, self.lang_key)
+                norm_txt = expanded.upper() if self.is_upper_vocab else expanded.lower()
+                w_toks: List[int] = []
+                for ch in norm_txt:
+                    if ch in self.vocab and self.vocab[ch] != self.blank_id and ch != self.delim_tok:
+                        w_toks.append(self.vocab[ch])
+                    elif ch.isspace() and self.delim_id is not None and w_toks and w_toks[-1] != self.delim_id:
+                        w_toks.append(self.delim_id)
+                while w_toks and self.delim_id is not None and w_toks[-1] == self.delim_id:
+                    w_toks.pop()
+
+                if w_toks:
+                    if token_ids and self.delim_id is not None:
+                        token_ids.append(self.delim_id)
+                    ts = len(token_ids)
+                    token_ids.extend(w_toks)
+                    te = len(token_ids)
+                    n_chars = sum(1 for t in w_toks if t != self.delim_id)
+                    word_tok_ranges.append((w_idx, ts, te, max(1, n_chars)))
+
+            if not token_ids or T < len(token_ids):
+                continue
+
+            spans = _ctc_viterbi_align(log_probs, token_ids, self.blank_id)
+            if not spans:
+                continue
+
+            for w_idx, ts, te, n_chars in word_tok_ranges:
+                valid = [sp for sp in spans[ts:te] if sp[0] >= 0]
+                if not valid:
+                    continue
+                sf = valid[0][0]
+                ef = valid[-1][1]
+                avg_prob = float(np.mean([sp[2] for sp in valid]))
+                ctc_s = g_start + sf * frame_dur
+                ctc_e = g_start + ef * frame_dur
+                ctc_dur = max(0.0, ctc_e - ctc_s)
+
+                orig_s, orig_e = raw_orig[w_idx]
+
+                # Armor 2: Per-word stretch & drift sanity check (protects against CIDR/khm stretch)
+                max_ok_dur = max(1.15, 0.14 * n_chars + 0.45)
+                is_stretched = ctc_dur > max_ok_dur
+                is_wild_drift = (abs(ctc_s - orig_s) > 0.85 and avg_prob < 0.22)
+                is_squashed = (ctc_dur < 0.025 and n_chars >= 4)
+
+                if is_stretched or is_wild_drift or is_squashed:
+                    resc_s, resc_e = _rescue_stretched_word_dsp(
+                        ctc_s, ctc_e, orig_s, orig_e, audio_16k, sr=sr, preroll_s=self.preroll_s
+                    )
+                    out[w_idx]["start"] = resc_s
+                    out[w_idx]["end"] = resc_e
+                    out[w_idx]["_ctc_aligned"] = "dsp_rescued"
+                else:
+                    new_s = max(0.0, ctc_s - self.preroll_s)
+                    new_e = min(total_dur, max(new_s + 0.03, ctc_e + 0.015))
+                    out[w_idx]["start"] = round(new_s, 4)
+                    out[w_idx]["end"] = round(new_e, 4)
+                    out[w_idx]["_ctc_aligned"] = True
+
+        # Armor 3: Strict monotonic non-overlap enforcement across all words
+        for i in range(1, len(out)):
+            prev_s = float(out[i - 1]["start"])
+            prev_e = float(out[i - 1]["end"])
+            cur_s = float(out[i]["start"])
+            if cur_s < prev_e:
+                if prev_s + 0.025 <= cur_s:
+                    out[i - 1]["end"] = round(cur_s, 4)
+                else:
+                    mid = round(0.5 * (prev_e + cur_s), 4)
+                    out[i - 1]["end"] = max(round(prev_s + 0.02, 4), mid)
+                    out[i]["start"] = max(out[i - 1]["end"], cur_s)
+            if float(out[i]["end"]) <= float(out[i]["start"]):
+                out[i]["end"] = round(float(out[i]["start"]) + 0.03, 4)
+
+        return out, True
+
+
 def align_words_wav2vec2_onnx(
     words: List[Dict[str, Any]],
     audio_16k: np.ndarray,
@@ -617,168 +1041,13 @@ def align_words_wav2vec2_onnx(
     sr: int = 16000,
     preroll_s: float = 0.025,
 ) -> Tuple[List[Dict[str, Any]], bool]:
-    """
-    Runs pure-ONNX (`onnxruntime`) wav2vec2 CTC forced alignment on transcribed words.
-    Zero PyTorch dependency. Automatically falls back to DSP snapping if the language's
-    ONNX model isn't found.
-    Returns: (aligned_words, used_onnx_bool)
-    """
-    import json
-    if not words or audio_16k is None or len(audio_16k) < sr // 10:
-        return words, False
-
-    lang_key = "pl" if str(lang or "").lower().startswith("pl") else "en"
-    model_path = None
-    meta_path = None
-    for d in onnx_dirs:
-        mp = os.path.join(d, f"wav2vec2_{lang_key}_int8.onnx")
-        jp = os.path.join(d, f"wav2vec2_{lang_key}_meta.json")
-        if os.path.isfile(mp) and os.path.isfile(jp):
-            model_path = mp
-            meta_path = jp
-            break
-
-    if not model_path or not meta_path:
-        return snap_words_dsp(words, audio_16k, sr=sr), False
-
-    try:
-        import onnxruntime as ort
-    except Exception:
-        return snap_words_dsp(words, audio_16k, sr=sr), False
-
-    with open(meta_path, "r", encoding="utf-8") as f:
-        meta = json.load(f)
-
-    vocab: Dict[str, int] = meta["vocab"]
-    blank_id = int(meta.get("pad_token_id", 0))
-    delim_tok = meta.get("word_delimiter_token", "|")
-    delim_id = vocab.get(delim_tok)
-    do_normalize = bool(meta.get("do_normalize", True))
-    is_upper_vocab = any(k.isupper() for k in vocab.keys() if len(k) == 1 and k.isalpha())
-
-    sess_opts = ort.SessionOptions()
-    sess_opts.intra_op_num_threads = max(1, min(6, os.cpu_count() or 4))
-    sess_opts.inter_op_num_threads = 1
-    sess = ort.InferenceSession(model_path, sess_options=sess_opts, providers=["CPUExecutionProvider"])
-
-    total_dur = len(audio_16k) / float(sr)
-    out = [dict(w) for w in words]
-
-    # Group words into utterance windows (~<= 16s) split at natural pauses >= 0.40s
-    groups: List[List[int]] = []
-    cur_grp: List[int] = []
-    for idx, w in enumerate(out):
-        if not cur_grp:
-            cur_grp = [idx]
-            continue
-        prev_e = float(out[cur_grp[-1]].get("end", 0.0))
-        grp_s = float(out[cur_grp[0]].get("start", 0.0))
-        cur_s = float(w.get("start", prev_e))
-        cur_e = float(w.get("end", cur_s))
-        if (cur_s - prev_e >= 0.40 and (prev_e - grp_s) >= 2.0) or (cur_e - grp_s >= 16.0):
-            groups.append(cur_grp)
-            cur_grp = [idx]
-        else:
-            cur_grp.append(idx)
-    if cur_grp:
-        groups.append(cur_grp)
-
-    for grp in groups:
-        g_start = max(0.0, float(out[grp[0]].get("start", 0.0)) - 0.35)
-        g_end = min(total_dur, float(out[grp[-1]].get("end", g_start + 0.5)) + 0.35)
-        if g_end - g_start < 0.08:
-            continue
-
-        s0 = int(round(g_start * sr))
-        s1 = int(round(g_end * sr))
-        chunk = audio_16k[s0:s1].astype(np.float32, copy=False)
-        if len(chunk) < 400:
-            continue
-
-        if do_normalize:
-            mean = float(np.mean(chunk))
-            var = float(np.var(chunk))
-            chunk = (chunk - mean) / float(np.sqrt(var + 1e-7))
-
-        logits = sess.run(None, {"input_values": chunk[None, :]})[0][0]  # (T, V)
-        # Stable log-softmax in pure NumPy
-        max_l = np.max(logits, axis=-1, keepdims=True)
-        lse = max_l + np.log(np.sum(np.exp(logits - max_l), axis=-1, keepdims=True) + 1e-12)
-        log_probs = (logits - lse).astype(np.float32)
-        T = log_probs.shape[0]
-        if T < 2:
-            continue
-        frame_dur = (len(chunk) / float(sr)) / float(T)
-
-        # Build token sequence and map each word to its token slice
-        token_ids: List[int] = []
-        word_tok_ranges: List[Tuple[int, int, int]] = []  # (word_idx, tok_start, tok_end)
-
-        for w_idx in grp:
-            raw_txt = str(out[w_idx].get("word", "")).strip()
-            expanded = _expand_digits_for_ctc(raw_txt, lang_key)
-            norm_txt = expanded.upper() if is_upper_vocab else expanded.lower()
-            w_toks: List[int] = []
-            for ch in norm_txt:
-                if ch in vocab and vocab[ch] != blank_id and ch != delim_tok:
-                    w_toks.append(vocab[ch])
-                elif ch.isspace() and delim_id is not None and w_toks and w_toks[-1] != delim_id:
-                    w_toks.append(delim_id)
-            while w_toks and delim_id is not None and w_toks[-1] == delim_id:
-                w_toks.pop()
-
-            if w_toks:
-                if token_ids and delim_id is not None:
-                    token_ids.append(delim_id)
-                ts = len(token_ids)
-                token_ids.extend(w_toks)
-                te = len(token_ids)
-                word_tok_ranges.append((w_idx, ts, te))
-
-        if not token_ids or T < len(token_ids):
-            continue
-
-        spans = _ctc_viterbi_align(log_probs, token_ids, blank_id)
-        if not spans:
-            continue
-
-        for w_idx, ts, te in word_tok_ranges:
-            valid = [sp for sp in spans[ts:te] if sp[0] >= 0]
-            if not valid:
-                continue
-            sf = valid[0][0]
-            ef = valid[-1][1]
-            new_s = g_start + sf * frame_dur
-            new_e = g_start + ef * frame_dur
-            # Apply gentle pre-roll cushion so crisp unvoiced attacks (s/t/p/k) aren't clipped at 0ms offset
-            new_s = max(0.0, new_s - preroll_s)
-            new_e = min(total_dur, max(new_s + 0.03, new_e + 0.015))
-            out[w_idx]["start"] = round(new_s, 4)
-            out[w_idx]["end"] = round(new_e, 4)
-            out[w_idx]["_ctc_aligned"] = True
-
-    # Strict monotonic non-overlap enforcement across ALL words (including any OOV fallback)
-    for i in range(1, len(out)):
-        prev_s = float(out[i - 1]["start"])
-        prev_e = float(out[i - 1]["end"])
-        cur_s = float(out[i]["start"])
-        cur_e = float(out[i]["end"])
-        if cur_s < prev_e:
-            # Prefer keeping the aligned start of word i by trimming word i-1's tail cushion
-            if prev_s + 0.025 <= cur_s:
-                out[i - 1]["end"] = round(cur_s, 4)
-            else:
-                mid = round(0.5 * (prev_e + cur_s), 4)
-                out[i - 1]["end"] = max(round(prev_s + 0.02, 4), mid)
-                out[i]["start"] = max(out[i - 1]["end"], cur_s)
-        if float(out[i]["end"]) <= float(out[i]["start"]):
-            out[i]["end"] = round(float(out[i]["start"]) + 0.03, 4)
-
-    return out, True
+    """One-shot convenience wrapper around Wav2Vec2OnnxAligner."""
+    aligner = Wav2Vec2OnnxAligner(lang=lang, onnx_dirs=onnx_dirs, preroll_s=preroll_s)
+    return aligner.align_words(words, audio_16k, sr=sr)
 
 
 # =============================================================================
-# 7. SUBPROCESS RUNNER SCRIPT GENERATOR FOR EXPERIMENTAL ENGINES
+# 8. SUBPROCESS RUNNER SCRIPT GENERATOR (ARMORED + ASYNC PER-CHUNK STREAMING)
 # =============================================================================
 
 def build_experimental_runner_script(
@@ -807,10 +1076,16 @@ def build_experimental_runner_script(
 ) -> str:
     """
     Generates the isolated Python subprocess script for Exp 1 / Exp 2 / Exp 3.
-    Speaks BadWords' exact stdout protocol (CHUNK_PROGRESS, CHUNK_STREAM, FW_ERROR).
+    - Silero VAD builds smart 12-20s chunks AND keeps the exact speech interval map.
+    - Per-chunk VAD Coverage Guard automatically recovers any >= 1.25s speech region
+      skipped by Whisper (timestamp jumps or loop collapses).
+    - Preloaded Wav2Vec2OnnxAligner runs asynchronously on CPU in a dedicated worker
+      thread while GPU Whisper processes the next chunk, streaming ALREADY-ALIGNED
+      0ms-precision chunks live to the BadWords UI with near-zero extra wait!
     """
     return f"""# -*- coding: utf-8 -*-
 import sys, os, json, time
+from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 
 if sys.platform == 'win32':
@@ -847,11 +1122,9 @@ if os.path.exists(src_dir) and src_dir not in sys.path:
 {av_compat_code}
 {hf_win_snippet}
 
-def _build_silero_chunks(audio_16k, sr=16000, min_dur=15.0, max_dur=26.0, overlap_s=1.5):
+def _build_silero_chunks(audio_16k, sr=16000, min_dur=14.0, max_dur=23.0, overlap_s=1.25):
     from faster_whisper.vad import get_speech_timestamps, VadOptions
     total_s = len(audio_16k) / float(sr)
-    if total_s <= max_dur:
-        return [(0.0, total_s, 0.0, total_s)]
     vad_opts = VadOptions(
         threshold=0.20,
         min_speech_duration_ms=100,
@@ -860,9 +1133,12 @@ def _build_silero_chunks(audio_16k, sr=16000, min_dur=15.0, max_dur=26.0, overla
     )
     ts = get_speech_timestamps(audio_16k, vad_options=vad_opts, sampling_rate=sr)
     if not ts:
-        return [(0.0, total_s, 0.0, total_s)]
+        return [(0.0, total_s, 0.0, total_s)], [(0.0, total_s)]
 
     islands = [(seg["start"] / float(sr), seg["end"] / float(sr)) for seg in ts]
+    if total_s <= max_dur:
+        return [(0.0, total_s, 0.0, total_s)], islands
+
     clusters = []
     i = 0
     while i < len(islands):
@@ -886,7 +1162,6 @@ def _build_silero_chunks(audio_16k, sr=16000, min_dur=15.0, max_dur=26.0, overla
         clusters.append((c_start, c_end))
         i = best_j + 1
 
-    # Add safe overlap for Whisper context while tracking non-overlapping keep windows
     out = []
     for idx, (cs, ce) in enumerate(clusters):
         prev_ce = clusters[idx - 1][1] if idx > 0 else 0.0
@@ -896,12 +1171,61 @@ def _build_silero_chunks(audio_16k, sr=16000, min_dur=15.0, max_dur=26.0, overla
         pad_s = max(0.0, cs - (overlap_s if idx > 0 else 0.35))
         pad_e = min(total_s, ce + (overlap_s if idx + 1 < len(clusters) else 0.35))
         out.append((pad_s, pad_e, keep_s, keep_e))
-    return out
+    return out, islands
+
+
+def _run_whisper_slice(model, audio_array, s_t, e_t, keep_s, keep_e, is_last, lang_arg, prompt_str, hotwords_str):
+    s_idx = max(0, int(round(s_t * 16000)))
+    e_idx = min(len(audio_array), int(round(e_t * 16000)))
+    chunk_audio = audio_array[s_idx:e_idx]
+    if len(chunk_audio) < 400:
+        return [], lang_arg
+    tx_kwargs = dict(
+        beam_size=3,
+        patience=1.0,
+        language=lang_arg,
+        initial_prompt=prompt_str or None,
+        condition_on_previous_text=False,
+        vad_filter=False,
+        temperature=(0.0, 0.2, 0.4, 0.6),
+        no_speech_threshold=0.85,
+        log_prob_threshold=-1.2,
+        compression_ratio_threshold=2.8,
+        no_repeat_ngram_size=0,
+        word_timestamps=True,
+    )
+    if hotwords_str:
+        tx_kwargs["hotwords"] = hotwords_str
+
+    segments_gen, info = model.transcribe(chunk_audio, **tx_kwargs)
+    det_lang = getattr(info, "language", None) or lang_arg
+    words_out = []
+    for seg in segments_gen:
+        if not seg.words:
+            continue
+        for w in seg.words:
+            ws = float(w.start) + s_t
+            we = float(w.end) + s_t
+            mid = 0.5 * (ws + we)
+            if (keep_s <= mid < keep_e) or (is_last and mid >= keep_s):
+                words_out.append({{
+                    "word": w.word,
+                    "start": round(ws, 4),
+                    "end": round(we, 4),
+                    "probability": float(getattr(w, "probability", 1.0)),
+                }})
+    return words_out, det_lang
+
 
 try:
     from faster_whisper import WhisperModel
     from faster_whisper.audio import decode_audio
-    from engine.experimental_asr import snap_words_dsp, align_words_wav2vec2_onnx
+    from engine.experimental_asr import (
+        snap_words_dsp,
+        Wav2Vec2OnnxAligner,
+        find_uncovered_vad_gaps,
+        detect_hallucination_loop_spans,
+    )
 
     engine_id = {repr(engine_id)}
     model_size = {repr(model_size)}
@@ -912,6 +1236,7 @@ try:
     hotwords_str = {repr(hotwords_str)}
     onnx_dirs = {repr(onnx_dirs)}
 
+    t_start_all = time.perf_counter()
     print(f"[ExpLab:{{engine_id}}] Loading Faster-Whisper {{model_size}} on {{target_device}} ({{target_compute}})...", flush=True)
     model = WhisperModel(
         model_size,
@@ -922,98 +1247,161 @@ try:
         download_root={repr(safe_models_dir)},
     )
 
+    # Preload wav2vec2 ONNX into RAM once (0 MB GPU VRAM) if language is already known
+    preloaded_aligner = None
+    if engine_id == "exp_wav2vec2_onnx" and lang_arg:
+        t_al = time.perf_counter()
+        preloaded_aligner = Wav2Vec2OnnxAligner(lang=lang_arg, onnx_dirs=onnx_dirs, preroll_s=0.025)
+        print(f"[ExpLab] Preloaded wav2vec2 ONNX (lang={{lang_arg}}, ok={{preloaded_aligner.available}}) in {{time.perf_counter()-t_al:.2f}}s", flush=True)
+
     print("[ExpLab] Decoding raw 16kHz audio and running Silero VAD...", flush=True)
     audio_array = decode_audio({repr(safe_audio_path)}, sampling_rate=16000)
-    chunks = _build_silero_chunks(audio_array, sr=16000)
+    chunks, vad_intervals = _build_silero_chunks(audio_array, sr=16000, min_dur=14.0, max_dur=23.0, overlap_s=1.25)
     total_chunks = len(chunks)
     total_dur = max(0.1, len(audio_array) / 16000.0)
-    print(f"[ExpLab] Silero VAD built {{total_chunks}} smart chunk(s) over {{total_dur:.2f}}s.", flush=True)
+    print(f"[ExpLab] Silero VAD built {{total_chunks}} smart chunk(s) & {{len(vad_intervals)}} speech island(s) over {{total_dur:.2f}}s.", flush=True)
 
-    all_words = []
     detected_lang = lang_arg or "en"
-    stream_seq = 0
+    align_state = {{
+        "aligner": preloaded_aligner,
+        "used_onnx": bool(preloaded_aligner and preloaded_aligner.available),
+        "last_word_end": 0.0,
+        "all_words": [],
+        "stream_seq": 0,
+    }}
 
-    for c_idx, (pad_s, pad_e, keep_s, keep_e) in enumerate(chunks):
-        s_idx = int(round(pad_s * 16000))
-        e_idx = int(round(pad_e * 16000))
-        chunk_audio = audio_array[s_idx:e_idx]
-        if len(chunk_audio) == 0:
-            continue
-        print(f"[ExpLab] Chunk {{c_idx+1}}/{{total_chunks}}: {{pad_s:.2f}}s-{{pad_e:.2f}}s (keep {{keep_s:.2f}}s-{{keep_e:.2f}}s)", flush=True)
+    def _align_and_emit_chunk(c_idx, chunk_words, det_lang_for_chunk, keep_e_for_pct):
+        if not chunk_words:
+            return
+        words_proc = sorted(chunk_words, key=lambda x: (x["start"], x["end"]))
 
-        tx_kwargs = dict(
-            beam_size=3,
-            patience=1.0,
-            language=lang_arg,
-            initial_prompt=initial_prompt_str or None,
-            condition_on_previous_text=False,
-            vad_filter=False,
-            temperature=(0.0, 0.2, 0.4, 0.6),
-            no_speech_threshold=0.85,
-            log_prob_threshold=-1.2,
-            compression_ratio_threshold=2.8,
-            no_repeat_ngram_size=0,
-            word_timestamps=True,
-        )
-        if hotwords_str:
-            tx_kwargs["hotwords"] = hotwords_str
+        if engine_id == "exp_dsp_snap":
+            words_proc = snap_words_dsp(words_proc, audio_array, sr=16000)
+        elif engine_id == "exp_wav2vec2_onnx":
+            if align_state["aligner"] is None:
+                align_state["aligner"] = Wav2Vec2OnnxAligner(lang=det_lang_for_chunk, onnx_dirs=onnx_dirs, preroll_s=0.025)
+            words_proc, used_onnx = align_state["aligner"].align_words(words_proc, audio_array, sr=16000)
+            if used_onnx:
+                align_state["used_onnx"] = True
 
-        segments_gen, info = model.transcribe(chunk_audio, **tx_kwargs)
-        if c_idx == 0 and getattr(info, "language", None):
-            detected_lang = info.language
+        # Cross-chunk monotonic boundary guard
+        prev_end = align_state["last_word_end"]
+        for w in words_proc:
+            if w["start"] < prev_end:
+                w["start"] = round(prev_end, 4)
+            if w["end"] <= w["start"]:
+                w["end"] = round(w["start"] + 0.03, 4)
+            prev_end = w["end"]
+        if words_proc:
+            align_state["last_word_end"] = prev_end
+            align_state["all_words"].extend(words_proc)
 
-        for seg in segments_gen:
-            seg_words = []
-            if seg.words:
-                for w in seg.words:
-                    ws = float(w.start) + pad_s
-                    we = float(w.end) + pad_s
-                    mid = 0.5 * (ws + we)
-                    if keep_s <= mid < keep_e or (c_idx == total_chunks - 1 and mid >= keep_s):
-                        seg_words.append({{
-                            "word": w.word,
-                            "start": round(ws, 4),
-                            "end": round(we, 4),
-                            "probability": float(getattr(w, "probability", 1.0)),
-                        }})
-            if seg_words:
-                all_words.extend(seg_words)
-                pct = min(92 if engine_id != "exp_silero_opt" else 98, int((seg_words[-1]["end"] / total_dur) * 92))
-                print(f"CHUNK_PROGRESS: {{pct}}", flush=True)
-                seg_obj = {{
-                    "start": seg_words[0]["start"],
-                    "end": seg_words[-1]["end"],
-                    "text": "".join(x["word"] for x in seg_words),
-                    "words": seg_words,
-                }}
-                chunk_payload = {{
-                    "idx": stream_seq,
-                    "total": -1,
-                    "start": seg_obj["start"],
-                    "end": seg_obj["end"],
-                    "segments": [seg_obj],
-                    "percent": pct,
-                }}
-                stream_seq += 1
-                print(f"CHUNK_STREAM: {{json.dumps(chunk_payload)}}", flush=True)
+            pct = min(98, int((min(total_dur, keep_e_for_pct) / total_dur) * 98))
+            print(f"CHUNK_PROGRESS: {{pct}}", flush=True)
+            seg_obj = {{
+                "start": words_proc[0]["start"],
+                "end": words_proc[-1]["end"],
+                "text": "".join(x["word"] for x in words_proc),
+                "words": words_proc,
+            }}
+            chunk_payload = {{
+                "idx": align_state["stream_seq"],
+                "total": total_chunks,
+                "start": seg_obj["start"],
+                "end": seg_obj["end"],
+                "segments": [seg_obj],
+                "percent": pct,
+            }}
+            align_state["stream_seq"] += 1
+            print(f"CHUNK_STREAM: {{json.dumps(chunk_payload)}}", flush=True)
 
-    # Sort monotonically by start time
-    all_words.sort(key=lambda x: (x["start"], x["end"]))
+    # Single ordered background thread for CPU ONNX/DSP alignment so GPU never waits!
+    recovered_gaps_total = 0
+    with ThreadPoolExecutor(max_workers=1) as align_pool:
+        pending_futures = []
 
-    align_note = "whisper_dtw"
+        for c_idx, (pad_s, pad_e, keep_s, keep_e) in enumerate(chunks):
+            is_last = (c_idx == total_chunks - 1)
+            print(f"[ExpLab] Chunk {{c_idx+1}}/{{total_chunks}}: {{pad_s:.2f}}s-{{pad_e:.2f}}s (keep {{keep_s:.2f}}s-{{keep_e:.2f}}s)", flush=True)
+
+            chunk_words, det_l = _run_whisper_slice(
+                model, audio_array, pad_s, pad_e, keep_s, keep_e, is_last,
+                lang_arg, initial_prompt_str, hotwords_str
+            )
+            if c_idx == 0 and det_l:
+                detected_lang = det_l
+
+            # Per-Chunk Self-Healing VAD Coverage Guard:
+            # Automatically recovers any >= 1.25s speech interval skipped or loop-corrupted by Whisper!
+            uncovered_gaps, loop_spans = find_uncovered_vad_gaps(
+                chunk_words, vad_intervals, keep_s, keep_e, audio_array, sr=16000, min_gap_s=1.25
+            )
+            if uncovered_gaps:
+                # If Whisper skipped > 70% of the chunk's speech, its few remaining words are
+                # often time-shifted outro hallucinations - discard them and recover full VAD span.
+                chunk_vad_dur = sum(max(0.0, min(keep_e, ve) - max(keep_s, vs)) for vs, ve in vad_intervals)
+                uncov_dur = sum(ge - gs for gs, ge in uncovered_gaps)
+                if chunk_vad_dur >= 4.0 and uncov_dur >= 0.70 * chunk_vad_dur:
+                    chunk_words = []
+                    uncovered_gaps, loop_spans = find_uncovered_vad_gaps(
+                        [], vad_intervals, keep_s, keep_e, audio_array, sr=16000, min_gap_s=1.25
+                    )
+
+                # Strip corrupted loop tokens overlapping the gaps we are recovering
+                if loop_spans:
+                    cleaned_cw = []
+                    for w in chunk_words:
+                        wm = 0.5 * (float(w["start"]) + float(w["end"]))
+                        if any(ls - 0.1 <= wm <= le + 0.1 for ls, le in loop_spans):
+                            continue
+                        cleaned_cw.append(w)
+                    chunk_words = cleaned_cw
+
+                for gs, ge in uncovered_gaps:
+                    rec_pad_s = max(0.0, gs - 0.25)
+                    rec_pad_e = min(total_dur, ge + 0.25)
+                    print(f"[ExpLab:VADGuard] Recovering skipped speech {{gs:.2f}}s-{{ge:.2f}}s ({{ge-gs:.2f}}s)...", flush=True)
+                    rec_words, _ = _run_whisper_slice(
+                        model, audio_array, rec_pad_s, rec_pad_e, gs - 0.05, ge + 0.05, False,
+                        detected_lang, initial_prompt_str, hotwords_str
+                    )
+                    # Check if Pass 1 still looped or covered < 35% of the missing span
+                    rec_loops = detect_hallucination_loop_spans(rec_words)
+                    rec_cov = sum(max(0.0, float(w["end"]) - float(w["start"])) for w in rec_words) if not rec_loops else 0.0
+                    if not rec_words or rec_loops or rec_cov < 0.25 * (ge - gs):
+                        print(f"[ExpLab:VADGuard] Retrying {{gs:.2f}}s-{{ge:.2f}}s without stuttering prompt...", flush=True)
+                        rec_words_fb, _ = _run_whisper_slice(
+                            model, audio_array, rec_pad_s, rec_pad_e, gs - 0.05, ge + 0.05, False,
+                            detected_lang, "", hotwords_str
+                        )
+                        if rec_words_fb and not detect_hallucination_loop_spans(rec_words_fb):
+                            rec_words = rec_words_fb
+                    if rec_words:
+                        # Remove any stale words strictly inside [gs, ge] before inserting recovered words
+                        chunk_words = [
+                            w for w in chunk_words
+                            if not (gs <= 0.5 * (float(w["start"]) + float(w["end"])) <= ge)
+                        ]
+                        chunk_words.extend(rec_words)
+                        recovered_gaps_total += 1
+                        print(f"[ExpLab:VADGuard] Recovered {{len(rec_words)}} word(s) in {{gs:.2f}}s-{{ge:.2f}}s!", flush=True)
+
+            # Submit chunk immediately to background CPU ONNX/DSP aligner while GPU starts next chunk!
+            pending_futures.append(
+                align_pool.submit(_align_and_emit_chunk, c_idx, chunk_words, detected_lang, keep_e)
+            )
+
+        # Wait only for the tail alignment future(s) to finish
+        for fut in pending_futures:
+            fut.result()
+
+    all_words = align_state["all_words"]
     if engine_id == "exp_dsp_snap":
-        print("[ExpLab] Running pure-NumPy 2.5ms DSP waveform boundary snapper...", flush=True)
-        all_words = snap_words_dsp(all_words, audio_array, sr=16000)
         align_note = "dsp_2.5ms"
     elif engine_id == "exp_wav2vec2_onnx":
-        print(f"[ExpLab] Running pure-ONNX wav2vec2 CTC forced alignment (lang={{detected_lang}})...", flush=True)
-        all_words, used_onnx = align_words_wav2vec2_onnx(
-            all_words, audio_array, detected_lang, onnx_dirs=onnx_dirs, sr=16000, preroll_s=0.025
-        )
-        align_note = "wav2vec2_onnx_int8" if used_onnx else "dsp_fallback"
-        print(f"[ExpLab] Alignment finished: {{align_note}}", flush=True)
-
-    print("CHUNK_PROGRESS: 99", flush=True)
+        align_note = "wav2vec2_onnx_int8" if align_state["used_onnx"] else "dsp_fallback"
+    else:
+        align_note = "whisper_dtw"
 
     output_segments = []
     if all_words:
@@ -1029,9 +1417,11 @@ try:
         "language": detected_lang,
         "exp_engine_id": engine_id,
         "exp_align_method": align_note,
+        "exp_vad_recovered_gaps": recovered_gaps_total,
     }}
     with open({repr(safe_json_path)}, "w", encoding="utf-8") as f:
         json.dump(final_data, f)
+    print(f"[ExpLab] Finished {{engine_id}} ({{align_note}}, recovered_gaps={{recovered_gaps_total}}) in {{time.perf_counter()-t_start_all:.2f}}s.", flush=True)
     print("CHUNK_PROGRESS: 100", flush=True)
     print("Transcription Done.", flush=True)
 
