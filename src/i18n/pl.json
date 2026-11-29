@@ -494,7 +494,7 @@
     "startup_report_failed": "Nie udało się automatycznie wysłać raportu.\nMożesz przesłać plik dziennika ręcznie:\n{log}",
     "startup_win_button_map": "Przyciski: Tak = {yes}, Nie = {no}{cancel}",
     "heal_title": "BadWords - Naprawa składników",
-    "heal_prompt": "Brakuje części wymaganych składników BadWords (np. po aktualizacji z wersji 3.x do 4.x):\n{packages}\n\nSzacowany rozmiar pobierania: {size}.\nBadWords może pobrać i zainstalować je teraz wyłącznie do własnego środowiska (systemowy Python nie zostanie zmieniony). Wymagane jest połączenie z internetem.",
+    "heal_prompt": "Brakuje części wymaganych składników BadWords (np. po aktualizacji aplikacji):\n{packages}\n\nSzacowany rozmiar pobierania: {size}.\nBadWords może pobrać i zainstalować je teraz wyłącznie do własnego środowiska (systemowy Python nie zostanie zmieniony). Wymagane jest połączenie z internetem.",
     "heal_btn_repair": "Napraw teraz",
     "heal_btn_skip": "Kontynuuj bez naprawy",
     "heal_btn_close": "Zamknij",

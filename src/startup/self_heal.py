@@ -104,6 +104,35 @@ def build_repair_command(venv_py, missing, driver_major=None):
     return [venv_py, "-m", "pip", "install", "--upgrade", "--disable-pip-version-check"] + pkgs
 
 
+_PKG_SIZE_MB = {
+    "PySide6": 160.0,
+    "numpy": 18.0,
+    "onnxruntime": 15.0,
+    "faster_whisper": 28.0,
+    "av": 25.0,
+    "huggingface_hub": 1.5,
+    "pypdf": 1.0,
+    "certifi": 0.5,
+    "anyascii": 0.4,
+    "num2words": 0.6,
+}
+
+
+def estimate_repair_download_size(all_missing, wcpp_missing=False, include_cuda=False):
+    """Return a realistic download size estimate for missing BadWords components."""
+    total_mb = sum(_PKG_SIZE_MB.get(name, 2.0) for name in (all_missing or ()))
+    if wcpp_missing:
+        total_mb += 22.0
+    if total_mb < 5.0:
+        base = "< 5 MB"
+    else:
+        rounded = int(max(5, round(total_mb / 5.0) * 5))
+        base = f"~{rounded} MB"
+    if include_cuda:
+        return f"{base} + ~1200 MB (NVIDIA CUDA)" if total_mb >= 5.0 else "~1200 MB (NVIDIA CUDA)"
+    return base
+
+
 def has_internet(timeout=5):
     """Quick connectivity check to PyPI before attempting pip repair."""
     try:
@@ -470,7 +499,11 @@ def ensure_components(src_dir):
         "faster_whisper" in all_missing
         and has_nvidia_cuda
     )
-    size_hint = "~400 MB + ~1200 MB (NVIDIA CUDA)" if include_cuda else "~250 MB"
+    size_hint = estimate_repair_download_size(
+        all_missing,
+        wcpp_missing=wcpp_missing,
+        include_cuda=include_cuda,
+    )
 
     prompt = t("heal_prompt", src_dir=abs_src, packages=pkg_list, size=size_hint)
     btn_repair = t("heal_btn_repair", src_dir=abs_src)

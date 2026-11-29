@@ -203,17 +203,24 @@ def clean_badwords_code_whitelist(install_dir: str, cur_script: str = None, allo
     return {"cleaned": True, "reason": "ok", "removed": removed}
 
 
-def _probe_venv_imports(venv_py: str) -> dict:
+def _probe_venv_imports(venv_py: str, include_nvidia: bool = False) -> dict:
     """Probes live importability of core packages in venv without failing on headless Linux."""
     env = os.environ.copy()
     env.setdefault("QT_QPA_PLATFORM", "offscreen")
     results = {}
     probes = {
         "PySide6": "import PySide6.QtCore",
-        "faster-whisper": "import faster_whisper, ctranslate2",
-        "av<19": "import av; assert int(av.__version__.split('.')[0]) < 19",
+        "numpy": "import numpy",
+        "onnxruntime": "import onnxruntime",
+        "anyascii": "import anyascii",
+        "num2words": "import num2words",
+        "huggingface_hub": "import huggingface_hub",
         "pypdf": "import pypdf",
+        "certifi": "import certifi",
     }
+    if include_nvidia:
+        probes["faster-whisper"] = "import faster_whisper, ctranslate2"
+        probes["av<19"] = "import av; assert int(av.__version__.split('.')[0]) < 19"
     for pkg, stmt in probes.items():
         try:
             r = subprocess.run(
@@ -225,6 +232,19 @@ def _probe_venv_imports(venv_py: str) -> dict:
         except Exception:
             results[pkg] = False
     return results
+
+
+def _resolve_updater_packages(is_v4_to_v4: bool, pyside_already_ok: bool, has_nvidia_cuda: bool) -> dict:
+    """Returns pip upgrade and cleanup package lists tailored to hardware backend."""
+    upgrade = ["numpy", "onnxruntime", "anyascii", "num2words", "huggingface_hub", "pypdf", "certifi"]
+    remove = []
+    if has_nvidia_cuda:
+        upgrade.extend(["faster-whisper", "av<19"])
+    else:
+        remove.extend(["faster-whisper", "ctranslate2", "av", "nvidia-cublas-cu12", "nvidia-cudnn-cu12"])
+    if not (is_v4_to_v4 and pyside_already_ok):
+        upgrade.append("PySide6")
+    return {"upgrade": upgrade, "remove": remove}
 
 def is_no_self_upgrade_configured(install_dir: str = None, args_no_self_upgrade: bool = False) -> bool:
     """
@@ -1042,6 +1062,46 @@ def detect_nvidia_gpu():
                 pass
     return False
 
+
+def _nvidia_driver_major():
+    """Returns NVIDIA driver major version int when nvidia-smi responds cleanly, else None."""
+    if sys.platform == "darwin":
+        return None
+    nvsmi = shutil.which("nvidia-smi")
+    if not nvsmi and os.name == "nt":
+        for cand in (
+            os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "nvidia-smi.exe"),
+            r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe",
+        ):
+            if os.path.isfile(cand):
+                nvsmi = cand
+                break
+    if not nvsmi:
+        return None
+    try:
+        r = subprocess.run(
+            [nvsmi, "--query-gpu=driver_version", "--format=csv,noheader"],
+            capture_output=True, text=True, timeout=6,
+            **_sp_hidden_kwargs()
+        )
+        if r.returncode == 0 and r.stdout:
+            first = r.stdout.strip().splitlines()[0].strip()
+            m = re.search(r"(\d+)(?:\.\d+)?", first)
+            if m:
+                return int(m.group(1))
+    except Exception:
+        pass
+    return None
+
+
+def is_nvidia_cuda_capable() -> bool:
+    """Returns True only on non-macOS NVIDIA GPUs with a CUDA-12 compatible driver (>= 525)."""
+    if sys.platform == "darwin" or not detect_nvidia_gpu():
+        return False
+    drv = _nvidia_driver_major()
+    return (drv is None) or (drv >= 525)
+
+
 def get_resolve_script_dirs():
     paths = []
     if os.name == "nt":
@@ -1501,9 +1561,11 @@ def main():
             venv_py = os.path.join(venv_dir, "bin", "python")
         venv_pip = os.path.join(venv_dir, "bin", "pip")
 
+    has_nvidia_cuda = is_nvidia_cuda_capable()
+
     if os.path.isfile(venv_pip):
         is_v4_to_v4 = (curr_tuple[0] >= 4 and target_tuple[0] >= 4)
-        probe_before = _probe_venv_imports(venv_py) if os.path.isfile(venv_py) else {}
+        probe_before = _probe_venv_imports(venv_py, include_nvidia=has_nvidia_cuda) if os.path.isfile(venv_py) else {}
         pyside_already_ok = bool(probe_before.get("PySide6"))
 
         info("Upgrading pip, setuptools & wheel...")
@@ -1515,15 +1577,25 @@ def main():
             info("Uninstalling legacy PyTorch to save disk space...")
             subprocess.run([venv_pip, "uninstall", "-y", "torch", "torchaudio"], capture_output=True, **_sp_hidden_kwargs())
 
-        # On 4.x -> 4.x live updates, do NOT upgrade/reinstall PySide6 over loaded Windows DLLs
-        # when PySide6 is already importable and working in venv.
-        upgrade_pkgs = ["faster-whisper", "av<19", "pypdf", "certifi"]
+        pkg_plan = _resolve_updater_packages(is_v4_to_v4, pyside_already_ok, has_nvidia_cuda)
+        remove_pkgs = pkg_plan["remove"]
+        upgrade_pkgs = pkg_plan["upgrade"]
+
+        if remove_pkgs:
+            info("No CUDA-capable NVIDIA GPU detected; removing legacy NVIDIA/CTranslate2 packages if present...")
+            un = subprocess.run(
+                [venv_pip, "uninstall", "-y"] + remove_pkgs,
+                capture_output=True, text=True, **_sp_hidden_kwargs()
+            )
+            if un.returncode != 0 and un.stderr:
+                warn(f"Non-fatal cleanup notice while removing legacy packages: {un.stderr.strip()[-240:]}")
+
         if not (is_v4_to_v4 and pyside_already_ok):
-            upgrade_pkgs.append("PySide6")
+            pass
         else:
             info("PySide6 is already working in venv; skipping live PySide6 upgrade to prevent Windows DLL locks.")
 
-        info(f"Checking/upgrading core dependencies ({', '.join(upgrade_pkgs)})...")
+        info(f"Checking/upgrading ASR v2 and core dependencies ({', '.join(upgrade_pkgs)})...")
         r = subprocess.run([venv_pip, "install", "--upgrade"] + upgrade_pkgs,
                            capture_output=True, text=True, **_sp_hidden_kwargs())
         for line in r.stdout.splitlines():
@@ -1538,8 +1610,8 @@ def main():
                     warn(line)
 
         # Hardware acceleration packages (NVIDIA CUDA 12)
-        if detect_nvidia_gpu():
-            info("NVIDIA GPU detected. Installing/upgrading CUDA 12 packages...")
+        if has_nvidia_cuda:
+            info("NVIDIA CUDA-capable GPU detected. Installing/upgrading CUDA 12 packages...")
             subprocess.run([venv_pip, "install", "--upgrade", "nvidia-cublas-cu12", "nvidia-cudnn-cu12"], capture_output=True, **_sp_hidden_kwargs())
             info("CUDA 12 acceleration libraries ready.")
 
@@ -1557,12 +1629,16 @@ def main():
 
         # Verify environment integrity without blindly force-reinstalling locked PySide6
         info("Verifying Python packages integrity...")
-        probe_after = _probe_venv_imports(venv_py) if os.path.isfile(venv_py) else {}
+        probe_after = _probe_venv_imports(venv_py, include_nvidia=has_nvidia_cuda) if os.path.isfile(venv_py) else {}
         failed_pkgs = [pkg for pkg, ok in probe_after.items() if not ok]
         if failed_pkgs:
             warn(f"Integrity check notice for {failed_pkgs}. Attempting targeted repair...")
+            pip_retry = [
+                "faster-whisper" if p == "faster-whisper" else ("av<19" if p == "av<19" else p)
+                for p in failed_pkgs
+            ]
             rep = subprocess.run(
-                [venv_pip, "install", "--upgrade", "--force-reinstall"] + failed_pkgs,
+                [venv_pip, "install", "--upgrade", "--force-reinstall"] + pip_retry,
                 capture_output=True, text=True, **_sp_hidden_kwargs()
             )
             if rep.returncode != 0:
@@ -1572,12 +1648,25 @@ def main():
 
         log("Python packages verified and ready.")
     else:
-        warn("venv pip not found — skipping package upgrade.")
+        warn("venv pip not found - skipping package upgrade.")
 
-    # 5. FFmpeg
+    # 5. FFmpeg + external whisper.cpp runtime on non-NVIDIA systems
     bin_dir = os.path.join(install_dir, "bin")
     os.makedirs(bin_dir, exist_ok=True)
     ensure_ffmpeg(bin_dir)
+
+    if not has_nvidia_cuda and sys.platform != "darwin":
+        try:
+            if install_dir not in sys.path:
+                sys.path.insert(0, install_dir)
+            from startup.self_heal import ensure_whisper_server_binary
+            info("Ensuring external whisper-server (Vulkan / CPU q5_0) runtime...")
+            if ensure_whisper_server_binary(install_dir):
+                info("External whisper-server runtime ready.")
+            else:
+                warn("Could not download external whisper-server during update (startup guard will retry if needed).")
+        except Exception as wcpp_exc:
+            warn(f"Non-fatal whisper-server update notice: {wcpp_exc}")
 
     # 6. Refresh libs link
     info("Refreshing libs symlink...")

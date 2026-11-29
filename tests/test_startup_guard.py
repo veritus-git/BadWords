@@ -585,6 +585,21 @@ class TestStartupGuard(unittest.TestCase):
         self.assertTrue(dlg4.grab().save(p4))
         dlg4.close()
 
+    def test_self_heal_dynamic_size_estimate_and_neutral_update_prompt(self):
+        from startup.self_heal import estimate_repair_download_size
+        from startup.i18n_lite import t
+
+        self.assertEqual(estimate_repair_download_size(["anyascii", "num2words"]), "< 5 MB")
+        self.assertEqual(estimate_repair_download_size(["onnxruntime"], wcpp_missing=True), "~35 MB")
+        cu_hint = estimate_repair_download_size(["faster_whisper"], include_cuda=True)
+        self.assertIn("NVIDIA CUDA", cu_hint)
+
+        en_prompt = t("heal_prompt", src_dir=SRC_DIR, lang="en", packages="anyascii, num2words", size="< 5 MB")
+        pl_prompt = t("heal_prompt", src_dir=SRC_DIR, lang="pl", packages="anyascii, num2words", size="< 5 MB")
+        self.assertNotIn("3.x", en_prompt)
+        self.assertNotIn("3.x", pl_prompt)
+        self.assertIn("< 5 MB", pl_prompt)
+
 
 if __name__ == "__main__":
     unittest.main()

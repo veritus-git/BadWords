@@ -494,7 +494,7 @@
     "startup_report_failed": "Could not send the diagnostic report automatically.\nYou can attach the log file manually:\n{log}",
     "startup_win_button_map": "Buttons: Yes = {yes}, No = {no}{cancel}",
     "heal_title": "BadWords - Component Repair",
-    "heal_prompt": "Some required BadWords components are missing (for example after an update from 3.x to 4.x):\n{packages}\n\nEstimated download size: {size}.\nBadWords can download and install them now into its own private environment (your system Python will not be modified). An internet connection is required.",
+    "heal_prompt": "Some required BadWords components are missing (for example after an app update):\n{packages}\n\nEstimated download size: {size}.\nBadWords can download and install them now into its own private environment (your system Python will not be modified). An internet connection is required.",
     "heal_btn_repair": "Repair Now",
     "heal_btn_skip": "Continue Without Repair",
     "heal_btn_close": "Close",

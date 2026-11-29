@@ -494,7 +494,7 @@
     "startup_report_failed": "Kan het diagnoserapport niet automatisch verzenden.\nU kunt het logbestand handmatig bijvoegen:\n{log}",
     "startup_win_button_map": "Knoppen: Ja = {yes}, Nee = {no}{cancel}",
     "heal_title": "BadWords - Onderdelen herstellen",
-    "heal_prompt": "Er ontbreken vereiste BadWords-onderdelen (bijvoorbeeld na een update van 3.x naar 4.x):\n{packages}\n\nGeschatte downloadgrootte: {size}.\nBadWords kan ze nu downloaden en installeren in zijn eigen privé-omgeving (uw systeem-Python wordt niet aangepast). Internetverbinding vereist.",
+    "heal_prompt": "Er ontbreken vereiste BadWords-onderdelen (bijvoorbeeld na een app-update):\n{packages}\n\nGeschatte downloadgrootte: {size}.\nBadWords kan ze nu downloaden en installeren in zijn eigen privé-omgeving (uw systeem-Python wordt niet aangepast). Internetverbinding vereist.",
     "heal_btn_repair": "Nu herstellen",
     "heal_btn_skip": "Doorgaan zonder herstel",
     "heal_btn_close": "Sluiten",

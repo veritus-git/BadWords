@@ -494,7 +494,7 @@
     "startup_report_failed": "Der Diagnosebericht konnte nicht automatisch gesendet werden.\nSie können die Protokolldatei manuell anhängen:\n{log}",
     "startup_win_button_map": "Schaltflächen: Ja = {yes}, Nein = {no}{cancel}",
     "heal_title": "BadWords - Komponentenreparatur",
-    "heal_prompt": "Einige erforderliche BadWords-Komponenten fehlen (z. B. nach einem Update von 3.x auf 4.x):\n{packages}\n\nGeschätzte Downloadgröße: {size}.\nBadWords kann sie jetzt in seine eigene private Umgebung herunterladen (Ihr System-Python bleibt unverändert). Eine Internetverbindung ist erforderlich.",
+    "heal_prompt": "Einige erforderliche BadWords-Komponenten fehlen (z. B. nach einem App-Update):\n{packages}\n\nGeschätzte Downloadgröße: {size}.\nBadWords kann sie jetzt in seine eigene private Umgebung herunterladen (Ihr System-Python bleibt unverändert). Eine Internetverbindung ist erforderlich.",
     "heal_btn_repair": "Jetzt reparieren",
     "heal_btn_skip": "Ohne Reparatur fortfahren",
     "heal_btn_close": "Schließen",

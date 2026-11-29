@@ -61,7 +61,7 @@ _BUILTIN_EN = {
     "startup_win_button_map": "Buttons: Yes = {yes}, No = {no}{cancel}",
     "heal_title": "BadWords - Component Repair",
     "heal_prompt": (
-        "Some required BadWords components are missing (for example after an update from 3.x to 4.x):\n"
+        "Some required BadWords components are missing (for example after an app update):\n"
         "{packages}\n\n"
         "Estimated download size: {size}.\n"
         "BadWords can download and install them now into its own private environment "

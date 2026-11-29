@@ -344,6 +344,55 @@ class TestAsrV2Pipeline(unittest.TestCase):
         )
         self.assertEqual(ops_leg[0]["e"], int(round(1.50 * 25.0)) + int(round(0.133 * 25.0)))
 
+    def test_generated_runner_scripts_have_no_undefined_symbols(self):
+        import ast, builtins, symtable
+        from engine.asr_v2 import build_asr_v2_runner_script
+
+        for bk in ("cuda_fw", "cpu_fw", "wcpp_vulkan", "wcpp_cpu", "mlx"):
+            code = build_asr_v2_runner_script(
+                backend=bk,
+                model_size="large-v3",
+                fw_device="cuda" if bk == "cuda_fw" else "cpu",
+                compute_type="int8_float32" if bk == "cuda_fw" else "int8",
+                lang="en",
+                initial_prompt_str="Umm, uh...",
+                hotwords_str="",
+                safe_audio_path="/tmp/test.wav",
+                safe_json_path="/tmp/test.json",
+                safe_models_dir="/tmp/models",
+                safe_bin_dir="/tmp/bin",
+                safe_libs_dir="/tmp/libs",
+                src_dir="/tmp/src",
+                ffmpeg_cmd="ffmpeg",
+                optimal_cpu_threads=4,
+                model_cpu_threads=4,
+                worker_cnt=1,
+                is_mac=(bk == "mlx"),
+                cuda_preinit_code="",
+                av_compat_code="",
+                hf_win_snippet="",
+                install_dir="/tmp/BadWords",
+            )
+            ast.parse(code)
+            st = symtable.symtable(code, "<runner>", "exec")
+            mod_syms = {
+                s.get_name()
+                for s in st.get_symbols()
+                if s.is_assigned() or s.is_imported() or s.is_namespace()
+            } | set(dir(builtins))
+            undefined = []
+
+            def _walk(tbl, scope="<module>"):
+                for sym in tbl.get_symbols():
+                    if sym.is_referenced() and not (sym.is_local() or sym.is_parameter() or sym.is_imported()):
+                        if sym.get_name() not in mod_syms:
+                            undefined.append((scope, sym.get_name()))
+                for ch in tbl.get_children():
+                    _walk(ch, ch.get_name())
+
+            _walk(st)
+            self.assertEqual(undefined, [], f"Undefined runner symbols in {bk}: {undefined}")
+
 
 if __name__ == "__main__":
     unittest.main()

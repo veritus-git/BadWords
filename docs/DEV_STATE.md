@@ -18,7 +18,7 @@
   - ⬜ **Point 5** (*FFmpeg discovery, audio extraction, loudness normalization, silence detection & speech islands*).
 - **Latest Productionized & Cemented Work (`main`, `2026-11-29`, independent of `ROADMAP_CEMENTING.md` - see `docs/CEMENTED.md` Sec. 12)**:
   - Replaced the experimental Lab sandbox (`experimental_asr.py`, `lab_offset_bar.py`) with cemented production ASR v2 (`src/engine/asr_v2.py`, `src/engine/wcpp_backend.py`) wired into `transcription.py` & `audio_engine.py`, supporting 4 hardware backends (`cuda_fw`, `wcpp_vulkan`, `wcpp_cpu`, `mlx`, plus `cpu_fw`), Silero VAD v6, hybrid ONNX CTC alignment (`wav2vec2-base-960h-ONNX` EN / `mms-300m-1130-forced-aligner-ONNX` non-EN + `+133ms` offline fallback), `VADGuard`, `Internal-Silence Guard`, `LoopGuard`, acoustic pause splitting, adaptive waveform edge walking, zero legacy `Silence snap`, and `0.0s` alignment offset (`meta_asr_version=2`).
-  - Updated `installer/src/engine.rs` (`HardwareTier::VulkanGpu`, external `lemonade-sdk/whisper.cpp-rocm` binary install into `bin/whisper_cpp/`), `setupfiles/setup.py`, `src/startup/env_guard.py`, `src/startup/self_heal.py`, `src/osdoc.py` (skipping CUDA/faster-whisper on non-NVIDIA hardware), and min/rec specs across `README.md` and `website/*.html`.
+  - Updated `installer/src/engine.rs` (`HardwareTier::VulkanGpu`, external `lemonade-sdk/whisper.cpp-rocm` binary install into `bin/whisper_cpp/`), `setupfiles/setup.py`, `setupfiles/updater.py` (pre-installing ASR v2 deps + external `whisper-server` during in-app `4.x` updates and uninstalling unused `faster-whisper`/`ctranslate2`/`av`/`nvidia-*` on non-NVIDIA PCs so post-update launches never trigger Component Repair), `src/startup/env_guard.py`, `src/startup/self_heal.py` (dynamic repair size estimates + neutral app-update prompt across 11 locales), `src/startup/i18n_lite.py`, `src/osdoc.py`, and min/rec specs across `README.md` and `website/*.html`.
   - Hid Whisper model selector from Welcome (`welcome_view.py`, `large-v3` default), exposed Model + Device in Basic Settings (`TAB_AI_ENGINE`), fixed missing `os_doc.get_resolve_edition_info()` guard in Settings DaVinci tab found during `badwords-linux-kde` VM verification, and added `Word cuts` (`show_word_bounds`) toggle in `audio_preview.py`.
   - Implemented interactive zoomed waveform word boundaries (`#e8f0f6` default, `#5ce192` hover/drag with `>= 20ms` clamping & coupled seams, `#f5b041` locked / `3.0s` auto-lock SVG padlocks, click-to-unlock, lock immunity across silence cuts/algorithms/`.bws` saves) + inline LMB double-click editing/RMS-valley splitting/`(...)` expansion and `<5px` RMB context menu in `TranscriptionCanvas`, tested live in `tests/test_asr_v2_pipeline.py` & `tests/test_waveform_word_editing.py` and verified inside KVM VMs `badwords-linux-kde` & `badwords-win11`. Removed temporary `docs/ASR_V2_BLUEPRINT.md`.
 - **Recent Process / Rules Changes (`2026-11-26`)**:
@@ -56,7 +56,7 @@
 
 ## 3. Automated Test Suite (`python3 run_tests.py`)
 
-Test Runner: `run_tests.py` using Python `unittest` (total: **149 tests** across 16 modules, plus **25 Cargo tests** in `installer/`).
+Test Runner: `run_tests.py` using Python `unittest` (total: **152 tests** across 16 modules, plus **25 Cargo tests** in `installer/`).
 
 | Test Module | Coverage | Status |
 | :--- | :--- | :--- |
@@ -226,7 +226,7 @@ Test Runner: `run_tests.py` using Python `unittest` (total: **149 tests** across
 
 1. **Continue Roadmap Cementing**: Begin Stage 2 starting with **Point 5** in `ROADMAP_CEMENTING.md` (FFmpeg discovery, audio extraction, loudness normalization, silence detection & speech islands). Note: replacing the legacy in-place `setupfiles/updater.py` mechanism remains tracked in **Point 21**.
 2. **Baseline Verification Commands**:
-   - `python3 run_tests.py` (149 tests)
+   - `python3 run_tests.py` (152 tests)
    - `python3 -m compileall src`
    - `_BW_AUTO_HEAL_ATTEMPTED=1 PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -c "import gui; print('GUI OK')"`
    - `cd installer && cargo check && cargo test` (25 tests)

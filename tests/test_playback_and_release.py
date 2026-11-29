@@ -425,6 +425,24 @@ class TestUpdaterHardening(unittest.TestCase):
             self.assertIn("python3", content)
             self.assertIn("main.py", content)
 
+    def test_updater_asr_v2_package_plan_and_non_nvidia_cleanup(self):
+        nv = updater._resolve_updater_packages(
+            is_v4_to_v4=True, pyside_already_ok=True, has_nvidia_cuda=True
+        )
+        for pkg in ("numpy", "onnxruntime", "anyascii", "num2words", "huggingface_hub", "pypdf", "certifi", "faster-whisper", "av<19"):
+            self.assertIn(pkg, nv["upgrade"])
+        self.assertNotIn("PySide6", nv["upgrade"])
+        self.assertEqual(nv["remove"], [])
+
+        non_nv = updater._resolve_updater_packages(
+            is_v4_to_v4=True, pyside_already_ok=False, has_nvidia_cuda=False
+        )
+        for pkg in ("numpy", "onnxruntime", "anyascii", "num2words", "huggingface_hub", "pypdf", "certifi", "PySide6"):
+            self.assertIn(pkg, non_nv["upgrade"])
+        self.assertNotIn("faster-whisper", non_nv["upgrade"])
+        for old_pkg in ("faster-whisper", "ctranslate2", "av", "nvidia-cublas-cu12", "nvidia-cudnn-cu12"):
+            self.assertIn(old_pkg, non_nv["remove"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2089,7 +2089,7 @@ try:
     srv_state = {{
         "srv": None,
         "backend": backend,
-        "is_gpu": is_gpu_backend,
+        "is_gpu": is_gpu_mode,
     }}
 
     if backend in ("cuda_fw", "cpu_fw"):
