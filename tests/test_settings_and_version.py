@@ -169,7 +169,7 @@ class TestSettingsAndVersion(unittest.TestCase):
         return engine
 
     def test_settings_dialog_tabs_basic_vs_advanced(self):
-        """Verify 9 tabs (restored Custom Markers tab) and AI Engine Basic vs Advanced visibility."""
+        """Verify 9 tabs and AI Engine Model/Hardware visibility in Basic vs Advanced tuning."""
         engine = self._create_mock_engine()
         dialog = SettingsDialog(engine)
 
@@ -180,25 +180,34 @@ class TestSettingsAndVersion(unittest.TestCase):
         self.assertEqual(dialog.TAB_SUPPORT, 7)
         self.assertEqual(dialog.TAB_ABOUT, 8)
         self.assertFalse(dialog.category_list.item(dialog.TAB_MARKERS).isHidden())
-        self.assertTrue(dialog.category_list.item(dialog.TAB_AI_ENGINE).isHidden())
+        # AI Engine tab stays visible in Basic mode for Whisper Model & Hardware (1A)
+        self.assertFalse(dialog.category_list.item(dialog.TAB_AI_ENGINE).isHidden())
+        dialog._ensure_page_built(dialog.TAB_AI_ENGINE)
+        dialog.category_list.setCurrentRow(dialog.TAB_AI_ENGINE)
+        app.processEvents()
+        self.assertFalse(dialog.dropdown_model.isHidden())
+        self.assertFalse(dialog.dropdown_device.isHidden())
+        self.assertTrue(dialog._card_ai_whisper.isHidden())
 
         # Support tab hides bottom Apply/Reset footer
         dialog.category_list.setCurrentRow(dialog.TAB_SUPPORT)
         app.processEvents()
         self.assertTrue(dialog.w_footer.isHidden())
 
-        # Switch to advanced mode -> AI Engine tab visible, General App Folder card visible
+        # Switch to advanced mode -> Advanced Whisper/Audio sections become visible
         dialog.category_list.setCurrentRow(dialog.TAB_GENERAL)
         dialog._set_view_mode('advanced')
         app.processEvents()
         self.assertFalse(dialog.category_list.item(dialog.TAB_AI_ENGINE).isHidden())
         self.assertFalse(dialog.w_footer.isHidden())
         self.assertTrue(any(not w.isHidden() for w in dialog._advanced_widgets))
+        self.assertFalse(dialog._card_ai_whisper.isHidden())
 
-        # Switch back to basic -> AI Engine hidden again
+        # Switch back to basic -> AI Engine tab stays visible, Advanced Whisper card hides again
         dialog._set_view_mode('basic')
         app.processEvents()
-        self.assertTrue(dialog.category_list.item(dialog.TAB_AI_ENGINE).isHidden())
+        self.assertFalse(dialog.category_list.item(dialog.TAB_AI_ENGINE).isHidden())
+        self.assertTrue(dialog._card_ai_whisper.isHidden())
         dialog.close()
 
     def test_settings_dialog_lazy_page_building(self):

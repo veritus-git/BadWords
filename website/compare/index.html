@@ -203,7 +203,7 @@
             <p class="eyebrow">vs Gling</p>
             <h2 class="h3-card mt-2">No cloud queues or hour caps</h2>
             <p class="mt-3 text-sm text-muted">
-              Long 4K podcasts and gameplay sessions take ages to upload to cloud tools and burn through monthly quotas fast. BadWords reads local audio directly, supports Apple Silicon MLX and NVIDIA CUDA, and adds DNA-inspired script comparison.
+              Long 4K podcasts and gameplay sessions take ages to upload to cloud tools and burn through monthly quotas fast. BadWords reads local audio directly, accelerates on NVIDIA CUDA, AMD/Intel Vulkan GPUs, and Apple Silicon MLX, and adds DNA-inspired script comparison.
             </p>
           </div>
           <div class="card card-lg">
@@ -231,7 +231,7 @@
         <div class="mt-8" style="display:flex; flex-direction:column; gap:0.85rem; max-width:54rem;">
           <details class="faq-item">
             <summary><span>How fast does local AI transcription run without paying for cloud GPUs?</span><span class="faq-plus">+</span></summary>
-            <p>On an NVIDIA RTX GPU (CUDA) or Apple Silicon M1-M5 Mac (native MLX, up to ~11x faster than CPU), a 30-minute video typically transcribes in under a few minutes. On CPU-only laptops, Medium or Large Turbo still runs completely offline without internet.</p>
+            <p>On NVIDIA CUDA, AMD/Intel Vulkan GPUs (<code class="kbd">whisper.cpp q5_0</code>), or Apple Silicon M1-M5 Macs (native MLX), a 30-minute video typically transcribes in minutes. On CPU-only laptops, quantized <code class="kbd">whisper.cpp</code> (<code class="kbd">q5_0</code>) runs cleanly offline without internet.</p>
           </details>
           <details class="faq-item">
             <summary><span>Are my client videos or NDA interviews ever uploaded anywhere?</span><span class="faq-plus">+</span></summary>

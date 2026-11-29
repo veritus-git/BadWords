@@ -21,13 +21,19 @@ import sys
 from startup import SUPPORTED_MAX_EXCL, SUPPORTED_MIN
 
 HARD_REQUIRED = ("PySide6", "numpy")
-SOFT_REQUIRED = ("faster_whisper", "av", "pypdf")
+SOFT_REQUIRED = ("onnxruntime", "anyascii", "num2words", "pypdf", "certifi", "huggingface_hub")
+NVIDIA_REQUIRED = ("faster_whisper", "av")
 PIP_NAMES = {
     "PySide6": "PySide6",
     "numpy": "numpy",
+    "onnxruntime": "onnxruntime",
+    "anyascii": "anyascii",
+    "num2words": "num2words",
     "faster_whisper": "faster-whisper",
     "av": "av<19",
     "pypdf": "pypdf",
+    "certifi": "certifi",
+    "huggingface_hub": "huggingface_hub",
 }
 
 _POSIX_VER_RE = re.compile(r"python(\d+)\.(\d+)", re.IGNORECASE)

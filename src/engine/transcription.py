@@ -351,12 +351,69 @@ except Exception as e:
     def _get_python_executable(self):
         return self.os_doc.get_venv_python_path()
 
-    def download_whisper_model_interactive(self, model_name, progress_callback=None, status_callback=None, use_mlx=False):
-        log_info(f"Starting interactive download for {'MLX' if use_mlx else 'Faster-Whisper'} model: {model_name}")
-        if model_name == "large": model_name = "large-v3"
+    def _has_faster_whisper(self) -> bool:
+        """True if faster-whisper / ctranslate2 are importable or installed in libs_dir."""
+        try:
+            import importlib.util
+            if importlib.util.find_spec("faster_whisper") is not None:
+                return True
+        except Exception:
+            pass
+        libs_dir = getattr(self, "libs_dir", "") or ""
+        return bool(libs_dir and os.path.isdir(os.path.join(libs_dir, "faster_whisper")))
+
+    def resolve_transcription_backend(self, raw_device: str = "Auto") -> tuple:
+        """
+        Resolves the active ASR v2 backend and high-level device mode ('GPU' | 'CPU'):
+          - NVIDIA GPU (driver >= 525 + functional CUDA) -> ('cuda_fw', 'GPU')
+          - Apple Silicon GPU (arm64 + MLX) -> ('mlx', 'GPU')
+          - AMD / Intel GPU (whisper-server + Vulkan) -> ('wcpp_vulkan', 'GPU')
+          - CPU-only -> ('wcpp_cpu', 'CPU') (or ('cpu_fw', 'CPU') if whisper-server missing & FW present)
+        """
+        from engine.wcpp_backend import find_whisper_server_binary, has_vulkan_gpu_support
+
+        raw = str(raw_device or "Auto").strip().lower()
+        install_dir = getattr(self.os_doc, "install_dir", "") or ""
+        bin_dir = getattr(self.os_doc, "bin_dir", "") or ""
+        srv_bin = find_whisper_server_binary(install_dir, bin_dir)
+        has_fw = self._has_faster_whisper()
+
+        if getattr(self.os_doc, "is_mac", False):
+            if raw in ("auto", "gpu") and self.mlx_available():
+                return ("mlx", "GPU")
+            return ("wcpp_cpu", "CPU") if (srv_bin or not has_fw) else ("cpu_fw", "CPU")
+
+        if raw in ("auto", "gpu"):
+            if self.os_doc.has_nvidia_support() and has_fw:
+                cuda_ok, cuda_err = self.is_cuda_functional()
+                if cuda_ok:
+                    return ("cuda_fw", "GPU")
+                log_warn(f"Auto Mode: NVIDIA GPU present but CUDA initialization failed ({cuda_err}). Falling back to CPU.")
+                return ("cpu_fw", "CPU") if has_fw else ("wcpp_cpu", "CPU")
+            if srv_bin and has_vulkan_gpu_support(srv_bin):
+                return ("wcpp_vulkan", "GPU")
+            return ("wcpp_cpu", "CPU") if (srv_bin or not has_fw) else ("cpu_fw", "CPU")
+
+        return ("wcpp_cpu", "CPU") if (srv_bin or not has_fw) else ("cpu_fw", "CPU")
+
+    def download_whisper_model_interactive(self, model_name, progress_callback=None, status_callback=None, use_mlx=False, backend=None):
+        is_wcpp = backend in ("wcpp_vulkan", "wcpp_cpu")
+        label = "Whisper.cpp q5" if is_wcpp else ("MLX" if use_mlx else "Faster-Whisper")
+        log_info(f"Starting interactive download for {label} model: {model_name}")
+        if model_name == "large":
+            model_name = "large-v3"
         safe_models_dir = self.os_doc.get_short_path(self.models_dir)
         safe_libs_dir = self.os_doc.get_short_path(self.libs_dir)
-        if use_mlx:
+        safe_src_dir = self.os_doc.get_short_path(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+        if is_wcpp:
+            dl_code = (
+                f'from engine.wcpp_backend import ensure_wcpp_model_file\n'
+                f'    print("Downloading ggml {model_name} (q5)...")\n'
+                f'    res_path = ensure_wcpp_model_file({model_name!r}, {safe_models_dir!r})\n'
+                f'    if not res_path:\n'
+                f'        raise RuntimeError("Failed to download GGML model file")'
+            )
+        elif use_mlx:
             mlx_repo = MLX_MODEL_REPOS.get(model_name, MLX_MODEL_REPOS["large-v3"])
             dl_code = (f'from huggingface_hub import snapshot_download\n'
                        f'    print("Downloading {mlx_repo}...")\n'
@@ -428,6 +485,9 @@ os.environ["VECLIB_MAXIMUM_THREADS"] = "2"
 libs_dir = {repr(safe_libs_dir)}
 if os.path.exists(libs_dir) and libs_dir not in sys.path:
     sys.path.insert(0, libs_dir)
+src_dir = {repr(safe_src_dir)}
+if os.path.exists(src_dir) and src_dir not in sys.path:
+    sys.path.insert(0, src_dir)
 
 {_HF_WIN_NO_SYMLINK_SNIPPET}
 
@@ -529,38 +589,34 @@ except Exception as e:
             return detail, "network"
         return detail, "technical"
 
-    def check_model_exists(self, model_name, use_mlx=False):
-        folder_name = self.model_cache_folder(model_name, use_mlx)
-        search_dirs = [self.models_dir]
-        if not use_mlx:
-            try:
-                from engine.experimental_asr import get_extra_whisper_model_dirs
-                search_dirs = get_extra_whisper_model_dirs(self.models_dir)
-            except Exception:
-                pass
-        for base_dir in search_dirs:
-            model_folder = os.path.join(base_dir, folder_name)
-            snapshots_dir = os.path.join(model_folder, "snapshots")
-            if not os.path.isdir(snapshots_dir):
+    def check_model_exists(self, model_name, use_mlx=False, backend=None):
+        if backend in ("wcpp_vulkan", "wcpp_cpu"):
+            from engine.wcpp_backend import find_wcpp_model_file
+            return bool(find_wcpp_model_file(model_name, self.models_dir))
+
+        folder_name = self.model_cache_folder(model_name, use_mlx, backend=backend)
+        model_folder = os.path.join(self.models_dir, folder_name)
+        snapshots_dir = os.path.join(model_folder, "snapshots")
+        if not os.path.isdir(snapshots_dir):
+            return False
+        for rev in os.listdir(snapshots_dir):
+            rev_dir = os.path.join(snapshots_dir, rev)
+            if not os.path.isdir(rev_dir):
                 continue
-            for rev in os.listdir(snapshots_dir):
-                rev_dir = os.path.join(snapshots_dir, rev)
-                if not os.path.isdir(rev_dir):
-                    continue
-                try:
-                    files = set(os.listdir(rev_dir))
-                except Exception:
-                    continue
-                if use_mlx:
-                    has_cfg = "config.json" in files
-                    has_weights = any(f.endswith((".safetensors", ".npz")) for f in files)
-                    if has_cfg and has_weights:
-                        return True
-                else:
-                    model_bin = os.path.join(rev_dir, "model.bin")
-                    cfg_json = os.path.join(rev_dir, "config.json")
-                    if os.path.isfile(model_bin) and os.path.getsize(model_bin) > 0 and os.path.isfile(cfg_json):
-                        return True
+            try:
+                files = set(os.listdir(rev_dir))
+            except Exception:
+                continue
+            if use_mlx:
+                has_cfg = "config.json" in files
+                has_weights = any(f.endswith((".safetensors", ".npz")) for f in files)
+                if has_cfg and has_weights:
+                    return True
+            else:
+                model_bin = os.path.join(rev_dir, "model.bin")
+                cfg_json = os.path.join(rev_dir, "config.json")
+                if os.path.isfile(model_bin) and os.path.getsize(model_bin) > 0 and os.path.isfile(cfg_json):
+                    return True
         return False
 
     # ── Apple Silicon GPU engine (mlx-whisper) ───────────────────────────────
@@ -581,10 +637,12 @@ except Exception as e:
         """GPU on a Mac means the MLX engine (CUDA doesn't exist there). Falls back to CPU if missing."""
         return "GPU" in str(device_mode).upper() and self.mlx_available()
 
-    def model_cache_folder(self, model_name, use_mlx=False) -> str:
-        """Hugging Face cache folder name of a model inside models_dir."""
+    def model_cache_folder(self, model_name, use_mlx=False, backend=None) -> str:
+        """Cache folder name of a model inside models_dir."""
         if model_name == "large":
             model_name = "large-v3"
+        if backend in ("wcpp_vulkan", "wcpp_cpu"):
+            return "whisper_cpp"
         if use_mlx:
             return "models--" + MLX_MODEL_REPOS.get(model_name, MLX_MODEL_REPOS["large-v3"]).replace("/", "--")
         if model_name in ("turbo", "large-v3-turbo"):
@@ -596,84 +654,6 @@ except Exception as e:
         except Exception:
             pass
         return f"models--Systran--faster-whisper-{model_name}"
-
-    def _get_mlx_runner_code(self, audio_path, model, lang, initial_prompt_str, islands, json_output_path, prefs) -> str:
-        """
-        Runner script for the Apple Silicon GPU engine (mlx-whisper).
-        Speaks the same protocol as the chunked faster-whisper runner ("[Chunked] Island",
-        CHUNK_PROGRESS, CHUNK_STREAM, FW_ERROR, final JSON) so run_whisper() and the GUI don't
-        change. Transcribes the same sound-island clusters with the same verbatim prompt.
-        mlx-whisper decodes greedily: beam_size/patience/penalties don't apply.
-        """
-        repo = MLX_MODEL_REPOS.get(model, MLX_MODEL_REPOS["large-v3"])
-        clusters = cluster_sound_islands(islands) if islands else None
-        return f"""
-import sys, os, json, time
-
-os.environ["PATH"] = {repr(self.os_doc.bin_dir)} + os.pathsep + os.environ.get("PATH", "")  # mlx-whisper decodes audio with ffmpeg
-os.environ["HF_HUB_DISABLE_IMPLICIT_TOKEN"] = "1"
-os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
-os.environ["HF_HOME"] = {repr(self.models_dir)}
-libs_dir = {repr(self.libs_dir)}
-if os.path.exists(libs_dir) and libs_dir not in sys.path:
-    sys.path.insert(0, libs_dir)
-
-try:
-    from huggingface_hub import snapshot_download
-    import mlx_whisper
-    from mlx_whisper.audio import load_audio, SAMPLE_RATE
-
-    print("[Chunked] Loading MLX model {repo} on Apple GPU...", flush=True)
-    model_path = snapshot_download({repr(repo)}, cache_dir={repr(self.models_dir)})
-    audio = load_audio({repr(audio_path)})
-    total_dur = audio.shape[0] / SAMPLE_RATE
-    ISLANDS = {repr(clusters)} or [(0.0, total_dur)]
-    total_chunks = len(ISLANDS)
-    total_audio = sum(e - s for s, e in ISLANDS) or 1.0
-    print(f"[Chunked] {{total_chunks}} islands to process.", flush=True)
-
-    output_segments, done_audio = [], 0.0
-    for idx, (start_t, end_t) in enumerate(ISLANDS):
-        chunk = audio[int(start_t * SAMPLE_RATE):int(end_t * SAMPLE_RATE)]
-        segs = []
-        if chunk.shape[0] > 0:
-            print(f"[Chunked] Island {{idx+1}}/{{total_chunks}}: {{start_t:.2f}}s—{{end_t:.2f}}s", flush=True)
-            result = mlx_whisper.transcribe(
-                chunk,
-                path_or_hf_repo=model_path,
-                language={repr(lang) if lang != "Auto" else "None"},
-                initial_prompt={repr(initial_prompt_str)} or None,
-                condition_on_previous_text={repr(prefs.get('ai_condition_on_prev', False))},
-                temperature={repr(prefs.get('ai_temperature', 0.0))},
-                no_speech_threshold={repr(prefs.get('ai_no_speech_threshold', 0.6))},
-                logprob_threshold={repr(prefs.get('ai_logprob_threshold', -1.0))},
-                compression_ratio_threshold={repr(prefs.get('ai_compression_ratio_threshold', 2.4))},
-                word_timestamps=True,
-                verbose=None,
-            )
-            for seg in result.get("segments", []):
-                segs.append({{
-                    "start": seg["start"] + start_t,
-                    "end":   seg["end"] + start_t,
-                    "text":  seg["text"],
-                    "words": [{{"word": w["word"], "start": w["start"] + start_t, "end": w["end"] + start_t,
-                                "probability": w.get("probability", 1.0)}} for w in seg.get("words", [])],
-                }})
-        output_segments.extend(segs)
-        done_audio += end_t - start_t
-        pct = int(done_audio / total_audio * 100)
-        print(f"CHUNK_PROGRESS: {{pct}}", flush=True)
-        payload = {{"idx": idx, "total": total_chunks, "start": start_t, "end": end_t, "segments": segs, "percent": pct}}
-        print(f"CHUNK_STREAM: {{json.dumps(payload)}}", flush=True)
-
-    with open({repr(json_output_path)}, "w", encoding="utf-8") as f:
-        json.dump({{"segments": output_segments, "language": {repr(lang)}}}, f)
-    print("Transcription Done.")
-except Exception as e:
-    print(f"FW_ERROR: {{e}}")
-    import traceback; traceback.print_exc()
-    sys.exit(1)
-"""
 
     def _get_av_compat_code(self) -> str:
         """
@@ -764,41 +744,43 @@ elif sys.platform.startswith("linux"):
 
     def run_whisper(self, audio_path, model, lang, verbatim, device_mode, compute_type,
                     filler_words_list=None, initial_prompt=None, progress_callback=None,
-                    islands=None, chunk_callback=None, exp_engine_id="og_legacy",
-                    hotwords_str=""):
+                    islands=None, chunk_callback=None, backend_override=None,
+                    hotwords_str="", exp_engine_id=None):
         """
-        Modified v11.0: Uses stable-ts (stable_whisper) with faster-whisper backend.
-        FIXED v11.2: Injects portable bin path to OS PATH for sub-dependencies.
-        UPDATED v12.1: Replaced subprocess.run with Popen for real-time output streaming.
-        STAGE 9: Enabled VAD filter (min_silence_duration_ms=400) + no_repeat_ngram_size=0 to kill hallucination loops.
-        STAGE 6A: initial_prompt injected via repr() for safe quoting in generated script.
-        UPDATED v13.0: initial_prompt is now per-language aware via config.get_whisper_prompt_for_lang().
-        UPDATED v14.0: True In-Memory Chunking via islands list (NumPy slicing, zero disk I/O).
+        Unified ASR v2 runner dispatcher supporting:
+          - cuda_fw:     NVIDIA GPU (faster-whisper CUDA + CPU ONNX aligner)
+          - wcpp_vulkan: AMD/Intel GPU (whisper.cpp Vulkan q5_0 + CPU ONNX aligner)
+          - wcpp_cpu:    CPU-only (whisper.cpp CPU -ng q5_0 + CPU ONNX aligner)
+          - cpu_fw:      CPU fallback (faster-whisper CPU + CPU ONNX aligner)
+          - mlx:         Apple Silicon (mlx-whisper + CPU ONNX aligner)
         """
         unique_name = os.path.splitext(os.path.basename(audio_path))[0]
         output_dir = self.os_doc.get_temp_folder()
         json_output_path = os.path.join(output_dir, unique_name + ".json")
         runner_script_path = os.path.join(output_dir, f"fw_runner_{unique_name}.py")
 
-        if model == "large": model = "large-v3"
-        effective_models_dir = self.models_dir
-        try:
-            from engine.experimental_asr import find_whisper_models_dir
-            effective_models_dir = find_whisper_models_dir(
-                self.model_cache_folder(model, False), self.models_dir
-            )
-        except Exception:
-            pass
+        if model == "large":
+            model = "large-v3"
 
         safe_audio_path = self.os_doc.get_short_path(audio_path)
-        safe_models_dir = self.os_doc.get_short_path(effective_models_dir)
+        safe_models_dir = self.os_doc.get_short_path(self.models_dir)
         safe_libs_dir = self.os_doc.get_short_path(self.libs_dir)
         safe_bin_dir = self.os_doc.get_short_path(self.os_doc.bin_dir)
         safe_output_dir = self.os_doc.get_short_path(output_dir)
         safe_json_path = os.path.join(safe_output_dir, unique_name + ".json")
+        src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+        safe_src_dir = self.os_doc.get_short_path(src_root)
 
-        # macOS never supports CUDA; force CPU on Darwin even if settings contain 'GPU'
-        fw_device = "cuda" if "GPU" in device_mode and not self.os_doc.is_mac else "cpu"
+        if backend_override:
+            backend = backend_override
+        elif self.use_mlx_for(device_mode):
+            backend = "mlx"
+        elif "GPU" in str(device_mode).upper() and not getattr(self.os_doc, "is_mac", False):
+            backend = "cuda_fw"
+        else:
+            backend = "cpu_fw" if self._has_faster_whisper() else "wcpp_cpu"
+
+        fw_device = "cuda" if backend == "cuda_fw" else "cpu"
 
         # Validate CUDA availability before launching runner to avoid crashes on incompatible drivers/GPUs
         if fw_device == "cuda":
@@ -806,8 +788,10 @@ elif sys.platform.startswith("linux"):
             if not cuda_usable:
                 log_warn(f"[CUDA Fallback] CUDA runtime cannot initialize ({cuda_reason}). Automatically falling back to CPU mode.")
                 if progress_callback:
-                    try: progress_callback(-1)
-                    except Exception: pass
+                    try:
+                        progress_callback(-1)
+                    except Exception:
+                        pass
                 return self.run_whisper(
                     audio_path, model, lang, verbatim, "CPU", "int8",
                     filler_words_list=filler_words_list,
@@ -815,26 +799,15 @@ elif sys.platform.startswith("linux"):
                     progress_callback=progress_callback,
                     islands=islands,
                     chunk_callback=chunk_callback,
-                    exp_engine_id=exp_engine_id,
                     hotwords_str=hotwords_str,
                 )
-        
-        prefs = self.os_doc.get_all_prefs()
 
+        prefs = self.os_doc.get_all_prefs()
         initial_prompt_str = ""
         if verbatim:
-            # Stage 6A: Use user's custom initial prompt if set, else fall back to DEFAULT_WHISPER_PROMPT
             base_prompt = initial_prompt if initial_prompt else config.DEFAULT_WHISPER_PROMPT
             initial_prompt_str = base_prompt
 
-        kwargs_str = ""
-        if prefs.get('ai_length_penalty', 1.0) != 1.0:
-            kwargs_str += f", length_penalty={repr(prefs.get('ai_length_penalty', 1.0))}"
-        if prefs.get('ai_repetition_penalty', 1.0) != 1.0:
-            kwargs_str += f", repetition_penalty={repr(prefs.get('ai_repetition_penalty', 1.0))}"
-
-        # Cross-platform CPU & GPU Threading Optimization:
-        # Handles Apple Silicon P-cores vs E-cores (M1-M5), Intel Macs, Linux, and Windows.
         threading_info = self.os_doc.get_optimal_whisper_threading(device=fw_device)
         optimal_cpu_threads = threading_info["env_threads"]
         model_cpu_threads = threading_info["cpu_threads"]
@@ -852,20 +825,20 @@ elif sys.platform.startswith("linux"):
         env["MKL_NUM_THREADS"] = str(optimal_cpu_threads)
         env["OPENBLAS_NUM_THREADS"] = str(optimal_cpu_threads)
         env["NUMEXPR_NUM_THREADS"] = str(optimal_cpu_threads)
-        if self.os_doc.is_mac:
+        if getattr(self.os_doc, "is_mac", False):
             env["VECLIB_MAXIMUM_THREADS"] = str(optimal_cpu_threads)
-        
+
         if fw_device == "cuda":
-            if self.os_doc.is_win:
+            if getattr(self.os_doc, "is_win", False):
                 cuda_bins = self.os_doc.setup_cuda_dll_paths()
                 if cuda_bins:
                     env["PATH"] = os.pathsep.join(cuda_bins) + os.pathsep + env.get("PATH", "")
-            elif self.os_doc.is_linux:
+            elif getattr(self.os_doc, "is_linux", False):
                 nvidia_libs_paths = []
                 nvidia_base = os.path.join(safe_libs_dir, "nvidia")
                 if os.path.exists(nvidia_base):
                     log_info(f"Scanning for NVIDIA libs in: {nvidia_base}")
-                    for root, dirs, files in os.walk(nvidia_base):
+                    for root, dirs, _files in os.walk(nvidia_base):
                         if 'lib' in dirs:
                             lib_path = os.path.abspath(os.path.join(root, 'lib'))
                             if lib_path not in nvidia_libs_paths:
@@ -873,430 +846,42 @@ elif sys.platform.startswith("linux"):
                 if nvidia_libs_paths:
                     current_ld = env.get("LD_LIBRARY_PATH", "")
                     new_ld_paths = ":".join(nvidia_libs_paths)
-                    env["LD_LIBRARY_PATH"] = f"{new_ld_paths}:{current_ld}"
+                    env["LD_LIBRARY_PATH"] = f"{new_ld_paths}:{current_ld}" if current_ld else new_ld_paths
 
-        # ── Chunked mode: in-memory NumPy slicing ────────────────────────────
-        use_chunking = islands is not None and len(islands) > 1
-        use_exp_runner = False
-        try:
-            from engine.experimental_asr import (
-                is_experimental_engine,
-                build_experimental_runner_script,
-                get_wav2vec2_onnx_dirs,
-            )
-            use_exp_runner = is_experimental_engine(exp_engine_id)
-        except Exception:
-            use_exp_runner = False
+        from engine.asr_v2 import build_asr_v2_runner_script
 
-        if self.use_mlx_for(device_mode):
-            log_info(f"[MLX] Apple Silicon GPU engine: {MLX_MODEL_REPOS.get(model, MLX_MODEL_REPOS['large-v3'])}, "
-                     f"{len(islands) if islands else 0} sound islands.")
-            script_content = self._get_mlx_runner_code(audio_path, model, lang, initial_prompt_str,
-                                                       islands, json_output_path, prefs)
-        elif use_exp_runner:
-            log_info(f"[ExpLab] Launching experimental engine runner: {exp_engine_id} (model={model}, device={fw_device}, compute={compute_type}).")
-            src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-            script_content = build_experimental_runner_script(
-                engine_id=exp_engine_id,
-                safe_audio_path=safe_audio_path,
-                safe_json_path=safe_json_path,
-                safe_models_dir=safe_models_dir,
-                safe_libs_dir=safe_libs_dir,
-                safe_bin_dir=safe_bin_dir,
-                src_dir=src_root,
-                model_size=model,
-                lang=lang,
-                fw_device=fw_device,
-                compute_type=compute_type,
-                initial_prompt_str=initial_prompt_str,
-                hotwords_str=hotwords_str or "",
-                optimal_cpu_threads=optimal_cpu_threads,
-                model_cpu_threads=model_cpu_threads,
-                worker_cnt=worker_cnt,
-                is_mac=self.os_doc.is_mac,
-                cuda_preinit_code=self._get_cuda_preinit_code(fw_device),
-                av_compat_code=self._get_av_compat_code(),
-                hf_win_snippet=_HF_WIN_NO_SYMLINK_SNIPPET,
-                onnx_dirs=get_wav2vec2_onnx_dirs(self.models_dir),
-            )
-        elif use_chunking:
-            log_info(f"[Chunked] {len(islands)} sound islands → in-memory NumPy slicing.")
-            script_content = f"""# -*- coding: utf-8 -*-
-import sys, os, json, time
-import numpy as np
-
-if sys.platform == 'win32':
-    try:
-        if sys.stdout and hasattr(sys.stdout, 'reconfigure'):
-            sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-        if sys.stderr and hasattr(sys.stderr, 'reconfigure'):
-            sys.stderr.reconfigure(encoding='utf-8', errors='replace')
-    except Exception:
-        pass
-    try:
-        import ctypes
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("veritus.badwords.editor.v4")
-    except Exception:
-        pass
-
-os.environ["PATH"] = {repr(safe_bin_dir)} + os.pathsep + os.environ.get("PATH", "")
-os.environ["PYTHONIOENCODING"] = "utf-8"
-os.environ["PYTHONUTF8"] = "1"
-os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
-os.environ["OMP_WAIT_POLICY"] = "PASSIVE"
-os.environ["HF_HUB_DISABLE_IMPLICIT_TOKEN"] = "1"
-os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
-os.environ["HF_HOME"] = {repr(safe_models_dir)}
-os.environ["OMP_NUM_THREADS"] = {repr(str(optimal_cpu_threads))}
-os.environ["MKL_NUM_THREADS"] = {repr(str(optimal_cpu_threads))}
-os.environ["OPENBLAS_NUM_THREADS"] = {repr(str(optimal_cpu_threads))}
-os.environ["NUMEXPR_NUM_THREADS"] = {repr(str(optimal_cpu_threads))}
-{f'os.environ["VECLIB_MAXIMUM_THREADS"] = {repr(str(optimal_cpu_threads))}' if self.os_doc.is_mac else ""}
-libs_dir = {repr(safe_libs_dir)}
-if os.path.exists(libs_dir) and libs_dir not in sys.path:
-    sys.path.insert(0, libs_dir)
-
-{self._get_cuda_preinit_code(fw_device)}
-{self._get_av_compat_code()}
-{_HF_WIN_NO_SYMLINK_SNIPPET}
-
-try:
-    from faster_whisper import WhisperModel
-    from faster_whisper.audio import decode_audio
-    
-    RAW_ISLANDS = {repr(islands)}
-    MAX_CLUSTER_DUR = 22.0
-    MIN_CLUSTER_DUR = 8.0
-    MIN_SAFE_GAP = 0.5
-    ISLANDS = []
-    
-    if RAW_ISLANDS:
-        i = 0
-        while i < len(RAW_ISLANDS):
-            c_start = RAW_ISLANDS[i][0]
-            
-            J = []
-            for j in range(i, len(RAW_ISLANDS)):
-                if RAW_ISLANDS[j][1] - c_start <= MAX_CLUSTER_DUR:
-                    J.append(j)
-                else:
-                    break
-                    
-            if not J:
-                J = [i]
-                
-            if J[-1] == len(RAW_ISLANDS) - 1:
-                best_j = J[-1]
-            else:
-                optimal = []
-                safe = []
-                for j in J:
-                    gap = RAW_ISLANDS[j+1][0] - RAW_ISLANDS[j][1]
-                    dur = RAW_ISLANDS[j][1] - c_start
-                    if gap >= MIN_SAFE_GAP:
-                        safe.append(j)
-                        if dur >= MIN_CLUSTER_DUR:
-                            optimal.append(j)
-                            
-                if optimal:
-                    best_j = max(optimal, key=lambda j: RAW_ISLANDS[j+1][0] - RAW_ISLANDS[j][1])
-                elif safe:
-                    best_j = max(safe, key=lambda j: RAW_ISLANDS[j+1][0] - RAW_ISLANDS[j][1])
-                else:
-                    best_j = max(J, key=lambda j: RAW_ISLANDS[j+1][0] - RAW_ISLANDS[j][1])
-                    
-            c_end = RAW_ISLANDS[best_j][1]
-            ISLANDS.append((c_start, c_end))
-            i = best_j + 1
-        
-    import concurrent.futures
-    import multiprocessing
-    
-    model_size     = {repr(model)}
-    target_device  = {repr(fw_device)}
-    target_compute = {repr(compute_type)}
-    
-    # Optimal CPU / GPU workers & threads computed by OSDoctor
-    workers = {worker_cnt}
-    cpu_threads_val = {model_cpu_threads}
-
-    print(f"[Chunked] Loading model {{model_size}} on {{target_device}} ({{target_compute}}) with {{workers}} workers ({{cpu_threads_val}} threads each)...")
-    model = WhisperModel(
-        model_size, device=target_device, compute_type=target_compute,
-        cpu_threads=cpu_threads_val, num_workers=workers,
-        download_root={repr(safe_models_dir)}
-    )
-    print("[Chunked] Model loaded. Decoding audio array...")
-    audio_array  = decode_audio({repr(safe_audio_path)}, sampling_rate=16000)
-    total_chunks = len(ISLANDS)
-    print(f"[Chunked] {{total_chunks}} islands to process.")
-    print("[Chunked] Initializing transcription threads...", flush=True)
-    
-    results_dict = {{}}
-    completed = 0
-    import threading
-    progress_lock = threading.Lock()
-    chunk_progress = {{i: 0.0 for i in range(total_chunks)}}
-    total_audio_duration = sum(e - s for s, e in ISLANDS) if total_chunks > 0 else 1.0
-    stream_seq = [0]
-    is_sequential = (workers == 1 or target_device != "cpu")
-    
-    def process_chunk(idx, start_t, end_t):
-        s_idx = int(start_t * 16000)
-        e_idx = int(end_t   * 16000)
-        chunk_audio = audio_array[s_idx:e_idx]
-        if len(chunk_audio) == 0:
-            return idx, []
-            
-        print(f"[Chunked] Island {{idx+1}}/{{total_chunks}}: {{start_t:.2f}}s—{{end_t:.2f}}s")
-        segments_gen, info = model.transcribe(
-            chunk_audio,
-            beam_size={repr(prefs.get('ai_beam_size', 1))},
-            patience={repr(prefs.get('ai_patience', 1.0))},
-            language={repr(lang) if lang != 'Auto' else 'None'},
-            initial_prompt={repr(initial_prompt_str)},
-            condition_on_previous_text={repr(prefs.get('ai_condition_on_prev', False))},
-            vad_filter={repr(prefs.get('ai_vad_filter', False))},
-            temperature={repr(prefs.get('ai_temperature', 0.0))},
-            no_speech_threshold={repr(prefs.get('ai_no_speech_threshold', 0.6))},
-            log_prob_threshold={repr(prefs.get('ai_logprob_threshold', -1.0))},
-            compression_ratio_threshold={repr(prefs.get('ai_compression_ratio_threshold', 2.4))},
-            no_repeat_ngram_size={repr(prefs.get('ai_no_repeat_ngram_size', 0))},
-            word_timestamps=True{kwargs_str}
+        ffmpeg_cmd = (
+            getattr(self, "ffmpeg_path", None)
+            or getattr(self.os_doc, "ffmpeg_path", None)
+            or "ffmpeg"
         )
-        
-        segs = []
-        for seg in segments_gen:
-            with progress_lock:
-                chunk_progress[idx] = seg.end
-                current_total = sum(chunk_progress.values())
-                percent = int((current_total / total_audio_duration) * 100)
-                print(f"CHUNK_PROGRESS: {{percent}}", flush=True)
-
-            seg_obj = {{
-                "start": seg.start + start_t,
-                "end":   seg.end   + start_t,
-                "text":  seg.text,
-                "words": []
-            }}
-            if seg.words:
-                for w in seg.words:
-                    seg_obj["words"].append({{
-                        "word":        w.word,
-                        "start":       w.start + start_t,
-                        "end":         w.end   + start_t,
-                        "probability": getattr(w, 'probability', 1.0)
-                    }})
-            segs.append(seg_obj)
-
-            if is_sequential:
-                s_idx = stream_seq[0]
-                stream_seq[0] += 1
-                chunk_payload = {{
-                    "idx": s_idx,
-                    "total": -1,
-                    "start": seg_obj["start"],
-                    "end":   seg_obj["end"],
-                    "segments": [seg_obj],
-                    "percent": percent
-                }}
-                print(f"CHUNK_STREAM: {{json.dumps(chunk_payload)}}", flush=True)
-        
-        with progress_lock:
-            chunk_progress[idx] = end_t - start_t
-            current_total = sum(chunk_progress.values())
-            percent = int((current_total / total_audio_duration) * 100)
-            print(f"CHUNK_PROGRESS: {{percent}}", flush=True)
-            
-        return idx, segs
-
-    # GPU processes sequentially (fastest due to zero threading overhead, yields 0:35)
-    # CPU processes in parallel (scales with cores, yields 3:27 or better)
-    if is_sequential:
-        for i, (s, e) in enumerate(ISLANDS):
-            c_idx, c_segs = process_chunk(i, s, e)
-            results_dict[c_idx] = c_segs
-            completed += 1
-            print(f"CHUNK_PROGRESS: {{int((completed)/total_chunks*100)}}", flush=True)
-    else:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
-            futures = {{executor.submit(process_chunk, i, s, e): i for i, (s, e) in enumerate(ISLANDS)}}
-            ready_chunks = {{}}
-            next_to_stream = 0
-            for future in concurrent.futures.as_completed(futures):
-                c_idx, c_segs = future.result()
-                results_dict[c_idx] = c_segs
-                ready_chunks[c_idx] = c_segs
-                completed += 1
-                pct = int((completed)/total_chunks*100)
-                print(f"CHUNK_PROGRESS: {{pct}}", flush=True)
-                while next_to_stream in ready_chunks:
-                    st_s, st_e = ISLANDS[next_to_stream]
-                    chunk_payload = {{
-                        "idx": next_to_stream,
-                        "total": total_chunks,
-                        "start": st_s,
-                        "end": st_e,
-                        "segments": ready_chunks[next_to_stream],
-                        "percent": pct
-                    }}
-                    print(f"CHUNK_STREAM: {{json.dumps(chunk_payload)}}", flush=True)
-                    next_to_stream += 1
-
-    # Assemble in order
-    output_segments = []
-    for i in range(total_chunks):
-        if i in results_dict and results_dict[i]:
-            output_segments.extend(results_dict[i])
-
-    final_data = {{"segments": output_segments, "language": {repr(lang)}}}
-    with open({repr(safe_json_path)}, "w", encoding="utf-8") as f:
-        json.dump(final_data, f)
-    print("Transcription Done.")
-except Exception as e:
-    print(f"FW_ERROR: {{e}}")
-    import traceback; traceback.print_exc()
-    sys.exit(1)
-"""
-        else:
-            # ── Original single-file runner (unchanged) ──────────────────────
-            script_content = f"""# -*- coding: utf-8 -*-
-import sys
-import os
-import json
-import time
-
-if sys.platform == 'win32':
-    try:
-        if sys.stdout and hasattr(sys.stdout, 'reconfigure'):
-            sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-        if sys.stderr and hasattr(sys.stderr, 'reconfigure'):
-            sys.stderr.reconfigure(encoding='utf-8', errors='replace')
-    except Exception:
-        pass
-    try:
-        import ctypes
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("veritus.badwords.editor.v4")
-    except Exception:
-        pass
-
-# FIXED v11.2: Force include portable bin in PATH for stable-ts subprocess calls
-os.environ["PATH"] = {repr(safe_bin_dir)} + os.pathsep + os.environ.get("PATH", "")
-os.environ["PYTHONIOENCODING"] = "utf-8"
-os.environ["PYTHONUTF8"] = "1"
-os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
-os.environ["OMP_WAIT_POLICY"] = "PASSIVE"
-
-os.environ["HF_HUB_DISABLE_IMPLICIT_TOKEN"] = "1"
-os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
-os.environ["HF_HOME"] = {repr(safe_models_dir)}
-os.environ["OMP_NUM_THREADS"] = {repr(str(optimal_cpu_threads))}
-os.environ["MKL_NUM_THREADS"] = {repr(str(optimal_cpu_threads))}
-os.environ["OPENBLAS_NUM_THREADS"] = {repr(str(optimal_cpu_threads))}
-os.environ["NUMEXPR_NUM_THREADS"] = {repr(str(optimal_cpu_threads))}
-{f'os.environ["VECLIB_MAXIMUM_THREADS"] = {repr(str(optimal_cpu_threads))}' if self.os_doc.is_mac else ""}
-
-libs_dir = {repr(safe_libs_dir)}
-if os.path.exists(libs_dir) and libs_dir not in sys.path:
-    sys.path.insert(0, libs_dir)
-
-{self._get_cuda_preinit_code(fw_device)}
-{self._get_av_compat_code()}
-{_HF_WIN_NO_SYMLINK_SNIPPET}
-
-try:
-    # --- FASTER-WHISPER NATIVE INTEGRATION ---
-    from faster_whisper import WhisperModel
-    
-    model_size = {repr(model)}
-    target_device = {repr(fw_device)}
-    target_compute = {repr(compute_type)}
-    cpu_threads_cnt = {model_cpu_threads}
-    num_workers_cnt = {worker_cnt}
-    
-    print(f"Loading Faster-Whisper: {{model_size}} on {{target_device}} ({{target_compute}}) with {{cpu_threads_cnt}} CPU threads ({{num_workers_cnt}} workers)...")
-    
-    model = WhisperModel(
-        model_size, 
-        device=target_device, 
-        compute_type=target_compute, 
-        cpu_threads=cpu_threads_cnt,
-        num_workers=num_workers_cnt,
-        download_root={repr(safe_models_dir)}
-    )
-
-    print("Model Loaded Successfully. Starting STABLE Transcription...")
-    
-    # Parameters for strict VERBATIM output (STAGE 9: Unchain for phrasal retakes)
-    segments_gen, info = model.transcribe(
-        {repr(safe_audio_path)}, 
-        beam_size={repr(prefs.get('ai_beam_size', 1))},
-        patience={repr(prefs.get('ai_patience', 1.0))},
-        language={repr(lang) if lang != "Auto" else "None"},
-        initial_prompt={repr(initial_prompt_str)},
-        condition_on_previous_text={repr(prefs.get('ai_condition_on_prev', False))},
-        vad_filter={repr(prefs.get('ai_vad_filter', False))},
-        temperature={repr(prefs.get('ai_temperature', 0.0))},
-        no_speech_threshold={repr(prefs.get('ai_no_speech_threshold', 0.6))},
-        log_prob_threshold={repr(prefs.get('ai_logprob_threshold', -1.0))},
-        compression_ratio_threshold={repr(prefs.get('ai_compression_ratio_threshold', 2.4))},
-        no_repeat_ngram_size={repr(prefs.get('ai_no_repeat_ngram_size', 0))},
-        word_timestamps=True{kwargs_str}
-    )
-    
-    output_segments = []
-    total_duration = info.duration
-    
-    # Iterate over faster-whisper segments generator
-    for segment in segments_gen:
-        # Calculate percentage based on segment end and total duration
-        progress_percent = int((segment.end / total_duration) * 100) if total_duration > 0 else 0
-        print(f"CHUNK_PROGRESS: {{progress_percent}}", flush=True)
-        
-        seg_obj = {{
-            "start": segment.start,
-            "end": segment.end,
-            "text": segment.text,
-            "words": []
-        }}
-        
-        if segment.words:
-            for w in segment.words:
-                seg_obj["words"].append({{
-                    "word": w.word,
-                    "start": w.start,
-                    "end": w.end,
-                    "probability": getattr(w, 'probability', 1.0)
-                }})
-        
-        output_segments.append(seg_obj)
-        chunk_payload = {{
-            "idx": len(output_segments) - 1,
-            "total": -1,
-            "start": segment.start,
-            "end": segment.end,
-            "segments": [seg_obj],
-            "percent": progress_percent
-        }}
-        print(f"CHUNK_STREAM: {{json.dumps(chunk_payload)}}", flush=True)
-        print(f"Segment processed: {{segment.start:.2f}}s")
-
-    final_data = {{
-        "segments": output_segments,
-        "language": getattr(info, 'language', {repr(lang)})
-    }}
-    
-    with open({repr(safe_json_path)}, "w", encoding="utf-8") as f:
-        json.dump(final_data, f)
-        
-    print("Transcription Done.")
-
-except Exception as e:
-    print(f"FW_ERROR: {{e}}")
-    import traceback
-    traceback.print_exc()
-    sys.exit(1)
-"""
+        install_dir = getattr(self.os_doc, "install_dir", "") or ""
+        log_info(f"[ASRv2] Launching backend={backend} (model={model}, device={fw_device}, compute={compute_type}).")
+        script_content = build_asr_v2_runner_script(
+            backend=backend,
+            safe_audio_path=safe_audio_path,
+            safe_json_path=safe_json_path,
+            safe_models_dir=safe_models_dir,
+            safe_libs_dir=safe_libs_dir,
+            safe_bin_dir=safe_bin_dir,
+            src_dir=safe_src_dir,
+            install_dir=install_dir,
+            model_size=model,
+            lang=lang,
+            fw_device=fw_device,
+            compute_type=compute_type,
+            initial_prompt_str=initial_prompt_str,
+            hotwords_str=hotwords_str or "",
+            optimal_cpu_threads=optimal_cpu_threads,
+            model_cpu_threads=model_cpu_threads,
+            worker_cnt=worker_cnt,
+            is_mac=bool(getattr(self.os_doc, "is_mac", False)),
+            cuda_preinit_code=self._get_cuda_preinit_code(fw_device),
+            av_compat_code=self._get_av_compat_code(),
+            hf_win_snippet=_HF_WIN_NO_SYMLINK_SNIPPET,
+            ffmpeg_cmd=ffmpeg_cmd,
+            mlx_repo=MLX_MODEL_REPOS.get(model, MLX_MODEL_REPOS["large-v3"]),
+        )
         with open(runner_script_path, "w", encoding="utf-8") as f:
             f.write(script_content)
 
@@ -1305,9 +890,9 @@ except Exception as e:
         safe_runner_path = self.os_doc.get_short_path(runner_script_path)
         cmd = [safe_python_exec, "-u", safe_runner_path]
         env["PYTHONUNBUFFERED"] = "1"
-        
-        log_info(f"Running Whisper Runner ({'MLX, Apple GPU' if self.use_mlx_for(device_mode) else 'Faster-Whisper'}). Script: {runner_script_path}")
-        
+
+        log_info(f"Running Whisper Runner (ASR v2, backend={backend}). Script: {runner_script_path}")
+
         try:
             whisper_start = time.time()
             process = subprocess.Popen(
@@ -1322,13 +907,13 @@ except Exception as e:
                 env=env,
                 **self.os_doc.get_subprocess_kwargs()
             )
-            
+
             segments_count = 0
             # Lines that are filtered from [RUNNER] log but still parsed for progress signals
             spam_markers = [
                 "Transcribe:", "Adjustment:", "Segment processed:",
                 "CHUNK_PROGRESS:", "CHUNK_STREAM:", "[Chunked]",
-                "Transcribing with faster-whisper",
+                "[ASRv2] Chunk ", "Transcribing with faster-whisper",
                 "Detected language:", "Detected Language:",
             ]
             for line in iter(process.stdout.readline, ''):
@@ -1343,35 +928,31 @@ except Exception as e:
                     continue
 
                 if any(marker in line for marker in spam_markers):
-                    # Standard stable-ts % (only parse if not in chunked mode to prevent bouncing)
-                    if not use_chunking:
-                        match = re.search(r'Transcribe:\s*(\d+)%', line)
-                        if match and progress_callback:
-                            progress_callback(int(match.group(1)))
-                    # Chunked mode % — checked unconditionally inside the filtered block
                     chunk_match = re.search(r'CHUNK_PROGRESS:\s*(\d+)', line)
                     if chunk_match and progress_callback:
                         progress_callback(int(chunk_match.group(1)))
-                    if "Segment processed:" in line or "[Chunked] Island " in line:
+                    if "Segment processed:" in line or "[Chunked] Island " in line or "[ASRv2] Chunk " in line:
                         segments_count += 1
                 else:
                     line_stripped = line.strip()
                     if line_stripped:
                         log_info(f"[RUNNER] {line_stripped}")
-            
+
             process.wait()
             whisper_sec = int(time.time() - whisper_start)
             w_mins = whisper_sec // 60
             w_secs = whisper_sec % 60
             log_info(f"[RUNNER] Transcription complete in {w_mins}:{w_secs:02d} min. Total chunks/segments processed: {segments_count}")
-            
+
             if process.returncode != 0:
                 log_error(f"Subprocess Failed. Return Code: {process.returncode}")
                 if fw_device == "cuda":
                     log_warn("[CUDA Fallback] GPU runner process failed. Retrying transcription automatically in CPU mode...")
                     if progress_callback:
-                        try: progress_callback(-1)
-                        except Exception: pass
+                        try:
+                            progress_callback(-1)
+                        except Exception:
+                            pass
                     return self.run_whisper(
                         audio_path, model, lang, verbatim, "CPU", "int8",
                         filler_words_list=filler_words_list,
@@ -1379,23 +960,26 @@ except Exception as e:
                         progress_callback=progress_callback,
                         islands=islands,
                         chunk_callback=chunk_callback,
+                        hotwords_str=hotwords_str,
                     )
                 return None
-                
+
             json_target = safe_json_path if os.path.exists(safe_json_path) else json_output_path
             if os.path.exists(json_target):
                 return json_target
             else:
                 log_error("JSON output missing after execution.")
                 return None
-                
+
         except Exception as e:
             log_error(f"Exception in run_whisper: {e}")
             if fw_device == "cuda":
                 log_warn("[CUDA Fallback] Exception during GPU execution. Retrying automatically in CPU mode...")
                 if progress_callback:
-                    try: progress_callback(-1)
-                    except Exception: pass
+                    try:
+                        progress_callback(-1)
+                    except Exception:
+                        pass
                 return self.run_whisper(
                     audio_path, model, lang, verbatim, "CPU", "int8",
                     filler_words_list=filler_words_list,
@@ -1403,6 +987,7 @@ except Exception as e:
                     progress_callback=progress_callback,
                     islands=islands,
                     chunk_callback=chunk_callback,
+                    hotwords_str=hotwords_str,
                 )
             return None
         finally:

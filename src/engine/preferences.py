@@ -192,10 +192,11 @@ class PreferencesMixin:
             optimized_words = []
             for w in data_packet.get("words_data", []):
                 w_clean = w.copy()
-                w_clean['start'] = round(w['start'], 3)
-                w_clean['end'] = round(w['end'], 3)
-                if 'seg_start' in w_clean: w_clean['seg_start'] = round(w['seg_start'], 3)
-                if 'seg_end' in w_clean: w_clean['seg_end'] = round(w['seg_end'], 3)
+                w_clean['start'] = round(w['start'], 4)
+                w_clean['end'] = round(w['end'], 4)
+                if 'anchor_start' in w_clean: w_clean['anchor_start'] = round(w['anchor_start'], 4)
+                if 'seg_start' in w_clean: w_clean['seg_start'] = round(w['seg_start'], 4)
+                if 'seg_end' in w_clean: w_clean['seg_end'] = round(w['seg_end'], 4)
                 optimized_words.append(w_clean)
 
             # Optimize chapters floats if present

@@ -54,14 +54,11 @@ DEFAULT_SETTINGS = {
     "chunk_min_chars":      7,
     "chunk_min_words":      7,
     "inaud_min_dur":        0.02,
-    # ── Audio sync ──────────────────────────────────────────────────────────
+    # ── Audio sync & Waveform ───────────────────────────────────────────────
     "offset":               0.133,
     "pad":                  0.0,
     "snap_max":             0.25,
-    # ── Experimental ASR Lab (exp/asr-engine-lab) ───────────────────────────
-    "exp_asr_engine":       "og_legacy",
-    "exp_show_word_bounds": True,
-    "exp_lab_disable_snap": False,
+    "show_word_bounds":     True,
     # ── Silence detection ───────────────────────────────────────────────────
     "silence_min_dur":      0.2,    # Minimum silence duration (seconds) for FFmpeg silencedetect
     "silence_threshold_db": -42.0,  # Silence threshold in dB (both standalone and post-transcript)
@@ -71,6 +68,7 @@ DEFAULT_SETTINGS = {
     "fs_mark_mode":         False,
     "sync_davinci_chapter": True,
     # ── AI / Whisper ────────────────────────────────────────────────────────
+    "model":                "large-v3",
     "compute_type":         "int8",
     "ai_compute_type":      "Auto",
     "device":               "auto",

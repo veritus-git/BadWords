@@ -36,6 +36,8 @@ class UndoManager:
         self.redo_stack.append(redo_action)
         self.canvas.update()
         if hasattr(self.main_window, 'waveform_timeline') and self.main_window.waveform_timeline:
+            if hasattr(self.main_window.waveform_timeline, 'clear_pending_locks'):
+                self.main_window.waveform_timeline.clear_pending_locks()
             self.main_window.waveform_timeline.set_words_data(self.canvas.words_data)
         
         if hasattr(self.main_window, 'autosave_manager'):
@@ -48,15 +50,68 @@ class UndoManager:
         self.undo_stack.append(undo_action)
         self.canvas.update()
         if hasattr(self.main_window, 'waveform_timeline') and self.main_window.waveform_timeline:
+            if hasattr(self.main_window.waveform_timeline, 'clear_pending_locks'):
+                self.main_window.waveform_timeline.clear_pending_locks()
             self.main_window.waveform_timeline.set_words_data(self.canvas.words_data)
         
         if hasattr(self.main_window, 'autosave_manager'):
             self.main_window.autosave_manager.schedule(self.main_window._build_autosave_payload)
 
     def _apply_action(self, action):
+        import copy
+
+        atype = action.get("type", "paint")
+        if atype == "snapshot":
+            # Full transcript topology/text/timing snapshot (word split, (...) expand, word rename)
+            prev_words = copy.deepcopy(getattr(self.canvas, "words_data", []) or [])
+            prev_manual = copy.deepcopy(getattr(self.canvas, "manual_edits", {}) or {})
+            target_words = copy.deepcopy(action.get("words_data", []))
+            target_manual = copy.deepcopy(action.get("manual_edits", {}))
+
+            self.canvas.words_data = target_words
+            self.canvas.manual_edits = target_manual
+            if hasattr(self.main_window, "_rebuild_segments_and_refresh_editor"):
+                self.main_window._rebuild_segments_and_refresh_editor()
+            else:
+                if hasattr(self.canvas, "recalculate_layout"):
+                    self.canvas.recalculate_layout()
+                self.canvas.update()
+            return {
+                "type": "snapshot",
+                "changes": action.get("changes", True),
+                "words_data": prev_words,
+                "manual_edits": prev_manual,
+            }
+
         reverse_changes = {}
         id_map = {wo['id']: wo for wo in self.canvas.words_data}
         layer_engine = getattr(self.main_window, '_calculate_visual_layer', None)
+
+        if atype == "timing":
+            time_keys = (
+                "start", "end", "anchor_start", "seg_start", "seg_end",
+                "manual_locked_start", "manual_locked_end", "manual_time_edited",
+            )
+            for wid, state in action["changes"].items():
+                word_obj = id_map.get(wid)
+                if not word_obj:
+                    continue
+                reverse_changes[wid] = {k: word_obj.get(k) for k in time_keys if k in word_obj}
+                for k in time_keys:
+                    if k in state:
+                        if state[k] is None and k.startswith("manual_"):
+                            word_obj.pop(k, None)
+                        else:
+                            word_obj[k] = state[k]
+                if "manual_locked_start" not in state:
+                    word_obj.pop("manual_locked_start", None)
+                if "manual_locked_end" not in state:
+                    word_obj.pop("manual_locked_end", None)
+                if "manual_time_edited" not in state:
+                    word_obj.pop("manual_time_edited", None)
+            if hasattr(self.canvas, "recalculate_layout"):
+                self.canvas.recalculate_layout()
+            return {"type": "timing", "changes": reverse_changes}
 
         for wid, state in action['changes'].items():
             word_obj = id_map.get(wid)

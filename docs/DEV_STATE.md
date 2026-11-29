@@ -1,7 +1,7 @@
 # BadWords Development State & Task Tracking
 
 > **Status**: Active  
-> **Last Updated**: 2026-11-28  
+> **Last Updated**: 2026-11-29  
 > **Active Environment**: Development Workspace (`.dev_workspace/`)  
 
 ---
@@ -16,9 +16,11 @@
   - ✅ **Point 4** (*11-lang i18n parity, vector SVG icons/zero emojis, OS Light-theme QPalette immunity, UI scaling 75%-200%, progress bar rounding & Settings Export/Import/Reset/Update coupling*) - Closed `2026-11-25` (see `docs/CEMENTED.md` Sec. 9 & Sec. 10 and `ROADMAP_CEMENTING.md`).
 - **Next Pending Roadmap Item**:
   - ⬜ **Point 5** (*FFmpeg discovery, audio extraction, loudness normalization, silence detection & speech islands*).
-- **Active Local Lab Branch (`exp/asr-engine-lab`, `2026-11-28`, NOT pushed)**:
-  - Built in-app 4-engine ASR comparison sandbox (`src/engine/experimental_asr.py`: OG Legacy, Exp 1 Silero VAD + Whisper Opt, Exp 2 + pure-NumPy 2.5ms DSP Snap, Exp 3 + preloaded pure-ONNX wav2vec2 INT8 forced aligner streaming per-chunk on CPU in parallel with GPU Whisper, deterministic `beam=1`/`temp=0.0`, Silero VAD zero-overlap 8-22s chunks, `LoopGuard` + `VADGuard`, adaptive pause-border waveform edge walker, phantom echo dedup, and high-confidence CTC trust with `+133ms` Whisper fallback compensation), strict adjacent-only `Silence snap` (`src/engine/audio_engine.py`), preserved Phase G technical-token auto-correction alongside non-tech stutter separation (`src/algorithms.py`), live real-time `Offset (ms)` calibration bar (`src/gui/components/lab_offset_bar.py`), and zoomed waveform word-cut overlay for direct PO testing.
-  - Benchmarked official `onnx-community/mms-300m-1130-forced-aligner-ONNX` vs `wav2vec2-base-960h-ONNX` (EN) & `wav2vec2-xlsr-53` (PL) and wrote full production handoff blueprint + starter prompt in `docs/ASR_V2_BLUEPRINT.md` (ready for fresh-context implementation & cementing independent of `ROADMAP_CEMENTING.md`).
+- **Latest Productionized & Cemented Work (`main`, `2026-11-29`, independent of `ROADMAP_CEMENTING.md` - see `docs/CEMENTED.md` Sec. 12)**:
+  - Replaced the experimental Lab sandbox (`experimental_asr.py`, `lab_offset_bar.py`) with cemented production ASR v2 (`src/engine/asr_v2.py`, `src/engine/wcpp_backend.py`) wired into `transcription.py` & `audio_engine.py`, supporting 4 hardware backends (`cuda_fw`, `wcpp_vulkan`, `wcpp_cpu`, `mlx`, plus `cpu_fw`), Silero VAD v6, hybrid ONNX CTC alignment (`wav2vec2-base-960h-ONNX` EN / `mms-300m-1130-forced-aligner-ONNX` non-EN + `+133ms` offline fallback), `VADGuard`, `Internal-Silence Guard`, `LoopGuard`, acoustic pause splitting, adaptive waveform edge walking, zero legacy `Silence snap`, and `0.0s` alignment offset (`meta_asr_version=2`).
+  - Updated `installer/src/engine.rs` (`HardwareTier::VulkanGpu`, external `lemonade-sdk/whisper.cpp-rocm` binary install into `bin/whisper_cpp/`), `setupfiles/setup.py`, `src/startup/env_guard.py`, `src/startup/self_heal.py`, `src/osdoc.py` (skipping CUDA/faster-whisper on non-NVIDIA hardware), and min/rec specs across `README.md` and `website/*.html`.
+  - Hid Whisper model selector from Welcome (`welcome_view.py`, `large-v3` default), exposed Model + Device in Basic Settings (`TAB_AI_ENGINE`), fixed missing `os_doc.get_resolve_edition_info()` guard in Settings DaVinci tab found during `badwords-linux-kde` VM verification, and added `Word cuts` (`show_word_bounds`) toggle in `audio_preview.py`.
+  - Implemented interactive zoomed waveform word boundaries (`#e8f0f6` default, `#5ce192` hover/drag with `>= 20ms` clamping & coupled seams, `#f5b041` locked / `3.0s` auto-lock SVG padlocks, click-to-unlock, lock immunity across silence cuts/algorithms/`.bws` saves) + inline LMB double-click editing/RMS-valley splitting/`(...)` expansion and `<5px` RMB context menu in `TranscriptionCanvas`, tested live in `tests/test_asr_v2_pipeline.py` & `tests/test_waveform_word_editing.py` and verified inside KVM VMs `badwords-linux-kde` & `badwords-win11`. Removed temporary `docs/ASR_V2_BLUEPRINT.md`.
 - **Recent Process / Rules Changes (`2026-11-26`)**:
   - Updated `.agents/rules/architecture.md` and `.agents/rules/lessons_and_standards.md` (`trigger: always_on`, both strictly `<4,000` chars) plus `docs/PO_STANDARDS.md` to mandate inspecting `raport/open/` on every code change (with a dedicated Polish user-impact/root-cause/fix section) unless PO opts out, and generating English `r/badwordsapp` devlog drafts in gitignored `devlogs/` via `.agents/skills/reddit-devlog/SKILL.md` (`scripts/capture_ui.py` for visual-change English screenshots).
   - Added `devlogs/` alongside `raport/` in `.gitignore`.
@@ -54,7 +56,7 @@
 
 ## 3. Automated Test Suite (`python3 run_tests.py`)
 
-Test Runner: `run_tests.py` using Python `unittest` (total: **126 tests** across 14 modules, plus **25 Cargo tests** in `installer/`).
+Test Runner: `run_tests.py` using Python `unittest` (total: **149 tests** across 16 modules, plus **25 Cargo tests** in `installer/`).
 
 | Test Module | Coverage | Status |
 | :--- | :--- | :--- |
@@ -224,7 +226,7 @@ Test Runner: `run_tests.py` using Python `unittest` (total: **126 tests** across
 
 1. **Continue Roadmap Cementing**: Begin Stage 2 starting with **Point 5** in `ROADMAP_CEMENTING.md` (FFmpeg discovery, audio extraction, loudness normalization, silence detection & speech islands). Note: replacing the legacy in-place `setupfiles/updater.py` mechanism remains tracked in **Point 21**.
 2. **Baseline Verification Commands**:
-   - `python3 run_tests.py` (135 tests)
+   - `python3 run_tests.py` (149 tests)
    - `python3 -m compileall src`
    - `_BW_AUTO_HEAL_ATTEMPTED=1 PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -c "import gui; print('GUI OK')"`
    - `cd installer && cargo check && cargo test` (25 tests)

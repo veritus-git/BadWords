@@ -426,6 +426,12 @@ fn friendly_pkg_name(raw: &str) -> String {
         "Faster-Whisper AI Engine".to_string()
     } else if lower.contains("ctranslate2") {
         "CTranslate2 Runtime".to_string()
+    } else if lower.contains("onnxruntime") {
+        "ONNX Runtime Aligner".to_string()
+    } else if lower.contains("anyascii") || lower.contains("num2words") {
+        "Multilingual CTC Text Engine".to_string()
+    } else if lower.contains("huggingface") {
+        "HuggingFace Model Downloader".to_string()
     } else if lower.contains("pypdf") {
         "PyPDF Library".to_string()
     } else if lower.contains("shiboken6") {
@@ -660,31 +666,33 @@ fn find_python() -> Option<String> {
 #[allow(dead_code)]
 pub enum HardwareTier {
     NvidiaCuda,
+    VulkanGpu,
     AppleSilicon,
     StandardCpu,
 }
 
 impl HardwareTier {
-    /// Realistic disk space requirement in Gigabytes factoring in both the operating system
-    /// (e.g. Windows standalone runtime, portable FFmpeg build, larger wheels vs POSIX)
-    /// and the detected hardware tier (CUDA 12 libraries, MLX Apple GPU framework, or CPU inference).
+    /// Realistic disk space requirement in Gigabytes factoring in the OS runtime and
+    /// detected ASR v2 hardware tier (CUDA 12 wheels vs Vulkan whisper.cpp vs MLX vs CPU q5_0).
     pub fn required_gb_for(os_name: &str, tier: HardwareTier) -> f32 {
         match os_name {
             "windows" => match tier {
-                HardwareTier::NvidiaCuda => 5.5, // Windows runtime, CUDA 12 packages (cuBLAS, cuDNN), PySide6, FFmpeg, models
-                HardwareTier::AppleSilicon => 3.0, // Fallback
-                HardwareTier::StandardCpu => 2.5, // Windows runtime, standard CPU inference, PySide6, FFmpeg, models
+                HardwareTier::NvidiaCuda => 5.5,
+                HardwareTier::VulkanGpu => 2.6,
+                HardwareTier::AppleSilicon => 3.0,
+                HardwareTier::StandardCpu => 2.5,
             },
             "macos" => match tier {
-                HardwareTier::AppleSilicon => 3.0, // MLX Apple Silicon packages, PySide6, portable FFmpeg, models
-                HardwareTier::NvidiaCuda => 4.9,   // Fallback
-                HardwareTier::StandardCpu => 2.5, // Intel CPU inference packages, PySide6, portable FFmpeg, models
+                HardwareTier::AppleSilicon => 3.0,
+                HardwareTier::NvidiaCuda => 4.9,
+                HardwareTier::VulkanGpu => 2.6,
+                HardwareTier::StandardCpu => 2.5,
             },
             _ => match tier {
-                // Linux & other Unix platforms
-                HardwareTier::NvidiaCuda => 4.9, // CUDA 12 packages (cuBLAS, cuDNN), PySide6, faster-whisper, models
-                HardwareTier::AppleSilicon => 3.0, // Fallback
-                HardwareTier::StandardCpu => 2.1, // Standard CPU inference packages, PySide6, faster-whisper, models
+                HardwareTier::NvidiaCuda => 4.9,
+                HardwareTier::VulkanGpu => 2.2,
+                HardwareTier::AppleSilicon => 3.0,
+                HardwareTier::StandardCpu => 2.1,
             },
         }
     }
@@ -705,6 +713,7 @@ impl HardwareTier {
     pub fn tag(&self) -> &'static str {
         match self {
             HardwareTier::NvidiaCuda => "NVIDIA CUDA",
+            HardwareTier::VulkanGpu => "AMD / Intel Vulkan GPU",
             HardwareTier::AppleSilicon => "Apple Silicon",
             HardwareTier::StandardCpu => {
                 #[cfg(target_os = "macos")]
@@ -791,6 +800,87 @@ pub fn detect_nvidia_gpu() -> bool {
     false
 }
 
+/// Detects non-NVIDIA Vulkan-capable GPU (AMD Radeon / Intel Arc / iGPU)
+pub fn detect_vulkan_gpu() -> bool {
+    if detect_nvidia_gpu() {
+        return false;
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        if !Path::new(r"C:\Windows\System32\vulkan-1.dll").exists() {
+            return false;
+        }
+        let hklm = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE);
+        if let Ok(class_key) = hklm.open_subkey(
+            r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}",
+        ) {
+            for subkey in class_key.enum_keys().filter_map(|k| k.ok()) {
+                if let Ok(dev) = class_key.open_subkey(&subkey) {
+                    if let Ok(desc) = dev.get_value::<String, _>("DriverDesc") {
+                        let low = desc.to_lowercase();
+                        if low.contains("amd")
+                            || low.contains("radeon")
+                            || low.contains("intel")
+                            || low.contains("arc")
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        if let Ok(output) = os::create_hidden_command("vulkaninfo")
+            .args(["--summary"])
+            .output()
+        {
+            if output.status.success() {
+                let s = String::from_utf8_lossy(&output.stdout).to_lowercase();
+                if s.contains("discrete_gpu") || s.contains("integrated_gpu") {
+                    return true;
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let has_vk_loader = [
+            "/usr/lib/x86_64-linux-gnu/libvulkan.so.1",
+            "/usr/lib/libvulkan.so.1",
+            "/usr/lib64/libvulkan.so.1",
+        ]
+        .iter()
+        .any(|p| Path::new(p).exists());
+        if !has_vk_loader {
+            return false;
+        }
+        if let Ok(entries) = fs::read_dir("/usr/share/vulkan/icd.d") {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_lowercase();
+                if (name.contains("radeon") || name.contains("amd") || name.contains("intel"))
+                    && name.ends_with(".json")
+                {
+                    return true;
+                }
+            }
+        }
+        if let Ok(entries) = fs::read_dir("/sys/class/drm") {
+            for entry in entries.flatten() {
+                let vpath = entry.path().join("device").join("vendor");
+                if let Ok(v) = fs::read_to_string(&vpath) {
+                    let vt = v.trim().to_lowercase();
+                    if vt == "0x1002" || vt == "0x8086" {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+
+    false
+}
+
 /// Detects the target hardware tier for the current machine
 pub fn detect_hardware_tier() -> HardwareTier {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -816,6 +906,9 @@ pub fn detect_hardware_tier() -> HardwareTier {
     {
         if detect_nvidia_gpu() {
             return HardwareTier::NvidiaCuda;
+        }
+        if detect_vulkan_gpu() {
+            return HardwareTier::VulkanGpu;
         }
     }
 
@@ -2083,6 +2176,211 @@ fn ensure_ffmpeg(bin_dir: &Path, sender: &EventSender) {
     );
 }
 
+fn find_whisper_server_parent(dir: &Path, exe_name: &str) -> Option<PathBuf> {
+    if dir.join(exe_name).is_file() {
+        return Some(dir.to_path_buf());
+    }
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                if let Some(found) = find_whisper_server_parent(&p, exe_name) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn resolve_wcpp_release_url(asset_suffix: &str, fallback_url: &str) -> String {
+    if let Ok(resp) = ureq::get("https://api.github.com/repos/lemonade-sdk/whisper.cpp-rocm/releases/latest")
+        .set("User-Agent", "badwords-installer")
+        .timeout(std::time::Duration::from_secs(6))
+        .call()
+    {
+        if let Ok(json) = resp.into_json::<serde_json::Value>() {
+            if let Some(assets) = json.get("assets").and_then(|a| a.as_array()) {
+                for asset in assets {
+                    if let Some(dl) = asset.get("browser_download_url").and_then(|u| u.as_str()) {
+                        if dl.ends_with(asset_suffix) {
+                            return dl.to_string();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    fallback_url.to_string()
+}
+
+/// Ensures prebuilt whisper-server (+ Vulkan/CPU shared libs) exists under bin/whisper_cpp/.
+/// Downloads directly from external upstream lemonade-sdk/whisper.cpp-rocm releases.
+fn ensure_whisper_cpp(bin_dir: &Path, use_vulkan: bool, sender: &EventSender) -> bool {
+    let wcpp_dir = bin_dir.join("whisper_cpp");
+    let exe_name = if cfg!(target_os = "windows") {
+        "whisper-server.exe"
+    } else {
+        "whisper-server"
+    };
+    let vk_lib_name = if cfg!(target_os = "windows") {
+        "ggml-vulkan.dll"
+    } else {
+        "libggml-vulkan.so"
+    };
+
+    let exe_path = wcpp_dir.join(exe_name);
+    let already_ready = exe_path.is_file() && (!use_vulkan || wcpp_dir.join(vk_lib_name).is_file());
+    if already_ready {
+        emit_log(
+            sender,
+            "OK",
+            &format!("whisper-server binary verified ({})", exe_path.display()),
+        );
+        return true;
+    }
+
+    let (asset_suffix, fallback_url, is_zip) = if cfg!(target_os = "windows") {
+        if use_vulkan {
+            (
+                "windows-vulkan-x64.zip",
+                "https://github.com/lemonade-sdk/whisper.cpp-rocm/releases/download/v1.8.4/whisper-v1.8.4-windows-vulkan-x64.zip",
+                true,
+            )
+        } else {
+            (
+                "windows-cpu-x64.zip",
+                "https://github.com/lemonade-sdk/whisper.cpp-rocm/releases/download/v1.8.4/whisper-v1.8.4-windows-cpu-x64.zip",
+                true,
+            )
+        }
+    } else if cfg!(target_os = "macos") {
+        (
+            "darwin-metal-arm64.tar.gz",
+            "https://github.com/lemonade-sdk/whisper.cpp-rocm/releases/download/v1.8.4/whisper-v1.8.4-darwin-metal-arm64.tar.gz",
+            false,
+        )
+    } else if use_vulkan {
+        (
+            "linux-vulkan-x86_64.tar.gz",
+            "https://github.com/lemonade-sdk/whisper.cpp-rocm/releases/download/v1.8.4/whisper-v1.8.4-linux-vulkan-x86_64.tar.gz",
+            false,
+        )
+    } else {
+        (
+            "linux-cpu-x86_64.tar.gz",
+            "https://github.com/lemonade-sdk/whisper.cpp-rocm/releases/download/v1.8.4/whisper-v1.8.4-linux-cpu-x86_64.tar.gz",
+            false,
+        )
+    };
+
+    let url = resolve_wcpp_release_url(asset_suffix, fallback_url);
+    emit_log(
+        sender,
+        "INFO",
+        &format!(
+            "Downloading prebuilt whisper.cpp server ({}) from {}...",
+            if use_vulkan { "Vulkan GPU" } else { "CPU" },
+            url
+        ),
+    );
+
+    let temp_root = std::env::temp_dir().join("badwords_wcpp_dl");
+    let _ = fs::remove_dir_all(&temp_root);
+    let _ = fs::create_dir_all(&temp_root);
+    let archive_path = temp_root.join(if is_zip { "wcpp.zip" } else { "wcpp.tar.gz" });
+    let extract_dir = temp_root.join("extracted");
+    let _ = fs::create_dir_all(&extract_dir);
+
+    let mut dl_ok = download_file_with_progress(
+        &url,
+        &archive_path,
+        52,
+        "Configuring AI engine...",
+        "Downloading whisper.cpp native runtime",
+        sender,
+    )
+    .is_ok();
+    if !dl_ok && url != fallback_url {
+        dl_ok = download_file_with_progress(
+            fallback_url,
+            &archive_path,
+            52,
+            "Configuring AI engine...",
+            "Downloading whisper.cpp native runtime",
+            sender,
+        )
+        .is_ok();
+    }
+    if !dl_ok {
+        let _ = fs::remove_dir_all(&temp_root);
+        emit_log(
+            sender,
+            "WARN",
+            "Failed to download prebuilt whisper.cpp runtime archive.",
+        );
+        return false;
+    }
+
+    let extracted_ok = if is_zip {
+        extract_zip(&archive_path, &extract_dir).is_ok()
+    } else {
+        os::create_hidden_command("tar")
+            .args([
+                "-xzf",
+                &archive_path.to_string_lossy(),
+                "-C",
+                &extract_dir.to_string_lossy(),
+            ])
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+
+    if extracted_ok {
+        if let Some(src_dir) = find_whisper_server_parent(&extract_dir, exe_name) {
+            let _ = fs::create_dir_all(&wcpp_dir);
+            if let Ok(entries) = fs::read_dir(&src_dir) {
+                for entry in entries.flatten() {
+                    let sp = entry.path();
+                    if !sp.is_file() {
+                        continue;
+                    }
+                    let fname = entry.file_name().to_string_lossy().to_string();
+                    let keep = fname == exe_name
+                        || fname.ends_with(".dll")
+                        || fname.contains(".so")
+                        || fname.ends_with(".dylib");
+                    if !keep {
+                        continue;
+                    }
+                    let dp = wcpp_dir.join(&fname);
+                    if fs::copy(&sp, &dp).is_ok() {
+                        os::unblock_file(&dp);
+                        #[cfg(unix)]
+                        if fname == exe_name || fname.contains(".so") || fname.ends_with(".dylib") {
+                            use std::os::unix::fs::PermissionsExt;
+                            let _ = fs::set_permissions(&dp, fs::Permissions::from_mode(0o755));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let _ = fs::remove_dir_all(&temp_root);
+    let installed = exe_path.is_file();
+    if installed {
+        emit_log(
+            sender,
+            "OK",
+            &format!("whisper.cpp server installed in {}", wcpp_dir.display()),
+        );
+    } else {
+        emit_log(sender, "WARN", "whisper-server executable not found in archive.");
+    }
+    installed
+}
+
 /// Verifies presence and live importability of critical BadWords packages in venv.
 /// Returns list of pip requirement specifiers that failed to import or verify.
 fn check_missing_dependencies(v_py: &Path, check_nvidia: bool) -> Vec<String> {
@@ -2098,25 +2396,35 @@ fn check_missing_dependencies(v_py: &Path, check_nvidia: bool) -> Vec<String> {
         missing.push("PySide6".to_string());
     }
 
-    // 2. faster-whisper + ctranslate2 ABI check
-    let whisper_ok = os::create_hidden_command(v_py)
-        .args(["-c", "import faster_whisper, ctranslate2"])
+    // 2. ONNX Runtime + numpy (hybrid CTC word aligner & Silero VAD on all platforms)
+    let ort_ok = os::create_hidden_command(v_py)
+        .args(["-c", "import onnxruntime, numpy"])
         .output()
         .is_ok_and(|o| o.status.success());
-    if !whisper_ok {
-        missing.push("faster-whisper".to_string());
+    if !ort_ok {
+        missing.push("onnxruntime".to_string());
+        missing.push("numpy".to_string());
     }
 
-    // 3. PyAV (< 19 required by faster-whisper <= 1.2.1)
-    let av_ok = os::create_hidden_command(v_py)
-        .args(["-c", "import av; assert int(av.__version__.split('.')[0]) < 19"])
+    // 3. anyascii (multilingual romanization for CTC forced alignment)
+    let anyascii_ok = os::create_hidden_command(v_py)
+        .args(["-c", "import anyascii"])
         .output()
         .is_ok_and(|o| o.status.success());
-    if !av_ok {
-        missing.push("av<19".to_string());
+    if !anyascii_ok {
+        missing.push("anyascii".to_string());
     }
 
-    // 4. pypdf
+    // 4. num2words (localized cardinal number expansion for CTC)
+    let num2words_ok = os::create_hidden_command(v_py)
+        .args(["-c", "import num2words"])
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !num2words_ok {
+        missing.push("num2words".to_string());
+    }
+
+    // 5. pypdf
     let pypdf_ok = os::create_hidden_command(v_py)
         .args(["-c", "import pypdf"])
         .output()
@@ -2125,7 +2433,7 @@ fn check_missing_dependencies(v_py: &Path, check_nvidia: bool) -> Vec<String> {
         missing.push("pypdf".to_string());
     }
 
-    // 5. certifi (TLS root CA bundle for GitHub release & webhook HTTPS requests)
+    // 6. certifi (TLS root CA bundle for GitHub release & webhook HTTPS requests)
     let certifi_ok = os::create_hidden_command(v_py)
         .args(["-c", "import certifi"])
         .output()
@@ -2134,15 +2442,33 @@ fn check_missing_dependencies(v_py: &Path, check_nvidia: bool) -> Vec<String> {
         missing.push("certifi".to_string());
     }
 
-    // 5. NVIDIA CUDA acceleration modules (if applicable)
+    // 7. huggingface_hub (model downloads without symlink privilege issues)
+    let hf_ok = os::create_hidden_command(v_py)
+        .args(["-c", "import huggingface_hub"])
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !hf_ok {
+        missing.push("huggingface_hub".to_string());
+    }
+
+    // 8. NVIDIA CUDA only: faster-whisper + PyAV (< 19) + CTranslate2 CUDA 12 libs
+    // Non-NVIDIA (AMD/Intel Vulkan, CPU-only, Apple Silicon) skips faster-whisper/ctranslate2 entirely.
     if check_nvidia {
-        let ct2_ok = os::create_hidden_command(v_py)
-            .args(["-c", "import ctranslate2"])
+        let whisper_ok = os::create_hidden_command(v_py)
+            .args(["-c", "import faster_whisper, ctranslate2"])
             .output()
             .is_ok_and(|o| o.status.success());
-        if !ct2_ok {
+        if !whisper_ok {
+            missing.push("faster-whisper".to_string());
             missing.push("nvidia-cublas-cu12".to_string());
             missing.push("nvidia-cudnn-cu12".to_string());
+        }
+        let av_ok = os::create_hidden_command(v_py)
+            .args(["-c", "import av; assert int(av.__version__.split('.')[0]) < 19"])
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if !av_ok {
+            missing.push("av<19".to_string());
         }
     }
 
@@ -2285,30 +2611,45 @@ fn setup_python_environment(
             emit_log(sender, "OK", "PySide6 is ready.");
         }
 
-        // Sub-step: faster-whisper, av<19, pypdf, certifi (always upgrade during Option 1 updates)
-        emit_log(sender, "INFO", "Installing/upgrading faster-whisper, av<19, pypdf and certifi...");
+        // Sub-step: Core ASR v2 packages (onnxruntime + CTC helpers + pypdf + certifi + huggingface_hub)
+        emit_log(sender, "INFO", "Installing/upgrading ASR v2 ONNX runtime & core libraries...");
         run_pip_install_streaming(
             &v_py,
-            // av<19: PyAV 19 removed av.open(metadata_errors=...), which faster-whisper <= 1.2.1 still passes
-            &["--upgrade", "faster-whisper", "av<19", "pypdf", "certifi"],
+            &[
+                "--upgrade",
+                "onnxruntime",
+                "numpy",
+                "anyascii",
+                "num2words",
+                "pypdf",
+                "certifi",
+                "huggingface_hub",
+            ],
             78,
             85,
             "Installing AI speech engine...",
-            "Downloading Faster-Whisper AI engine & dependencies",
+            "Downloading ONNX aligner runtime & core dependencies",
             sender,
         );
-        emit_log(sender, "OK", "Faster-Whisper, PyPDF and certifi ready.");
+        emit_log(sender, "OK", "ONNX Runtime, anyascii, num2words, PyPDF and certifi ready.");
 
-        // Sub-step: Hardware Acceleration (CUDA 12 or CPU runtime)
+        // Sub-step: Hardware Acceleration (NVIDIA CUDA 12 faster-whisper OR Vulkan/CPU whisper.cpp)
         if has_nvidia {
             emit_log(
                 sender,
                 "INFO",
-                "Installing/upgrading nvidia-cublas-cu12 and nvidia-cudnn-cu12...",
+                "Installing/upgrading faster-whisper, av<19, nvidia-cublas-cu12 and nvidia-cudnn-cu12...",
             );
             run_pip_install_streaming(
                 &v_py,
-                &["--upgrade", "nvidia-cublas-cu12", "nvidia-cudnn-cu12"],
+                // av<19: PyAV 19 removed av.open(metadata_errors=...), which faster-whisper <= 1.2.1 still passes
+                &[
+                    "--upgrade",
+                    "faster-whisper",
+                    "av<19",
+                    "nvidia-cublas-cu12",
+                    "nvidia-cudnn-cu12",
+                ],
                 85,
                 90,
                 "Installing GPU acceleration...",
@@ -2326,9 +2667,9 @@ fn setup_python_environment(
                 90,
                 100,
                 "Configuring AI engine...",
-                "CPU AI computation verified",
+                "Whisper.cpp / ONNX acceleration verified",
             );
-            emit_log(sender, "OK", "CPU AI acceleration configured.");
+            emit_log(sender, "OK", "Lightweight ASR v2 runtime configured (no CUDA/CTranslate2 bloat).");
         }
 
         // Apple Silicon: GPU transcription engine (mlx-whisper), without PyTorch (only its model
@@ -2536,7 +2877,7 @@ fn reconfigure_relocated_python_environment(to_dir: &Path, sender: &EventSender)
     if v_py.is_file() {
         let test_ok = os::create_hidden_command(&v_py)
             .env("QT_QPA_PLATFORM", "offscreen")
-            .args(["-c", "import PySide6.QtCore, faster_whisper, av, pypdf; assert int(av.__version__.split('.')[0]) < 19"])
+            .args(["-c", "import PySide6.QtCore, onnxruntime, numpy, anyascii, num2words, pypdf"])
             .output()
             .is_ok_and(|o| o.status.success());
         if test_ok {
@@ -2580,10 +2921,15 @@ fn run_install_core(
 
         // 1. Hardware detection
         let has_nvidia = detect_nvidia_gpu();
+        let has_vulkan = !has_nvidia && detect_vulkan_gpu();
         let gpu_label = if has_nvidia {
-            "NVIDIA CUDA 12 (Accelerated)"
+            "NVIDIA CUDA 12 (Faster-Whisper)"
+        } else if has_vulkan {
+            "AMD / Intel Vulkan GPU (whisper.cpp)"
+        } else if cfg!(target_os = "macos") {
+            "Apple Silicon MLX / CPU"
         } else {
-            "CPU / AMD / Intel (Standard)"
+            "CPU (whisper.cpp q5_0)"
         };
         emit_log(
             &sender,
@@ -2772,7 +3118,7 @@ fn run_install_core(
             }
         }
 
-        // 5. Ensure portable FFmpeg
+        // 5. Ensure portable FFmpeg + native whisper.cpp runtime
         emit_progress(
             &sender,
             45,
@@ -2781,6 +3127,7 @@ fn run_install_core(
             "Configuring portable media engine",
         );
         ensure_ffmpeg(&bin_dir, &sender);
+        ensure_whisper_cpp(&bin_dir, has_vulkan, &sender);
 
         // 6. Virtual Environment & Python Packages (1:1 with setup.py)
         if !setup_python_environment(&target_dir, python_cmd.as_deref(), has_nvidia, &sender) {
@@ -3035,6 +3382,8 @@ pub fn run_repair(mut target_dir: PathBuf, version: Option<String>, sender: Even
         let v_py = venv_dir.join("bin").join("python");
 
         let has_nvidia = detect_nvidia_gpu();
+        let has_vulkan = !has_nvidia && detect_vulkan_gpu();
+        ensure_whisper_cpp(&target_dir.join("bin"), has_vulkan, &sender);
         let v_py_ok = v_py.is_file()
             && os::create_hidden_command(&v_py)
                 .arg("-c")
@@ -3998,6 +4347,10 @@ mod tests {
             5.5
         );
         assert_eq!(
+            HardwareTier::required_gb_for("windows", HardwareTier::VulkanGpu),
+            2.6
+        );
+        assert_eq!(
             HardwareTier::required_gb_for("windows", HardwareTier::StandardCpu),
             2.5
         );
@@ -4016,12 +4369,17 @@ mod tests {
             4.9
         );
         assert_eq!(
+            HardwareTier::required_gb_for("linux", HardwareTier::VulkanGpu),
+            2.2
+        );
+        assert_eq!(
             HardwareTier::required_gb_for("linux", HardwareTier::StandardCpu),
             2.1
         );
 
         // Tags
         assert_eq!(HardwareTier::NvidiaCuda.tag(), "NVIDIA CUDA");
+        assert_eq!(HardwareTier::VulkanGpu.tag(), "AMD / Intel Vulkan GPU");
         assert_eq!(HardwareTier::AppleSilicon.tag(), "Apple Silicon");
         assert!(!HardwareTier::StandardCpu.tag().is_empty());
 
@@ -4279,20 +4637,26 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
 
-        // Mock python executable simulating av==19.0.0 (too new), missing pypdf & missing certifi
+        // Non-NVIDIA (5A): onnxruntime/anyascii/num2words/pypdf/certifi/huggingface_hub checked;
+        // faster-whisper/av<19 NOT required when check_nvidia == false.
         let fake_py = root.join("fake_py.sh");
         fs::write(
             &fake_py,
-            "#!/bin/sh\ncase \"$*\" in\n  *PySide6.QtCore*) exit 0 ;;\n  *faster_whisper*) exit 0 ;;\n  *av.__version__*) exit 1 ;;\n  *pypdf*) exit 1 ;;\n  *certifi*) exit 1 ;;\n  *) exit 1 ;;\nesac\n",
+            "#!/bin/sh\ncase \"$*\" in\n  *PySide6.QtCore*) exit 0 ;;\n  *onnxruntime*) exit 0 ;;\n  *anyascii*) exit 1 ;;\n  *num2words*) exit 0 ;;\n  *pypdf*) exit 1 ;;\n  *certifi*) exit 1 ;;\n  *huggingface_hub*) exit 0 ;;\n  *faster_whisper*) exit 1 ;;\n  *av.__version__*) exit 1 ;;\n  *) exit 1 ;;\nesac\n",
         )
         .unwrap();
         fs::set_permissions(&fake_py, fs::Permissions::from_mode(0o755)).unwrap();
 
-        let missing = check_missing_dependencies(&fake_py, false);
+        let missing_cpu = check_missing_dependencies(&fake_py, false);
         assert_eq!(
-            missing,
-            vec!["av<19".to_string(), "pypdf".to_string(), "certifi".to_string()]
+            missing_cpu,
+            vec!["anyascii".to_string(), "pypdf".to_string(), "certifi".to_string()]
         );
+
+        let missing_nv = check_missing_dependencies(&fake_py, true);
+        assert!(missing_nv.contains(&"faster-whisper".to_string()));
+        assert!(missing_nv.contains(&"nvidia-cublas-cu12".to_string()));
+        assert!(missing_nv.contains(&"av<19".to_string()));
 
         let _ = fs::remove_dir_all(&root);
     }

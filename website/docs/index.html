@@ -188,18 +188,18 @@
               </div>
             </section>
 
-            <section id="ai-models" data-keywords="whisper faster-whisper mlx cuda gpu cpu nvidia apple silicon offline models turbo v3 medium">
-              <h2>5. AI Models &amp; Hardware (CUDA / MLX)</h2>
+            <section id="ai-models" data-keywords="whisper faster-whisper whisper.cpp vulkan mlx cuda gpu cpu nvidia amd intel apple silicon offline models large-v3 turbo medium onnx aligner">
+              <h2>5. AI Models &amp; Hardware (CUDA / Vulkan / MLX / CPU)</h2>
               <p>
-                Models download once (~1-5 GB) and run 100% offline forever:
+                Models download once (~1-4 GB) and run 100% offline forever (configured under <strong>Settings &gt; AI Engine</strong>):
               </p>
               <ul>
-                <li><strong>Large Turbo (Default, ~2.5 GB):</strong> Best speed/accuracy balance across ~100 languages.</li>
-                <li><strong>Large v3:</strong> Maximum accuracy for complex accents and domain vocabulary.</li>
-                <li><strong>Medium:</strong> Lighter option for lower-VRAM GPUs or CPU-only laptops.</li>
+                <li><strong>Large v3 (Default, Highest accuracy):</strong> Recommended for crisp word-level timestamps and tight pause borders across ~100 languages.</li>
+                <li><strong>Large v3 Turbo:</strong> Faster decoding with slightly softer precision on quiet or rapid speech.</li>
+                <li><strong>Medium / Small / Base:</strong> Lightweight quantized options saving disk/RAM on slower CPU-only laptops.</li>
               </ul>
               <p>
-                <strong>Acceleration:</strong> NVIDIA CUDA (driver 525+ required; legacy GPUs automatically fall back to CPU safely), Apple Silicon M1-M5 native Metal via <code class="kbd">mlx-whisper</code> (up to ~11x faster than CPU), plus CPU fallback. Enable <strong>More accurate transcription</strong> on the Welcome Screen for tighter chunking on rapid retakes.
+                <strong>Universal Acceleration &amp; ONNX Alignment:</strong> NVIDIA CUDA 12 (<code class="kbd">faster-whisper</code>, driver 525+), AMD Radeon &amp; Intel Arc/iGPU via Vulkan (<code class="kbd">whisper.cpp q5_0</code>), Apple Silicon M1-M5 via native MLX (<code class="kbd">mlx-whisper</code>), and lightweight quantized CPU (<code class="kbd">whisper.cpp q5_0</code>) - paired with local ONNX CTC word alignment (<code class="kbd">wav2vec2</code> / <code class="kbd">MMS-FA</code>). Disk space: ~2.1-2.6 GB (CPU/Vulkan), ~3.0 GB (macOS), or ~4.9-5.5 GB (NVIDIA CUDA) plus 1-4 GB for cached models.
               </p>
             </section>
 

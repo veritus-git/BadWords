@@ -24,6 +24,7 @@ from startup import EXIT_FATAL_REPORTED
 from startup.crash_report import primary_log_hint
 from startup.env_guard import (
     HARD_REQUIRED,
+    NVIDIA_REQUIRED,
     PIP_NAMES,
     SOFT_REQUIRED,
     find_venv_python,
@@ -292,21 +293,152 @@ def _relaunch_in_venv(venv_py, src_dir):
         os.execve(venv_py, [venv_py] + args, new_env)
 
 
+def _find_whisper_server(src_dir):
+    exe_name = "whisper-server.exe" if (sys.platform == "win32" or os.name == "nt") else "whisper-server"
+    abs_src = os.path.abspath(src_dir)
+    for root in (
+        os.path.join(abs_src, "bin", "whisper_cpp"),
+        os.path.join(os.path.dirname(abs_src), "bin", "whisper_cpp"),
+    ):
+        cand = os.path.join(root, exe_name)
+        if os.path.isfile(cand):
+            return cand
+        if os.path.isdir(root):
+            try:
+                for entry in os.listdir(root):
+                    sub = os.path.join(root, entry, exe_name)
+                    if os.path.isfile(sub):
+                        return sub
+            except Exception:
+                pass
+    return shutil.which(exe_name)
+
+
+def _has_vulkan_adapter():
+    if sys.platform == "darwin":
+        return False
+    if sys.platform == "win32" or os.name == "nt":
+        sys32 = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+        if not os.path.isfile(os.path.join(sys32, "vulkan-1.dll")):
+            return False
+        vi = shutil.which("vulkaninfo")
+        if vi:
+            try:
+                res = subprocess.run([vi, "--summary"], capture_output=True, text=True, timeout=4, **_hidden_sp_kwargs())
+                low = (res.stdout or "").lower()
+                if res.returncode == 0 and ("discrete_gpu" in low or "integrated_gpu" in low):
+                    return True
+            except Exception:
+                pass
+        return True
+    for lib_p in ("/usr/lib/x86_64-linux-gnu/libvulkan.so.1", "/usr/lib/libvulkan.so.1", "/usr/lib64/libvulkan.so.1"):
+        if os.path.isfile(lib_p):
+            try:
+                for card in os.listdir("/sys/class/drm"):
+                    vfile = os.path.join("/sys/class/drm", card, "device", "vendor")
+                    if os.path.isfile(vfile):
+                        with open(vfile, "r", encoding="utf-8", errors="ignore") as vf:
+                            if vf.read().strip().lower() in ("0x1002", "0x8086"):
+                                return True
+            except Exception:
+                pass
+    return False
+
+
+def ensure_whisper_server_binary(src_dir):
+    """Downloads prebuilt whisper-server from lemonade-sdk/whisper.cpp-rocm into bin/whisper_cpp/."""
+    abs_src = os.path.abspath(src_dir)
+    base_dir = os.path.dirname(abs_src) if os.path.isdir(os.path.join(os.path.dirname(abs_src), "bin")) else abs_src
+    wcpp_dir = os.path.join(base_dir, "bin", "whisper_cpp")
+    use_vulkan = _has_vulkan_adapter()
+    if sys.platform == "win32" or os.name == "nt":
+        suffix = "windows-vulkan-x64.zip" if use_vulkan else "windows-cpu-x64.zip"
+        fallback = f"https://github.com/lemonade-sdk/whisper.cpp-rocm/releases/download/v1.8.4/whisper-v1.8.4-{suffix}"
+        is_zip = True
+        exe_name = "whisper-server.exe"
+    elif sys.platform == "darwin":
+        suffix = "darwin-metal-arm64.tar.gz"
+        fallback = f"https://github.com/lemonade-sdk/whisper.cpp-rocm/releases/download/v1.8.4/whisper-v1.8.4-{suffix}"
+        is_zip = False
+        exe_name = "whisper-server"
+    else:
+        suffix = "linux-vulkan-x86_64.tar.gz" if use_vulkan else "linux-cpu-x86_64.tar.gz"
+        fallback = f"https://github.com/lemonade-sdk/whisper.cpp-rocm/releases/download/v1.8.4/whisper-v1.8.4-{suffix}"
+        is_zip = False
+        exe_name = "whisper-server"
+
+    url = fallback
+    try:
+        req = urllib.request.Request(
+            "https://api.github.com/repos/lemonade-sdk/whisper.cpp-rocm/releases/latest",
+            headers={"User-Agent": "badwords-self-heal"},
+        )
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            import json
+            rel = json.loads(resp.read().decode("utf-8"))
+            for asset in rel.get("assets") or []:
+                dl = str(asset.get("browser_download_url", ""))
+                if dl.endswith(suffix):
+                    url = dl
+                    break
+    except Exception:
+        pass
+
+    import tempfile, zipfile, tarfile
+    with tempfile.TemporaryDirectory() as tmp:
+        arc = os.path.join(tmp, "wcpp.zip" if is_zip else "wcpp.tar.gz")
+        req_dl = urllib.request.Request(url, headers={"User-Agent": "badwords-self-heal"})
+        with urllib.request.urlopen(req_dl, timeout=60) as resp:
+            with open(arc, "wb") as out_f:
+                shutil.copyfileobj(resp, out_f)
+        ext = os.path.join(tmp, "ext")
+        os.makedirs(ext, exist_ok=True)
+        if is_zip:
+            with zipfile.ZipFile(arc, "r") as zf:
+                zf.extractall(ext)
+        else:
+            with tarfile.open(arc, "r:gz") as tf:
+                tf.extractall(ext)
+        src_folder = None
+        for root, _dirs, files in os.walk(ext):
+            if exe_name in files:
+                src_folder = root
+                break
+        if src_folder:
+            os.makedirs(wcpp_dir, exist_ok=True)
+            for fname in os.listdir(src_folder):
+                sp = os.path.join(src_folder, fname)
+                if not os.path.isfile(sp):
+                    continue
+                if fname == exe_name or fname.endswith((".dll", ".dylib")) or ".so" in fname:
+                    dp = os.path.join(wcpp_dir, fname)
+                    shutil.copy2(sp, dp)
+                    if os.name != "nt":
+                        os.chmod(dp, 0o755)
+    return bool(_find_whisper_server(abs_src))
+
+
 def ensure_components(src_dir):
     """Check core packages and repair missing ones only with explicit user consent."""
     abs_src = os.path.abspath(src_dir)
+    drv_major = nvidia_driver_major()
+    has_nvidia_cuda = bool(drv_major is not None and drv_major >= 525 and sys.platform != "darwin")
+    soft_req = SOFT_REQUIRED + (NVIDIA_REQUIRED if has_nvidia_cuda else ())
+
     hard_missing = missing_packages(HARD_REQUIRED)
-    soft_missing = missing_packages(SOFT_REQUIRED)
+    soft_missing = missing_packages(soft_req)
+    wcpp_missing = (not has_nvidia_cuda) and (sys.platform != "darwin") and (not _find_whisper_server(abs_src)) and ("faster_whisper" not in soft_missing)
     all_missing = hard_missing + soft_missing
 
-    if not all_missing:
+    if not all_missing and not wcpp_missing:
         return
 
     if _is_dev_mode(abs_src):
         if not hard_missing:
+            missing_desc = list(soft_missing) + (["whisper-server"] if wcpp_missing else [])
             sys.stderr.write(
                 "[BadWords DEV] Optional runtime packages missing ({0}); skipping self-heal.\n".format(
-                    ", ".join(soft_missing)
+                    ", ".join(missing_desc)
                 )
             )
             sys.stderr.flush()
@@ -330,15 +462,15 @@ def ensure_components(src_dir):
         return
 
     title = t("heal_title", src_dir=abs_src)
-    pkg_list = ", ".join(PIP_NAMES.get(m, m) for m in all_missing)
-    drv_major = nvidia_driver_major() if "faster_whisper" in all_missing else None
+    pkg_labels = [PIP_NAMES.get(m, m) for m in all_missing]
+    if wcpp_missing:
+        pkg_labels.append("whisper-server")
+    pkg_list = ", ".join(pkg_labels)
     include_cuda = bool(
         "faster_whisper" in all_missing
-        and drv_major is not None
-        and drv_major >= 525
-        and sys.platform != "darwin"
+        and has_nvidia_cuda
     )
-    size_hint = "~400 MB + ~1200 MB (NVIDIA CUDA)" if include_cuda else "~400 MB"
+    size_hint = "~400 MB + ~1200 MB (NVIDIA CUDA)" if include_cuda else "~250 MB"
 
     prompt = t("heal_prompt", src_dir=abs_src, packages=pkg_list, size=size_hint)
     btn_repair = t("heal_btn_repair", src_dir=abs_src)
@@ -385,17 +517,21 @@ def ensure_components(src_dir):
             sys.exit(EXIT_FATAL_REPORTED)
         return
 
-    cmd = build_repair_command(venv_py, all_missing, driver_major=drv_major)
-    if not cmd:
-        return
+    cmd = build_repair_command(venv_py, all_missing, driver_major=drv_major) if all_missing else None
+    if cmd:
+        log_path = primary_log_hint(abs_src)
+        progress_label = t("heal_progress", src_dir=abs_src)
+        code, out = _run_pip_repair(cmd, title, progress_label, log_path)
+        if code != 0:
+            tail = "\n".join((out or "").strip().splitlines()[-8:])
+            show_fatal("heal_failed", error_text=tail or "pip exited with code {0}".format(code), src_dir=abs_src)
+            sys.exit(EXIT_FATAL_REPORTED)
 
-    log_path = primary_log_hint(abs_src)
-    progress_label = t("heal_progress", src_dir=abs_src)
-    code, out = _run_pip_repair(cmd, title, progress_label, log_path)
-    if code != 0:
-        tail = "\n".join((out or "").strip().splitlines()[-8:])
-        show_fatal("heal_failed", error_text=tail or "pip exited with code {0}".format(code), src_dir=abs_src)
-        sys.exit(EXIT_FATAL_REPORTED)
+    if wcpp_missing:
+        try:
+            ensure_whisper_server_binary(abs_src)
+        except Exception as exc:
+            _append_log(primary_log_hint(abs_src), f"\n[SelfHeal whisper-server] {exc}\n")
 
     if is_in_resolve_process():
         show_message(title, t("heal_done_resolve", src_dir=abs_src), error=False)

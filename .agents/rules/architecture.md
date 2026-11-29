@@ -6,11 +6,11 @@ description: Architecture zones, cementing rules, UI quality, crash-report workf
 # BadWords Architecture & Rules
 
 ## 0. Product Owner, Learning & Audit Workflow
-- **Language & Scenarios**: Reply in plain **Polish** using `-` only; code/comments/logs/docs/commits in **English** (`src/i18n/*.json` for UI). User is **Product Owner**, not a coder-explain via **real user-side scenarios** (clicks, screen symptoms), never dry slogans, code, or tracebacks unless asked.
-- **Audit-First**: Inspect **read-only** first. Never silently delete workarounds-explain failures they prevent and ask numbered decisions first.
+- **Language & Scenarios**: Reply in plain **Polish** using `-` only; code/docs/commits in **English** (`src/i18n/*.json` for UI). User is **Product Owner**, not a coder-explain via **real user scenarios** (clicks, screen symptoms), no dry slogans, code, or tracebacks unless asked.
+- **Audit-First**: Inspect **read-only** first. Never silently delete workarounds-explain failures prevented and ask numbered decisions first.
 - **Self-Learning**: Capture PO expectations in `.agents/rules/lessons_and_standards.md` + `docs/PO_STANDARDS.md`.
-- **Crash Reports (`raport/open/`)**: On every code change (unless PO opts out), check `raport/open/` (never edit `resolved/`; warn if unmounted), resolve relevant bugs (`report.json` + move to `resolved/`), and include a Polish section explaining open errors' symptoms, cause, and fix.
-- **Reddit Devlogs (`r/badwordsapp`)**: After every change (unless PO opts out), use `.agents/skills/reddit-devlog/SKILL.md` -> English post in `devlogs/YYYY-MM-DD_<slug>/post.md` (EN UI PNGs ONLY when visuals changed).
+- **Crash Reports (`raport/open/`)**: On code changes (unless PO opts out), check `raport/open/` (never edit `resolved/`; warn if unmounted), resolve bugs (`report.json` -> `resolved/`), and add a Polish section on open errors' symptoms, cause, and fix.
+- **Reddit Devlogs (`r/badwordsapp`)**: After changes (unless PO opts out), use `.agents/skills/reddit-devlog/SKILL.md` -> English `devlogs/YYYY-MM-DD_<slug>/post.md` (EN PNGs ONLY if visuals changed).
 - **Cementing**: Decouple modules. On closure: `# INVARIANT:`, tests, `docs/CEMENTED.md`, `[x]` in `ROADMAP_CEMENTING.md`, 3-4 word bullet in Sec. 3 (`<4,000` chars).
 
 ## 1. 3-Zone Architecture
@@ -33,6 +33,7 @@ description: Architecture zones, cementing rules, UI quality, crash-report workf
 8. Unified UI scaling
 9. i18n, vector UI & theme
 10. macOS UX, Bridge & search
+11. ASR v2 & word edits
 
 ## 4. Coding & Verification Rules
 1. **No Monoliths**: Keep subpackages focused; do not bloat `main_window.py`.

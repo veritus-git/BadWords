@@ -91,7 +91,7 @@ WHISPER_PROMPTS = {
     # Greek
     "el": "εμ, δηλαδή... εμ-εμ-εμ, εμ, εμ... δηλαδή δηλαδή... δηλαδή δηλαδή... εμ... εμ, εμ, εμ... mhm.",
     # English
-    "en": "Umm, yyy... th-the, the, the... I mean... I mean, it is... it is just... wha... what... o-o-ok. So, so, so... mhm.",
+    "en": "Umm, uh... th-the, the, the... I mean... I mean, it is... it is just... wha... what... o-o-ok. So, so, so... mhm.",
     # Spanish
     "es": "Eh, mmm... e-e-el, el, el... o sea... o sea, es que... es que... b-b-bueno, bueno, bueno. S-s-si... mhm.",
     # Estonian — generated native fillers

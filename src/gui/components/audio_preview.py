@@ -53,7 +53,6 @@ from gui.widgets.buttons import ToggleSwitch, AnimatedPlayerButton, AudioToggleT
 from gui.widgets.sliders import JumpSlider
 from gui.components.video_preview import VideoPreviewWidget
 from gui.components.waveform_timeline import WaveformTimelineWidget
-from gui.components.lab_offset_bar import LabOffsetBarWidget
 from osdoc import log_info, log_error
 
 
@@ -83,6 +82,8 @@ class PreviewToggleBtn(QPushButton):
             svg_name = "timeline-preview.svg"
         elif mode == "skip_cuts":
             svg_name = "skip-cuts.svg"
+        elif mode == "word_bounds":
+            svg_name = "word-cuts.svg"
         else:
             svg_name = "video-preview.svg"
         svg_path = get_layout_icon_path(svg_name)
@@ -378,6 +379,18 @@ class AudioPreviewWidget(QFrame):
         self.btn_skip_cuts.clicked.connect(self.toggle_skip_cuts)
         left_layout.addWidget(self.btn_skip_cuts)
 
+        # Word boundary lines visibility toggle on zoomed waveform
+        self.btn_word_bounds = PreviewToggleBtn("word_bounds", parent=self)
+        word_bounds_pref = bool(prefs.get("show_word_bounds", prefs.get("exp_show_word_bounds", True)))
+        self.show_word_bounds = word_bounds_pref
+        self.btn_word_bounds.setChecked(word_bounds_pref)
+        self.btn_word_bounds.setToolTip(
+            self.main_window.txt("tt_toggle_word_bounds", "Show word boundaries on zoomed waveform")
+            if self.main_window else "Show word boundaries on zoomed waveform"
+        )
+        self.btn_word_bounds.clicked.connect(self.toggle_word_bounds)
+        left_layout.addWidget(self.btn_word_bounds)
+
         left_layout.addStretch()
 
         # --- Center Section: Playback Controls ---
@@ -428,10 +441,6 @@ class AudioPreviewWidget(QFrame):
         controls_layout.addWidget(right_widget, 2, Qt.AlignRight | Qt.AlignVCenter)
 
         self.content_layout.addWidget(self.controls_widget)
-
-        # 5.5 Experimental ASR Lab: Live Offset Calibration Bar
-        self.lab_offset_bar = LabOffsetBarWidget(self.content_widget, main_window)
-        self.content_layout.addWidget(self.lab_offset_bar)
 
         # 6. Bottom Media Container: Video Preview + Timeline Preview (matching Screenshot 1!)
         self.media_container = QWidget()
@@ -517,6 +526,17 @@ class AudioPreviewWidget(QFrame):
         if self.main_window and hasattr(self.main_window, "engine"):
             try:
                 self.main_window.engine.save_preferences({"preview_skip_cuts": self.skip_cuts})
+            except Exception:
+                pass
+
+    def toggle_word_bounds(self) -> None:
+        """Toggles visibility of zoomed word boundary lines on the waveform."""
+        self.show_word_bounds = self.btn_word_bounds.isChecked()
+        if hasattr(self, "waveform_timeline") and self.waveform_timeline:
+            self.waveform_timeline.set_show_word_bounds(self.show_word_bounds)
+        if self.main_window and hasattr(self.main_window, "engine"):
+            try:
+                self.main_window.engine.save_preferences({"show_word_bounds": self.show_word_bounds})
             except Exception:
                 pass
 
@@ -830,8 +850,6 @@ class AudioPreviewWidget(QFrame):
 
     def _get_expanded_target_height(self) -> int:
         h = self.controls_widget.sizeHint().height()
-        if hasattr(self, "lab_offset_bar") and self.lab_offset_bar and self.lab_offset_bar.isVisible():
-            h += self.lab_offset_bar.height()
         if self.show_timeline or self.show_video:
             target_h, _ = self._get_media_target_size()
             h += target_h + config.S(14)
@@ -914,8 +932,6 @@ class AudioPreviewWidget(QFrame):
 
         self.lbl_status.show()
         self.controls_widget.hide()
-        if hasattr(self, "lab_offset_bar") and self.lab_offset_bar:
-            self.lab_offset_bar.hide()
         if self.slider_seek:
             self.slider_seek.hide()
         self.media_container.hide()
@@ -1005,10 +1021,6 @@ class AudioPreviewWidget(QFrame):
         # Restore UI controls
         self.lbl_status.hide()
         self.controls_widget.show()
-        if hasattr(self, "lab_offset_bar") and self.lab_offset_bar:
-            self.lab_offset_bar.show()
-            self.lab_offset_bar.sync_from_prefs()
-            self.lab_offset_bar.set_engine_from_words(words)
         if self.slider_seek:
             self.slider_seek.show()
         self._apply_modularity_state()

@@ -2569,6 +2569,56 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             self.text_canvas._calculate_layout()
             self.text_canvas.update()
 
+    def _rebuild_segments_and_refresh_editor(self):
+        """Re-indexes word IDs, updates segment bounds, and refreshes canvas, waveform, and autosave."""
+        if not hasattr(self, 'text_canvas'):
+            return
+        words = getattr(self.text_canvas, 'words_data', None) or []
+        segments_data = []
+        current_seg = []
+
+        for idx, w in enumerate(words):
+            if not isinstance(w, dict):
+                continue
+            w['id'] = idx
+            if w.get('is_segment_start') and current_seg:
+                segments_data.append(current_seg)
+                current_seg = []
+            current_seg.append(w)
+        if current_seg:
+            segments_data.append(current_seg)
+
+        for seg in segments_data:
+            if not seg:
+                continue
+            real_toks = [x for x in seg if x.get('type') != 'silence']
+            s0 = float(real_toks[0].get('start', 0.0)) if real_toks else float(seg[0].get('start', 0.0))
+            e0 = float(real_toks[-1].get('end', s0)) if real_toks else float(seg[-1].get('end', s0))
+            for x in seg:
+                x['seg_start'] = s0
+                x['seg_end'] = e0
+
+        self.segments_data = segments_data
+        ch_idx = getattr(self, '_current_chapter_idx', -1)
+        chapters = getattr(self, '_chapters', None) or []
+        if 0 <= ch_idx < len(chapters):
+            chapters[ch_idx]['words'] = self._get_clean_words_data()
+
+        if hasattr(self.text_canvas, 'recalculate_layout'):
+            self.text_canvas.recalculate_layout()
+        else:
+            self.text_canvas._calculate_layout()
+        self.text_canvas.update()
+
+        if hasattr(self, 'waveform_timeline') and self.waveform_timeline:
+            self.waveform_timeline.set_words_data(words)
+
+        if hasattr(self, '_refresh_cut_preview'):
+            self._refresh_cut_preview()
+
+        if getattr(self, 'autosave_manager', None) and hasattr(self, '_build_autosave_payload'):
+            self.autosave_manager.schedule(self._build_autosave_payload)
+
     def _calculate_visual_layer(self, word_obj: dict) -> str:
         """
         Non-Destructive Two-Layer Engine.
@@ -3437,8 +3487,6 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             canvas = getattr(self, 'text_canvas', None)
             words = canvas.words_data if canvas else []
             self.audio_preview.waveform_timeline.set_words_data(words)
-            if hasattr(self.audio_preview, 'lab_offset_bar') and self.audio_preview.lab_offset_bar:
-                self.audio_preview.lab_offset_bar.set_engine_from_words(words)
 
     def _update_silence_stats(self, surviving_ops, cut_ops, total_dur):
         """Show how many pauses the current silence settings cut or mark, and how much time."""
@@ -4302,15 +4350,19 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             self.lbl_processing_status.setText(self.txt("status_whisper_init", "Initializing transcription..."))
 
         # ── First-run hint: check if chosen model has been run before ────────────
-        raw_model_for_check = self._combo_model.text() if hasattr(self, '_combo_model') else 'Medium'
+        _prefs_hint = self.engine.load_preferences() or {}
+        raw_model_for_check = str(_prefs_hint.get('model') or 'large-v3')
         model_key = raw_model_for_check.split()[0].lower()
-        if "Turbo" in raw_model_for_check: model_key = 'large-v3-turbo'
-        if model_key == 'large': model_key = 'large-v3'
+        if "turbo" in raw_model_for_check.lower():
+            model_key = 'large-v3-turbo'
+        elif model_key == 'large':
+            model_key = 'large-v3'
 
-        # Check for marker file (MLX engine keeps its own model folder; Auto/GPU use it on Apple Silicon)
+        # Check for marker file (ASR v2 resolves backend dynamically for folder check)
         _dev = (self.engine.load_preferences() or {}).get('device', 'auto').upper()
-        _use_mlx = self.engine.use_mlx_for("GPU" if _dev in ("AUTO", "GPU") else "CPU")
-        model_folder_name = self.engine.model_cache_folder(model_key, _use_mlx)
+        _asr_be, _ = self.engine.resolve_transcription_backend(_dev)
+        _use_mlx = (_asr_be == "mlx")
+        model_folder_name = self.engine.model_cache_folder(model_key, _use_mlx, backend=_asr_be)
         marker_path = os.path.join(self.engine.models_dir, model_folder_name, ".badwords_initialized")
         _is_first_model_run = not os.path.exists(marker_path)
 
@@ -4404,13 +4456,14 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                     lang_code = code
                     break
                     
-        raw_model = self._combo_model.text() if hasattr(self, '_combo_model') else 'Medium'
-        if "Turbo" in raw_model:
+        _current_prefs = self.engine.load_preferences() or {}
+        raw_model = str(_current_prefs.get('model') or 'large-v3')
+        if "turbo" in raw_model.lower():
             model = 'large-v3-turbo'
         elif "large" in raw_model.lower():
             model = 'large-v3'
         else:
-            model = raw_model.split()[0].lower() # Fixes capital letter issue for Whisper
+            model = raw_model.split()[0].lower()
 
         # Read selected timeline and audio tracks
         selected_tl = getattr(self, 'combo_tl_0', None)
@@ -4423,13 +4476,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         selected_track_names = list(selected_tracks_combo.selected_items) if selected_tracks_combo else []
         track_indices = self._track_names_to_indices(selected_tl_name, selected_track_names)
 
-        _current_prefs = self.engine.load_preferences() or {}
         _device_val = _current_prefs.get('device', 'auto').upper()
         if _device_val == 'AUTO': _device_val = 'Auto'
-        
-        from engine.experimental_asr import engine_id_from_label
-        raw_exp_engine = self._combo_exp_engine.text() if hasattr(self, '_combo_exp_engine') else 'og_legacy'
-        exp_engine_id = engine_id_from_label(raw_exp_engine)
 
         settings = {
             "lang": lang_code,
@@ -4441,7 +4489,6 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             "expected_script": self.text_script.toPlainText(),
             "source_file": source_file_path,
             "source_files": source_files if is_file_source else None,
-            "exp_asr_engine": exp_engine_id,
         }
 
         # 4. Start QThread targeting self.engine.run_analysis_pipeline()

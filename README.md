@@ -43,7 +43,7 @@
 
 Instead of scrubbing through hours of audio on a timeline to find silences, retakes, and filler words, BadWords transforms your rough-cutting workflow into an easy, intuitive text-editing experience.
 
-It uses local AI (Faster-Whisper & Apple MLX) to give you an ultra-precise verbatim transcript of your dialogue. You can color-code mistakes, compare it against your original script, tune silence cuts live in real time, preview cuts before assembling, and with one click, send the processed timeline back to Resolve — complete with markers, linked clips, and cuts — or export an interchange timeline for your editor of choice.
+It uses local AI (Faster-Whisper CUDA, whisper.cpp Vulkan/CPU, Apple MLX, and ONNX forced word alignment) to give you an ultra-precise verbatim transcript of your dialogue. You can color-code mistakes, compare it against your original script, tune silence cuts live in real time, preview cuts and adjust word edges before assembling, and with one click, send the processed timeline back to Resolve - complete with markers, linked clips, and cuts - or export an interchange timeline for your editor of choice.
 
 BadWords does **80% of the tedious work for you** (cutting tight silences, marking obvious bloopers), leaving only the creative polishing to you.
 
@@ -117,7 +117,7 @@ In version 4.0, BadWords features a **brand new Graphical User Interface** for e
   <img src="repo/gui_setup_preview.png" alt="BadWords GUI Setup Preview" width="70%">
 </p>
 
-5. **Confirm the install path** (~4GB for core files + AI models), or browse/type in a custom destination path.
+5. **Confirm the install path** (~2.1-2.6GB for CPU/Vulkan/MLX or ~4.9-5.5GB for NVIDIA CUDA, plus 1-4GB for AI models), or browse/type in a custom destination path.
 6. Wait for the setup to finish. When it's done you can simply Launch BadWords as normal desktop app or open it from DaVinci Resolve: **Workspace** → **Scripts** → **BadWords**
 
 <br>
@@ -145,7 +145,7 @@ If your system blocks the graphical window, the terminal setup offers **100% of 
 
 1. **Press `1`** for standard installation.
 2. Choose whether to create **Desktop and Start Menu shortcuts** (`Y/n`).
-3. Provide a path where you want BadWords (~4GB) and your chosen AI models to be installed, or simply **press Enter** to use the default location.
+3. Provide a path where you want BadWords (~2.1-5.5GB depending on GPU tier) and your chosen AI models to be installed, or simply **press Enter** to use the default location.
 4. Wait for the download and setup to complete.
 5. Press **Enter** to launch BadWords (or **n** to skip it).
 
@@ -293,9 +293,17 @@ Depending on whether you use **Standalone Mode**, **DaVinci Resolve Studio**, or
 ---
 
 ## <img src="repo/icons/list-checks.svg" alt="Requirements" width="30" height="30" valign="text-bottom"> Requirements
-- **App:** DaVinci Resolve (Free or Studio, including Mac App Store edition)
-- **Hardware:** NVIDIA GPU highly recommended for acceleration (CPU-only mode is available).
-- **Disk Space:** ~4GB free space for the app, plus 1–5GB depending on your chosen AI models.
+- **NLE / Export:** DaVinci Resolve (Free or Studio, including Mac App Store edition), or standalone mode exporting XML / FCPXML / OTIO / EDL for Premiere Pro, Final Cut Pro, and Vegas
+- **Hardware (Minimum / CPU):** 64-bit x86_64 or Apple Silicon CPU, 8 GB RAM - runs 100% locally via quantized `whisper.cpp` (`q5_0`) + CPU ONNX forced alignment
+- **Hardware (Recommended / GPU):**
+  - **NVIDIA GPU:** CUDA 12 acceleration via `faster-whisper` (driver >= 525 / CUDA 12.x, >= 4-6 GB VRAM for `large-v3`)
+  - **AMD Radeon / Intel Arc GPU:** Vulkan GPU acceleration via `whisper.cpp` (`q5_0`) on Windows and Linux
+  - **macOS Apple Silicon (M1-M5):** Native Metal/MLX acceleration via `mlx-whisper`
+- **Disk Space:**
+  - **Vulkan GPU / CPU-only (Windows/Linux):** ~2.1-2.6 GB free space for app + ONNX runtime
+  - **Apple Silicon (macOS):** ~3.0 GB free space for app + MLX runtime
+  - **NVIDIA CUDA 12:** ~4.9-5.5 GB free space for app + cuBLAS/cuDNN runtime
+  - **AI & Alignment Models:** +1-4 GB depending on chosen Whisper model (`large-v3` default) and ONNX word aligner (`wav2vec2` EN ~95 MB, `MMS-FA` multilingual ~317 MB)
 
 ---
 
