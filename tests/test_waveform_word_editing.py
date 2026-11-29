@@ -850,6 +850,245 @@ class TestWaveformAndWordEditing(unittest.TestCase):
             mw.close()
             QApplication.processEvents()
 
+    def test_silence_normalization_overrides_cut_and_mark_modes(self):
+        """
+        End-to-end verification of:
+        1) Static speech loudness normalization (-16 LUFS + highpass=80Hz) strictly for silence detection
+           across quiet vs loud real WAVs (plus caching),
+        2) 1A cut edges always draggable even with Word cuts OFF,
+        3) 2A silence edge drag auto-protected against global silence slider changes + optional padlock,
+        4) Suppress single silence (with subtle dashed cue & RMB restore) + RMB Add manual silence block,
+        5) Full parity between Detect & Cut Silence and Detect & Mark Silence + Undo/Redo + PNG render.
+        """
+        import tempfile
+        import wave
+        from engine.audio_engine import AudioEngine
+        from osdoc import OSDoctor
+        from gui.components.audio_preview import AudioPreviewWidget
+        from gui.components.waveform_timeline import WaveformPeaks
+        from handlers.undo_manager import UndoManager
+        from PySide6.QtWidgets import QMainWindow
+
+        # --- Part 1: Real FFmpeg static LUFS normalization for silence detection ---
+        engine = AudioEngine(OSDoctor(), None)
+        sr = 48000
+        t = np.linspace(0.0, 3.0, sr * 3, endpoint=False)
+        # 1.0s speech tone (440 Hz) + 1.0s pause with subtle 50 Hz mains hum + 1.0s speech tone
+        speech_env = ((t < 1.0) | (t >= 2.0)).astype(np.float64)
+        tone = np.sin(2.0 * np.pi * 440.0 * t) * speech_env
+        hum50 = 0.015 * np.sin(2.0 * np.pi * 50.0 * t)  # low-frequency rumble below 80 Hz
+
+        loud_sig = np.clip((0.50 * tone + hum50) * 32767.0, -32768, 32767).astype(np.int16)
+        quiet_sig = np.clip((0.06 * tone + hum50 * 0.12) * 32767.0, -32768, 32767).astype(np.int16)
+
+        with tempfile.TemporaryDirectory() as tmpd:
+            loud_wav = os.path.join(tmpd, "loud.wav")
+            quiet_wav = os.path.join(tmpd, "quiet.wav")
+            for p, arr in ((loud_wav, loud_sig), (quiet_wav, quiet_sig)):
+                with wave.open(p, "wb") as wf:
+                    wf.setnchannels(1)
+                    wf.setsampwidth(2)
+                    wf.setframerate(sr)
+                    wf.writeframes(arr.tobytes())
+
+            gain_loud = engine.measure_silence_norm_gain_db(loud_wav)
+            gain_quiet = engine.measure_silence_norm_gain_db(quiet_wav)
+            # Quiet recording receives significantly higher static gain than loud recording
+            self.assertGreater(gain_quiet, gain_loud + 10.0)
+            # Cache hit returns identical value immediately
+            self.assertEqual(engine.measure_silence_norm_gain_db(quiet_wav), gain_quiet)
+
+            sil_loud = engine.detect_silence(loud_wav, -42.0, 0.2, normalize_for_silence=True)
+            sil_quiet = engine.detect_silence(quiet_wav, -42.0, 0.2, normalize_for_silence=True)
+            self.assertEqual(len(sil_loud), 1)
+            self.assertEqual(len(sil_quiet), 1)
+            # Both loud and quiet WAVs detect the exact 1.0s - 2.0s pause despite 50Hz hum and 18 dB level gap!
+            self.assertAlmostEqual(sil_loud[0]["s"], 1.0, delta=0.08)
+            self.assertAlmostEqual(sil_loud[0]["e"], 2.0, delta=0.08)
+            self.assertAlmostEqual(sil_quiet[0]["s"], 1.0, delta=0.08)
+            self.assertAlmostEqual(sil_quiet[0]["e"], 2.0, delta=0.08)
+
+        # --- Part 2: Interactive 1A/2A Silence Overrides, Cut vs Mark parity, Undo/Redo, PNG ---
+        import json
+        with open(ROOT / "src" / "i18n" / "en.json", "r", encoding="utf-8") as _ef:
+            _en_i18n = json.load(_ef)
+
+        class _SilMW(QMainWindow):
+            def __init__(self):
+                super().__init__()
+                self.engine = AudioEngine(OSDoctor(), None)
+                self._prefs = {
+                    "silence_cut": True,
+                    "silence_mark": False,
+                    "silence_keep": 0.0,
+                    "panel_silence_min_dur": 0.2,
+                    "show_word_bounds": False,  # 1A: test with Word cuts OFF first!
+                    "timeline_snap": True,
+                    "show_video_preview": False,
+                }
+                self.engine.load_preferences = lambda: dict(self._prefs)
+                self.engine.save_preferences = lambda p: self._prefs.update(p)
+                self.text_canvas = type("C", (), {"words_data": [], "update": lambda _s: None})()
+                self.undo_manager = UndoManager(self, self.text_canvas)
+
+            def txt(self, key, default=""):
+                return _en_i18n.get(key) or default or key
+
+            def _refresh_cut_preview(self):
+                if hasattr(self, "audio_preview"):
+                    self.audio_preview.waveform_timeline.set_words_data(self.text_canvas.words_data)
+
+        mw = _SilMW()
+        dock = AudioPreviewWidget(mw, main_window=mw)
+        mw.audio_preview = dock
+        wt = dock.waveform_timeline
+        try:
+            words = [
+                {
+                    "id": 1, "text": "hello", "start": 0.20, "end": 0.90, "status": "normal",
+                    "meta_asr_version": 2,
+                    "meta_global_silence": [
+                        {"s": 2.20, "e": 2.80},
+                        {"s": 4.20, "e": 4.90},
+                    ],
+                },
+                {"id": 2, "text": "world", "start": 0.95, "end": 1.40, "status": "normal"},
+                {"id": 3, "text": "mistake", "start": 1.45, "end": 2.10, "status": "bad"},
+                {"id": 4, "text": "next", "start": 2.85, "end": 4.10, "status": "normal"},
+                {"id": 5, "text": "end", "start": 4.95, "end": 5.80, "status": "normal"},
+            ]
+            mw.text_canvas.words_data = words
+            n_pts = 600
+            peaks = WaveformPeaks(
+                peaks_max=np.full(n_pts, 0.5, dtype=np.float32),
+                peaks_min=np.full(n_pts, -0.5, dtype=np.float32),
+                peaks_rms=np.full(n_pts, 0.25, dtype=np.float32),
+                duration=6.0,
+                sample_rate=48000,
+                points_per_second=100,
+            )
+            dock.resize(1040, dock.sizeHint().height())
+            wt.set_waveform_data(peaks, clip_name="Silence Editing Demo")
+            wt.set_show_word_bounds(False)  # 1A: Word cuts OFF!
+            wt.set_words_data(words)
+
+            # 1A: Even with Word cuts OFF, outer color-cut borders (word 2->3 and 3->4) AND silence edges are exposed!
+            word_h_off = wt.get_word_boundary_handles()
+            word_ids_off = [h["id"] for h in word_h_off]
+            self.assertNotIn("1:start", word_ids_off)  # normal -> normal hidden when Word cuts OFF
+            self.assertIn("2:start", word_ids_off)     # normal -> bad outer cut edge active!
+            self.assertIn("3:start", word_ids_off)     # bad -> normal outer cut edge active!
+
+            sil_h = wt.get_silence_boundary_handles()
+            self.assertEqual(len(sil_h), 4)  # 2 silence blocks * (start + end)
+
+            # 2A: Drag left edge of first silence block (2.20 -> 2.05) -> becomes slider-protected 'edited' override
+            first_start_id = sil_h[0]["id"]
+            self.assertTrue(wt.drag_boundary_to_time(first_start_id, 2.05))
+            ovs = words[0].get("meta_silence_overrides", [])
+            self.assertEqual(len(ovs), 1)
+            self.assertEqual(ovs[0]["mode"], "edited")
+            self.assertAlmostEqual(ovs[0]["s"], 2.05, places=4)
+
+            # Simulate global slider change (keep_pause=0.20s + new threshold detection shifting auto silences):
+            # Edited silence 1 MUST stay at exact 2.05-2.80s, while untouched silence 2 updates with the slider!
+            mw._prefs["silence_keep"] = 0.20
+            words[0]["meta_global_silence"] = [
+                {"s": 2.25, "e": 2.75},
+                {"s": 4.10, "e": 5.00},
+            ]
+            wt.set_words_data(words)
+            sil_segs = [s for s in wt._timeline_segments if s.get("type") == "silence_cut"]
+            self.assertEqual(len(sil_segs), 2)
+            self.assertAlmostEqual(sil_segs[0]["start_s"], 2.05, places=4)
+            self.assertAlmostEqual(sil_segs[0]["end_s"], 2.80, places=4)
+            # Untouched silence 2 shrunk by 0.20s keep_pause -> ~4.20 to ~4.90
+            self.assertAlmostEqual(sil_segs[1]["start_s"], 4.20, delta=0.03)
+            self.assertAlmostEqual(sil_segs[1]["end_s"], 4.90, delta=0.03)
+
+            # Reset keep_pause back to 0.0 and verify RMB menu + Suppress ("Keep this audio") + Restore
+            mw._prefs["silence_keep"] = 0.0
+            wt.set_words_data(words)
+            sil_segs = [s for s in wt._timeline_segments if s.get("type") == "silence_cut"]
+            menu_sil = wt.build_boundary_context_menu(silence_seg=sil_segs[1])
+            sil_actions = [a.data() for a in menu_sil.actions() if not a.isSeparator()]
+            self.assertEqual(sil_actions, ["toggle_silence_lock", "suppress_silence", "zoom_fit"])
+
+            # Suppress silence 2 -> turns back into normal kept audio with suppressed override
+            self.assertTrue(wt.suppress_silence_segment(sil_segs[1]))
+            sil_segs_after_sup = [s for s in wt._timeline_segments if s.get("type") == "silence_cut"]
+            self.assertEqual(len(sil_segs_after_sup), 1)
+            sup_ovs = [o for o in words[0]["meta_silence_overrides"] if o["mode"] == "suppressed"]
+            self.assertEqual(len(sup_ovs), 1)
+
+            # RMB on suppressed span offers "Restore automatic silence"
+            menu_sup = wt.build_boundary_context_menu(suppressed_ov=sup_ovs[0])
+            sup_actions = [a.data() for a in menu_sup.actions() if not a.isSeparator()]
+            self.assertEqual(sup_actions, ["restore_suppressed_silence", "zoom_fit"])
+
+            # RMB on normal green clip at 0.55s offers "Add silence block here"
+            menu_green = wt.build_boundary_context_menu(click_time_s=0.55)
+            green_actions = [a.data() for a in menu_green.actions() if not a.isSeparator()]
+            self.assertIn("add_manual_silence", green_actions)
+
+            # Add manual silence block at 0.55s and explicitly lock it -> shows padlock & blocks drags
+            man_ov = wt.add_manual_silence_at(0.55, default_dur=0.30)
+            self.assertIsNotNone(man_ov)
+            self.assertEqual(man_ov["mode"], "manual")
+            man_segs = [s for s in wt._timeline_segments if s.get("silence_override_id") == man_ov["id"]]
+            self.assertEqual(len(man_segs), 1)
+            self.assertTrue(wt.toggle_lock_silence_segment(man_segs[0]))
+            man_handles = [h for h in wt.get_silence_boundary_handles() if h.get("override_id") == man_ov["id"]]
+            self.assertTrue(len(man_handles) == 2 and all(h["is_locked"] for h in man_handles))
+            self.assertFalse(wt.drag_boundary_to_time(man_handles[0]["id"], 0.30))
+
+            # Render visual verification PNG showing:
+            # - Locked manual silence block at ~0.40-0.70s (gold padlock above waveform!)
+            # - Amber edited silence block at 2.05-2.80s (slider-protected, unlocked)
+            # - Suppressed silence dashed cue at 4.10-5.00s (kept green audio)
+            dock.show()
+            QApplication.processEvents()
+            wt.grab()
+            self.assertTrue(len(wt._padlock_hitboxes) >= 1)
+            self.assertTrue(len(wt._suppressed_span_hitboxes) >= 1)
+            png_sil = ROOT / "tests" / "artifacts" / "silence_editing_overrides.png"
+            dock.grab().save(str(png_sil))
+            self.assertTrue(png_sil.exists())
+
+            # Detect & Mark Silence parity: switching from Cut to Mark keeps all edited/manual/suppressed overrides!
+            mw._prefs["silence_cut"] = False
+            mw._prefs["silence_mark"] = True
+            wt.set_words_data(words)
+            mark_segs = [s for s in wt._timeline_segments if s.get("type") == "silence_mark" and not s.get("is_cut")]
+            self.assertEqual(len(mark_segs), 2)  # manual block + edited block (suppressed stays green!)
+            self.assertAlmostEqual(mark_segs[1]["start_s"], 2.05, places=4)
+            menu_mark = wt.build_boundary_context_menu(silence_seg=mark_segs[1])
+            self.assertIn("suppress_silence", [a.data() for a in menu_mark.actions()])
+
+            # Switching BOTH auto toggles OFF keeps explicitly hand-added manual silence cut active!
+            mw._prefs["silence_cut"] = False
+            mw._prefs["silence_mark"] = False
+            wt.set_words_data(words)
+            only_man = [s for s in wt._timeline_segments if s.get("type") == "silence_cut"]
+            self.assertEqual(len(only_man), 1)
+            self.assertEqual(only_man[0].get("silence_override_id"), man_ov["id"])
+
+            # Restore Cut mode, click padlock to unlock manual silence, restore suppressed silence, Undo/Redo!
+            mw._prefs["silence_cut"] = True
+            wt.set_words_data(words)
+            self.assertTrue(wt.click_padlock(man_handles[0]["id"]))
+            self.assertFalse(any(o.get("locked") for o in words[0]["meta_silence_overrides"] if o["id"] == man_ov["id"]))
+
+            self.assertTrue(wt.restore_suppressed_silence(sup_ovs[0]["id"]))
+            self.assertEqual(len([s for s in wt._timeline_segments if s.get("type") == "silence_cut"]), 3)
+            # Ctrl+Z undoes restore -> back to 2 silence cuts
+            mw.undo_manager.undo()
+            self.assertEqual(len([s for s in wt._timeline_segments if s.get("type") == "silence_cut"]), 2)
+        finally:
+            dock.close()
+            mw.close()
+            QApplication.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()

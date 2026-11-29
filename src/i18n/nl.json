@@ -673,5 +673,17 @@
     "shortcut_shuttle_stop": "Stoppen / Reset naar 1x (K)",
     "shortcut_shuttle_forward": "Afspelen / Versnellen (L)",
     "tt_final_duration_clock": "Uiteindelijke duur na knippen: {final} (Origineel: {orig}, Verwijderd: -{cut})",
-    "tt_word_bound_edited": "Handmatig aangepaste grens - Sleep om aan te passen (Alt schakelt snap uit, RMB om te vergrendelen of resetten)"
+    "tt_word_bound_edited": "Handmatig aangepaste grens - Sleep om aan te passen (Alt schakelt snap uit, RMB om te vergrendelen of resetten)",
+    "tt_silence_bound_locked": "Vergrendelde stilteknip (klik op slotje om te ontgrendelen; beschermd tegen schuifregelaars)",
+    "tt_silence_bound_edited": "Handmatige stiltegrens (beschermd tegen schuifregelaars - sleep om aan te passen, rechtsklik om te vergrendelen of te resetten)",
+    "tt_silence_bound_drag": "Sleep horizontaal om de stilteknip aan te passen (automatisch beschermd tegen schuifregelaars; rechtsklik voor opties)",
+    "tt_silence_suppressed": "Audio behouden (stilte uitgeschakeld) - rechtsklik om automatische stilte te herstellen",
+    "ctx_lock_silence": "Stilteblok vergrendelen",
+    "ctx_unlock_silence": "Stilteblok ontgrendelen",
+    "ctx_remove_manual_silence": "Handmatig stilteblok verwijderen",
+    "ctx_keep_silence_audio": "Deze audio behouden (stilte niet knippen)",
+    "ctx_unmark_silence": "Deze stilte niet markeren",
+    "ctx_reset_silence_auto": "Herstellen naar automatische stilte",
+    "ctx_restore_silence_auto": "Automatische stilte herstellen",
+    "ctx_add_silence_here": "Stilteblok hier toevoegen"
 }

@@ -673,5 +673,17 @@
     "shortcut_shuttle_stop": "Stopp / Tempo 1x zurücksetzen (K)",
     "shortcut_shuttle_forward": "Vorwärts / Schneller abspielen (L)",
     "tt_final_duration_clock": "Endgültige Länge nach Schnitten: {final} (Original: {orig}, Entfernt: -{cut})",
-    "tt_word_bound_edited": "Manuell angepasste Grenze - Ziehen zum Anpassen (Alt deaktiviert Einrasten, Rechtsklick: Sperren/Zurücksetzen)"
+    "tt_word_bound_edited": "Manuell angepasste Grenze - Ziehen zum Anpassen (Alt deaktiviert Einrasten, Rechtsklick: Sperren/Zurücksetzen)",
+    "tt_silence_bound_locked": "Gesperrter Stilleschnitt (Schloss klicken zum Entsperren; vor Reglern geschützt)",
+    "tt_silence_bound_edited": "Manuelle Stillegrenze (vor Reglern geschützt - ziehen zum Anpassen, Rechtsklick zum Sperren/Zurücksetzen)",
+    "tt_silence_bound_drag": "Horizontal ziehen, um Stilleschnitt anzupassen (automatisch vor Reglern geschützt; Rechtsklick für Optionen)",
+    "tt_silence_suppressed": "Audio behalten (Stille deaktiviert) - Rechtsklick zum Wiederherstellen der automatischen Stille",
+    "ctx_lock_silence": "Stilleblock sperren",
+    "ctx_unlock_silence": "Stilleblock entsperren",
+    "ctx_remove_manual_silence": "Manuellen Stilleblock entfernen",
+    "ctx_keep_silence_audio": "Dieses Audio behalten (Stille nicht schneiden)",
+    "ctx_unmark_silence": "Diese Stille nicht markieren",
+    "ctx_reset_silence_auto": "Auf automatische Stille zurücksetzen",
+    "ctx_restore_silence_auto": "Automatische Stille wiederherstellen",
+    "ctx_add_silence_here": "Stilleblock hier hinzufügen"
 }

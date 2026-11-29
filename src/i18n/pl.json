@@ -673,5 +673,17 @@
     "shortcut_shuttle_stop": "Zatrzymaj i resetuj 1x (K)",
     "shortcut_shuttle_forward": "Odtwórz / Przyspiesz (L)",
     "tt_final_duration_clock": "Finalna długość po cięciach: {final} (Oryginał: {orig}, Wycięto: -{cut})",
-    "tt_word_bound_edited": "Granica poprawiona ręcznie - Przeciągnij, aby poprawić (Alt wyłącza przyciąganie, PPM: zablokuj lub resetuj)"
+    "tt_word_bound_edited": "Granica poprawiona ręcznie - Przeciągnij, aby poprawić (Alt wyłącza przyciąganie, PPM: zablokuj lub resetuj)",
+    "tt_silence_bound_locked": "Zablokowana cisza (kliknij kłódkę, aby odblokować; chroniona przed suwakami)",
+    "tt_silence_bound_edited": "Ręczna granica ciszy (chroniona przed suwakami - przeciągnij, PPM aby zablokować lub zresetować)",
+    "tt_silence_bound_drag": "Przeciągnij poziomo, aby poprawić cięcie ciszy (automatycznie chronione przed suwakami; PPM dla opcji)",
+    "tt_silence_suppressed": "Zachowany fragment (cisza wyłączona) - kliknij PPM, aby przywrócić automatyczną ciszę",
+    "ctx_lock_silence": "Zablokuj blok ciszy",
+    "ctx_unlock_silence": "Odblokuj blok ciszy",
+    "ctx_remove_manual_silence": "Usuń ręczny blok ciszy",
+    "ctx_keep_silence_audio": "Zachowaj ten fragment (nie wycinaj ciszy)",
+    "ctx_unmark_silence": "Nie zaznaczaj tej ciszy",
+    "ctx_reset_silence_auto": "Przywróć automatyczną ciszę",
+    "ctx_restore_silence_auto": "Przywróć automatyczną ciszę",
+    "ctx_add_silence_here": "Dodaj blok ciszy tutaj"
 }

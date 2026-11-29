@@ -673,5 +673,17 @@
     "shortcut_shuttle_stop": "Parar / Redefinir 1x (K)",
     "shortcut_shuttle_forward": "Reproduzir / Acelerar (L)",
     "tt_final_duration_clock": "Duração final após cortes: {final} (Original: {orig}, Removido: -{cut})",
-    "tt_word_bound_edited": "Limite ajustado manualmente - Arraste para ajustar (Alt desativa imã, botão direito para bloquear ou redefinir)"
+    "tt_word_bound_edited": "Limite ajustado manualmente - Arraste para ajustar (Alt desativa imã, botão direito para bloquear ou redefinir)",
+    "tt_silence_bound_locked": "Corte de silêncio bloqueado (clique no cadeado para desbloquear; protegido dos controles)",
+    "tt_silence_bound_edited": "Limite manual de silêncio (protegido dos controles - arraste para ajustar, botão direito para bloquear ou redefinir)",
+    "tt_silence_bound_drag": "Arraste horizontalmente para ajustar o corte de silêncio (protegido automaticamente dos controles; botão direito para opções)",
+    "tt_silence_suppressed": "Áudio mantido (silêncio desativado) - clique com o botão direito para restaurar o silêncio automático",
+    "ctx_lock_silence": "Bloquear bloco de silêncio",
+    "ctx_unlock_silence": "Desbloquear bloco de silêncio",
+    "ctx_remove_manual_silence": "Remover bloco de silêncio manual",
+    "ctx_keep_silence_audio": "Manter este áudio (não cortar silêncio)",
+    "ctx_unmark_silence": "Não marcar este silêncio",
+    "ctx_reset_silence_auto": "Redefinir para silêncio automático",
+    "ctx_restore_silence_auto": "Restaurar silêncio automático",
+    "ctx_add_silence_here": "Adicionar bloco de silêncio aqui"
 }

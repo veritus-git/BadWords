@@ -673,5 +673,17 @@
     "shortcut_shuttle_stop": "Arrêter / Réinitialiser 1x (K)",
     "shortcut_shuttle_forward": "Lire / Accélérer (L)",
     "tt_final_duration_clock": "Durée finale après coupes: {final} (Original: {orig}, Supprimé: -{cut})",
-    "tt_word_bound_edited": "Limite ajustée manuellement - Glisser pour ajuster (Alt désactive aimant, clic droit: verrouiller ou réinitialiser)"
+    "tt_word_bound_edited": "Limite ajustée manuellement - Glisser pour ajuster (Alt désactive aimant, clic droit: verrouiller ou réinitialiser)",
+    "tt_silence_bound_locked": "Coupure de silence verrouillée (cliquez sur le cadenas pour déverrouiller; protégée des curseurs)",
+    "tt_silence_bound_edited": "Limite de silence manuelle (protégée des curseurs - faites glisser pour ajuster, clic droit pour verrouiller ou réinitialiser)",
+    "tt_silence_bound_drag": "Faites glisser horizontalement pour ajuster la coupure de silence (protégée automatiquement des curseurs; clic droit pour les options)",
+    "tt_silence_suppressed": "Audio conservé (silence désactivé) - clic droit pour restaurer le silence automatique",
+    "ctx_lock_silence": "Verrouiller le bloc de silence",
+    "ctx_unlock_silence": "Déverrouiller le bloc de silence",
+    "ctx_remove_manual_silence": "Supprimer le bloc de silence manuel",
+    "ctx_keep_silence_audio": "Conserver cet audio (ne pas couper le silence)",
+    "ctx_unmark_silence": "Ne pas marquer ce silence",
+    "ctx_reset_silence_auto": "Réinitialiser au silence automatique",
+    "ctx_restore_silence_auto": "Restaurer le silence automatique",
+    "ctx_add_silence_here": "Ajouter un bloc de silence ici"
 }

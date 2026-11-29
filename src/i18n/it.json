@@ -673,5 +673,17 @@
     "shortcut_shuttle_stop": "Stop / Ripristina 1x (K)",
     "shortcut_shuttle_forward": "Riproduci / Accelera (L)",
     "tt_final_duration_clock": "Durata finale dopo i tagli: {final} (Originale: {orig}, Rimosso: -{cut})",
-    "tt_word_bound_edited": "Limite regolato manualmente - Trascina per regolare (Alt disattiva aggancio, clic destro: blocca o ripristina)"
+    "tt_word_bound_edited": "Limite regolato manualmente - Trascina per regolare (Alt disattiva aggancio, clic destro: blocca o ripristina)",
+    "tt_silence_bound_locked": "Taglio silenzio bloccato (clicca sul lucchetto per sbloccare; protetto dai cursori)",
+    "tt_silence_bound_edited": "Bordo silenzio manuale (protetto dai cursori - trascina per regolare, tasto destro per bloccare o ripristinare)",
+    "tt_silence_bound_drag": "Trascina orizzontalmente per regolare il taglio del silenzio (protetto automaticamente dai cursori; tasto destro per opzioni)",
+    "tt_silence_suppressed": "Audio mantenuto (silenzio disattivato) - tasto destro per ripristinare il silenzio automatico",
+    "ctx_lock_silence": "Blocca blocco di silenzio",
+    "ctx_unlock_silence": "Sblocca blocco di silenzio",
+    "ctx_remove_manual_silence": "Rimuovi blocco di silenzio manuale",
+    "ctx_keep_silence_audio": "Mantieni questo audio (non tagliare il silenzio)",
+    "ctx_unmark_silence": "Non contrassegnare questo silenzio",
+    "ctx_reset_silence_auto": "Ripristina silenzio automatico",
+    "ctx_restore_silence_auto": "Ripristina silenzio automatico",
+    "ctx_add_silence_here": "Aggiungi blocco di silenzio qui"
 }

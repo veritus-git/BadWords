@@ -673,5 +673,17 @@
     "shortcut_shuttle_stop": "停止 / 重置 1x 速度 (K)",
     "shortcut_shuttle_forward": "播放 / 加速 (L)",
     "tt_final_duration_clock": "剪辑后最终时长: {final} (原始: {orig}, 已剪去: -{cut})",
-    "tt_word_bound_edited": "手动调整的边界 - 拖动以调整 (按住 Alt 禁用吸附，右键锁定或重置)"
+    "tt_word_bound_edited": "手动调整的边界 - 拖动以调整 (按住 Alt 禁用吸附，右键锁定或重置)",
+    "tt_silence_bound_locked": "静音剪辑已锁定（点击挂锁解锁；不受滑块影响）",
+    "tt_silence_bound_edited": "手动静音边界（不受滑块影响 - 拖动以调整，右键锁定或重置）",
+    "tt_silence_bound_drag": "水平拖动以调整静音剪辑（自动免受滑块影响；右键查看更多选项）",
+    "tt_silence_suppressed": "已保留此音频（静音已停用）- 右键恢复自动静音",
+    "ctx_lock_silence": "锁定静音块",
+    "ctx_unlock_silence": "解锁静音块",
+    "ctx_remove_manual_silence": "移除手动静音块",
+    "ctx_keep_silence_audio": "保留此音频（不剪切静音）",
+    "ctx_unmark_silence": "不标记此静音",
+    "ctx_reset_silence_auto": "重置为自动静音",
+    "ctx_restore_silence_auto": "恢复自动静音",
+    "ctx_add_silence_here": "在此处添加静音块"
 }

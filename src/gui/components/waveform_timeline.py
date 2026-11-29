@@ -16,8 +16,10 @@ cut range hatching (solid vs hatched), High-DPI scaling, and bidirectional playh
 
 from __future__ import annotations
 
+import copy
 import math
 import os
+import time
 from typing import Optional, List, Dict, Any, Tuple
 
 import numpy as np
@@ -193,15 +195,20 @@ class WaveformTimelineWidget(QWidget):
         # Multi-clip layout table (list of {start_s, end_s, name, track})
         self._clips_layout: List[Dict[str, Any]] = []
 
-        # Interactive word boundary handles, hover word span, snapping & 3.0s auto-lock grace
+        # Interactive word & silence boundary handles, hover spans, snapping & lock hitboxes
         self._hover_handle: Optional[Dict[str, Any]] = None
         self._hover_word_idx: Optional[int] = None
+        self._hover_suppressed_id: Optional[str] = None
         self._active_drag: Optional[Dict[str, Any]] = None
         self._snap_indicator: Optional[Tuple[float, str]] = None
         self._pending_lock_edges: Dict[Tuple[int, str], Tuple[Dict[str, Any], str]] = {}
         self._padlock_hitboxes: List[Tuple[QRectF, Dict[str, Any]]] = []
         self._line_hitboxes: List[Tuple[float, Dict[str, Any]]] = []
         self._word_span_hitboxes: List[Tuple[QRectF, int, Dict[str, Any]]] = []
+        self._silence_span_hitboxes: List[Tuple[QRectF, Dict[str, Any]]] = []
+        self._suppressed_span_hitboxes: List[Tuple[QRectF, Dict[str, Any]]] = []
+        self._silence_mark_mode: bool = False
+        self._silence_active_mode: bool = False
         self._auto_lock_timer = QTimer(self)
         self._auto_lock_timer.setSingleShot(True)
         self._auto_lock_timer.setInterval(self._AUTO_LOCK_MS)
@@ -554,6 +561,9 @@ class WaveformTimelineWidget(QWidget):
         if hasattr(self.main_window.engine, 'resolve_handler') and self.main_window.engine.resolve_handler:
             fps = getattr(self.main_window.engine.resolve_handler, 'fps', 60.0) or 60.0
 
+        self._silence_mark_mode = bool(prefs.get('silence_mark', False) and not prefs.get('silence_cut', False))
+        self._silence_active_mode = bool(prefs.get('silence_cut', False) or prefs.get('silence_mark', False))
+
         surviving_ops, cut_ops = self.main_window.engine.calculate_timeline_structure_with_cuts(
             self._words_data, fps, prefs
         )
@@ -574,14 +584,19 @@ class WaveformTimelineWidget(QWidget):
                 continue
             op_type = (op.get('type') or 'normal').lower()
             col = get_segment_color(op_type)
-            raw_segments.append({
+            seg_dict = {
                 "start_s": s_s,
                 "end_s": e_s,
                 "type": op_type,
                 "source_type": op_type,
                 "is_cut": False,
                 "color": col,
-            })
+            }
+            if op_type == "silence_mark":
+                seg_dict["silence_override_id"] = op.get("silence_override_id")
+                seg_dict["silence_override_mode"] = op.get("silence_override_mode")
+                seg_dict["silence_locked"] = bool(op.get("silence_locked", False))
+            raw_segments.append(seg_dict)
 
         for op in cut_ops:
             s_s = max(0.0, float(op.get('start_s', 0.0)))
@@ -593,14 +608,19 @@ class WaveformTimelineWidget(QWidget):
             cut_type = str(op.get('cut_type', 'silence_cut')).lower()
             source_type = str(op.get('source_type') or cut_type.replace('_cut', '')).lower()
             col = get_segment_color(source_type)
-            raw_segments.append({
+            seg_dict = {
                 "start_s": s_s,
                 "end_s": e_s,
                 "type": cut_type,
                 "source_type": source_type,
                 "is_cut": True,
                 "color": col,
-            })
+            }
+            if cut_type == "silence_cut":
+                seg_dict["silence_override_id"] = op.get("silence_override_id")
+                seg_dict["silence_override_mode"] = op.get("silence_override_mode")
+                seg_dict["silence_locked"] = bool(op.get("silence_locked", False))
+            raw_segments.append(seg_dict)
             self._cut_ranges.append((s_s, e_s, cut_type))
 
         raw_segments.sort(key=lambda s: s["start_s"])
@@ -1743,9 +1763,10 @@ class WaveformTimelineWidget(QWidget):
                     if d <= snap_tol_s:
                         candidates.append((d * 0.80, ot, "orig"))
 
-        # 3. Cut segment edges
+        # 3. Cut segment edges (skip self when dragging a silence edge)
+        self_sil = handle.get("silence_seg")
         for seg in self._timeline_segments:
-            if not seg.get("is_cut"):
+            if seg is self_sil or not seg.get("is_cut"):
                 continue
             for edge_t in (float(seg.get("start_s", -1.0)), float(seg.get("end_s", -1.0))):
                 if min_t <= edge_t <= max_t:
@@ -1782,14 +1803,286 @@ class WaveformTimelineWidget(QWidget):
         _, best_t, best_kind = candidates[0]
         return best_t, (best_t, best_kind)
 
+    # -------------------------------------------------------------------------
+    # Interactive Silence Overrides (2A: Auto-protected from sliders + Optional Lock)
+    # -------------------------------------------------------------------------
+
+    _MIN_SILENCE_DUR_S = 0.03
+
+    def _get_silence_overrides(self) -> List[Dict[str, Any]]:
+        if not self._words_data or not isinstance(self._words_data[0], dict):
+            return []
+        ov = self._words_data[0].get("meta_silence_overrides")
+        return ov if isinstance(ov, list) else []
+
+    def _set_silence_overrides(self, new_list: List[Dict[str, Any]]) -> None:
+        if not self._words_data or not isinstance(self._words_data[0], dict):
+            return
+        if new_list:
+            self._words_data[0]["meta_silence_overrides"] = new_list
+        else:
+            self._words_data[0].pop("meta_silence_overrides", None)
+
+    def _push_silence_undo(self, pre_overrides: List[Dict[str, Any]]) -> None:
+        if self.main_window and hasattr(self.main_window, "undo_manager") and self.main_window.undo_manager:
+            self.main_window.undo_manager.push({
+                "type": "silence_overrides",
+                "overrides": copy.deepcopy(pre_overrides),
+                "changes": True,
+            })
+
+    def _commit_silence_override_change(self, pre_overrides: List[Dict[str, Any]]) -> None:
+        self._push_silence_undo(pre_overrides)
+        self._recalculate_cut_ranges()
+        self._needs_pixmap_rebuild = True
+        self.word_timing_changed.emit()
+        if self.main_window and hasattr(self.main_window, "text_canvas") and self.main_window.text_canvas:
+            self.main_window.text_canvas.update()
+        self._schedule_autosave()
+        self.update()
+
+    def _ensure_silence_override_for_segment(self, seg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        if not self._words_data or not isinstance(self._words_data[0], dict):
+            return None
+        overrides = list(self._get_silence_overrides())
+        ov_id = seg.get("silence_override_id")
+        if ov_id:
+            for item in overrides:
+                if isinstance(item, dict) and item.get("id") == ov_id:
+                    return item
+        s_val = round(max(0.0, float(seg.get("start_s", 0.0))), 4)
+        e_val = round(max(s_val + self._MIN_SILENCE_DUR_S, float(seg.get("end_s", s_val + 0.1))), 4)
+        new_ov = {
+            "id": f"sil_{int(time.time() * 1000)}_{len(overrides)}",
+            "mode": "edited",
+            "s": s_val,
+            "e": e_val,
+            "orig_s": s_val,
+            "orig_e": e_val,
+            "locked": False,
+        }
+        overrides.append(new_ov)
+        self._set_silence_overrides(overrides)
+        seg["silence_override_id"] = new_ov["id"]
+        seg["silence_override_mode"] = new_ov["mode"]
+        return new_ov
+
+    def suppress_silence_segment(self, seg: Dict[str, Any]) -> bool:
+        """Disables a single auto/edited silence block (turning it back into kept audio), or removes a manual block."""
+        if not seg or not self._words_data:
+            return False
+        pre = copy.deepcopy(self._get_silence_overrides())
+        ov_id = seg.get("silence_override_id")
+        overrides = list(self._get_silence_overrides())
+        if ov_id:
+            for i, item in enumerate(overrides):
+                if isinstance(item, dict) and item.get("id") == ov_id:
+                    if item.get("mode") == "manual":
+                        overrides.pop(i)
+                    else:
+                        item["mode"] = "suppressed"
+                        item["locked"] = False
+                    self._set_silence_overrides(overrides)
+                    self._commit_silence_override_change(pre)
+                    return True
+        s_val = round(max(0.0, float(seg.get("start_s", 0.0))), 4)
+        e_val = round(max(s_val + 0.02, float(seg.get("end_s", s_val + 0.1))), 4)
+        overrides.append({
+            "id": f"sil_{int(time.time() * 1000)}_{len(overrides)}",
+            "mode": "suppressed",
+            "s": s_val,
+            "e": e_val,
+            "orig_s": s_val,
+            "orig_e": e_val,
+            "locked": False,
+        })
+        self._set_silence_overrides(overrides)
+        self._commit_silence_override_change(pre)
+        return True
+
+    def restore_suppressed_silence(self, override_id: str) -> bool:
+        """Restores a previously suppressed auto silence block so global silence sliders apply to it again."""
+        if not override_id or not self._words_data:
+            return False
+        pre = copy.deepcopy(self._get_silence_overrides())
+        overrides = [ov for ov in self._get_silence_overrides() if not (isinstance(ov, dict) and ov.get("id") == override_id)]
+        if len(overrides) == len(pre):
+            return False
+        self._set_silence_overrides(overrides)
+        self._commit_silence_override_change(pre)
+        return True
+
+    def reset_silence_override(self, override_id: str) -> bool:
+        """Resets an edited silence block back to automatic detection, or deletes a hand-added manual silence block."""
+        return self.restore_suppressed_silence(override_id)
+
+    def toggle_lock_silence_segment(self, seg: Dict[str, Any]) -> bool:
+        """Explicitly locks or unlocks a silence block against accidental mouse drags (2A optional padlock)."""
+        if not seg or not self._words_data:
+            return False
+        pre = copy.deepcopy(self._get_silence_overrides())
+        ov = self._ensure_silence_override_for_segment(seg)
+        if ov is None:
+            return False
+        ov["locked"] = not bool(ov.get("locked", False))
+        self._commit_silence_override_change(pre)
+        return True
+
+    def add_manual_silence_at(self, center_t: float, default_dur: float = 0.30) -> Optional[Dict[str, Any]]:
+        """Adds a new manually resizable silence block centered around center_t (clamped against adjacent silence blocks)."""
+        if not self._words_data or not isinstance(self._words_data[0], dict) or self._duration <= 0:
+            return None
+        center_t = max(0.0, min(float(self._duration), float(center_t)))
+
+        # Find nearest existing active silence bounds so we never overlap another silence block
+        left_limit = 0.0
+        right_limit = float(self._duration)
+        for seg in self._timeline_segments:
+            if seg.get("type") not in ("silence_cut", "silence_mark"):
+                continue
+            ss, se = float(seg["start_s"]), float(seg["end_s"])
+            if ss <= center_t <= se:
+                return None  # Already inside a silence block
+            if se <= center_t:
+                left_limit = max(left_limit, se + 0.02)
+            elif ss >= center_t:
+                right_limit = min(right_limit, ss - 0.02)
+
+        avail = right_limit - left_limit
+        if avail < 0.06:
+            return None
+
+        half = min(float(default_dur) * 0.5, avail * 0.45)
+        s_val = max(left_limit, center_t - half)
+        e_val = min(right_limit, s_val + 2.0 * half)
+        if e_val - s_val < 0.05:
+            s_val = max(left_limit, right_limit - min(float(default_dur), avail))
+            e_val = right_limit
+
+        pre = copy.deepcopy(self._get_silence_overrides())
+        overrides = list(self._get_silence_overrides())
+        new_ov = {
+            "id": f"sil_man_{int(time.time() * 1000)}_{len(overrides)}",
+            "mode": "manual",
+            "s": round(s_val, 4),
+            "e": round(e_val, 4),
+            "orig_s": round(s_val, 4),
+            "orig_e": round(e_val, 4),
+            "locked": False,
+        }
+        overrides.append(new_ov)
+        self._set_silence_overrides(overrides)
+        self._commit_silence_override_change(pre)
+        return new_ov
+
+    def _collect_silence_handles(self, vis_dur: float, t_start: float, t_end: float, rx: float, rw: float) -> List[Dict[str, Any]]:
+        """
+        1A/2A Interactive Silence Cut & Mark Edges:
+        Always active (even when Word cuts is OFF) so the user can trim any silence block's
+        left or right edge directly on the waveform in both Cut and Mark modes.
+        """
+        if not self._words_data or self._duration <= 0 or vis_dur > 120.0:
+            return []
+
+        sil_segs = [
+            seg for seg in self._timeline_segments
+            if seg.get("type") in ("silence_cut", "silence_mark")
+            and float(seg.get("end_s", 0.0)) > float(seg.get("start_s", 0.0))
+        ]
+        if not sil_segs:
+            return []
+
+        handles: List[Dict[str, Any]] = []
+        n_sil = len(sil_segs)
+        for idx, seg in enumerate(sil_segs):
+            ss = float(seg["start_s"])
+            se = float(seg["end_s"])
+            if se < t_start - vis_dur * 0.1 or ss > t_end + vis_dur * 0.1:
+                continue
+
+            x_s = rx + ((ss - t_start) / vis_dur) * rw
+            x_e = rx + ((se - t_start) / vis_dur) * rw
+            ov_id = seg.get("silence_override_id")
+            ov_mode = seg.get("silence_override_mode")
+            is_locked = bool(seg.get("silence_locked", False))
+            is_edited = bool(ov_mode in ("edited", "manual"))
+            if (x_e - x_s) < float(config.S(4)) and not is_edited and not is_locked:
+                continue
+
+            prev_end = float(sil_segs[idx - 1]["end_s"]) + 0.02 if idx > 0 else 0.0
+            next_start = float(sil_segs[idx + 1]["start_s"]) - 0.02 if idx + 1 < n_sil else float(self._duration)
+            prev_end = max(0.0, min(prev_end, ss))
+            next_start = min(float(self._duration), max(next_start, se))
+
+            key_id = str(ov_id or f"auto_{idx}_{round(ss, 3)}")
+            handles.append({
+                "id": f"sil:{key_id}:start",
+                "idx": -1000 - idx,
+                "kind": "silence_start",
+                "is_silence": True,
+                "time": ss,
+                "other_time": se,
+                "x": x_s,
+                "seg_x0": x_s,
+                "seg_x1": x_e,
+                "min_t": prev_end,
+                "max_t": max(prev_end, se - self._MIN_SILENCE_DUR_S),
+                "targets": [],
+                "silence_seg": seg,
+                "override_id": ov_id,
+                "override_mode": ov_mode,
+                "is_locked": is_locked,
+                "is_edited": is_edited,
+                "is_grace": False,
+                "label": "",
+            })
+            handles.append({
+                "id": f"sil:{key_id}:end",
+                "idx": -1000 - idx,
+                "kind": "silence_end",
+                "is_silence": True,
+                "time": se,
+                "other_time": ss,
+                "x": x_e,
+                "seg_x0": x_s,
+                "seg_x1": x_e,
+                "min_t": min(next_start, ss + self._MIN_SILENCE_DUR_S),
+                "max_t": next_start,
+                "targets": [],
+                "silence_seg": seg,
+                "override_id": ov_id,
+                "override_mode": ov_mode,
+                "is_locked": is_locked,
+                "is_edited": is_edited,
+                "is_grace": False,
+                "label": "",
+            })
+
+        return handles
+
+    def get_silence_boundary_handles(self) -> List[Dict[str, Any]]:
+        """Returns active interactive silence boundary handles for the visible timeline viewport."""
+        clip_rect = self._get_clip_rect()
+        rw = max(1.0, clip_rect.width())
+        vis_dur = self.visible_duration()
+        t_start = self._view_start_time
+        t_end = t_start + vis_dur
+        return self._collect_silence_handles(vis_dur, t_start, t_end, clip_rect.x(), rw)
+
     def _collect_word_handles(self, vis_dur: float, t_start: float, t_end: float, rx: float, rw: float) -> List[Dict[str, Any]]:
         """
-        1A WYSIWYG Word Cut Boundaries:
-        Every word has ONE clean start boundary (matching the exact cut point in DaVinci Resolve).
-        No separate trailing/pause 'end' lines - moving a word boundary moves freely between
-        neighboring word starts without ever being blocked by a stale end timestamp.
+        1A WYSIWYG Cut & Word Boundaries:
+        - When Word cuts is ON (vis_dur <= 28s): shows all word start boundaries + word pills.
+        - When Word cuts is OFF (vis_dur <= 120s): exposes ONLY outer color-cut transition
+          edges (where status changes between adjacent words, e.g. kept <-> red/blue/green cut)
+          so real cut boundaries are ALWAYS trimmable on hover without cluttering the waveform.
         """
-        if not self._show_word_bounds or not self._words_data or self._duration <= 0 or vis_dur > 28.0:
+        cut_edges_only = not self._show_word_bounds
+        if not self._words_data or self._duration <= 0:
+            return []
+        if cut_edges_only and vis_dur > 120.0:
+            return []
+        if not cut_edges_only and vis_dur > 28.0:
             return []
 
         real_words = [
@@ -1809,6 +2102,12 @@ class WaveformTimelineWidget(QWidget):
         for idx, w in enumerate(real_words):
             prev_w = real_words[idx - 1] if idx > 0 else None
             next_w = real_words[idx + 1] if idx + 1 < n_words else None
+
+            w_status = str(w.get("status") or "normal").lower()
+            prev_status = str(prev_w.get("status") or "normal").lower() if prev_w is not None else "normal"
+            is_cut_edge = bool(prev_w is not None and w_status != prev_status)
+            if cut_edges_only and not is_cut_edge:
+                continue
 
             raw_s = float(w.get("start", 0.0))
             raw_e = float(w.get("end", raw_s + 0.05))
@@ -1854,11 +2153,14 @@ class WaveformTimelineWidget(QWidget):
 
             x_s = rx + ((disp_s - t_start) / vis_dur) * rw
             x_span_end = rx + ((max(disp_s, next_start_s) - t_start) / vis_dur) * rw
-            lbl = str(w.get("text", "")).strip() or "(...)"
+            lbl = "" if cut_edges_only else (str(w.get("text", "")).strip() or "(...)")
             handles.append({
                 "id": f"{idx}:start",
                 "idx": idx,
                 "kind": kind,
+                "is_silence": False,
+                "is_cut_edge": is_cut_edge,
+                "cut_edges_only": cut_edges_only,
                 "time": disp_s,
                 "word_start": disp_s,
                 "word_end": max(disp_s, next_start_s),
@@ -1887,11 +2189,37 @@ class WaveformTimelineWidget(QWidget):
         defer_recalc: bool = False,
     ) -> float:
         """
-        Applies clamped boundary edit (1A: NO automatic 3s lock).
-        Marks manual_time_edited=True so CompareEngine preserves it and keeps word freely adjustable
-        unless the user explicitly locks it via RMB -> Lock boundary.
+        Applies clamped boundary edit for either a word boundary or a silence cut/mark edge.
+        2A: Silence edits automatically become slider-protected overrides (edited/manual),
+        remaining freely draggable until explicitly locked via RMB -> Lock.
         """
         clamped = round(max(float(handle["min_t"]), min(float(handle["max_t"]), float(target_time_s))), 4)
+
+        if handle.get("is_silence"):
+            ov = handle.get("_active_override")
+            if ov is None:
+                ov = self._ensure_silence_override_for_segment(handle["silence_seg"])
+                handle["_active_override"] = ov
+            if ov is not None:
+                if handle["kind"] == "silence_start":
+                    ov["s"] = clamped
+                    handle["silence_seg"]["start_s"] = clamped
+                else:
+                    ov["e"] = clamped
+                    handle["silence_seg"]["end_s"] = clamped
+                handle["override_id"] = ov["id"]
+                handle["override_mode"] = ov["mode"]
+            handle["time"] = clamped
+            handle["is_edited"] = True
+            if not defer_recalc:
+                self._recalculate_cut_ranges()
+                self._needs_pixmap_rebuild = True
+                if self.main_window and hasattr(self.main_window, "text_canvas") and self.main_window.text_canvas:
+                    self.main_window.text_canvas.update()
+                self.word_timing_changed.emit()
+            self.update()
+            return clamped
+
         for target_w, edge in handle["targets"]:
             self._ensure_original_timestamps(target_w, edge)
             if edge == "start":
@@ -1935,7 +2263,11 @@ class WaveformTimelineWidget(QWidget):
         self.update()
 
     def _toggle_padlock_handle(self, handle: Dict[str, Any]) -> None:
-        """Explicitly locks (RMB -> Lock boundary) or unlocks (padlock click / RMB -> Unlock) a word boundary."""
+        """Explicitly locks (RMB -> Lock boundary) or unlocks (padlock click / RMB -> Unlock) a word or silence boundary."""
+        if handle.get("is_silence"):
+            self.toggle_lock_silence_segment(handle["silence_seg"])
+            return
+
         pre_snap = self._capture_timing_undo(handle["targets"])
         is_locked = bool(handle.get("is_locked"))
 
@@ -2023,11 +2355,14 @@ class WaveformTimelineWidget(QWidget):
         return True
 
     def reset_boundary_handle(self, handle_id: str) -> bool:
-        """Public helper to reset a boundary handle by ID back to BadWords original timestamps."""
-        handles = self.get_word_boundary_handles()
+        """Public helper to reset a word or silence boundary handle by ID back to BadWords default."""
+        handles = self.get_word_boundary_handles() + self.get_silence_boundary_handles()
         match = next((h for h in handles if h["id"] == handle_id), None)
         if match is None:
             return False
+        if match.get("is_silence"):
+            ov_id = match.get("override_id")
+            return self.reset_silence_override(ov_id) if ov_id else False
         return self.reset_boundary_to_original(match)
 
     def get_word_boundary_handles(self) -> List[Dict[str, Any]]:
@@ -2040,11 +2375,17 @@ class WaveformTimelineWidget(QWidget):
         return self._collect_word_handles(vis_dur, t_start, t_end, clip_rect.x(), rw)
 
     def drag_boundary_to_time(self, handle_id: str, target_time_s: float) -> bool:
-        """Moves an UNLOCKED word boundary handle to target_time_s (clamped >= 20ms). Refuses manually locked handles."""
-        handles = self.get_word_boundary_handles()
+        """Moves an UNLOCKED word or silence boundary handle to target_time_s. Refuses manually locked handles."""
+        handles = self.get_word_boundary_handles() + self.get_silence_boundary_handles()
         match = next((h for h in handles if h["id"] == handle_id), None)
         if match is None or match.get("is_locked"):
             return False
+        if match.get("is_silence"):
+            pre_sil = copy.deepcopy(self._get_silence_overrides())
+            new_t = self._apply_handle_time(match, target_time_s, arm_grace=False, defer_recalc=False)
+            self._push_silence_undo(pre_sil)
+            self._schedule_autosave()
+            return abs(new_t - float(match["min_t"])) >= -1e-6
         pre_snap = self._capture_timing_undo(match["targets"])
         new_t = self._apply_handle_time(match, target_time_s, arm_grace=False, defer_recalc=False)
         if pre_snap:
@@ -2053,8 +2394,8 @@ class WaveformTimelineWidget(QWidget):
         return abs(new_t - float(match["min_t"])) >= -1e-6
 
     def toggle_lock_handle(self, handle_id: str) -> bool:
-        """Explicitly locks or unlocks a word boundary (1A optional manual lock via RMB)."""
-        handles = self.get_word_boundary_handles()
+        """Explicitly locks or unlocks a word or silence boundary (1A/2A optional manual lock via RMB)."""
+        handles = self.get_word_boundary_handles() + self.get_silence_boundary_handles()
         match = next((h for h in handles if h["id"] == handle_id), None)
         if match is None:
             return False
@@ -2062,8 +2403,8 @@ class WaveformTimelineWidget(QWidget):
         return True
 
     def click_padlock(self, handle_id: str) -> bool:
-        """Unlocks a manually locked boundary by clicking its padlock above the waveform."""
-        handles = self.get_word_boundary_handles()
+        """Unlocks a manually locked word or silence boundary by clicking its padlock above the waveform."""
+        handles = self.get_word_boundary_handles() + self.get_silence_boundary_handles()
         match = next((h for h in handles if h["id"] == handle_id), None)
         if match is None or not match.get("is_locked"):
             return False
@@ -2073,6 +2414,19 @@ class WaveformTimelineWidget(QWidget):
     def _boundary_tooltip(self, handle: Dict[str, Any], is_padlock: bool = False) -> str:
         mw = self.main_window
         txt_fn = getattr(mw, "txt", lambda _k, d="": d)
+        if handle.get("is_silence"):
+            if is_padlock or handle.get("is_locked"):
+                return txt_fn("tt_silence_bound_locked", "Locked silence cut (click padlock to unlock; protected from sliders)")
+            if handle.get("is_edited"):
+                return txt_fn(
+                    "tt_silence_bound_edited",
+                    "Manual silence boundary (protected from sliders - drag to adjust, RMB to lock or reset)",
+                )
+            return txt_fn(
+                "tt_silence_bound_drag",
+                "Drag horizontally to adjust silence cut (automatically protected from sliders; RMB for options)",
+            )
+
         is_end = (handle.get("kind") == "end")
         owner = handle.get("owner_label") or handle.get("label") or ""
         t_val = float(handle.get("time", 0.0))
@@ -2096,20 +2450,20 @@ class WaveformTimelineWidget(QWidget):
 
     def _paint_word_boundaries(self, painter: QPainter, clip_rect: QRectF, ruler_rect: QRectF) -> None:
         """
-        Draws cool pearl-white start bounds, 1A hover-revealed pause ends with word-span tint,
-        emerald hover/drag handles, and LARGE crisp SVG padlocks ABOVE the waveform in the top ruler lane.
+        Draws 1A cut boundaries (always active for silence edges & outer color-cut edges;
+        all word boundaries & labels when Word cuts is ON), 2A protected amber silence edges,
+        subtle dashed cues for suppressed silences, and crisp SVG padlocks ABOVE the waveform.
         """
         self._padlock_hitboxes.clear()
         self._line_hitboxes.clear()
         self._word_span_hitboxes.clear()
+        self._silence_span_hitboxes.clear()
+        self._suppressed_span_hitboxes.clear()
 
-        if self._duration <= 0 or not self._show_word_bounds or not self._words_data:
+        if self._duration <= 0 or not self._words_data:
             return
 
         vis_dur = self.visible_duration()
-        if vis_dur > 28.0:
-            return
-
         rx = clip_rect.x()
         ry = clip_rect.y()
         rw = clip_rect.width()
@@ -2117,37 +2471,55 @@ class WaveformTimelineWidget(QWidget):
         t_start = self._view_start_time
         t_end = t_start + vis_dur
 
-        handles = self._collect_word_handles(vis_dur, t_start, t_end, rx, rw)
-        if not handles:
-            return
+        word_handles = self._collect_word_handles(vis_dur, t_start, t_end, rx, rw)
+        sil_handles = self._collect_silence_handles(vis_dur, t_start, t_end, rx, rw)
+
+        # Register active silence block hitboxes for RMB context menu
+        for seg in self._timeline_segments:
+            if seg.get("type") not in ("silence_cut", "silence_mark"):
+                continue
+            ss, se = float(seg["start_s"]), float(seg["end_s"])
+            if se < t_start or ss > t_end:
+                continue
+            sx0 = max(rx, rx + ((ss - t_start) / vis_dur) * rw)
+            sx1 = min(rx + rw, rx + ((se - t_start) / vis_dur) * rw)
+            if sx1 > sx0:
+                self._silence_span_hitboxes.append((QRectF(sx0, ry, max(float(config.S(6)), sx1 - sx0), rh), seg))
+
+        # Collect suppressed silence overlays (when global silence cut or mark mode is ON)
+        suppressed_ovs = [
+            ov for ov in self._get_silence_overrides()
+            if isinstance(ov, dict) and ov.get("mode") == "suppressed"
+        ] if self._silence_active_mode else []
 
         active_id = self._active_drag["handle"]["id"] if self._active_drag else None
         active_word_idx = self._active_drag["handle"].get("idx") if self._active_drag else None
         hover_id = self._hover_handle["handle"]["id"] if self._hover_handle else None
         hover_kind = self._hover_handle.get("kind") if self._hover_handle else None
         hover_word_idx = self._hover_word_idx
-        if self._hover_handle is not None:
+        if self._hover_handle is not None and not self._hover_handle["handle"].get("is_silence"):
             hover_word_idx = self._hover_handle["handle"].get("idx")
-        if active_word_idx is not None:
+        if active_word_idx is not None and active_word_idx >= 0:
             hover_word_idx = active_word_idx
 
         # Register visible word-span hitboxes for hover reveal (1A) and RMB "Show in transcript"
-        for h in handles:
-            if h["kind"] == "end":
-                continue
-            wx0 = max(rx, float(h["word_x0"]))
-            wx1 = min(rx + rw, float(h["word_x1"]))
-            if wx1 > rx and wx0 < rx + rw:
-                span_rect = QRectF(wx0, ry, max(float(config.S(6)), wx1 - wx0), rh)
-                self._word_span_hitboxes.append((span_rect, int(h["idx"]), h["primary_word"]))
+        if self._show_word_bounds:
+            for h in word_handles:
+                if h["kind"] == "end":
+                    continue
+                wx0 = max(rx, float(h["word_x0"]))
+                wx1 = min(rx + rw, float(h["word_x1"]))
+                if wx1 > rx and wx0 < rx + rw:
+                    span_rect = QRectF(wx0, ry, max(float(config.S(6)), wx1 - wx0), rh)
+                    self._word_span_hitboxes.append((span_rect, int(h["idx"]), h["primary_word"]))
 
-        # --- Pass A: Inside Clip Ribbon (word-span highlight, lines, pills) ---
+        # --- Pass A: Inside Clip Ribbon (word-span highlight, suppressed cues, lines, pills) ---
         painter.save()
         painter.setClipRect(clip_rect)
 
-        # 1A: Subtle word-span highlight + top bracket for hovered / dragged word
-        if hover_word_idx is not None:
-            for h in handles:
+        # 1A: Subtle word-span highlight + top bracket for hovered / dragged word (when Word cuts is ON)
+        if self._show_word_bounds and hover_word_idx is not None and hover_word_idx >= 0:
+            for h in word_handles:
                 if h["kind"] != "end" and int(h["idx"]) == int(hover_word_idx):
                     sx0 = max(rx, float(h["word_x0"]))
                     sx1 = min(rx + rw, float(h["word_x1"]))
@@ -2157,6 +2529,42 @@ class WaveformTimelineWidget(QWidget):
                         painter.drawLine(QPointF(sx0, ry + 1.0), QPointF(sx1, ry + 1.0))
                     break
 
+        # Suppressed ("Don't cut / don't mark") silence subtle dashed cue on top edge of kept green clip
+        for ov in suppressed_ovs:
+            os_s = float(ov.get("orig_s", ov.get("s", 0.0)))
+            oe_s = float(ov.get("orig_e", ov.get("e", 0.0)))
+            if oe_s <= os_s or oe_s < t_start or os_s > t_end:
+                continue
+            sx0 = max(rx, rx + ((os_s - t_start) / vis_dur) * rw)
+            sx1 = min(rx + rw, rx + ((oe_s - t_start) / vis_dur) * rw)
+            if sx1 <= sx0 + 1.0:
+                continue
+            is_hov_sup = (self._hover_suppressed_id == ov.get("id"))
+            sup_rect = QRectF(sx0, ry, max(float(config.S(8)), sx1 - sx0), rh)
+            self._suppressed_span_hitboxes.append((sup_rect, ov))
+            if is_hov_sup:
+                painter.fillRect(QRectF(sx0, ry, sx1 - sx0, rh), QColor(245, 176, 65, 20))
+            dash_col = QColor(245, 176, 65, 225 if is_hov_sup else 145)
+            dash_pen = QPen(dash_col, max(1.4, float(config.S(1.5))), Qt.DashLine)
+            painter.setPen(dash_pen)
+            y_top = ry + float(config.S(2.0))
+            painter.drawLine(QPointF(sx0, y_top), QPointF(sx1, y_top))
+            tick_h = float(config.S(5.0))
+            painter.setPen(QPen(dash_col, max(1.2, float(config.S(1.2))), Qt.SolidLine))
+            painter.drawLine(QPointF(sx0, ry + 1.0), QPointF(sx0, ry + 1.0 + tick_h))
+            painter.drawLine(QPointF(sx1, ry + 1.0), QPointF(sx1, ry + 1.0 + tick_h))
+
+        # Live silence drag preview band (buttery 144 FPS feedback before mouse-release pixmap rebuild)
+        if self._active_drag is not None and self._active_drag["handle"].get("is_silence"):
+            dh = self._active_drag["handle"]
+            seg = dh["silence_seg"]
+            ds0 = float(seg.get("start_s", 0.0))
+            ds1 = float(seg.get("end_s", 0.0))
+            dx0 = max(rx, rx + ((ds0 - t_start) / vis_dur) * rw)
+            dx1 = min(rx + rw, rx + ((ds1 - t_start) / vis_dur) * rw)
+            if dx1 > dx0:
+                painter.fillRect(QRectF(dx0, ry, dx1 - dx0, rh), QColor(92, 225, 146, 26))
+
         w_font = config.make_font(config.UI_FONT_NAME, 7.5, bold=True)
         painter.setFont(w_font)
         w_fm = painter.fontMetrics()
@@ -2165,7 +2573,8 @@ class WaveformTimelineWidget(QWidget):
 
         padlock_queue: List[Tuple[float, Dict[str, Any], bool, bool, bool]] = []
 
-        for h in handles:
+        # Paint word boundaries (all words when Word cuts ON; outer color-cut edges only when OFF)
+        for h in word_handles:
             hx = float(h["x"])
             if hx < rx - float(config.S(28)) or hx > rx + rw + float(config.S(28)):
                 continue
@@ -2175,49 +2584,28 @@ class WaveformTimelineWidget(QWidget):
             is_hovered_lock = (hover_id == h["id"] and hover_kind == "padlock")
             is_locked = bool(h["is_locked"])
             is_edited = bool(h.get("is_edited"))
-            is_end = (h["kind"] == "end")
+            cut_only = bool(h.get("cut_edges_only"))
 
-            # 1A Rule: Pause/trailing end lines stay hidden unless locked/edited, dragged,
-            # or user hovers this word's span / end handle.
-            is_end_revealed = (
-                (not is_end)
-                or is_locked
-                or is_edited
-                or is_dragging
-                or is_hovered_line
-                or is_hovered_lock
-                or (hover_word_idx is not None and int(h["idx"]) == int(hover_word_idx))
-            )
-
-            # Always keep end handles hit-testable when revealed (and near cursor via word hover)
-            if rx - 2.0 <= hx <= rx + rw + 2.0 and is_end_revealed:
+            if rx - 2.0 <= hx <= rx + rw + 2.0:
                 self._line_hitboxes.append((hx, h))
 
-            if not is_end_revealed:
+            # When Word cuts is OFF, keep untouched color-cut borders visually clean until hovered/edited/locked
+            if cut_only and not (is_dragging or is_hovered_line or is_hovered_lock or is_locked or is_edited):
                 continue
 
             if (is_dragging or is_hovered_line) and not is_locked:
-                line_col = QColor(92, 225, 146, 245)      # BadWords Emerald #5ce192
+                line_col = QColor(92, 225, 146, 245)
                 line_w = max(2.0, float(config.S(2.0)))
-                line_style = Qt.SolidLine
                 pill_text_col = QColor("#e9fff2")
                 pill_border_col = QColor("#5ce192")
             elif is_locked or is_edited:
-                line_col = QColor(245, 176, 65, 245 if is_locked else 205)      # Warm Amber #f5b041 (locked or manually adjusted)
+                line_col = QColor(245, 176, 65, 245 if is_locked else 205)
                 line_w = max(1.4, float(config.S(1.45 if is_locked else 1.3)))
-                line_style = Qt.DashLine if is_end else Qt.SolidLine
                 pill_text_col = QColor("#ffe3a8")
                 pill_border_col = QColor(245, 176, 65, 175 if is_locked else 130)
-            elif is_end:
-                line_col = QColor(148, 232, 186, 195)     # Revealed End Bracket Mint-Silver
-                line_w = max(1.3, float(config.S(1.3)))
-                line_style = Qt.DashLine
-                pill_text_col = QColor(232, 240, 246, 220)
-                pill_border_col = None
             else:
-                line_col = QColor(232, 240, 246, 175)     # Cool Pearl White #e8f0f6
+                line_col = QColor(232, 240, 246, 175)
                 line_w = max(1.0, float(config.S(1.1)))
-                line_style = Qt.SolidLine
                 pill_text_col = QColor(232, 240, 246, 235)
                 pill_border_col = None
 
@@ -2227,22 +2615,15 @@ class WaveformTimelineWidget(QWidget):
             if is_dragging or is_hovered_line:
                 painter.fillRect(QRectF(hx - float(config.S(3)), ry, float(config.S(6)), rh), QColor(92, 225, 146, 42))
 
-            painter.setPen(QPen(line_col, line_w, line_style))
+            painter.setPen(QPen(line_col, line_w, Qt.SolidLine))
             painter.drawLine(QPointF(hx, ry), QPointF(hx, ry + rh))
 
-            # Subtle top grab-tab on hovered/dragged or revealed-end boundary for easy visual target
-            if is_dragging or is_hovered_line or is_end:
+            if is_dragging or is_hovered_line:
                 tab_w = float(config.S(7))
                 tab_h = float(config.S(5))
-                if is_end:
-                    # Bracket tick pointing left toward the owning word
-                    painter.setPen(QPen(line_col, max(1.6, float(config.S(1.6)))))
-                    painter.drawLine(QPointF(hx - tab_w, ry + 1.5), QPointF(hx, ry + 1.5))
-                else:
-                    tab_rect = QRectF(hx - tab_w / 2.0, ry + 1.0, tab_w, tab_h)
-                    painter.fillRect(tab_rect, line_col)
+                tab_rect = QRectF(hx - tab_w / 2.0, ry + 1.0, tab_w, tab_h)
+                painter.fillRect(tab_rect, line_col)
 
-            # Word label pill at top-right of start/seam lines
             lbl_txt = h.get("label", "")
             if lbl_txt and hx >= last_label_right_x + float(config.S(3)):
                 next_x = rx + rw
@@ -2262,12 +2643,57 @@ class WaveformTimelineWidget(QWidget):
                     last_label_right_x = hx + 2.0 + tw
 
             if is_locked:
-                padlock_queue.append((hx, h, is_locked, False, is_hovered_lock))
+                padlock_queue.append((hx, h, True, False, is_hovered_lock))
+
+        # Paint silence cut & silence mark edge handles (always active; amber if protected/edited/manual)
+        queued_sil_padlocks = set()
+        for sh in sil_handles:
+            hx = float(sh["x"])
+            if rx - 2.0 <= hx <= rx + rw + 2.0:
+                self._line_hitboxes.append((hx, sh))
+
+            is_dragging = (active_id == sh["id"])
+            is_hovered_line = (hover_id == sh["id"] and hover_kind == "line")
+            is_hovered_lock = (hover_id == sh["id"] and hover_kind == "padlock")
+            is_locked = bool(sh["is_locked"])
+            is_edited = bool(sh.get("is_edited"))
+
+            if is_locked and sh["kind"] == "silence_start":
+                pad_key = sh.get("override_id") or sh["id"]
+                if pad_key not in queued_sil_padlocks:
+                    queued_sil_padlocks.add(pad_key)
+                    mid_x = 0.5 * (float(sh["seg_x0"]) + float(sh["seg_x1"]))
+                    if rx <= mid_x <= rx + rw:
+                        padlock_queue.append((mid_x, sh, True, False, is_hovered_lock))
+
+            if not (is_dragging or is_hovered_line or is_hovered_lock or is_locked or is_edited):
+                continue
+            if not (rx <= hx <= rx + rw):
+                continue
+
+            if (is_dragging or is_hovered_line) and not is_locked:
+                line_col = QColor(92, 225, 146, 245)
+                line_w = max(2.0, float(config.S(2.0)))
+            else:
+                line_col = QColor(245, 176, 65, 240 if is_locked else 195)
+                line_w = max(1.4, float(config.S(1.45 if is_locked else 1.25)))
+
+            if is_dragging or is_hovered_line:
+                painter.fillRect(QRectF(hx - float(config.S(3)), ry, float(config.S(6)), rh), QColor(92, 225, 146, 42))
+
+            painter.setPen(QPen(line_col, line_w, Qt.SolidLine))
+            painter.drawLine(QPointF(hx, ry), QPointF(hx, ry + rh))
+
+            if is_dragging or is_hovered_line:
+                tab_w = float(config.S(7))
+                tab_h = float(config.S(5))
+                painter.fillRect(QRectF(hx - tab_w / 2.0, ry + 1.0, tab_w, tab_h), line_col)
 
         painter.restore()
 
         # --- Pass B: ABOVE-Waveform Large Crisp Vector SVG Padlocks (inside Top Ruler Lane) ---
         if padlock_queue:
+            padlock_queue.sort(key=lambda item: item[0])
             dpr = self.devicePixelRatioF() if hasattr(self, "devicePixelRatioF") else 2.0
             dpr = max(2.0, float(dpr or 2.0))
             badge_sz = float(config.S(20))
@@ -2287,7 +2713,6 @@ class WaveformTimelineWidget(QWidget):
                 badge_rect = QRectF(bx, by, badge_sz, badge_sz)
                 b_col = QColor("#5ce192") if is_hovered_lock else QColor("#f5b041")
 
-                # Connecting stem from padlock down to the exact boundary line top (subtle alpha so taller docks stay clean)
                 stem_col = QColor(b_col)
                 stem_col.setAlpha(235 if is_hovered_lock else 145)
                 painter.setPen(QPen(stem_col, max(1.1, float(config.S(1.1)))))
@@ -2321,6 +2746,26 @@ class WaveformTimelineWidget(QWidget):
         for rect, w_idx, w_obj in self._word_span_hitboxes:
             if rect.adjusted(-2.0, 0.0, pad, 0.0).contains(pos):
                 return (w_idx, w_obj)
+        return None
+
+    def _hit_silence_span_at(self, pos: QPointF) -> Optional[Dict[str, Any]]:
+        """Returns active silence segment dict if cursor is inside a silence_cut or silence_mark block."""
+        clip_rect = self._get_clip_rect()
+        if not clip_rect.contains(pos):
+            return None
+        for rect, seg in self._silence_span_hitboxes:
+            if rect.contains(pos):
+                return seg
+        return None
+
+    def _hit_suppressed_span_at(self, pos: QPointF) -> Optional[Dict[str, Any]]:
+        """Returns suppressed silence override dict if cursor is over a kept-audio suppressed silence span."""
+        clip_rect = self._get_clip_rect()
+        if not clip_rect.contains(pos):
+            return None
+        for rect, ov in self._suppressed_span_hitboxes:
+            if rect.adjusted(-2.0, -4.0, 2.0, 0.0).contains(pos):
+                return ov
         return None
 
     def _hit_test_boundary(self, pos: QPointF) -> Optional[Tuple[str, Dict[str, Any]]]:
@@ -2361,8 +2806,11 @@ class WaveformTimelineWidget(QWidget):
         self,
         handle: Optional[Dict[str, Any]] = None,
         word_obj: Optional[Dict[str, Any]] = None,
+        silence_seg: Optional[Dict[str, Any]] = None,
+        suppressed_ov: Optional[Dict[str, Any]] = None,
+        click_time_s: Optional[float] = None,
     ) -> QMenu:
-        """Builds dark BadWords context menu for waveform boundary lines, padlocks, and word spans."""
+        """Builds dark BadWords context menu for waveform silence blocks, boundary lines, padlocks, and word spans."""
         menu = QMenu(self)
         menu.setObjectName("WaveformBoundaryMenu")
         menu.setStyleSheet(f"""
@@ -2393,9 +2841,55 @@ class WaveformTimelineWidget(QWidget):
 
         mw = self.main_window
         txt_fn = getattr(mw, "txt", lambda _k, d="": d)
-        target_word = word_obj or (handle.get("primary_word") if handle else None)
 
-        if target_word is not None:
+        # Resolve silence target from either direct silence handle or clicked silence block
+        if handle is not None and handle.get("is_silence"):
+            silence_seg = handle.get("silence_seg") or silence_seg
+        target_word = word_obj or (handle.get("primary_word") if (handle and not handle.get("is_silence")) else None)
+
+        # Case 1: Active silence block (cut or mark)
+        if silence_seg is not None:
+            ov_id = silence_seg.get("silence_override_id")
+            ov_mode = silence_seg.get("silence_override_mode")
+            is_locked = bool(silence_seg.get("silence_locked", False))
+
+            lock_lbl = (
+                txt_fn("ctx_unlock_silence", "Unlock silence block")
+                if is_locked
+                else txt_fn("ctx_lock_silence", "Lock silence block")
+            )
+            act_slock = menu.addAction(lock_lbl)
+            act_slock.setData("toggle_silence_lock")
+            act_slock.triggered.connect(lambda _=False, s=silence_seg: self.toggle_lock_silence_segment(s))
+
+            if ov_mode == "manual" and ov_id:
+                act_rm = menu.addAction(txt_fn("ctx_remove_manual_silence", "Remove manual silence block"))
+                act_rm.setData("remove_manual_silence")
+                act_rm.triggered.connect(lambda _=False, oid=ov_id: self.reset_silence_override(oid))
+            else:
+                sup_key = "ctx_unmark_silence" if self._silence_mark_mode else "ctx_keep_silence_audio"
+                sup_def = "Don't mark this silence" if self._silence_mark_mode else "Keep this audio (don't cut silence)"
+                act_sup = menu.addAction(txt_fn(sup_key, sup_def))
+                act_sup.setData("suppress_silence")
+                act_sup.triggered.connect(lambda _=False, s=silence_seg: self.suppress_silence_segment(s))
+
+                if ov_mode == "edited" and ov_id:
+                    act_sreset = menu.addAction(txt_fn("ctx_reset_silence_auto", "Reset to automatic silence"))
+                    act_sreset.setData("reset_silence_override")
+                    act_sreset.triggered.connect(lambda _=False, oid=ov_id: self.reset_silence_override(oid))
+
+        # Case 2: Suppressed silence region (kept green audio with dashed cue)
+        elif suppressed_ov is not None:
+            ov_id = suppressed_ov.get("id")
+            if ov_id:
+                act_rest = menu.addAction(txt_fn("ctx_restore_silence_auto", "Restore automatic silence"))
+                act_rest.setData("restore_suppressed_silence")
+                act_rest.triggered.connect(lambda _=False, oid=ov_id: self.restore_suppressed_silence(oid))
+
+        # Case 3: Word span / word boundary actions
+        if target_word is not None and silence_seg is None:
+            if menu.actions():
+                menu.addSeparator()
             word_txt = str(target_word.get("text", "")).strip() or "(...)"
             if len(word_txt) > 22:
                 word_txt = word_txt[:21] + "..."
@@ -2405,8 +2899,8 @@ class WaveformTimelineWidget(QWidget):
             act_show.setData("show_in_transcript")
             act_show.triggered.connect(lambda _=False, w=target_word: self._show_word_in_transcript(w))
 
-        if handle is not None:
-            if target_word is not None:
+        if handle is not None and not handle.get("is_silence"):
+            if menu.actions():
                 menu.addSeparator()
             is_locked = bool(handle.get("is_locked"))
             lock_lbl = (
@@ -2423,6 +2917,14 @@ class WaveformTimelineWidget(QWidget):
             act_reset.setData("reset_timing")
             act_reset.setEnabled(can_reset)
             act_reset.triggered.connect(lambda _=False, h=handle: self.reset_boundary_to_original(h))
+
+        # Case 4: Add manual silence block on any non-silence area
+        if silence_seg is None and suppressed_ov is None and click_time_s is not None and self._words_data:
+            if menu.actions():
+                menu.addSeparator()
+            act_add_sil = menu.addAction(txt_fn("ctx_add_silence_here", "Add silence block here"))
+            act_add_sil.setData("add_manual_silence")
+            act_add_sil.triggered.connect(lambda _=False, ct=click_time_s: self.add_manual_silence_at(ct))
 
         if menu.actions():
             menu.addSeparator()
@@ -2445,15 +2947,32 @@ class WaveformTimelineWidget(QWidget):
             event.accept()
             return
 
-        # Right Mouse Button -> Context menu for boundary / padlock / word ("Show in transcript", Lock, Reset)
+        # Right Mouse Button -> Context menu for silence block / suppressed silence / boundary / word / add silence
         if event.button() == Qt.RightButton and self._duration > 0:
             is_transcribing = bool(self.main_window and getattr(self.main_window, '_is_live_transcribing', False))
             if not is_transcribing:
                 hit = self._hit_test_boundary(pos)
                 handle = hit[1] if hit is not None else None
+                silence_seg = handle.get("silence_seg") if (handle and handle.get("is_silence")) else self._hit_silence_span_at(pos)
+                suppressed_ov = None if silence_seg is not None else self._hit_suppressed_span_at(pos)
                 span = self._hit_word_span_at(pos)
-                word_obj = handle.get("primary_word") if handle is not None else (span[1] if span is not None else None)
-                menu = self.build_boundary_context_menu(handle=handle, word_obj=word_obj)
+                word_obj = (
+                    handle.get("primary_word")
+                    if (handle is not None and not handle.get("is_silence"))
+                    else (span[1] if span is not None else None)
+                )
+                clip_rect = self._get_clip_rect()
+                click_t = None
+                if clip_rect.contains(pos) and clip_rect.width() > 0:
+                    vis_dur = self.visible_duration()
+                    click_t = max(0.0, min(self._duration, self._view_start_time + ((pos.x() - clip_rect.x()) / clip_rect.width()) * vis_dur))
+                menu = self.build_boundary_context_menu(
+                    handle=handle,
+                    word_obj=word_obj,
+                    silence_seg=silence_seg,
+                    suppressed_ov=suppressed_ov,
+                    click_time_s=click_t,
+                )
                 g_pos = event.globalPosition().toPoint() if hasattr(event, "globalPosition") else event.globalPos()
                 menu.exec(g_pos)
                 event.accept()
@@ -2478,15 +2997,23 @@ class WaveformTimelineWidget(QWidget):
                         if handle.get("is_locked"):
                             event.accept()
                             return
-                        # Pause 3s auto-lock countdown while user is actively dragging
                         self._auto_lock_timer.stop()
-                        pre_snap = self._capture_timing_undo(handle["targets"])
-                        self._active_drag = {
-                            "handle": handle,
-                            "pre_undo": pre_snap,
-                            "moved": False,
-                            "press_x": pos.x(),
-                        }
+                        if handle.get("is_silence"):
+                            pre_sil = copy.deepcopy(self._get_silence_overrides())
+                            self._active_drag = {
+                                "handle": handle,
+                                "pre_silence": pre_sil,
+                                "moved": False,
+                                "press_x": pos.x(),
+                            }
+                        else:
+                            pre_snap = self._capture_timing_undo(handle["targets"])
+                            self._active_drag = {
+                                "handle": handle,
+                                "pre_undo": pre_snap,
+                                "moved": False,
+                                "press_x": pos.x(),
+                            }
                         self._snap_indicator = None
                         self.setCursor(Qt.SplitHCursor)
                         event.accept()
@@ -2548,20 +3075,24 @@ class WaveformTimelineWidget(QWidget):
             self._update_from_mouse_x(pos_x, sync_resolve=False)
             return
 
-        # 4. Hover inspection (padlocks in ruler, boundary lines & 1A word spans in clip, background scrub line)
+        # 4. Hover inspection (padlocks in ruler, boundary lines & 1A word/suppressed spans in clip, background scrub line)
         in_interactive = ruler_rect.contains(pos) or work_rect.contains(pos) or clip_rect.contains(pos)
         if in_interactive:
             self._hover_x = pos_x if (clip_rect.contains(pos) or work_rect.contains(pos) or ruler_rect.contains(pos)) else None
             is_transcribing = bool(self.main_window and getattr(self.main_window, '_is_live_transcribing', False))
             old_word_idx = self._hover_word_idx
+            old_sup_id = self._hover_suppressed_id
             span = None if is_transcribing else self._hit_word_span_at(pos)
             self._hover_word_idx = span[0] if span is not None else None
+            sup_ov = None if is_transcribing else self._hit_suppressed_span_at(pos)
+            self._hover_suppressed_id = sup_ov.get("id") if sup_ov is not None else None
 
             hit = None if is_transcribing else self._hit_test_boundary(pos)
             if hit is not None:
                 hkind, handle = hit
                 self._hover_handle = {"kind": hkind, "handle": handle}
-                self._hover_word_idx = int(handle.get("idx", self._hover_word_idx or 0))
+                if not handle.get("is_silence"):
+                    self._hover_word_idx = int(handle.get("idx", self._hover_word_idx or 0))
                 if hkind == "padlock":
                     self.setCursor(Qt.PointingHandCursor)
                 elif handle.get("is_locked"):
@@ -2569,10 +3100,21 @@ class WaveformTimelineWidget(QWidget):
                 else:
                     self.setCursor(Qt.SplitHCursor)
                 g_pt = event.globalPosition().toPoint() if hasattr(event, "globalPosition") else event.globalPos()
-                tip_key = f"{hkind}:{handle['id']}:{handle.get('is_locked')}:{handle.get('is_grace')}"
+                tip_key = f"{hkind}:{handle['id']}:{handle.get('is_locked')}:{handle.get('is_edited')}"
                 self._schedule_bw_tooltip(tip_key, self._boundary_tooltip(handle, hkind == "padlock"), g_pt)
+            elif sup_ov is not None:
+                self._hover_handle = None
+                self.setCursor(Qt.ArrowCursor)
+                g_pt = event.globalPosition().toPoint() if hasattr(event, "globalPosition") else event.globalPos()
+                mw = self.main_window
+                txt_fn = getattr(mw, "txt", lambda _k, d="": d)
+                self._schedule_bw_tooltip(
+                    f"sup:{sup_ov.get('id')}",
+                    txt_fn("tt_silence_suppressed", "Kept audio (silence disabled) - right-click to restore automatic silence"),
+                    g_pt,
+                )
             else:
-                if self._hover_handle is not None:
+                if self._hover_handle is not None or old_sup_id is not None:
                     self._hover_handle = None
                     self._hide_bw_tooltip()
                 elif old_word_idx != self._hover_word_idx:
@@ -2584,9 +3126,11 @@ class WaveformTimelineWidget(QWidget):
                 (self._hover_x is not None)
                 or (self._hover_handle is not None)
                 or (self._hover_word_idx is not None)
+                or (self._hover_suppressed_id is not None)
             )
             self._hover_x = None
             self._hover_word_idx = None
+            self._hover_suppressed_id = None
             if self._hover_handle is not None:
                 self._hover_handle = None
             self._hide_bw_tooltip()
@@ -2606,11 +3150,12 @@ class WaveformTimelineWidget(QWidget):
             self._active_drag = None
             self._snap_indicator = None
             if drag.get("moved"):
-                self._push_timing_undo(drag.get("pre_undo") or {})
+                if drag["handle"].get("is_silence"):
+                    self._push_silence_undo(drag.get("pre_silence") or [])
+                else:
+                    self._push_timing_undo(drag.get("pre_undo") or {})
                 self._finalize_drag_timing()
             else:
-                if self._pending_lock_edges:
-                    self._auto_lock_timer.start()
                 self.update()
             hit = self._hit_test_boundary(event.position())
             self.setCursor(
@@ -2639,11 +3184,13 @@ class WaveformTimelineWidget(QWidget):
                 (self._hover_x is not None)
                 or (self._hover_handle is not None)
                 or (self._hover_word_idx is not None)
+                or (self._hover_suppressed_id is not None)
             )
             self._hover_x = None
             self._hover_pos = None
             self._hover_handle = None
             self._hover_word_idx = None
+            self._hover_suppressed_id = None
             self.setCursor(Qt.ArrowCursor)
             if changed:
                 self.update()

@@ -1498,6 +1498,164 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
 
         return ranges
 
+    def _apply_silence_overrides(
+        self,
+        auto_ranges_f,
+        overrides,
+        eff_fps,
+        audio_end_f,
+        audio_end_s,
+        include_auto_overrides=True,
+    ):
+        """
+        Merges auto-detected tuned silence frame ranges [(s_f, e_f), ...] with
+        user-defined per-block silence overrides stored in words_data[0]['meta_silence_overrides'].
+
+        Overrides stay protected when global silence sliders change:
+          - 'edited': replaces the matching auto pause with user-adjusted [s, e]
+          - 'manual': inserts a user-added silence block [s, e]
+          - 'suppressed': keeps the matching auto pause as normal kept audio
+        """
+        def t2f(t):
+            return int(round(t * eff_fps))
+
+        clean_overrides = []
+        if isinstance(overrides, list):
+            for ov in overrides:
+                if not isinstance(ov, dict):
+                    continue
+                mode = str(ov.get('mode', '')).strip().lower()
+                if mode not in ('edited', 'manual', 'suppressed'):
+                    continue
+                if mode != 'manual' and not include_auto_overrides:
+                    continue
+                try:
+                    s_val = max(0.0, float(ov.get('s', 0.0)))
+                    e_val = min(float(audio_end_s), float(ov.get('e', 0.0)))
+                    orig_s = max(0.0, float(ov.get('orig_s', s_val)))
+                    orig_e = min(float(audio_end_s), float(ov.get('orig_e', e_val)))
+                except (TypeError, ValueError):
+                    continue
+                if mode in ('edited', 'manual') and (e_val - s_val) < 0.02:
+                    continue
+                if mode == 'suppressed' and max(orig_e, e_val) <= min(orig_s, s_val):
+                    continue
+                clean_overrides.append({
+                    'id': str(ov.get('id') or f"sil_{len(clean_overrides)}"),
+                    'mode': mode,
+                    's': s_val,
+                    'e': e_val,
+                    'orig_s': orig_s,
+                    'orig_e': orig_e,
+                    'locked': bool(ov.get('locked', False)),
+                })
+
+        if not clean_overrides:
+            return [
+                {
+                    's': int(s_f),
+                    'e': int(e_f),
+                    'start_s': s_f / eff_fps,
+                    'end_s': e_f / eff_fps,
+                    'override_id': None,
+                    'override_mode': None,
+                    'locked': False,
+                }
+                for (s_f, e_f) in auto_ranges_f
+                if e_f > s_f
+            ]
+
+        exclusions = []
+        for ov in clean_overrides:
+            if ov['mode'] == 'manual':
+                exclusions.append((ov['s'], ov['e'], 'manual'))
+            else:
+                ex_s = min(ov['orig_s'], ov['s']) - 0.02
+                ex_e = max(ov['orig_e'], ov['e']) + 0.02
+                exclusions.append((max(0.0, ex_s), min(float(audio_end_s), ex_e), ov['mode']))
+
+        effective = []
+        for (as_f, ae_f) in auto_ranges_f:
+            if ae_f <= as_f:
+                continue
+            pieces = [(as_f / eff_fps, ae_f / eff_fps)]
+            for ex_s, ex_e, ex_mode in exclusions:
+                next_pieces = []
+                ex_len = max(1e-6, ex_e - ex_s)
+                for ps, pe in pieces:
+                    if pe <= ex_s or ps >= ex_e:
+                        next_pieces.append((ps, pe))
+                        continue
+                    ov_len = min(pe, ex_e) - max(ps, ex_s)
+                    p_len = max(1e-6, pe - ps)
+                    left_tail = ex_s - ps
+                    right_tail = pe - ex_e
+                    if ex_mode in ('suppressed', 'edited') and (
+                        ov_len >= 0.45 * p_len or ov_len >= 0.45 * ex_len
+                    ) and left_tail < 0.20 and right_tail < 0.20:
+                        # Same auto pause that user edited or suppressed - drop cleanly
+                        continue
+                    if left_tail >= 0.05:
+                        next_pieces.append((ps, ex_s))
+                    if right_tail >= 0.05:
+                        next_pieces.append((ex_e, pe))
+                pieces = next_pieces
+            for ps, pe in pieces:
+                sf = max(0, t2f(ps))
+                ef = min(audio_end_f, t2f(pe))
+                if ef - sf >= 2:
+                    effective.append({
+                        's': sf,
+                        'e': ef,
+                        'start_s': ps,
+                        'end_s': pe,
+                        'override_id': None,
+                        'override_mode': None,
+                        'locked': False,
+                    })
+
+        for ov in clean_overrides:
+            if ov['mode'] not in ('edited', 'manual'):
+                continue
+            sf = max(0, min(audio_end_f, t2f(ov['s'])))
+            ef = max(0, min(audio_end_f, t2f(ov['e'])))
+            if ef - sf < 2 and audio_end_f >= 2:
+                ef = min(audio_end_f, sf + 2)
+                if ef - sf < 2:
+                    sf = max(0, ef - 2)
+            if ef > sf:
+                effective.append({
+                    's': sf,
+                    'e': ef,
+                    'start_s': ov['s'],
+                    'end_s': ov['e'],
+                    'override_id': ov['id'],
+                    'override_mode': ov['mode'],
+                    'locked': ov['locked'],
+                })
+
+        effective.sort(key=lambda item: (item['start_s'], item['end_s']))
+
+        # Prevent overlap between adjacent silence entries (preserve manual/edited bounds)
+        resolved = []
+        for item in effective:
+            if resolved and item['s'] < resolved[-1]['e']:
+                prev = resolved[-1]
+                if item['override_id'] and not prev['override_id']:
+                    prev['e'] = item['s']
+                    prev['end_s'] = min(prev['end_s'], item['start_s'])
+                    if prev['e'] - prev['s'] < 2:
+                        resolved.pop()
+                else:
+                    item = dict(item)
+                    item['s'] = prev['e']
+                    item['start_s'] = max(item['start_s'], prev['end_s'])
+                    if item['e'] - item['s'] < 2:
+                        continue
+            resolved.append(item)
+
+        return resolved
+
     def calculate_timeline_structure_with_cuts(self, words_data, fps, settings):
         """
         Calculates both the surviving timeline clips and the cut segments.
@@ -1633,70 +1791,98 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
 
         cut_ops = []
 
-        if do_silence_cut or do_silence_mark:
+        raw_overrides = head_meta.get('meta_silence_overrides', None)
+        has_manual_silences = bool(
+            isinstance(raw_overrides, list)
+            and any(isinstance(o, dict) and o.get('mode') == 'manual' for o in raw_overrides)
+        )
+        _audio_end_s_eff = audio_end_f / eff_fps if eff_fps > 0 else _audio_end_s
+
+        if do_silence_cut or do_silence_mark or has_manual_silences:
             final_ops = []
             s_ranges = []
             
-            # Reads panel_silence_min_dur (decoupled from pre-transcription silence_min_dur)
-            try:
-                min_sil_s = max(0.01, float(settings.get('panel_silence_min_dur', settings.get('silence_min_dur', 0.2))))
-            except (TypeError, ValueError):
-                min_sil_s = 0.2
+            if do_silence_cut or do_silence_mark:
+                # Reads panel_silence_min_dur (decoupled from pre-transcription silence_min_dur)
+                try:
+                    min_sil_s = max(0.01, float(settings.get('panel_silence_min_dur', settings.get('silence_min_dur', 0.2))))
+                except (TypeError, ValueError):
+                    min_sil_s = 0.2
 
-            if raw_silence is not None:
-                for s in raw_silence:
-                    if (s['e'] - s['s']) < min_sil_s: continue
-                    s_ranges.append((t2f(s['s']), t2f(s['e'])))
-            else:
-                for s in silence_blocks:
-                    if (s['end'] - s['start']) < min_sil_s: continue
-                    s_ranges.append((t2f(s['start']), t2f(s['end'])))
-            s_ranges = self.tune_silence_ranges(s_ranges, settings, fps, audio_end_f)
-            
+                if raw_silence is not None:
+                    for s in raw_silence:
+                        if (s['e'] - s['s']) < min_sil_s: continue
+                        s_ranges.append((t2f(s['s']), t2f(s['e'])))
+                else:
+                    for s in silence_blocks:
+                        if (s['end'] - s['start']) < min_sil_s: continue
+                        s_ranges.append((t2f(s['start']), t2f(s['end'])))
+                s_ranges = self.tune_silence_ranges(s_ranges, settings, fps, audio_end_f)
+
+            effective_silences = self._apply_silence_overrides(
+                s_ranges,
+                raw_overrides,
+                eff_fps,
+                audio_end_f,
+                _audio_end_s_eff,
+                include_auto_overrides=(do_silence_cut or do_silence_mark),
+            )
+            silence_as_mark = bool(do_silence_mark and not do_silence_cut)
+
             ops_raw.sort(key=lambda x: x['s'])
             
             for op in ops_raw:
-                if (op['type'] == 'bad' or op['type'] == 'inaudible') and do_silence_mark and not do_silence_cut:
-                    final_ops.append(op)
-                    continue
+                op_is_marked_bad = bool((op['type'] == 'bad' or op['type'] == 'inaudible') and silence_as_mark)
 
                 sub_segments = [op]
-                for s_s, s_e in s_ranges:
+                for sil in effective_silences:
+                    if op_is_marked_bad and not sil.get('override_id'):
+                        continue
+                    s_s, s_e = sil['s'], sil['e']
+                    s_start_exact, s_end_exact = sil['start_s'], sil['end_s']
                     new_sub = []
                     for sub in sub_segments:
                         if s_e <= sub['s'] or s_s >= sub['e']:
                             new_sub.append(sub)
                         elif s_s <= sub['s'] and s_e >= sub['e']:
-                            if do_silence_mark:
+                            if silence_as_mark:
                                 new_sub.append({
                                     's': sub['s'], 'e': sub['e'],
                                     'start_s_exact': sub.get('start_s_exact', sub['s'] / eff_fps),
                                     'end_s_exact': sub.get('end_s_exact', sub['e'] / eff_fps),
                                     'type': 'silence_mark',
+                                    'silence_override_id': sil['override_id'],
+                                    'silence_override_mode': sil['override_mode'],
+                                    'silence_locked': sil['locked'],
                                 })
                         else:
                             if s_s > sub['s']:
                                 new_sub.append({
                                     's': sub['s'], 'e': s_s,
                                     'start_s_exact': sub.get('start_s_exact', sub['s'] / eff_fps),
-                                    'end_s_exact': s_s / eff_fps,
+                                    'end_s_exact': s_start_exact,
                                     'type': sub['type'],
                                 })
                             
-                            if do_silence_mark:
+                            if silence_as_mark:
                                 overlap_s = max(sub['s'], s_s)
                                 overlap_e = min(sub['e'], s_e)
+                                ov_start_exact = max(sub.get('start_s_exact', sub['s'] / eff_fps), s_start_exact)
+                                ov_end_exact = min(sub.get('end_s_exact', sub['e'] / eff_fps), s_end_exact)
                                 new_sub.append({
                                     's': overlap_s, 'e': overlap_e,
-                                    'start_s_exact': overlap_s / eff_fps,
-                                    'end_s_exact': overlap_e / eff_fps,
+                                    'start_s_exact': ov_start_exact,
+                                    'end_s_exact': ov_end_exact,
                                     'type': 'silence_mark',
+                                    'silence_override_id': sil['override_id'],
+                                    'silence_override_mode': sil['override_mode'],
+                                    'silence_locked': sil['locked'],
                                 })
                             
                             if s_e < sub['e']:
                                 new_sub.append({
                                     's': s_e, 'e': sub['e'],
-                                    'start_s_exact': s_e / eff_fps,
+                                    'start_s_exact': s_end_exact,
                                     'end_s_exact': sub.get('end_s_exact', sub['e'] / eff_fps),
                                     'type': sub['type'],
                                 })
@@ -1705,17 +1891,20 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 final_ops.extend(sub_segments)
             ops_raw = final_ops
 
-            if do_silence_cut:
+            if not silence_as_mark:
                 # Record silence cuts for timeline preview visualization
-                for s_s, s_e in s_ranges:
-                    if s_e - s_s >= 2:
+                for sil in effective_silences:
+                    if sil['e'] - sil['s'] >= 2:
                         cut_ops.append({
-                            's': s_s,
-                            'e': s_e,
-                            'start_s': s_s / eff_fps,
-                            'end_s': s_e / eff_fps,
+                            's': sil['s'],
+                            'e': sil['e'],
+                            'start_s': sil['start_s'],
+                            'end_s': sil['end_s'],
                             'cut_type': 'silence_cut',
-                            'source_type': 'silence'
+                            'source_type': 'silence',
+                            'silence_override_id': sil['override_id'],
+                            'silence_override_mode': sil['override_mode'],
+                            'silence_locked': sil['locked'],
                         })
 
         ops_raw.sort(key=lambda x: x['s'])
@@ -1724,7 +1913,11 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
         if ops_raw:
             curr = ops_raw[0]
             for next_op in ops_raw[1:]:
-                if next_op['type'] == curr['type'] and next_op['s'] <= curr['e'] + 1:
+                if (
+                    next_op['type'] == curr['type']
+                    and next_op['s'] <= curr['e'] + 1
+                    and next_op.get('silence_override_id') == curr.get('silence_override_id')
+                ):
                     curr['e'] = max(curr['e'], next_op['e'])
                     curr['end_s_exact'] = max(
                         curr.get('end_s_exact', curr['e'] / eff_fps),

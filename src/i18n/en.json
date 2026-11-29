@@ -673,5 +673,17 @@
     "shortcut_shuttle_stop": "Shuttle Stop / Reset 1x (K)",
     "shortcut_shuttle_forward": "Shuttle Forward / Speed Up (L)",
     "tt_final_duration_clock": "Final duration after cuts: {final} (Original: {orig}, Removed: -{cut})",
-    "tt_word_bound_edited": "Manually adjusted boundary - Drag to adjust (hold Alt to disable snap, RMB to lock or reset)"
+    "tt_word_bound_edited": "Manually adjusted boundary - Drag to adjust (hold Alt to disable snap, RMB to lock or reset)",
+    "tt_silence_bound_locked": "Locked silence cut (click padlock to unlock; protected from sliders)",
+    "tt_silence_bound_edited": "Manual silence boundary (protected from sliders - drag to adjust, RMB to lock or reset)",
+    "tt_silence_bound_drag": "Drag horizontally to adjust silence cut (automatically protected from sliders; RMB for options)",
+    "tt_silence_suppressed": "Kept audio (silence disabled) - right-click to restore automatic silence",
+    "ctx_lock_silence": "Lock silence block",
+    "ctx_unlock_silence": "Unlock silence block",
+    "ctx_remove_manual_silence": "Remove manual silence block",
+    "ctx_keep_silence_audio": "Keep this audio (don't cut silence)",
+    "ctx_unmark_silence": "Don't mark this silence",
+    "ctx_reset_silence_auto": "Reset to automatic silence",
+    "ctx_restore_silence_auto": "Restore automatic silence",
+    "ctx_add_silence_here": "Add silence block here"
 }

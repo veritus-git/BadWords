@@ -87,6 +87,19 @@ class UndoManager:
         id_map = {wo['id']: wo for wo in self.canvas.words_data}
         layer_engine = getattr(self.main_window, '_calculate_visual_layer', None)
 
+        if atype == "silence_overrides":
+            if self.canvas.words_data and isinstance(self.canvas.words_data[0], dict):
+                prev_ov = copy.deepcopy(self.canvas.words_data[0].get("meta_silence_overrides", []))
+                new_ov = copy.deepcopy(action.get("overrides", []))
+                if new_ov:
+                    self.canvas.words_data[0]["meta_silence_overrides"] = new_ov
+                else:
+                    self.canvas.words_data[0].pop("meta_silence_overrides", None)
+                if hasattr(self.main_window, "_refresh_cut_preview"):
+                    self.main_window._refresh_cut_preview()
+                return {"type": "silence_overrides", "overrides": prev_ov, "changes": True}
+            return {"type": "silence_overrides", "overrides": [], "changes": True}
+
         if atype == "timing":
             time_keys = (
                 "start", "end", "anchor_start", "seg_start", "seg_end",
