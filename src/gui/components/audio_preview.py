@@ -82,6 +82,8 @@ class PreviewToggleBtn(QPushButton):
             svg_name = "timeline-preview.svg"
         elif mode == "skip_cuts":
             svg_name = "skip-cuts.svg"
+        elif mode == "word_bounds":
+            svg_name = "word-cuts.svg"
         else:
             svg_name = "video-preview.svg"
         svg_path = get_layout_icon_path(svg_name)
@@ -377,6 +379,18 @@ class AudioPreviewWidget(QFrame):
         self.btn_skip_cuts.clicked.connect(self.toggle_skip_cuts)
         left_layout.addWidget(self.btn_skip_cuts)
 
+        # Word boundary lines visibility toggle on zoomed waveform
+        self.btn_word_bounds = PreviewToggleBtn("word_bounds", parent=self)
+        word_bounds_pref = bool(prefs.get("show_word_bounds", prefs.get("exp_show_word_bounds", True)))
+        self.show_word_bounds = word_bounds_pref
+        self.btn_word_bounds.setChecked(word_bounds_pref)
+        self.btn_word_bounds.setToolTip(
+            self.main_window.txt("tt_toggle_word_bounds", "Show word boundaries on zoomed waveform")
+            if self.main_window else "Show word boundaries on zoomed waveform"
+        )
+        self.btn_word_bounds.clicked.connect(self.toggle_word_bounds)
+        left_layout.addWidget(self.btn_word_bounds)
+
         left_layout.addStretch()
 
         # --- Center Section: Playback Controls ---
@@ -515,6 +529,17 @@ class AudioPreviewWidget(QFrame):
             except Exception:
                 pass
 
+    def toggle_word_bounds(self) -> None:
+        """Toggles visibility of zoomed word boundary lines on the waveform."""
+        self.show_word_bounds = self.btn_word_bounds.isChecked()
+        if hasattr(self, "waveform_timeline") and self.waveform_timeline:
+            self.waveform_timeline.set_show_word_bounds(self.show_word_bounds)
+        if self.main_window and hasattr(self.main_window, "engine"):
+            try:
+                self.main_window.engine.save_preferences({"show_word_bounds": self.show_word_bounds})
+            except Exception:
+                pass
+
     def _save_modularity_prefs(self) -> None:
         if self.main_window and hasattr(self.main_window, "engine"):
             prefs = self.main_window.engine.load_preferences() or {}
@@ -558,10 +583,13 @@ class AudioPreviewWidget(QFrame):
         self.video_preview_widget.setFixedHeight(target_h)
         self.video_preview_widget.setFixedWidth(vid_w)
         self.waveform_timeline.setFixedHeight(target_h)
+        self.media_container.setFixedHeight(target_h + config.S(10) if has_media else 0)
 
         if not getattr(self, "is_collapsed", False):
             self.content_widget.setMaximumHeight(16777215)
             self.content_widget.setMinimumHeight(0)
+            self.content_widget.adjustSize()
+            self.adjustSize()
             self.updateGeometry()
 
         self.update_tab_position()
@@ -1573,11 +1601,11 @@ class AudioPreviewWidget(QFrame):
         if not canvas or not getattr(canvas, "words_data", None):
             return
         offset_s = 0.0
-        if self.clean_ops and hasattr(self.main_window, "engine"):
+        if hasattr(self.main_window, "engine") and self.main_window.engine:
             prefs = self.main_window.engine.load_preferences() or {}
-            offset_s = prefs.get("offset", 0.133)
+            offset_s = float(prefs.get("offset", 0.133))
 
-        match_t = orig_t + 0.15 - offset_s
+        match_t = orig_t + 0.06 - offset_s
         found_idx = -1
         for i, w_item in enumerate(canvas.words_data):
             start_t = w_item.get("start", 0)

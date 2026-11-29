@@ -702,68 +702,31 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             else:
                 model = _raw_model.split()[0].lower()
             
-            # --- AUTO DEVICE LOGIC & COMPUTE TYPE ---
+            # --- ASR v2 BACKEND RESOLUTION & COMPUTE TYPE ---
             raw_device = settings.get('device', 'Auto')
-            
-            if isinstance(raw_device, str) and raw_device.lower() == "auto":
-                # Check for physical existence of NVIDIA hardware & driver >= 525
-                if self.os_doc.has_nvidia_support():
-                    cuda_ok, cuda_err = self.is_cuda_functional()
-                    if cuda_ok:
-                        device_mode = "GPU"
-                        log_info("Auto Mode: Detected NVIDIA libs & verified CUDA runtime. Using GPU.")
-                    else:
-                        device_mode = "CPU"
-                        log_warn(f"Auto Mode: NVIDIA GPU present but CUDA initialization failed ({cuda_err}). Gracefully falling back to CPU.")
-                elif self.mlx_available():
-                    device_mode = "GPU"
-                    log_info("Auto Mode: Apple Silicon with MLX. Using GPU (mlx-whisper).")
-                else:
-                    device_mode = "CPU"
-                    log_info("Auto Mode: No NVIDIA libs found. Using CPU.")
-            else:
-                device_mode = raw_device.upper() if isinstance(raw_device, str) else str(raw_device)
+            asr_backend, device_mode = self.resolve_transcription_backend(raw_device)
+            use_mlx = (asr_backend == "mlx")
+            log_info(f"[ASRv2] Backend resolved: {asr_backend} (device_mode={device_mode}, raw_device={raw_device!r}).")
 
             # Determine Compute Type based on detected device
             # Stage 6A: Prefer user-saved ai_compute_type from settings; auto-detect as fallback
-            saved_prefs     = self.os_doc.get_all_prefs()
-            saved_compute        = saved_prefs.get('ai_compute_type', '')
-            user_custom_prompt   = saved_prefs.get('ai_initial_prompt', '').strip()
-            # Per-language prompt selection: respects custom user prompt first,
-            # then falls back to a language-specific verbatim prompt, then GOLDEN baseline.
-            # lang is resolved above (None = auto-detect, str = specific language code)
-            ai_initial_prompt = config.get_whisper_prompt_for_lang(lang, user_custom_prompt)
-            
-            # --- HOTWORDS INJECTION ---
+            saved_prefs        = self.os_doc.get_all_prefs()
+            saved_compute      = saved_prefs.get('ai_compute_type', '')
+            user_custom_prompt = saved_prefs.get('ai_initial_prompt', '').strip()
+
+            from engine.asr_v2 import get_clean_verbatim_prompt, extract_hotwords_v2
+
+            ai_initial_prompt = get_clean_verbatim_prompt(
+                lang, user_custom_prompt, config.get_whisper_prompt_for_lang
+            )
+            hotwords_str_native = ""
             expected_script = settings.get('expected_script', '').strip()
             if expected_script:
-                hotwords_list = self._extract_hotwords(expected_script)
-                if hotwords_list:
-                    # Whisper token limit for initial prompt is ~224 tokens. 
-                    # We limit the added hotwords string to ~500 chars to be safe.
-                    # We prioritize longer words as they are usually more specific.
-                    hotwords_list.sort(key=len, reverse=True)
-                    injected_words = []
-                    current_len = 0
-                    for hw in hotwords_list:
-                        if current_len + len(hw) + 2 > 500: # +2 for comma and space
-                            break
-                        injected_words.append(hw)
-                        current_len += len(hw) + 2
-                    
-                    if injected_words:
-                        hotwords_str = ", ".join(injected_words)
-                        if ai_initial_prompt:
-                            # Sandwich the hotwords BEFORE the verbatim prompt.
-                            # Whisper's stylistic priming is strongly influenced by the END of the prompt.
-                            # By putting the stuttering prompt at the end, we preserve the verbatim transcription quality
-                            # while still injecting the technical vocabulary into the context.
-                            ai_initial_prompt = f"{hotwords_str}... {ai_initial_prompt}"
-                        else:
-                            ai_initial_prompt = f"{hotwords_str}."
-                        log_info(f"[Hotwords] Injected {len(injected_words)} hotwords into initial_prompt.")
+                hotwords_str_native = extract_hotwords_v2(expected_script)
+                if hotwords_str_native:
+                    log_info(f"[ASRv2] Extracted native hotwords ({len(hotwords_str_native)} chars).")
 
-            log_info(f"[Prompt] lang={lang!r} → using {'custom' if user_custom_prompt else 'per-lang/golden'} prompt.")
+            log_info(f"[Prompt] backend={asr_backend} lang={lang!r} -> using {'custom' if user_custom_prompt else 'per-lang/golden'} prompt.")
             algo_settings   = {k: saved_prefs[k] for k in (
                 'algo_fuzzy_threshold', 'algo_retake_lookahead',
                 'algo_distance_penalty', 'algo_anchor_depth',
@@ -916,15 +879,15 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             # Switch to Indeterminate during model check phase
             update_progress(-1)
 
-            # Check/Download logic (faster-whisper or, on Apple Silicon GPU, mlx-whisper weights)
-            use_mlx = self.use_mlx_for(device_mode)
-            if not self.check_model_exists(model, use_mlx):
+            # Check/Download logic (ASR v2: faster-whisper / whisper.cpp ggml / mlx-whisper + Silero VAD + CTC aligner)
+            if not self.check_model_exists(model, use_mlx, backend=asr_backend):
                 update_status(self.txt("status_downloading_model"))
                 dl_ok = self.download_whisper_model_interactive(
                     model,
                     progress_callback=update_progress,
                     status_callback=update_status,
                     use_mlx=use_mlx,
+                    backend=asr_backend,
                 )
                 if not dl_ok:
                     err_detail = str(getattr(self, "last_download_error", "") or "").strip()
@@ -938,6 +901,16 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                         technical=(err_kind == "technical"),
                         detail=err_detail,
                     )
+
+            from engine.asr_v2 import ensure_silero_vad_onnx, is_aligner_cached, ensure_onnx_aligner_model
+            ensure_silero_vad_onnx(self.models_dir, download_if_missing=True)
+            if lang and str(lang).lower() not in ("auto", "none", ""):
+                if not is_aligner_cached(lang, self.models_dir):
+                    update_status(self.txt("status_downloading_aligner"))
+                    update_progress(-1)
+                    al_dir = ensure_onnx_aligner_model(lang, self.models_dir)
+                    if not al_dir:
+                        log_warn(f"[ASRv2] ONNX aligner unavailable for lang={lang!r}; continuing with +133 ms Whisper fallback.")
             
             update_status(self.txt("status_whisper_init"))
             update_progress(-1)  # Indeterminate bar during init
@@ -991,7 +964,17 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 for idx in sorted(accumulated_chunks.keys()):
                     all_words.extend(accumulated_chunks[idx])
                 
-                chunked_words = self._chunk_raw_words(all_words, filler_words, _silence_prefs, quick=True)
+                chunked_words = self._chunk_raw_words(
+                    all_words, filler_words, _silence_prefs, quick=True, safe_sanitizer=True
+                )
+                if chunked_words:
+                    chunked_words[0]["meta_asr_version"] = 2
+                    chunked_words[0]["meta_asr_backend"] = asr_backend
+                    _lang_code = str(lang or "").strip().lower()
+                    if _lang_code in ("en",) or _lang_code.startswith(("en-", "en_")):
+                        chunked_words[0]["meta_exp_align"] = "wav2vec2_onnx_int8"
+                    else:
+                        chunked_words[0]["meta_exp_align"] = "mms_fa_onnx_int8" if _lang_code not in ("", "auto", "none") else "wav2vec2_onnx_int8"
                 
                 callback_chunk({
                     "idx": c_idx,
@@ -1006,14 +989,18 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             update_status(self.txt("status_whisper_init"))
             update_progress(-1)
             
-            # Note: Bar remains indeterminate (from status_whisper_init above) until runner emits first progress
+            # ASR v2 transcribes raw extracted audio directly (preserving quiet dynamics
+            # and avoiding FFmpeg loudnorm artifacts) while keeping normalized target_wav for
+            # panel silence detection compatibility.
             json_path = self.run_whisper(
-                target_wav, model, lang, True, device_mode, fw_compute,
+                current_wav_path, model, lang, True, device_mode, fw_compute,
                 filler_words,
                 initial_prompt=ai_initial_prompt,
                 progress_callback=whisper_live_progress,
                 islands=islands,
                 chunk_callback=on_whisper_chunk,
+                backend_override=asr_backend,
+                hotwords_str=hotwords_str_native,
             )
             
             if not json_path:
@@ -1041,11 +1028,15 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 data, silence_ranges, filler_words, fps, 
                 txt_inaudible,
                 expected_script=expected_script,
-                audio_duration=duration_s
+                audio_duration=duration_s,
+                safe_sanitizer=True,
             )
             
             if final_audio and os.path.exists(final_audio) and words_data:
                 words_data[0]['meta_audio_path'] = final_audio
+                words_data[0]['meta_asr_version'] = data.get('asr_version', 2)
+                words_data[0]['meta_asr_backend'] = data.get('asr_backend', asr_backend)
+                words_data[0]['meta_exp_align'] = data.get('asr_align_method', 'wav2vec2_onnx_int8')
                 if clips_info:
                     words_data[0]['clips_info'] = clips_info
                 if proxy_video_path:
@@ -1085,7 +1076,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 
                 # Mark model as successfully used via a marker file
                 try:
-                    model_folder_name = self.model_cache_folder(model, use_mlx)
+                    model_folder_name = self.model_cache_folder(model, use_mlx, backend=asr_backend)
                     model_folder_path = os.path.join(self.models_dir, model_folder_name)
                     os.makedirs(model_folder_path, exist_ok=True)
                     marker_path = os.path.join(model_folder_path, ".badwords_initialized")
@@ -1156,7 +1147,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
         return sorted(list(set(final_list)), key=str.casefold)
 
 
-    def _chunk_raw_words(self, all_raw_words, filler_words, prefs, quick=False):
+    def _chunk_raw_words(self, all_raw_words, filler_words, prefs, quick=False, safe_sanitizer=True):
         """Pass 1 (hallucination compressor), Pass 2 (smart chunking with lookahead),
         and Pass 3 (word structures with segment boundaries) used for both
         dynamic live streaming and final transcript creation.
@@ -1173,37 +1164,41 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             return re.sub(r'[^\w\s\'-]', '', txt.strip()).lower()
 
         # Pass 1: N-gram Hallucination Compressor
-        raw_words = [w.copy() for w in all_raw_words]
-        if raw_words:
-            start_i = max(0, len(raw_words) - 80) if quick else 0
-            for n in range(1, 6):
-                i = start_i
-                while i <= len(raw_words) - n * 2:
-                    ngram = [clean_for_match(w.get('word', '')) for w in raw_words[i:i+n]]
-                    if not any(ngram): 
+        if safe_sanitizer:
+            from engine.asr_v2 import sanitize_hallucinations_safe
+            raw_words = sanitize_hallucinations_safe(all_raw_words, quick=quick)
+        else:
+            raw_words = [w.copy() for w in all_raw_words]
+            if raw_words:
+                start_i = max(0, len(raw_words) - 80) if quick else 0
+                for n in range(1, 6):
+                    i = start_i
+                    while i <= len(raw_words) - n * 2:
+                        ngram = [clean_for_match(w.get('word', '')) for w in raw_words[i:i+n]]
+                        if not any(ngram): 
+                            i += 1
+                            continue
+                        
+                        repeats = 1
+                        curr_idx = i + n
+                        while curr_idx <= len(raw_words) - n:
+                            next_ngram = [clean_for_match(w.get('word', '')) for w in raw_words[curr_idx:curr_idx+n]]
+                            if next_ngram == ngram:
+                                repeats += 1
+                                curr_idx += n
+                            else:
+                                break
+                                
+                        threshold = 4 if n > 1 else 5
+                        if repeats >= threshold:
+                            merged_word_text = " ".join(w.get('word', '').strip() for w in raw_words[i : i+n])
+                            merged = raw_words[i].copy()
+                            merged['word'] = f"{merged_word_text} [x{repeats}]"
+                            merged['end'] = raw_words[curr_idx - 1].get('end', merged.get('end', 0))
+                            merged['_is_hallucination'] = True
+                            raw_words[i : curr_idx] = [merged]
+                        
                         i += 1
-                        continue
-                    
-                    repeats = 1
-                    curr_idx = i + n
-                    while curr_idx <= len(raw_words) - n:
-                        next_ngram = [clean_for_match(w.get('word', '')) for w in raw_words[curr_idx:curr_idx+n]]
-                        if next_ngram == ngram:
-                            repeats += 1
-                            curr_idx += n
-                        else:
-                            break
-                            
-                    threshold = 4 if n > 1 else 5
-                    if repeats >= threshold:
-                        merged_word_text = " ".join(w.get('word', '').strip() for w in raw_words[i : i+n])
-                        merged = raw_words[i].copy()
-                        merged['word'] = f"{merged_word_text} [x{repeats}]"
-                        merged['end'] = raw_words[curr_idx - 1].get('end', merged.get('end', 0))
-                        merged['_is_hallucination'] = True
-                        raw_words[i : curr_idx] = [merged]
-                    
-                    i += 1
 
         compressed_words = raw_words
 
@@ -1301,14 +1296,14 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
 
     def _build_data_structure(self, json_data, silence_ranges, filler_words, fps, 
                               txt_inaudible="inaudible",
-                              expected_script=None, audio_duration=None):
+                              expected_script=None, audio_duration=None, safe_sanitizer=True):
         prefs = self.os_doc.get_all_prefs()
         all_raw_words = []
         for seg in json_data.get('segments', []):
             for w in seg.get('words', []):
                 all_raw_words.append(w)
 
-        temp_words = self._chunk_raw_words(all_raw_words, filler_words, prefs)
+        temp_words = self._chunk_raw_words(all_raw_words, filler_words, prefs, safe_sanitizer=safe_sanitizer)
 
         # NOTE: Stretched-word inaudible detector removed (v14.1) — replaced by
         # gap-based inaudible detection below which has no false positives.
@@ -1514,9 +1509,15 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
         if not words_data:
             return ops, cuts
 
-        offset_s = settings.get('offset', 0.133)
+        head_meta = words_data[0] if isinstance(words_data[0], dict) else {}
+        is_asr_v2 = (
+            head_meta.get('meta_asr_version') == 2
+            or head_meta.get('meta_exp_align') in (
+                'wav2vec2_onnx_int8', 'mms_fa_onnx_int8', 'whisper_fallback_133ms'
+            )
+        )
+        offset_s = 0.0 if is_asr_v2 else settings.get('offset', 0.133)
         pad_s = settings.get('ui_spin_pad', 0.0)
-        snap_max_s = settings.get('snap_max', 0.25)
         
         do_silence_cut = settings.get('silence_cut', False)
         do_silence_mark = settings.get('silence_mark', False)
@@ -1538,7 +1539,6 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
         
         offset_f = int(round(offset_s * eff_fps))
         pad_f = int(round(pad_s * eff_fps))
-        snap_f = int(round(snap_max_s * eff_fps))
 
         raw_silence = words_data[0].get('meta_global_silence', None)
         _audio_end_s = words_data[-1].get('end', 0.0)
@@ -1561,7 +1561,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     raw_silence[-1]['e'] = audio_end_cap_s
             words_data = [w for w in words_data if w.get('start', 0.0) < audio_end_cap_s]
 
-        silence_blocks_for_snap = [w for w in words_data if w.get('type') == 'silence']
+        silence_blocks = [w for w in words_data if w.get('type') == 'silence']
         
         chunks = []
         current_chunk = None
@@ -1604,20 +1604,13 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             block_start_f = current_time_f
             
             if i < len(chunks) - 1:
-                next_chunk_start = chunks[i+1]['words'][0]['start']
-                cut_f = t2f(next_chunk_start) + offset_f
-                
-                for s in silence_blocks_for_snap:
-                    s_start_f = t2f(s['start'])
-                    s_end_f = t2f(s['end'])
-                    if abs(cut_f - s_start_f) <= snap_f:
-                        cut_f = s_start_f
-                        break
-                    if abs(cut_f - s_end_f) <= snap_f:
-                        cut_f = s_end_f
-                        break
-                
-                if cut_f < block_start_f: cut_f = block_start_f + 1
+                next_w0 = chunks[i+1]['words'][0]
+                next_chunk_start = next_w0['start']
+                use_exact = bool(next_w0.get('manual_locked_start') or next_w0.get('manual_time_edited'))
+                cut_f = t2f(next_chunk_start) if use_exact else (t2f(next_chunk_start) + offset_f)
+
+                if cut_f < block_start_f:
+                    cut_f = block_start_f + 1
                 block_end_f = cut_f
             else:
                 raw_block_end = max(audio_end_f, t2f(chunk_end_w)) + pad_f
@@ -1647,10 +1640,38 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     if (s['e'] - s['s']) < min_sil_s: continue
                     s_ranges.append((t2f(s['s']), t2f(s['e'])))
             else:
-                for s in silence_blocks_for_snap:
+                for s in silence_blocks:
                     if (s['end'] - s['start']) < min_sil_s: continue
                     s_ranges.append((t2f(s['start']), t2f(s['end'])))
             s_ranges = self.tune_silence_ranges(s_ranges, settings, fps, audio_end_f)
+
+            # Lock Immunity: carve away any silence cut/mark overlapping manually locked word edges
+            protected_spans_f = []
+            for pw in processed_words:
+                if pw.get('manual_locked_start') or pw.get('manual_locked_end') or pw.get('manual_time_edited'):
+                    ps = t2f(pw.get('start', 0.0))
+                    pe = t2f(pw.get('end', pw.get('start', 0.0)))
+                    if pe > ps:
+                        protected_spans_f.append((ps, pe))
+            if protected_spans_f and s_ranges:
+                carved_ranges = []
+                for ss, se in s_ranges:
+                    parts = [(ss, se)]
+                    for ps, pe in protected_spans_f:
+                        nxt_parts = []
+                        for a, b in parts:
+                            if pe <= a or ps >= b:
+                                nxt_parts.append((a, b))
+                            else:
+                                if ps > a:
+                                    nxt_parts.append((a, ps))
+                                if pe < b:
+                                    nxt_parts.append((pe, b))
+                        parts = nxt_parts
+                    for a, b in parts:
+                        if b - a >= 2:
+                            carved_ranges.append((a, b))
+                s_ranges = carved_ranges
             
             ops_raw.sort(key=lambda x: x['s'])
             
@@ -1710,21 +1731,15 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     curr = next_op
             merged_ops.append(curr)
             
-        # Write exact final anchors back into EVERY source word.
+        # Write exact anchor positions back into EVERY source word, preserving locked edits.
         for w in processed_words:
-            w_start_f = t2f(w.get('start', 0.0)) + offset_f
-            for s in silence_blocks_for_snap:
-                s_start_f = t2f(s['start'])
-                s_end_f = t2f(s['end'])
-                if abs(w_start_f - s_start_f) <= snap_f:
-                    w_start_f = s_start_f
-                    break
-                if abs(w_start_f - s_end_f) <= snap_f:
-                    w_start_f = s_end_f
-                    break
-            if w_start_f < 0:
-                w_start_f = 0
-            w['anchor_start'] = w_start_f / fps
+            if w.get('manual_locked_start') or w.get('manual_time_edited'):
+                w['anchor_start'] = round(max(0.0, float(w.get('start', 0.0))), 4)
+            else:
+                w_start_f = t2f(w.get('start', 0.0)) + offset_f
+                if w_start_f < 0:
+                    w_start_f = 0
+                w['anchor_start'] = w_start_f / fps
 
         def normalize_color_aliases(name: str) -> set:
             s = str(name).lower().strip()
@@ -2008,10 +2023,11 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
         optimized = []
         for w in words:
             w_clean = w.copy()
-            if 'start' in w_clean: w_clean['start'] = round(w['start'], 3)
-            if 'end' in w_clean: w_clean['end'] = round(w['end'], 3)
-            if 'seg_start' in w_clean: w_clean['seg_start'] = round(w['seg_start'], 3)
-            if 'seg_end' in w_clean: w_clean['seg_end'] = round(w['seg_end'], 3)
+            if 'start' in w_clean: w_clean['start'] = round(w['start'], 4)
+            if 'end' in w_clean: w_clean['end'] = round(w['end'], 4)
+            if 'anchor_start' in w_clean: w_clean['anchor_start'] = round(w['anchor_start'], 4)
+            if 'seg_start' in w_clean: w_clean['seg_start'] = round(w['seg_start'], 4)
+            if 'seg_end' in w_clean: w_clean['seg_end'] = round(w['seg_end'], 4)
             optimized.append(w_clean)
         return optimized
 

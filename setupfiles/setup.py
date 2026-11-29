@@ -331,68 +331,170 @@ def _find_compatible_system_python():
 def _check_missing_dependencies(venv_py, check_nvidia=False, nvidia_pkgs=""):
     """Check if critical BadWords dependencies can be imported cleanly in the venv.
     Uses importlib.util.find_spec to be 100% robust against headless Linux / CI environments
-    where GUI display libraries (e.g. libGL) may not be present for QtWidgets."""
+    where GUI display libraries (e.g. libGL) may not be present for QtWidgets.
+    Under ASR v2 (5A), non-NVIDIA systems skip faster-whisper / ctranslate2 / av."""
     missing = []
-
-    # 1. PySide6
-    try:
-        r = subprocess.run(
-            [venv_py, "-c", "import sys; import importlib.util; sys.exit(0 if importlib.util.find_spec('PySide6') is not None else 1)"],
-            capture_output=True, timeout=12, **_sp_hidden_kwargs()
-        )
-        if r.returncode != 0:
-            missing.append("PySide6")
-    except Exception:
-        missing.append("PySide6")
-
-    # 2. faster-whisper
-    try:
-        r = subprocess.run(
-            [venv_py, "-c", "import sys; import importlib.util; sys.exit(0 if importlib.util.find_spec('faster_whisper') is not None else 1)"],
-            capture_output=True, timeout=12, **_sp_hidden_kwargs()
-        )
-        if r.returncode != 0:
-            missing.append("faster-whisper")
-    except Exception:
-        missing.append("faster-whisper")
-
-    # 3. pypdf
-    try:
-        r = subprocess.run(
-            [venv_py, "-c", "import sys; import importlib.util; sys.exit(0 if importlib.util.find_spec('pypdf') is not None else 1)"],
-            capture_output=True, timeout=12, **_sp_hidden_kwargs()
-        )
-        if r.returncode != 0:
-            missing.append("pypdf")
-    except Exception:
-        missing.append("pypdf")
-
-    # 4. certifi
-    try:
-        r = subprocess.run(
-            [venv_py, "-c", "import sys; import importlib.util; sys.exit(0 if importlib.util.find_spec('certifi') is not None else 1)"],
-            capture_output=True, timeout=12, **_sp_hidden_kwargs()
-        )
-        if r.returncode != 0:
-            missing.append("certifi")
-    except Exception:
-        missing.append("certifi")
-
-    # 4. Optional GPU acceleration packages
-    if check_nvidia and nvidia_pkgs:
+    checks = [
+        ("PySide6", "PySide6"),
+        ("onnxruntime", "onnxruntime"),
+        ("numpy", "numpy"),
+        ("anyascii", "anyascii"),
+        ("num2words", "num2words"),
+        ("pypdf", "pypdf"),
+        ("certifi", "certifi"),
+        ("huggingface_hub", "huggingface_hub"),
+    ]
+    for mod_name, pip_name in checks:
         try:
             r = subprocess.run(
-                [venv_py, "-c", "import sys; import importlib.util; sys.exit(0 if importlib.util.find_spec('ctranslate2') is not None else 1)"],
+                [venv_py, "-c", f"import sys, importlib.util; sys.exit(0 if importlib.util.find_spec('{mod_name}') is not None else 1)"],
                 capture_output=True, timeout=12, **_sp_hidden_kwargs()
             )
             if r.returncode != 0:
-                for npkg in nvidia_pkgs.split():
-                    if npkg not in missing:
-                        missing.append(npkg)
+                missing.append(pip_name)
         except Exception:
-            pass
+            missing.append(pip_name)
+
+    if check_nvidia:
+        try:
+            r = subprocess.run(
+                [venv_py, "-c", "import sys, importlib.util; sys.exit(0 if importlib.util.find_spec('faster_whisper') is not None else 1)"],
+                capture_output=True, timeout=12, **_sp_hidden_kwargs()
+            )
+            if r.returncode != 0:
+                missing.append("faster-whisper")
+        except Exception:
+            missing.append("faster-whisper")
+        try:
+            r = subprocess.run(
+                [venv_py, "-c", "import av; assert int(av.__version__.split('.')[0]) < 19"],
+                capture_output=True, timeout=12, **_sp_hidden_kwargs()
+            )
+            if r.returncode != 0:
+                missing.append("av<19")
+        except Exception:
+            missing.append("av<19")
+        if nvidia_pkgs:
+            try:
+                r = subprocess.run(
+                    [venv_py, "-c", "import sys, importlib.util; sys.exit(0 if importlib.util.find_spec('ctranslate2') is not None else 1)"],
+                    capture_output=True, timeout=12, **_sp_hidden_kwargs()
+                )
+                if r.returncode != 0:
+                    for npkg in nvidia_pkgs.split():
+                        if npkg not in missing:
+                            missing.append(npkg)
+            except Exception:
+                pass
 
     return missing
+
+
+def _detect_vulkan_gpu_cli(has_nvidia=False, plat=""):
+    if has_nvidia or "mac" in plat or "darwin" in plat:
+        return False
+    if os.name == "nt":
+        sys32 = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+        if not os.path.isfile(os.path.join(sys32, "vulkan-1.dll")):
+            return False
+        try:
+            r = subprocess.run(
+                ["powershell", "-NoProfile", "-Command",
+                 "try{$g=Get-WmiObject Win32_VideoController -EA Stop | Where-Object {$_.Name -match 'AMD|Radeon|Intel|Arc'}; if($g){'1'}else{'0'}}catch{'0'}"],
+                capture_output=True, text=True, timeout=10, **_sp_hidden_kwargs()
+            )
+            if r.stdout.strip() == "1":
+                return True
+        except Exception:
+            pass
+        return False
+    if any(os.path.isfile(p) for p in ("/usr/lib/x86_64-linux-gnu/libvulkan.so.1", "/usr/lib/libvulkan.so.1", "/usr/lib64/libvulkan.so.1")):
+        try:
+            for card in os.listdir("/sys/class/drm"):
+                vp = os.path.join("/sys/class/drm", card, "device", "vendor")
+                if os.path.isfile(vp):
+                    with open(vp, "r", encoding="utf-8", errors="ignore") as vf:
+                        if vf.read().strip().lower() in ("0x1002", "0x8086"):
+                            return True
+        except Exception:
+            pass
+    return False
+
+
+def _ensure_wcpp_binary(bin_dir, has_vulkan, plat):
+    wcpp_dir = os.path.join(bin_dir, "whisper_cpp")
+    exe_name = "whisper-server.exe" if os.name == "nt" else "whisper-server"
+    vk_name = "ggml-vulkan.dll" if os.name == "nt" else "libggml-vulkan.so"
+    exe_path = os.path.join(wcpp_dir, exe_name)
+    if os.path.isfile(exe_path) and (not has_vulkan or os.path.isfile(os.path.join(wcpp_dir, vk_name))):
+        log_ok(f"whisper-server verified: {exe_path}")
+        return True
+
+    if os.name == "nt":
+        suffix = "windows-vulkan-x64.zip" if has_vulkan else "windows-cpu-x64.zip"
+        is_zip = True
+    elif "mac" in plat or "darwin" in plat:
+        suffix = "darwin-metal-arm64.tar.gz"
+        is_zip = False
+    elif has_vulkan:
+        suffix = "linux-vulkan-x86_64.tar.gz"
+        is_zip = False
+    else:
+        suffix = "linux-cpu-x86_64.tar.gz"
+        is_zip = False
+
+    url = f"https://github.com/lemonade-sdk/whisper.cpp-rocm/releases/download/v1.8.4/whisper-v1.8.4-{suffix}"
+    try:
+        req = urllib.request.Request(
+            "https://api.github.com/repos/lemonade-sdk/whisper.cpp-rocm/releases/latest",
+            headers={"User-Agent": "badwords-setup"},
+        )
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            rel = json.loads(resp.read().decode("utf-8"))
+            for asset in rel.get("assets") or []:
+                dl = str(asset.get("browser_download_url", ""))
+                if dl.endswith(suffix):
+                    url = dl
+                    break
+    except Exception:
+        pass
+
+    log_step(f"Downloading prebuilt whisper.cpp server ({'Vulkan GPU' if has_vulkan else 'CPU'})...")
+    tmp_dir = tempfile.mkdtemp(prefix="bw_wcpp_")
+    try:
+        arc = os.path.join(tmp_dir, "wcpp.zip" if is_zip else "wcpp.tar.gz")
+        if not download(url, arc):
+            log_warn("Failed to download prebuilt whisper-server runtime.")
+            return False
+        ext = os.path.join(tmp_dir, "ext")
+        os.makedirs(ext, exist_ok=True)
+        if is_zip:
+            import zipfile
+            with zipfile.ZipFile(arc) as zf:
+                zf.extractall(ext)
+        else:
+            subprocess.run(["tar", "-xzf", arc, "-C", ext], check=True)
+        src_folder = None
+        for root, _dirs, files in os.walk(ext):
+            if exe_name in files:
+                src_folder = root
+                break
+        if src_folder:
+            os.makedirs(wcpp_dir, exist_ok=True)
+            for fname in os.listdir(src_folder):
+                sp = os.path.join(src_folder, fname)
+                if os.path.isfile(sp) and (fname == exe_name or fname.endswith((".dll", ".dylib")) or ".so" in fname):
+                    dp = os.path.join(wcpp_dir, fname)
+                    shutil.copy2(sp, dp)
+                    if os.name != "nt":
+                        os.chmod(dp, 0o755)
+            log_ok(f"whisper-server installed in {wcpp_dir}")
+            return True
+    except Exception as e:
+        log_warn(f"whisper-server setup warning: {e}")
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+    return False
 
 # ── Cancellation ─────────────────────────────────────────────
 class UserCancelled(Exception):
@@ -2292,12 +2394,19 @@ def option_install_update(force_main=False, preset_path=None, title="── Stan
             if not has_nvidia and shutil.which("lshw"):
                 r = subprocess.run(["lshw", "-C", "display"], capture_output=True, text=True)
                 has_nvidia = "nvidia" in r.stdout.lower()
+        has_vulkan = False
         if "mac" in PLAT or "darwin" in PLAT:
             import platform
             is_arm = platform.machine().lower() == "arm64"
             mode_name = "Apple Silicon Platform" if is_arm else "Intel Platform"
         else:
-            mode_name   = "NVIDIA (CUDA 12)" if has_nvidia else "CPU (AMD/Intel)"
+            has_vulkan = _detect_vulkan_gpu_cli(has_nvidia=has_nvidia, plat=PLAT)
+            if has_nvidia:
+                mode_name = "NVIDIA (CUDA 12)"
+            elif has_vulkan:
+                mode_name = "AMD / Intel Vulkan GPU (whisper.cpp)"
+            else:
+                mode_name = "CPU (whisper.cpp q5_0)"
         nvidia_pkgs = "nvidia-cublas-cu12 nvidia-cudnn-cu12" if has_nvidia else ""
         log_ok(f"AI Engine Mode: {mode_name}")
 
@@ -2556,6 +2665,9 @@ def option_install_update(force_main=False, preset_path=None, title="── Stan
                     except Exception:
                         pass
 
+        # ── whisper.cpp Native Server Runtime ───────────────────
+        _ensure_wcpp_binary(bin_dir, has_vulkan, PLAT)
+
         # ── Windows VC++ Runtime Check (fresh Windows 10/11) ──
         if os.name == "nt":
             sys_root = os.environ.get("SystemRoot", r"C:\Windows")
@@ -2796,17 +2908,19 @@ def option_install_update(force_main=False, preset_path=None, title="── Stan
             log_info("Legacy PyTorch installation detected. Uninstalling to save disk space...")
             _pip_run("uninstall", "-y", "torch", "torchaudio", "-q", label="Uninstalling PyTorch")
 
-        # av<19: PyAV 19 removed av.open(metadata_errors=...), which faster-whisper <= 1.2.1 still passes
+        core_pkgs = ["onnxruntime", "numpy", "anyascii", "num2words", "pypdf", "certifi", "huggingface_hub"]
+        if has_nvidia:
+            # av<19: PyAV 19 removed av.open(metadata_errors=...), which faster-whisper <= 1.2.1 still passes
+            core_pkgs.extend(["faster-whisper", "av<19"])
+            if nvidia_pkgs:
+                core_pkgs.extend(nvidia_pkgs.split())
         if is_update:
-            log_info("Upgrading core dependencies...")
-            _pip_run("install", "--upgrade", "faster-whisper", "av<19", "pypdf", "certifi", "-q",
-                     label="Upgrading Whisper / PyPDF / Certifi")
+            log_info("Upgrading ASR v2 core dependencies...")
+            _pip_run("install", "--upgrade", *core_pkgs, "-q",
+                     label="Upgrading ONNX / ASR v2 Core Dependencies")
         else:
-            pkg_list = ["faster-whisper", "av<19", "pypdf", "certifi"]
-            if has_nvidia and nvidia_pkgs:
-                pkg_list.extend(nvidia_pkgs.split())
-            _pip_run("install", *pkg_list, "-q",
-                     label="Installing Faster-Whisper + Dependencies")
+            _pip_run("install", *core_pkgs, "-q",
+                     label="Installing ONNX / ASR v2 Dependencies")
 
         pyside_ok = subprocess.run(
             [venv_py, "-c", "import sys; import importlib.util; sys.exit(0 if importlib.util.find_spec('PySide6') is not None else 1)"],

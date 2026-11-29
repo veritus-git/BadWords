@@ -193,6 +193,7 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
 
     # Fallback defaults (for revert buttons)
     DEFAULTS = {
+        'model':              'large-v3',
         'view_mode':          'segmented',
         'offset':             0.133,
         'pad':                0.0,
@@ -847,7 +848,14 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
 
     def _navigate_to_target(self, page_idx: int, target_widget: QWidget = None):
         """Clears search if needed, switches to page_idx, centers target_widget vertically, and flashes green."""
-        if getattr(self, "_is_basic_mode", True) and page_idx == self.TAB_AI_ENGINE:
+        is_adv_target = target_widget is not None and (
+            target_widget in getattr(self, "_advanced_widgets", [])
+            or any(
+                e.get("widget") is target_widget and e.get("is_advanced")
+                for e in getattr(self, "_search_entries", [])
+            )
+        )
+        if getattr(self, "_is_basic_mode", True) and is_adv_target:
             self._set_view_mode("advanced")
 
         if hasattr(self, "_search_debounce_timer"):
@@ -1143,13 +1151,6 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
 
             self._is_basic_mode = (mode == 'basic')
 
-            if hasattr(self, 'category_list') and self.category_list.count() > self.TAB_AI_ENGINE:
-                item = self.category_list.item(self.TAB_AI_ENGINE)
-                if item:
-                    item.setHidden(self._is_basic_mode)
-                if self._is_basic_mode and self.category_list.currentRow() == self.TAB_AI_ENGINE:
-                    self.category_list.setCurrentRow(0)
-
             if hasattr(self, 'btn_view_basic') and hasattr(self, 'btn_view_advanced'):
                 if self._is_basic_mode:
                     self.btn_view_basic.setStyleSheet(self.active_btn_style)
@@ -1351,11 +1352,6 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             self.category_list.addItem(self.txt("tab_ai_engine"))       # 6
             self.category_list.addItem(self.txt("tab_support"))         # 7
             self.category_list.addItem(self.txt("tab_about"))           # 8
-
-            if self._is_basic_mode:
-                item = self.category_list.item(self.TAB_AI_ENGINE)
-                if item:
-                    item.setHidden(True)
 
             self.revert_funcs = []
 
@@ -2507,10 +2503,14 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         l_dav.addWidget(SettingsPageHeader(self.txt("tab_davinci"), self.txt("hdr_davinci_sub"), parent=page_dav))
 
         is_free_21_1 = False
-        if hasattr(self.engine, 'resolve_handler') and self.engine.resolve_handler and hasattr(self.engine.resolve_handler, 'is_free_21_1_or_newer'):
-            is_free_21_1 = self.engine.resolve_handler.is_free_21_1_or_newer()
-        elif hasattr(self.engine, 'os_doc') and self.engine.os_doc:
-            ed_info = self.engine.os_doc.get_resolve_edition_info()
+        rh = getattr(self.engine, 'resolve_handler', None)
+        if rh and hasattr(rh, 'is_free_21_1_or_newer'):
+            is_free_21_1 = rh.is_free_21_1_or_newer()
+        elif rh and hasattr(rh, 'get_resolve_edition_info'):
+            ed_info = rh.get_resolve_edition_info() or {}
+            is_free_21_1 = (ed_info.get("edition") == "Free" and ed_info.get("is_21_1_or_newer", False))
+        elif hasattr(self.engine, 'os_doc') and hasattr(self.engine.os_doc, 'get_resolve_edition_info'):
+            ed_info = self.engine.os_doc.get_resolve_edition_info() or {}
             is_free_21_1 = (ed_info.get("edition") == "Free" and ed_info.get("is_21_1_or_newer", False))
 
         # Section 1: Assembly & Linking
@@ -2921,6 +2921,39 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
 
     # ── PAGE 6: AI ENGINE ─────────────────────────────────────────────────
 
+    def _normalize_model_key(self, raw_val: str) -> str:
+        val = str(raw_val or "large-v3").strip().lower()
+        for key, i18n_k, en_lbl in (
+            ("large-v3-turbo", "opt_model_turbo", "Large v3 Turbo"),
+            ("large-v3", "opt_model_large_v3", "Large v3"),
+            ("medium", "opt_model_medium", "Medium"),
+            ("small", "opt_model_small", "Small"),
+            ("base", "opt_model_base", "Base"),
+            ("tiny", "opt_model_tiny", "Tiny"),
+        ):
+            if val == key or val == self.txt(i18n_k, en_lbl).strip().lower():
+                return key
+        if "turbo" in val:
+            return "large-v3-turbo"
+        if "large" in val:
+            return "large-v3"
+        for k in ("medium", "small", "base", "tiny"):
+            if k in val:
+                return k
+        return "large-v3"
+
+    def _model_display_text(self, model_key: str) -> str:
+        norm = self._normalize_model_key(model_key)
+        mapping = {
+            "large-v3": self.txt("opt_model_large_v3", "Large v3 (Recommended)"),
+            "large-v3-turbo": self.txt("opt_model_turbo", "Large v3 Turbo (Faster)"),
+            "medium": self.txt("opt_model_medium", "Medium (Balanced)"),
+            "small": self.txt("opt_model_small", "Small (Fast CPU)"),
+            "base": self.txt("opt_model_base", "Base (Draft only)"),
+            "tiny": self.txt("opt_model_tiny", "Tiny (Test only)"),
+        }
+        return mapping.get(norm, mapping["large-v3"])
+
     def _build_page_ai_engine(self, prefs):
         self._current_building_page_idx = self.TAB_AI_ENGINE
         page_ai = QWidget()
@@ -2931,9 +2964,60 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
 
         l_ai.addWidget(SettingsPageHeader(self.txt("tab_ai_engine"), self.txt("hdr_ai_engine_sub"), parent=page_ai))
 
-        # Card 1: Hardware & Compute
+        # Card 1: Whisper Model & Hardware (Basic + Advanced for Model/Hardware; Compute Type Advanced)
         l_ai.addWidget(SettingsSectionLabel(self.txt("sec_ai_hardware"), page_ai))
         card_hw = SettingsCard(parent=page_ai)
+
+        _model_specs = [
+            ("large-v3", "opt_model_large_v3", "Large v3 (Recommended)"),
+            ("large-v3-turbo", "opt_model_turbo", "Large v3 Turbo (Faster)"),
+            ("medium", "opt_model_medium", "Medium (Balanced)"),
+            ("small", "opt_model_small", "Small (Fast CPU)"),
+            ("base", "opt_model_base", "Base (Draft only)"),
+            ("tiny", "opt_model_tiny", "Tiny (Test only)"),
+        ]
+        _model_labels = [self.txt(ik, fb) for _mk, ik, fb in _model_specs]
+        self.dropdown_model = CustomDropdown(_model_labels, parent=card_hw)
+        self.dropdown_model.setFixedHeight(config.S(30))
+        saved_model_key = self._normalize_model_key(prefs.get('model', 'large-v3'))
+        self.dropdown_model.setProperty("model_key", saved_model_key)
+        self.dropdown_model.setText(self._model_display_text(saved_model_key))
+
+        def _on_model_dropdown_changed(val_txt: str):
+            self.dropdown_model.setProperty("model_key", self._normalize_model_key(val_txt))
+
+        def _revert_model(def_key: str):
+            norm = self._normalize_model_key(def_key)
+            self.dropdown_model.setProperty("model_key", norm)
+            self.dropdown_model.setText(self._model_display_text(norm))
+
+        self.dropdown_model.valueChanged.connect(_on_model_dropdown_changed)
+        self._add_card_row(
+            card_hw, "lbl_ai_model", self.dropdown_model, 'large-v3', _revert_model,
+            info_key="tt_ai_model", is_advanced=False, add_divider_above=False,
+            section_key="sec_ai_hardware", tab_key="tab_ai_engine",
+            options_keys=[ik for _mk, ik, _fb in _model_specs],
+            keywords_en="whisper model large-v3 turbo medium small base tiny accuracy speed",
+        )
+
+        # Plain-language note explaining why Large v3 is default and when to pick lighter models
+        note_wrap = QWidget(card_hw)
+        scope_transparent(note_wrap)
+        note_l = QVBoxLayout(note_wrap)
+        note_l.setContentsMargins(config.S(16), config.S(2), config.S(16), config.S(10))
+        lbl_model_guide = QLabel(
+            self.txt(
+                "note_ai_model_guide",
+                "Large v3 is recommended for crisp word cuts and pause edges. Lighter models save disk space and run faster on CPU-only PCs, with lower accuracy on quiet or rapid speech.",
+            ),
+            note_wrap,
+        )
+        lbl_model_guide.setWordWrap(True)
+        lbl_model_guide.setStyleSheet(
+            f"color: #9aa0a6; font-size: {config.FS_PX(8.5)}px; background: transparent;"
+        )
+        note_l.addWidget(lbl_model_guide)
+        card_hw._lay.addWidget(note_wrap)
 
         _device_items = ["Auto", "CPU", "GPU"]
         self.dropdown_device = CustomDropdown(_device_items, parent=card_hw)
@@ -2944,9 +3028,9 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         self.dropdown_device.setText(saved_device if saved_device in _device_items else 'Auto')
         self._add_card_row(
             card_hw, "lbl_device", self.dropdown_device, 'Auto', self.dropdown_device.setValue,
-            info_key="tt_ai_device", is_advanced=True, add_divider_above=False,
+            info_key="tt_ai_device", is_advanced=False, add_divider_above=True,
             section_key="sec_ai_hardware", tab_key="tab_ai_engine",
-            options_static=_device_items, keywords_en="device cpu gpu cuda mlx hardware",
+            options_static=_device_items, keywords_en="device cpu gpu cuda vulkan mlx hardware",
         )
 
         _compute_items = ["Auto", "float16", "int8", "float32", "int8_float16", "int8_float32"]
@@ -2963,10 +3047,12 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
 
         l_ai.addWidget(card_hw)
 
-        # Card 2: Audio Pre-Processing & Silence VAD (FFmpeg)
+        # Card 2: Audio Pre-Processing & Silence VAD (FFmpeg) - Advanced only
         l_ai.addSpacing(config.S(4))
-        l_ai.addWidget(SettingsSectionLabel(self.txt("hdr_audio_preprocessing"), page_ai))
-        card_audio = SettingsCard(parent=page_ai)
+        self._lbl_sec_audio = SettingsSectionLabel(self.txt("hdr_audio_preprocessing"), page_ai)
+        l_ai.addWidget(self._lbl_sec_audio)
+        self._card_ai_audio = SettingsCard(parent=page_ai)
+        card_audio = self._card_ai_audio
 
         def_thresh = config.DEFAULT_SETTINGS.get('silence_threshold_db', -42.0)
         self.spin_silence_thresh = CustomNumberInput(float(prefs.get('silence_threshold_db', def_thresh)), -80.0, -10.0, step=1.0, decimals=1, parent=card_audio)
@@ -2997,10 +3083,17 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
 
         l_ai.addWidget(card_audio)
 
-        # Card 3: Whisper Decoding Parameters
+        # Card 3: Whisper Decoding Parameters - Advanced only
         l_ai.addSpacing(config.S(4))
-        l_ai.addWidget(SettingsSectionLabel(self.txt("sec_ai_whisper"), page_ai))
-        card_wh = SettingsCard(parent=page_ai)
+        self._lbl_sec_whisper = SettingsSectionLabel(self.txt("sec_ai_whisper"), page_ai)
+        l_ai.addWidget(self._lbl_sec_whisper)
+        self._card_ai_whisper = SettingsCard(parent=page_ai)
+        card_wh = self._card_ai_whisper
+
+        for adv_w in (self._lbl_sec_audio, card_audio, self._lbl_sec_whisper, card_wh):
+            self._advanced_widgets.append(adv_w)
+            if getattr(self, '_is_basic_mode', True):
+                adv_w.setVisible(False)
 
         prompt_wrap = QWidget(card_wh)
         scope_transparent(prompt_wrap)
@@ -4564,11 +4657,12 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             'auto_check_updates':      self._safe_get('tgl_auto_check_updates', old_prefs.get('auto_check_updates', True), 'isChecked'),
             'auto_update_on_start':   self._safe_get('tgl_auto_update_on_start', old_prefs.get('auto_update_on_start', False), 'isChecked'),
             'always_on_top':          self._safe_get('chk_ontop', old_prefs.get('always_on_top', False), 'isChecked'),
+            'model':                  (self.dropdown_model.property("model_key") if hasattr(self, 'dropdown_model') and self.dropdown_model else None) or self._normalize_model_key(old_prefs.get('model', 'large-v3')),
+            'device':                 self._safe_get('dropdown_device', old_prefs.get('device', 'auto'), 'currentText').lower(),
         }
 
         if not is_basic:
             state.update({
-                'device':             self._safe_get('dropdown_device', old_prefs.get('device', 'auto'), 'currentText').lower(),
                 'ai_compute_type':    self._safe_get('dropdown_compute', old_prefs.get('ai_compute_type', 'Auto'), 'currentText'),
                 'ai_initial_prompt':  self._safe_get('textedit_prompt', old_prefs.get('ai_initial_prompt', ''), 'toPlainText'),
                 'chunk_max_words':    self._safe_get('spin_chunk_max', old_prefs.get('chunk_max_words', 15), 'value'),
@@ -4595,7 +4689,7 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             })
         else:
             advanced_keys = [
-                "device", "ai_compute_type", "ai_initial_prompt", "chunk_max_words", "chunk_lookahead",
+                "ai_compute_type", "ai_initial_prompt", "chunk_max_words", "chunk_lookahead",
                 "chunk_min_chars", "algo_fuzzy_threshold", "algo_retake_lookahead", "algo_distance_penalty",
                 "algo_anchor_depth", "ai_vad_filter", "ai_beam_size", "ai_temperature",
                 "ai_condition_on_prev", "ai_logprob_threshold", "ai_no_speech_threshold", "ai_patience",
@@ -4734,11 +4828,17 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             if (not auto_chk) or (cur_st in (self.txt("msg_updates_disabled"), "...")):
                 self._sync_ver_card_state(auto_chk)
 
+        model_val = self._normalize_model_key(_g('model', 'large-v3'))
+        if hasattr(self, 'dropdown_model') and self.dropdown_model is not None:
+            self.dropdown_model.setProperty("model_key", model_val)
+            self._safe_set('dropdown_model', self._model_display_text(model_val), 'setText')
+
+        dev_val = _g('device', 'Auto').upper()
+        if dev_val == 'AUTO':
+            dev_val = 'Auto'
+        self._safe_set('dropdown_device', dev_val, 'setText')
+
         if include_advanced or (include_advanced is None and not is_basic):
-            dev_val = _g('device', 'Auto').upper()
-            if dev_val == 'AUTO':
-                dev_val = 'Auto'
-            self._safe_set('dropdown_device', dev_val, 'setText')
             self._safe_set('dropdown_compute', _g('ai_compute_type', 'Auto'), 'setText')
             self._safe_set('textedit_prompt', _g('ai_initial_prompt', ''), 'setPlainText')
             self._safe_set('spin_chunk_max', _g('chunk_max_words', 15), 'setValue')
@@ -4974,6 +5074,7 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                 'resolve_render_timeline_proxy': f"{self.txt('tab_davinci')}: {self.txt('lbl_resolve_render_timeline_proxy')}",
                 'custom_markers': f"{self.txt('tab_custom_markers')}: {self.txt('sec_dav_markers')}",
 
+                'model': f"{self.txt('tab_ai_engine')}: {self.txt('lbl_ai_model')}",
                 'device': f"{self.txt('tab_ai_engine')}: {self.txt('lbl_device')}",
                 'ai_compute_type': f"{self.txt('tab_ai_engine')}: {self.txt('lbl_compute_type')}",
                 'silence_threshold_db': f"{self.txt('tab_ai_engine')}: {self.txt('lbl_silence_threshold_db')}",

@@ -20,7 +20,7 @@ import os
 from typing import Optional, List, Dict, Any, Tuple
 
 import numpy as np
-from PySide6.QtCore import Qt, QRectF, QPointF, QLineF, Signal, QThread
+from PySide6.QtCore import Qt, QRectF, QPointF, QLineF, Signal, QThread, QTimer, QSize
 from PySide6.QtGui import (
     QPainter,
     QColor,
@@ -33,10 +33,11 @@ from PySide6.QtGui import (
     QLinearGradient,
     QPolygonF,
 )
-from PySide6.QtWidgets import QWidget, QSizePolicy
+from PySide6.QtWidgets import QWidget, QSizePolicy, QToolTip
 
 import config
 from engine.waveform import WaveformPeaks, WaveformExtractor
+from gui.utils import get_vector_icon, get_vector_pixmap
 from osdoc import log_info, log_error
 
 
@@ -126,6 +127,11 @@ class WaveformTimelineWidget(QWidget):
     seek_requested = Signal(float, bool)  # Emits (target_timestamp_s, sync_resolve)
     scrub_started = Signal()
     scrub_finished = Signal()
+    word_timing_changed = Signal()
+
+    _MIN_WORD_DUR_S = 0.020
+    _COUPLED_GAP_S = 0.045
+    _AUTO_LOCK_MS = 3000
 
     def __init__(self, parent: Optional[QWidget] = None, main_window: Optional[QWidget] = None):
         super().__init__(parent)
@@ -153,12 +159,30 @@ class WaveformTimelineWidget(QWidget):
         self._words_data: Optional[List[Dict[str, Any]]] = None
         self._cut_ranges: List[Tuple[float, float, str]] = []  # (start_s, end_s, type)
         self._timeline_segments: List[Dict[str, Any]] = []
+        self._show_word_bounds: bool = True
+        if main_window and hasattr(main_window, "engine") and main_window.engine:
+            try:
+                _p = main_window.engine.load_preferences() or {}
+                self._show_word_bounds = bool(_p.get("show_word_bounds", _p.get("exp_show_word_bounds", True)))
+            except Exception:
+                pass
 
         # Live transcription boundary (seconds)
         self._transcribed_until_s: Optional[float] = None
 
         # Multi-clip layout table (list of {start_s, end_s, name, track})
         self._clips_layout: List[Dict[str, Any]] = []
+
+        # Interactive word boundary handles & 3.0s auto-lock grace timer
+        self._hover_handle: Optional[Dict[str, Any]] = None
+        self._active_drag: Optional[Dict[str, Any]] = None
+        self._pending_lock_edges: Dict[Tuple[int, str], Tuple[Dict[str, Any], str]] = {}
+        self._padlock_hitboxes: List[Tuple[QRectF, Dict[str, Any]]] = []
+        self._line_hitboxes: List[Tuple[float, Dict[str, Any]]] = []
+        self._auto_lock_timer = QTimer(self)
+        self._auto_lock_timer.setSingleShot(True)
+        self._auto_lock_timer.setInterval(self._AUTO_LOCK_MS)
+        self._auto_lock_timer.timeout.connect(self._commit_pending_locks)
 
         # Pre-rendered cache
         self._waveform_pixmap: Optional[QPixmap] = None
@@ -228,8 +252,6 @@ class WaveformTimelineWidget(QWidget):
                 background-color: rgba(46, 204, 113, 0.25);
             }}
         """
-        from gui.utils import get_vector_icon
-        from PySide6.QtCore import QSize
         self.btn_zoom_out = QPushButton("", self.zoom_ctrl_widget)
         self.btn_zoom_out.setIcon(get_vector_icon("minus", size=10, color="#b0b0b0"))
         self.btn_zoom_out.setIconSize(QSize(config.S(10), config.S(10)))
@@ -370,10 +392,19 @@ class WaveformTimelineWidget(QWidget):
         """
         Passes transcript words to calculate visual cut ranges (Solid vs Hatched).
         """
+        if words_data is not self._words_data:
+            self.clear_pending_locks()
         self._words_data = words_data or []
         self._recalculate_cut_ranges()
         self._needs_pixmap_rebuild = True
         self.update()
+
+    def set_show_word_bounds(self, enabled: bool) -> None:
+        """Toggles drawing live word cut anchors and labels on zoomed waveform."""
+        enabled = bool(enabled)
+        if self._show_word_bounds != enabled:
+            self._show_word_bounds = enabled
+            self.update()
 
     def _recalculate_cut_ranges(self) -> None:
         """Extracts solid clip segments and cut ranges directly from engine calculation."""
@@ -543,6 +574,11 @@ class WaveformTimelineWidget(QWidget):
 
     def clear(self) -> None:
         """Resets waveform data and playhead state."""
+        self.clear_pending_locks()
+        self._hover_handle = None
+        self._active_drag = None
+        self._padlock_hitboxes.clear()
+        self._line_hitboxes.clear()
         self._peaks = None
         self._audio_path = None
         self._duration = 0.0
@@ -1108,6 +1144,9 @@ class WaveformTimelineWidget(QWidget):
                     painter.setPen(pen_trans)
                     painter.drawLine(QPointF(prog_x, ry), QPointF(prog_x, ry + rh))
 
+        # 1.6 Live Interactive Word Boundaries + Padlocks (Zoomed View)
+        self._paint_word_boundaries(painter, clip_rect)
+
         # 2. Draw DaVinci Resolve Style Playhead (downward pentagon chevron head + vertical hairline)
         if self._duration > 0:
             vis_dur = self.visible_duration()
@@ -1141,15 +1180,23 @@ class WaveformTimelineWidget(QWidget):
                 painter.setBrush(QBrush(QColor("#ff3824")))
                 painter.drawPolygon(head_poly)
 
-            # Optional scrubbing time tooltip
-            if self._is_scrubbing or self._hover_x is not None:
-                hover_t = self._playhead_time if self._is_scrubbing else (
-                    max(0.0, min(self._duration, t_start + ((self._hover_x - rx) / rw) * vis_dur))
-                    if self._hover_x is not None else self._playhead_time
-                )
-                hm, hs = divmod(int(hover_t), 60)
-                hms = int((hover_t - int(hover_t)) * 100)
-                tc_str = f"{hm:02d}:{hs:02d}.{hms:02d}"
+            # Optional scrubbing or active boundary drag time tooltip
+            if self._active_drag is not None or self._is_scrubbing or self._hover_x is not None:
+                if self._active_drag is not None:
+                    hover_t = float(self._active_drag["handle"].get("time", self._playhead_time))
+                    hm, hs = divmod(int(hover_t), 60)
+                    hms3 = int(round((hover_t - int(hover_t)) * 1000.0)) % 1000
+                    tc_str = f"{hm:02d}:{hs:02d}.{hms3:03d}"
+                    tip_border = QColor("#5ce192")
+                else:
+                    hover_t = self._playhead_time if self._is_scrubbing else (
+                        max(0.0, min(self._duration, t_start + ((self._hover_x - rx) / rw) * vis_dur))
+                        if self._hover_x is not None else self._playhead_time
+                    )
+                    hm, hs = divmod(int(hover_t), 60)
+                    hms = int((hover_t - int(hover_t)) * 100)
+                    tc_str = f"{hm:02d}:{hs:02d}.{hms:02d}"
+                    tip_border = QColor("#ff3b30")
 
                 tc_font = config.make_font("JetBrains Mono", 7.5)
                 if not tc_font.exactMatch():
@@ -1167,39 +1214,565 @@ class WaveformTimelineWidget(QWidget):
 
                 tip_path = QPainterPath()
                 tip_path.addRoundedRect(tip_rect, config.S(3), config.S(3))
-                painter.fillPath(tip_path, QColor(0, 0, 0, 210))
-                painter.setPen(QPen(QColor("#ff3b30"), 1.0))
+                painter.fillPath(tip_path, QColor(0, 0, 0, 215))
+                painter.setPen(QPen(tip_border, 1.0))
                 painter.drawPath(tip_path)
 
                 painter.setPen(QColor("#ffffff"))
                 painter.drawText(tip_rect, Qt.AlignCenter, tc_str)
 
+    # -------------------------------------------------------------------------
+    # Interactive Word Boundaries & Padlock Locking API
+    # -------------------------------------------------------------------------
+
+    _TIMING_UNDO_KEYS = (
+        "start", "end", "anchor_start", "seg_start", "seg_end",
+        "manual_locked_start", "manual_locked_end", "manual_time_edited",
+    )
+
+    def clear_pending_locks(self) -> None:
+        """Cancels any pending 3.0s auto-lock grace entries without locking them."""
+        self._auto_lock_timer.stop()
+        self._pending_lock_edges.clear()
+        self.update()
+
+    def commit_pending_locks(self) -> None:
+        """Immediately commits all pending grace-period boundaries to locked state."""
+        self._commit_pending_locks()
+
+    def _schedule_autosave(self) -> None:
+        mw = self.main_window
+        if mw and getattr(mw, "autosave_manager", None) and hasattr(mw, "_build_autosave_payload"):
+            mw.autosave_manager.schedule(mw._build_autosave_payload)
+
+    def _commit_pending_locks(self) -> None:
+        """Auto-lock callback triggered 3.0s after boundary adjustment or by clicking open padlock."""
+        self._auto_lock_timer.stop()
+        if not self._pending_lock_edges:
+            return
+        pending_items = list(self._pending_lock_edges.values())
+        self._pending_lock_edges.clear()
+        for target_w, edge in pending_items:
+            if edge == "start":
+                target_w["manual_locked_start"] = True
+            else:
+                target_w["manual_locked_end"] = True
+            target_w["manual_time_edited"] = True
+        self._recalculate_cut_ranges()
+        self._needs_pixmap_rebuild = True
+        self.word_timing_changed.emit()
+        self._schedule_autosave()
+        self.update()
+
+    def _capture_timing_undo(self, targets: List[Tuple[Dict[str, Any], str]]) -> Dict[Any, Dict[str, Any]]:
+        snap: Dict[Any, Dict[str, Any]] = {}
+        for tw, _ in targets:
+            wid = tw.get("id")
+            if wid is None or wid in snap:
+                continue
+            snap[wid] = {k: tw.get(k) for k in self._TIMING_UNDO_KEYS if k in tw}
+        return snap
+
+    def _push_timing_undo(self, pre_snap: Dict[Any, Dict[str, Any]]) -> None:
+        if not pre_snap:
+            return
+        if self.main_window and hasattr(self.main_window, "undo_manager") and self.main_window.undo_manager:
+            self.main_window.undo_manager.push({
+                "type": "timing",
+                "changes": pre_snap,
+            })
+
+    def _collect_word_handles(self, vis_dur: float, t_start: float, t_end: float, rx: float, rw: float) -> List[Dict[str, Any]]:
+        """Builds interactive word start, coupled-seam, and pause/trailing end handles."""
+        if not self._show_word_bounds or not self._words_data or self._duration <= 0 or vis_dur > 28.0:
+            return []
+
+        real_words = [
+            w for w in self._words_data
+            if isinstance(w, dict)
+            and w.get("type") != "silence"
+            and (str(w.get("text", "")).strip() or float(w.get("end", 0.0)) > float(w.get("start", 0.0)))
+        ]
+        if not real_words:
+            return []
+
+        prefs_live: Dict[str, Any] = {}
+        if self.main_window and hasattr(self.main_window, "engine") and self.main_window.engine:
+            try:
+                prefs_live = self.main_window.engine.load_preferences() or {}
+            except Exception:
+                prefs_live = {}
+        default_off = float(prefs_live.get("offset", 0.133))
+        if real_words[0].get("meta_asr_version") == 2:
+            default_off = 0.0
+
+        handles: List[Dict[str, Any]] = []
+        n_words = len(real_words)
+
+        for idx, w in enumerate(real_words):
+            prev_w = real_words[idx - 1] if idx > 0 else None
+            next_w = real_words[idx + 1] if idx + 1 < n_words else None
+
+            raw_s = float(w.get("start", 0.0))
+            raw_e = float(w.get("end", raw_s + 0.05))
+            is_exact_s = bool(w.get("manual_locked_start") or w.get("manual_time_edited"))
+            disp_s = raw_s if is_exact_s else float(w.get("anchor_start", raw_s + default_off))
+
+            is_coupled = (
+                prev_w is not None
+                and float(prev_w.get("start", 0.0)) <= raw_s
+                and abs(raw_s - float(prev_w.get("end", 0.0))) <= self._COUPLED_GAP_S
+            )
+
+            if is_coupled and prev_w is not None:
+                min_t = float(prev_w.get("start", 0.0)) + self._MIN_WORD_DUR_S
+                max_t = raw_e - self._MIN_WORD_DUR_S
+                if max_t < min_t:
+                    mid = 0.5 * (min_t + max_t)
+                    min_t = max_t = mid
+                targets: List[Tuple[Dict[str, Any], str]] = [(prev_w, "end"), (w, "start")]
+                is_locked = bool(w.get("manual_locked_start") or prev_w.get("manual_locked_end"))
+                is_grace = (
+                    (id(w), "start") in self._pending_lock_edges
+                    or (id(prev_w), "end") in self._pending_lock_edges
+                )
+                kind = "seam"
+            else:
+                min_t = float(prev_w.get("end", 0.0)) if prev_w is not None else 0.0
+                max_t = raw_e - self._MIN_WORD_DUR_S
+                if max_t < min_t:
+                    min_t = max_t = min(raw_s, raw_e)
+                targets = [(w, "start")]
+                is_locked = bool(w.get("manual_locked_start"))
+                is_grace = (id(w), "start") in self._pending_lock_edges
+                kind = "start"
+
+            x_s = rx + ((disp_s - t_start) / vis_dur) * rw
+            next_start_s = float(next_w.get("anchor_start", float(next_w.get("start", raw_e)) + default_off)) if next_w else raw_e
+            handles.append({
+                "id": f"{idx}:start",
+                "idx": idx,
+                "kind": kind,
+                "time": disp_s,
+                "x": x_s,
+                "min_t": min_t,
+                "max_t": max_t,
+                "targets": targets,
+                "is_locked": is_locked,
+                "is_grace": is_grace,
+                "label": str(w.get("text", "")).strip(),
+                "next_anchor_s": next_start_s if next_w is not None else None,
+            })
+
+            has_end_handle = (
+                next_w is None
+                or abs(float(next_w.get("start", 0.0)) - raw_e) > self._COUPLED_GAP_S
+            )
+            if has_end_handle:
+                end_min = raw_s + self._MIN_WORD_DUR_S
+                end_cap = self._duration if self._duration > 0 else (raw_e + 30.0)
+                end_max = float(next_w.get("start", end_cap)) if next_w is not None else end_cap
+                if end_max < end_min:
+                    end_min = end_max = max(raw_s, raw_e)
+                x_e = rx + ((raw_e - t_start) / vis_dur) * rw
+                handles.append({
+                    "id": f"{idx}:end",
+                    "idx": idx,
+                    "kind": "end",
+                    "time": raw_e,
+                    "x": x_e,
+                    "min_t": end_min,
+                    "max_t": end_max,
+                    "targets": [(w, "end")],
+                    "is_locked": bool(w.get("manual_locked_end")),
+                    "is_grace": (id(w), "end") in self._pending_lock_edges,
+                    "label": "",
+                    "next_anchor_s": None,
+                })
+
+        return handles
+
+    def _apply_handle_time(self, handle: Dict[str, Any], target_time_s: float, arm_grace: bool = True) -> float:
+        """Applies clamped boundary edit to target word(s) and refreshes timeline cuts."""
+        clamped = round(max(float(handle["min_t"]), min(float(handle["max_t"]), float(target_time_s))), 4)
+        for target_w, edge in handle["targets"]:
+            if edge == "start":
+                target_w["start"] = clamped
+                target_w["anchor_start"] = clamped
+                if arm_grace and not target_w.get("manual_locked_start"):
+                    self._pending_lock_edges[(id(target_w), "start")] = (target_w, "start")
+            else:
+                target_w["end"] = clamped
+                if arm_grace and not target_w.get("manual_locked_end"):
+                    self._pending_lock_edges[(id(target_w), "end")] = (target_w, "end")
+            target_w["manual_time_edited"] = True
+
+        handle["time"] = clamped
+        if arm_grace and self._pending_lock_edges:
+            self._auto_lock_timer.start()
+
+        self._recalculate_cut_ranges()
+        self._needs_pixmap_rebuild = True
+        if self.main_window and hasattr(self.main_window, "text_canvas") and self.main_window.text_canvas:
+            self.main_window.text_canvas.update()
+        self.word_timing_changed.emit()
+        self.update()
+        return clamped
+
+    def _toggle_padlock_handle(self, handle: Dict[str, Any]) -> None:
+        """Unlocks a locked boundary or immediately locks a grace-period boundary."""
+        pre_snap = self._capture_timing_undo(handle["targets"])
+        is_grace = bool(handle.get("is_grace"))
+        is_locked = bool(handle.get("is_locked"))
+
+        if is_grace and not is_locked:
+            # Lock immediately instead of waiting remaining 3s grace
+            for target_w, edge in handle["targets"]:
+                self._pending_lock_edges.pop((id(target_w), edge), None)
+                if edge == "start":
+                    target_w["manual_locked_start"] = True
+                else:
+                    target_w["manual_locked_end"] = True
+                target_w["manual_time_edited"] = True
+            if not self._pending_lock_edges:
+                self._auto_lock_timer.stop()
+        elif is_locked:
+            # Explicit unlock releases lock & removes manual_time_edited if no locked edge remains
+            for target_w, edge in handle["targets"]:
+                self._pending_lock_edges.pop((id(target_w), edge), None)
+                if edge == "start":
+                    target_w["manual_locked_start"] = False
+                else:
+                    target_w["manual_locked_end"] = False
+                if not target_w.get("manual_locked_start") and not target_w.get("manual_locked_end"):
+                    target_w["manual_time_edited"] = False
+            if not self._pending_lock_edges:
+                self._auto_lock_timer.stop()
+
+        self._push_timing_undo(pre_snap)
+        self._recalculate_cut_ranges()
+        self._needs_pixmap_rebuild = True
+        self.word_timing_changed.emit()
+        if self.main_window and hasattr(self.main_window, "text_canvas") and self.main_window.text_canvas:
+            self.main_window.text_canvas.update()
+        self._schedule_autosave()
+        self.update()
+
+    def get_word_boundary_handles(self) -> List[Dict[str, Any]]:
+        """Returns active interactive word boundary handles for the visible timeline viewport."""
+        clip_rect = self._get_clip_rect()
+        rw = max(1.0, clip_rect.width())
+        vis_dur = self.visible_duration()
+        t_start = self._view_start_time
+        t_end = t_start + vis_dur
+        return self._collect_word_handles(vis_dur, t_start, t_end, clip_rect.x(), rw)
+
+    def drag_boundary_to_time(self, handle_id: str, target_time_s: float) -> bool:
+        """Moves a word boundary handle to target_time_s (clamped >= 20ms) and arms 3s auto-lock."""
+        handles = self.get_word_boundary_handles()
+        match = next((h for h in handles if h["id"] == handle_id), None)
+        if match is None:
+            return False
+        pre_snap = self._capture_timing_undo(match["targets"])
+        new_t = self._apply_handle_time(match, target_time_s, arm_grace=True)
+        if pre_snap:
+            self._push_timing_undo(pre_snap)
+        self._schedule_autosave()
+        return abs(new_t - float(match["min_t"])) >= -1e-6
+
+    def click_padlock(self, handle_id: str) -> bool:
+        """Toggles lock state on a boundary handle's padlock."""
+        handles = self.get_word_boundary_handles()
+        match = next((h for h in handles if h["id"] == handle_id), None)
+        if match is None or (not match.get("is_locked") and not match.get("is_grace")):
+            return False
+        self._toggle_padlock_handle(match)
+        return True
+
+    def _boundary_tooltip(self, handle: Dict[str, Any], is_padlock: bool = False) -> str:
+        mw = self.main_window
+        if handle.get("is_locked"):
+            return (
+                mw.txt("tt_word_bound_locked", "Locked boundary (click padlock to unlock)")
+                if (mw and hasattr(mw, "txt"))
+                else "Locked boundary (click padlock to unlock)"
+            )
+        if handle.get("is_grace"):
+            return (
+                mw.txt("tt_word_bound_grace", "Auto-locking in 3s (click padlock to lock now)")
+                if (mw and hasattr(mw, "txt"))
+                else "Auto-locking in 3s (click padlock to lock now)"
+            )
+        return (
+            mw.txt("tt_word_bound_drag", "Drag horizontally to adjust word boundary")
+            if (mw and hasattr(mw, "txt"))
+            else "Drag horizontally to adjust word boundary"
+        )
+
+    def _paint_word_boundaries(self, painter: QPainter, clip_rect: QRectF) -> None:
+        """Draws cool pearl-white word bounds, emerald hover/drag states, and amber padlocks."""
+        self._padlock_hitboxes.clear()
+        self._line_hitboxes.clear()
+
+        if self._duration <= 0 or not self._show_word_bounds or not self._words_data:
+            return
+
+        vis_dur = self.visible_duration()
+        if vis_dur > 28.0:
+            return
+
+        rx = clip_rect.x()
+        ry = clip_rect.y()
+        rw = clip_rect.width()
+        rh = clip_rect.height()
+        t_start = self._view_start_time
+        t_end = t_start + vis_dur
+
+        handles = self._collect_word_handles(vis_dur, t_start, t_end, rx, rw)
+        if not handles:
+            return
+
+        painter.save()
+        painter.setClipRect(clip_rect)
+
+        w_font = config.make_font(config.UI_FONT_NAME, 7.5, bold=True)
+        painter.setFont(w_font)
+        w_fm = painter.fontMetrics()
+        pill_h = float(w_fm.height() + config.S(2))
+        last_label_right_x = -1e9
+
+        active_id = self._active_drag["handle"]["id"] if self._active_drag else None
+        hover_id = self._hover_handle["handle"]["id"] if self._hover_handle else None
+        hover_kind = self._hover_handle.get("kind") if self._hover_handle else None
+
+        badge_sz = float(config.S(14))
+        last_badge_x = -1e9
+        badge_row = 0
+
+        for h in handles:
+            hx = float(h["x"])
+            if hx < rx - float(config.S(24)) or hx > rx + rw + float(config.S(24)):
+                continue
+
+            is_dragging = (active_id == h["id"])
+            is_hovered_line = (hover_id == h["id"] and hover_kind == "line")
+            is_hovered_lock = (hover_id == h["id"] and hover_kind == "padlock")
+            is_locked = bool(h["is_locked"])
+            is_grace = bool(h["is_grace"])
+            is_end = (h["kind"] == "end")
+
+            if rx - 2.0 <= hx <= rx + rw + 2.0:
+                self._line_hitboxes.append((hx, h))
+
+            # Color harmony: pearl white default, emerald active/hover, warm amber locked/grace
+            if is_dragging or is_hovered_line:
+                line_col = QColor(92, 225, 146, 245)      # BadWords Emerald #5ce192
+                line_w = max(1.8, float(config.S(1.8)))
+                line_style = Qt.SolidLine
+                pill_text_col = QColor("#e9fff2")
+                pill_border_col = QColor("#5ce192")
+            elif is_locked or is_grace:
+                line_col = QColor(245, 176, 65, 225)      # Warm Amber #f5b041
+                line_w = max(1.3, float(config.S(1.35)))
+                line_style = Qt.DashLine if is_end else Qt.SolidLine
+                pill_text_col = QColor("#ffe3a8")
+                pill_border_col = QColor(245, 176, 65, 165)
+            elif is_end:
+                line_col = QColor(200, 215, 228, 130)     # Soft Cool Silver (trailing/pause ends)
+                line_w = max(1.0, float(config.S(1.0)))
+                line_style = Qt.DashLine
+                pill_text_col = QColor(232, 240, 246, 220)
+                pill_border_col = None
+            else:
+                line_col = QColor(232, 240, 246, 175)     # Cool Pearl White #e8f0f6
+                line_w = max(1.0, float(config.S(1.1)))
+                line_style = Qt.SolidLine
+                pill_text_col = QColor(232, 240, 246, 235)
+                pill_border_col = None
+
+            if not (rx <= hx <= rx + rw):
+                continue
+
+            if is_dragging or is_hovered_line:
+                painter.fillRect(QRectF(hx - 2.5, ry, 5.0, rh), QColor(92, 225, 146, 38))
+
+            painter.setPen(QPen(line_col, line_w, line_style))
+            painter.drawLine(QPointF(hx, ry), QPointF(hx, ry + rh))
+
+            # Word label pill at top-right of start/seam lines
+            lbl_txt = h.get("label", "")
+            if lbl_txt and hx >= last_label_right_x + float(config.S(3)):
+                next_x = rx + rw
+                if h.get("next_anchor_s") is not None:
+                    next_x = rx + ((float(h["next_anchor_s"]) - t_start) / vis_dur) * rw
+                avail_w = min(float(config.S(95)), next_x - hx - float(config.S(3)))
+                if avail_w >= float(config.S(20)):
+                    elided = w_fm.elidedText(lbl_txt, Qt.ElideRight, int(avail_w - config.S(4)))
+                    tw = float(w_fm.horizontalAdvance(elided) + config.S(6))
+                    pill_rect = QRectF(hx + 1.5, ry + 2.0, tw, pill_h)
+                    painter.fillRect(pill_rect, QColor(14, 16, 20, 195))
+                    if pill_border_col is not None:
+                        painter.setPen(QPen(pill_border_col, 1.0))
+                        painter.drawRect(pill_rect)
+                    painter.setPen(pill_text_col)
+                    painter.drawText(pill_rect, Qt.AlignCenter, elided)
+                    last_label_right_x = hx + 1.5 + tw
+
+            # Clickable padlock badge for locked or 3s grace-period boundaries
+            if is_locked or is_grace:
+                if abs(hx - last_badge_x) < badge_sz + float(config.S(3)):
+                    badge_row = 1 - badge_row
+                else:
+                    badge_row = 0
+                last_badge_x = hx
+
+                bx = max(rx + 2.0, min(rx + rw - badge_sz - 2.0, hx - badge_sz / 2.0))
+                by = ry + pill_h + float(config.S(4)) + badge_row * (badge_sz + float(config.S(2)))
+                if by + badge_sz <= ry + rh - 2.0:
+                    badge_rect = QRectF(bx, by, badge_sz, badge_sz)
+                    badge_path = QPainterPath()
+                    badge_path.addRoundedRect(badge_rect, config.S(3), config.S(3))
+                    painter.fillPath(badge_path, QColor(14, 16, 20, 232))
+                    b_col = QColor("#5ce192") if is_hovered_lock else QColor("#f5b041")
+                    painter.setPen(QPen(b_col, 1.1 if is_hovered_lock else 0.9))
+                    painter.drawPath(badge_path)
+
+                    icon_name = "lock_open" if (is_grace and not is_locked) else "lock_closed"
+                    ico_px = max(8, int(round(config.S(10))))
+                    pm = get_vector_pixmap(icon_name, size=ico_px, color=b_col.name())
+                    ix = bx + (badge_sz - ico_px) / 2.0
+                    iy = by + (badge_sz - ico_px) / 2.0
+                    painter.drawPixmap(QPointF(ix, iy), pm)
+
+                    hit_pad = float(config.S(2))
+                    self._padlock_hitboxes.append((
+                        badge_rect.adjusted(-hit_pad, -hit_pad, hit_pad, hit_pad),
+                        h,
+                    ))
+
+        painter.restore()
+
+    def _hit_test_boundary(self, pos: QPointF) -> Optional[Tuple[str, Dict[str, Any]]]:
+        """Returns ('padlock'|'line', handle) if cursor hits a padlock badge or boundary line."""
+        clip_rect = self._get_clip_rect()
+        if not clip_rect.contains(pos):
+            return None
+
+        for rect, handle in self._padlock_hitboxes:
+            if rect.contains(pos):
+                return ("padlock", handle)
+
+        # Keep playhead chevron draggable when cursor is directly on top of the head
+        if self._duration > 0:
+            vis_dur = self.visible_duration()
+            t_start = self._view_start_time
+            if t_start <= self._playhead_time <= t_start + vis_dur:
+                playhead_x = clip_rect.x() + ((self._playhead_time - t_start) / vis_dur) * clip_rect.width()
+                if pos.y() <= clip_rect.y() + float(config.S(16)) and abs(pos.x() - playhead_x) <= float(config.S(7)):
+                    return None
+
+        best_dist = float(config.S(6))
+        best_handle: Optional[Dict[str, Any]] = None
+        for hx, handle in self._line_hitboxes:
+            dist = abs(pos.x() - hx)
+            if dist <= best_dist:
+                best_dist = dist
+                best_handle = handle
+        if best_handle is not None:
+            return ("line", best_handle)
+        return None
+
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.LeftButton:
             clip_rect = self._get_clip_rect()
             if clip_rect.contains(event.position()) and self._duration > 0:
+                is_transcribing = bool(self.main_window and getattr(self.main_window, '_is_live_transcribing', False))
+                if not is_transcribing:
+                    hit = self._hit_test_boundary(event.position())
+                    if hit is not None:
+                        kind, handle = hit
+                        if kind == "padlock":
+                            self._toggle_padlock_handle(handle)
+                            event.accept()
+                            return
+                        if kind == "line":
+                            pre_snap = self._capture_timing_undo(handle["targets"])
+                            self._active_drag = {
+                                "handle": handle,
+                                "pre_undo": pre_snap,
+                                "moved": False,
+                                "press_x": event.position().x(),
+                            }
+                            self.setCursor(Qt.SplitHCursor)
+                            event.accept()
+                            return
+
                 self._is_scrubbing = True
                 self.scrub_started.emit()
                 is_jump = bool(event.modifiers() & (Qt.ControlModifier | Qt.AltModifier))
                 self._update_from_mouse_x(event.position().x(), sync_resolve=is_jump)
 
     def mouseMoveEvent(self, event) -> None:
-        pos_x = event.position().x()
+        pos = event.position()
+        pos_x = pos.x()
+        clip_rect = self._get_clip_rect()
+
+        if self._active_drag is not None and self._duration > 0:
+            rw = max(1.0, clip_rect.width())
+            vis_dur = self.visible_duration()
+            target_t = self._view_start_time + ((pos_x - clip_rect.x()) / rw) * vis_dur
+            if abs(pos_x - self._active_drag["press_x"]) >= 1.0:
+                self._active_drag["moved"] = True
+            self._apply_handle_time(self._active_drag["handle"], target_t, arm_grace=True)
+            self._hover_x = pos_x
+            self.setCursor(Qt.SplitHCursor)
+            return
+
         if self._is_scrubbing and self._duration > 0:
             self._hover_x = pos_x
             self._update_from_mouse_x(pos_x, sync_resolve=False)
             return
 
-        clip_rect = self._get_clip_rect()
-        if clip_rect.contains(event.position()):
+        if clip_rect.contains(pos):
             self._hover_x = pos_x
+            is_transcribing = bool(self.main_window and getattr(self.main_window, '_is_live_transcribing', False))
+            hit = None if is_transcribing else self._hit_test_boundary(pos)
+            if hit is not None:
+                hkind, handle = hit
+                self._hover_handle = {"kind": hkind, "handle": handle}
+                self.setCursor(Qt.PointingHandCursor if hkind == "padlock" else Qt.SplitHCursor)
+                QToolTip.showText(event.globalPosition().toPoint(), self._boundary_tooltip(handle, hkind == "padlock"), self)
+            else:
+                if self._hover_handle is not None:
+                    self._hover_handle = None
+                    QToolTip.hideText()
+                self.setCursor(Qt.PointingHandCursor)
             self.update()
         else:
-            if self._hover_x is not None:
-                self._hover_x = None
+            changed = (self._hover_x is not None) or (self._hover_handle is not None)
+            self._hover_x = None
+            if self._hover_handle is not None:
+                self._hover_handle = None
+                QToolTip.hideText()
+            self.setCursor(Qt.PointingHandCursor)
+            if changed:
                 self.update()
 
     def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton and self._active_drag is not None:
+            drag = self._active_drag
+            self._active_drag = None
+            if drag.get("moved"):
+                self._push_timing_undo(drag.get("pre_undo") or {})
+                if self._pending_lock_edges:
+                    self._auto_lock_timer.start()
+                self._schedule_autosave()
+            hit = self._hit_test_boundary(event.position())
+            self.setCursor(Qt.SplitHCursor if (hit and hit[0] == "line") else Qt.PointingHandCursor)
+            self.update()
+            event.accept()
+            return
+
         if event.button() == Qt.LeftButton and self._is_scrubbing:
             self._is_scrubbing = False
             self.scrub_finished.emit()
@@ -1213,9 +1786,13 @@ class WaveformTimelineWidget(QWidget):
 
     def leaveEvent(self, event) -> None:
         super().leaveEvent(event)
-        if self._hover_x is not None and not self._is_scrubbing:
+        if not self._is_scrubbing and self._active_drag is None:
+            changed = (self._hover_x is not None) or (self._hover_handle is not None)
             self._hover_x = None
-            self.update()
+            self._hover_handle = None
+            self.setCursor(Qt.PointingHandCursor)
+            if changed:
+                self.update()
 
     def _update_from_mouse_x(self, mouse_x: float, sync_resolve: bool = False) -> None:
         clip_rect = self._get_clip_rect()

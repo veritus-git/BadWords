@@ -1706,40 +1706,57 @@ class OSDoctor:
     def check_dependencies(self):
         """
         Checks dependencies via file existence (avoids import crashes).
+        Supports both NVIDIA CUDA (faster-whisper) and Vulkan/CPU/MLX (onnxruntime + whisper-server).
         """
         missing = []
-        
+
         # Check FFmpeg
         if not self.get_ffmpeg_cmd():
             missing.append("FFmpeg")
-            
-        # Check Faster-Whisper
-        fw_found = False
-        
-        if self.is_win:
-            try:
-                import importlib.util
-                fw_found = importlib.util.find_spec("faster_whisper") is not None
-            except Exception as e:
-                log_error(f"check_dependencies: error checking faster_whisper: {e}")
-        else:
-            # Check VENV content
+
+        def _has_pkg(pkg_name: str) -> bool:
+            if self.is_win:
+                try:
+                    import importlib.util
+                    return importlib.util.find_spec(pkg_name) is not None
+                except Exception as e:
+                    log_error(f"check_dependencies: error checking {pkg_name}: {e}")
+                    return False
             venv_lib = os.path.join(self.install_dir, "venv", "lib")
             if os.path.exists(venv_lib):
                 py_dirs = [d for d in os.listdir(venv_lib) if d.startswith("python")]
                 if py_dirs:
-                    site_pkgs = os.path.join(venv_lib, py_dirs[0], "site-packages", "faster_whisper")
-                    if os.path.exists(site_pkgs): fw_found = True
-            
-            # Fallback (libs symlink)
-            if not fw_found:
-                 libs_path = os.path.join(self.install_dir, "libs", "faster_whisper")
-                 if os.path.exists(libs_path): fw_found = True
+                    site_pkgs = os.path.join(venv_lib, py_dirs[0], "site-packages", pkg_name)
+                    if os.path.exists(site_pkgs):
+                        return True
+            libs_path = os.path.join(self.install_dir, "libs", pkg_name)
+            return os.path.exists(libs_path)
 
-        if not fw_found:
+        has_ort = _has_pkg("onnxruntime")
+        if not has_ort:
+            missing.append("onnxruntime (files missing in venv)")
+
+        has_fw = _has_pkg("faster_whisper")
+        exe_name = "whisper-server.exe" if self.is_win else "whisper-server"
+        wcpp_cand = os.path.join(self.bin_dir, "whisper_cpp", exe_name)
+        has_wcpp = os.path.isfile(wcpp_cand) or bool(shutil.which(exe_name))
+        if self.has_nvidia_support() and not has_fw:
             missing.append("faster-whisper (files missing in venv)")
-            
+        elif not has_fw and not has_wcpp and not self.is_mac:
+            missing.append("whisper-server / faster-whisper missing")
+
         return missing
+
+    def has_vulkan_support(self) -> bool:
+        """True when non-NVIDIA Vulkan GPU runtime & whisper.cpp Vulkan backend are available."""
+        if self.has_nvidia_support() or self.is_mac:
+            return False
+        try:
+            from engine.wcpp_backend import find_whisper_server_binary, has_vulkan_gpu_support
+            srv_bin = find_whisper_server_binary(self.install_dir, self.bin_dir)
+            return has_vulkan_gpu_support(srv_bin)
+        except Exception:
+            return False
 
     def has_nvidia_support(self):
         """

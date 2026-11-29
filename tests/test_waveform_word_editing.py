@@ -1,0 +1,453 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+#Copyright (c) 2026 Szymon Wolarz
+#Licensed under the MIT License. See LICENSE file in the project root for full license information.
+
+"""Tests for Stage 3 (interactive waveform boundaries & padlocks) and Stage 4 (inline word edit, split, (...) expand, RMB context menu)."""
+
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("_BW_AUTO_HEAL_ATTEMPTED", "1")
+
+ROOT = Path(__file__).resolve().parent.parent
+SRC_DIR = ROOT / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from PySide6.QtCore import Qt, QPoint, QRect  # noqa: E402
+from PySide6.QtGui import QMouseEvent, QKeyEvent  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtWidgets import QApplication, QMainWindow  # noqa: E402
+
+import algorithms  # noqa: E402
+from engine.audio_engine import AudioEngine  # noqa: E402
+from engine.waveform import WaveformPeaks  # noqa: E402
+from gui.components.transcription_canvas import TranscriptionCanvas  # noqa: E402
+from gui.components.waveform_timeline import WaveformTimelineWidget  # noqa: E402
+from gui.utils import get_vector_pixmap  # noqa: E402
+from handlers.undo_manager import UndoManager  # noqa: E402
+from osdoc import OSDoctor  # noqa: E402
+
+
+class _FakeMainWindow(QMainWindow):
+    """Lightweight MainWindow harness for canvas + waveform + undo integration tests."""
+
+    def __init__(self, prefs=None):
+        super().__init__()
+        self.engine = AudioEngine(OSDoctor(), None)
+        self._prefs = prefs or {
+            "view_mode": "segmented",
+            "lang": "en",
+            "mouse_lmb_mode": "text",
+            "mouse_rmb_mode": "box",
+            "silence_cut": True,
+            "silence_mark": False,
+            "show_inaudible": True,
+            "mark_inaudible": False,
+            "show_typos": True,
+            "auto_cut_colors": ["violet"],
+            "offset": 0.0,
+            "show_word_bounds": True,
+            "shortcuts": {"jump_to_word": "opt_ctrl_rmb"},
+        }
+        self.engine.load_preferences = lambda: dict(self._prefs)
+        self.resize(980, 520)
+
+        self.segments_data = []
+        self._chapters = []
+        self._current_chapter_idx = 0
+        self._is_live_transcribing = False
+        self.show_hidden_start = True
+
+        self.waveform_timeline = WaveformTimelineWidget(parent=self, main_window=self)
+        self.text_canvas = TranscriptionCanvas(main_window=self, parent=self)
+        self.undo_manager = UndoManager(self, self.text_canvas)
+
+        class _DummyBtn:
+            def __init__(self, sid):
+                self._sid = sid
+
+            def property(self, name):
+                return self._sid if name == "status_id" else None
+
+        class _DummyGroup:
+            def __init__(self):
+                self._btn = _DummyBtn("bad")
+
+            def checkedButton(self):
+                return self._btn
+
+        class _DummyToggle:
+            def __init__(self, val=True):
+                self._val = val
+
+            def isChecked(self):
+                return self._val
+
+        self.marker_btn_group = _DummyGroup()
+        self.tgl_silence_cut = _DummyToggle(True)
+        self.tgl_silence_mark = _DummyToggle(False)
+        self.tgl_show_inaudible = _DummyToggle(True)
+        self.tgl_mark_inaudible = _DummyToggle(False)
+        self.tgl_show_typos = _DummyToggle(True)
+        self.color_cut_buttons = {"Violet": _DummyToggle(True)}
+
+        self.autosave_scheduled = 0
+
+        class _DummyAutosave:
+            def __init__(self, outer):
+                self._outer = outer
+
+            def schedule(self, _fn):
+                self._outer.autosave_scheduled += 1
+
+        self.autosave_manager = _DummyAutosave(self)
+        self.jump_calls = []
+
+    def txt(self, key, default=""):
+        mapping = {
+            "ctx_edit_word": "Edit word",
+            "ctx_expand_inaudible": "Transcribe (...)",
+            "ctx_split_word": "Split word (add space)",
+            "ctx_jump_to_waveform": "Jump to waveform",
+            "ph_inline_word_edit": "Type word(s)...",
+            "tt_word_bound_drag": "Drag horizontally to adjust word boundary",
+            "tt_word_bound_locked": "Locked boundary (click padlock to unlock)",
+            "tt_word_bound_grace": "Auto-locking in 3s (click padlock to lock now)",
+        }
+        return mapping.get(key, default or key)
+
+    def _calculate_visual_layer(self, word_obj: dict) -> str:
+        base = word_obj.get("manual_status")
+        if base is None:
+            if word_obj.get("_is_hallucination") or word_obj.get("is_bad"):
+                base = "bad"
+            elif word_obj.get("algo_status") == "repeat":
+                base = "repeat"
+            else:
+                base = "normal"
+        overlay = None
+        if not word_obj.get("overlay_suppressed", False):
+            if word_obj.get("algo_status") == "typo":
+                overlay = "typo"
+            elif word_obj.get("is_inaudible") or word_obj.get("type") == "inaudible":
+                overlay = "inaudible"
+        final = overlay if overlay is not None else base
+        word_obj["status"] = final
+        word_obj["selected"] = final in ("bad", "inaudible", "typo", "repeat")
+        return final
+
+    def is_color_cut(self, status):
+        return status in ("bad", "violet")
+
+    def _jump_playhead(self, ts):
+        self.jump_calls.append(ts)
+
+    def _build_autosave_payload(self):
+        return {"words_data": self.text_canvas.words_data}, {}
+
+    def _get_clean_words_data(self):
+        return [{k: v for k, v in w.items() if not k.startswith("_")} for w in self.text_canvas.words_data]
+
+    def _rebuild_segments_and_refresh_editor(self):
+        words = self.text_canvas.words_data or []
+        segs = []
+        cur = []
+        for i, w in enumerate(words):
+            w["id"] = i
+            if w.get("is_segment_start") and cur:
+                segs.append(cur)
+                cur = []
+            cur.append(w)
+        if cur:
+            segs.append(cur)
+        self.segments_data = segs
+        self.text_canvas.recalculate_layout()
+        self.text_canvas.update()
+        self.waveform_timeline.set_words_data(words)
+
+
+class TestWaveformAndWordEditing(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def _make_sample_words(self):
+        return [
+            {
+                "id": 0, "text": "Hello", "word": "Hello",
+                "start": 1.000, "end": 1.400, "anchor_start": 1.000,
+                "type": "word", "status": "normal", "algo_status": "normal",
+                "is_segment_start": True, "seg_start": 1.0, "seg_end": 4.2,
+                "meta_asr_version": 2,
+            },
+            {
+                "id": 1, "text": "badwords", "word": "badwords",
+                "start": 1.400, "end": 2.100, "anchor_start": 1.400,
+                "type": "word", "status": "normal", "algo_status": "normal",
+                "is_segment_start": False, "seg_start": 1.0, "seg_end": 4.2,
+            },
+            {
+                "id": 2, "text": "(...)", "word": "",
+                "start": 2.900, "end": 3.200, "anchor_start": 2.900,
+                "type": "inaudible", "is_inaudible": True, "status": "inaudible", "algo_status": "inaudible",
+                "is_segment_start": False, "seg_start": 1.0, "seg_end": 4.2,
+            },
+            {
+                "id": 3, "text": "(...)", "word": "",
+                "start": 3.200, "end": 3.600, "anchor_start": 3.200,
+                "type": "inaudible", "is_inaudible": True, "status": "inaudible", "algo_status": "inaudible",
+                "is_segment_start": False, "seg_start": 1.0, "seg_end": 4.2,
+            },
+            {
+                "id": 4, "text": "cut!", "word": "cut!",
+                "start": 3.600, "end": 4.200, "anchor_start": 3.600,
+                "type": "word", "status": "normal", "algo_status": "normal",
+                "is_segment_start": False, "seg_start": 1.0, "seg_end": 4.2,
+            },
+        ]
+
+    def _make_peaks_with_valley(self, dur=6.0, pps=400, valley_s=1.72):
+        n = int(dur * pps)
+        rms = np.full(n, 0.55, dtype=np.float32)
+        env = np.full(n, 0.65, dtype=np.float32)
+        # Put a strong consonant/inter-word valley at valley_s between 1.40 and 2.10
+        vi = int(valley_s * pps)
+        rms[max(0, vi - 10) : min(n, vi + 10)] = 0.03
+        env[max(0, vi - 10) : min(n, vi + 10)] = 0.04
+        return WaveformPeaks(peaks_min=-env, peaks_max=env, peaks_rms=rms, duration=dur, points_per_second=pps)
+
+    def test_vector_padlock_icons_render(self):
+        pm_closed = get_vector_pixmap("lock_closed", size=14, color="#f5b041")
+        pm_open = get_vector_pixmap("lock_open", size=14, color="#f5b041")
+        self.assertFalse(pm_closed.isNull())
+        self.assertFalse(pm_open.isNull())
+
+    def test_boundary_drag_clamping_auto_lock_and_unlock(self):
+        mw = _FakeMainWindow()
+        words = self._make_sample_words()
+        peaks = self._make_peaks_with_valley()
+        mw.waveform_timeline.resize(900, 140)
+        mw.waveform_timeline.set_waveform_data(peaks, clip_name="Boundary Test")
+        mw.text_canvas.words_data = words
+        mw._rebuild_segments_and_refresh_editor()
+        mw.waveform_timeline.set_zoom(2.0, center_time=2.5)
+
+        handles = mw.waveform_timeline.get_word_boundary_handles()
+        seam = next(h for h in handles if h["id"] == "1:start")
+        self.assertEqual(seam["kind"], "seam")
+
+        # Try dragging far left past min_t (words[0].start + 20 ms = 1.020)
+        mw.waveform_timeline.drag_boundary_to_time("1:start", 0.50)
+        self.assertAlmostEqual(words[0]["end"], 1.020, places=4)
+        self.assertAlmostEqual(words[1]["start"], 1.020, places=4)
+        self.assertAlmostEqual(words[1]["anchor_start"], 1.020, places=4)
+
+        # Should be in 3s grace period now (pending lock active, manual_locked_* not yet True)
+        self.assertTrue(words[1].get("manual_time_edited"))
+        self.assertFalse(words[1].get("manual_locked_start", False))
+        self.assertTrue(mw.waveform_timeline._auto_lock_timer.isActive())
+        grace_h = next(h for h in mw.waveform_timeline.get_word_boundary_handles() if h["id"] == "1:start")
+        self.assertTrue(grace_h["is_grace"])
+
+        # Simulate 3s auto-lock commit
+        mw.waveform_timeline.commit_pending_locks()
+        self.assertTrue(words[1].get("manual_locked_start"))
+        self.assertTrue(words[0].get("manual_locked_end"))
+        locked_h = next(h for h in mw.waveform_timeline.get_word_boundary_handles() if h["id"] == "1:start")
+        self.assertTrue(locked_h["is_locked"])
+        self.assertFalse(locked_h["is_grace"])
+
+        # Trailing / pause end handle clamping (>= 20ms and <= next word start)
+        end_h = next(h for h in mw.waveform_timeline.get_word_boundary_handles() if h["id"] == "1:end")
+        mw.waveform_timeline.drag_boundary_to_time("1:end", 5.00)
+        self.assertLessEqual(words[1]["end"], words[2]["start"] + 1e-6)
+
+        # Click padlock on 1:start to unlock it
+        self.assertTrue(mw.waveform_timeline.click_padlock("1:start"))
+        self.assertFalse(words[1].get("manual_locked_start", False))
+        self.assertFalse(words[0].get("manual_locked_end", False))
+
+        # Undo should restore pre-unlock locked state cleanly
+        mw.undo_manager.undo()
+        self.assertTrue(words[1].get("manual_locked_start"))
+
+    def test_lock_immunity_across_silence_cuts_algorithms_and_bws_roundtrip(self):
+        eng = AudioEngine(OSDoctor(), None)
+        words = [
+            {
+                "id": 0, "text": "one", "start": 1.000, "end": 1.500, "anchor_start": 1.000,
+                "status": "normal", "algo_status": "normal",
+                "manual_locked_start": True, "manual_time_edited": True, "meta_asr_version": 1,
+                "_raw_silence": [{"s": 0.90, "e": 1.35}],
+            },
+            {
+                "id": 1, "text": "two", "start": 1.500, "end": 2.000, "anchor_start": 1.500,
+                "status": "bad", "algo_status": "bad",
+                "manual_locked_start": True, "manual_time_edited": True,
+            },
+        ]
+        prefs = {
+            "silence_cut": True, "silence_mark": False,
+            "panel_silence_min_dur": 0.10, "silence_min_dur": 0.10,
+            "auto_cut_colors": ["violet"], "offset": 0.133,
+        }
+        surv, cuts = eng.calculate_timeline_structure_with_cuts(words, 24.0, prefs)
+        # Locked word must keep exact start (1.000 / 1.500), ignoring +133ms offset and carving out silence
+        self.assertAlmostEqual(words[0]["anchor_start"], 1.000, places=4)
+        self.assertAlmostEqual(words[1]["anchor_start"], 1.500, places=4)
+        for c in cuts:
+            if c["cut_type"] == "silence_cut":
+                self.assertLessEqual(c["end_s"], 1.05)
+
+        # Algorithms digit-sanitize + CompareEngine must never absorb or merge locked/text-edited words
+        comp = algorithms.CompareEngine(
+            "2026 test",
+            [
+                {"text": "20", "start": 0.0, "end": 0.3, "manual_locked_end": True, "status": "normal", "algo_status": "normal"},
+                {"text": "26", "start": 0.3, "end": 0.6, "manual_locked_start": True, "status": "normal", "algo_status": "normal"},
+            ],
+        )
+        comp._sanitize_numbers()
+        self.assertEqual(len(comp.words_data), 2)
+
+        out = algorithms.compare_script_to_transcript(
+            "bad words test",
+            [{"text": "badwords", "start": 0.0, "end": 0.4, "manual_text_edited": True}, {"text": "test", "start": 0.4, "end": 0.8}],
+        )
+        self.assertTrue(out[0].get("manual_text_edited"))
+        self.assertEqual(out[0]["text"], "badwords")
+
+        # .bws / save_project_state 4-decimal roundtrip
+        with tempfile.TemporaryDirectory() as tmp:
+            p = os.path.join(tmp, "roundtrip.json")
+            eng.save_project_state(p, {"words_data": [
+                {"id": 0, "text": "exact", "start": 1.2346, "end": 1.7891, "anchor_start": 1.2346, "manual_locked_start": True, "manual_text_edited": True}
+            ]})
+            loaded, _ = eng.load_project_state(p)
+            lw = loaded["words_data"][0]
+            self.assertAlmostEqual(lw["start"], 1.2346, places=4)
+            self.assertTrue(lw["manual_locked_start"])
+            self.assertTrue(lw["manual_text_edited"])
+
+    def test_inline_word_edit_rms_split_inaudible_expand_and_snapshot_undo(self):
+        mw = _FakeMainWindow()
+        words = self._make_sample_words()
+        # RMS valley is placed at 1.72s inside 'badwords' [1.40, 2.10]
+        peaks = self._make_peaks_with_valley(dur=6.0, pps=400, valley_s=1.72)
+        mw.waveform_timeline.set_waveform_data(peaks, clip_name="RMS Split")
+        mw.text_canvas.words_data = words
+        mw._rebuild_segments_and_refresh_editor()
+
+        # 1. Split 'badwords' into 'bad words' via apply_word_edit_or_split -> snaps boundary near 1.72s RMS valley
+        ok = mw.text_canvas.apply_word_edit_or_split(words[1], "bad words")
+        self.assertTrue(ok)
+        self.assertEqual([w["text"] for w in mw.text_canvas.words_data[:3]], ["Hello", "bad", "words"])
+        self.assertLess(abs(mw.text_canvas.words_data[1]["end"] - 1.72), 0.04)
+        self.assertAlmostEqual(mw.text_canvas.words_data[1]["end"], mw.text_canvas.words_data[2]["start"], places=4)
+        self.assertNotIn("meta_asr_version", mw.text_canvas.words_data[1])
+        self.assertIn("meta_asr_version", mw.text_canvas.words_data[0])
+
+        # 2. Expand consecutive (...) inaudible run into two normal words ("uh oh")
+        inaud_word = next(w for w in mw.text_canvas.words_data if w.get("is_inaudible"))
+        self.assertTrue(mw.text_canvas.apply_word_edit_or_split(inaud_word, "uh oh"))
+        texts = [w["text"] for w in mw.text_canvas.words_data]
+        self.assertEqual(texts, ["Hello", "bad", "words", "uh", "oh", "cut!"])
+        self.assertFalse(any(w.get("is_inaudible") for w in mw.text_canvas.words_data))
+
+        # 3. Single-click LMB mark followed immediately by double-click must revert accidental mark flip
+        mw.setCentralWidget(mw.text_canvas)
+        mw.show()
+        QApplication.processEvents()
+        target_w = mw.text_canvas.words_data[0]
+        rect0 = target_w["_rect"]
+        click_pt = rect0.center()
+        QTest.mouseClick(mw.text_canvas, Qt.LeftButton, Qt.NoModifier, click_pt)
+        self.assertEqual(target_w.get("manual_status"), "bad")
+        dbl = QMouseEvent(
+            QMouseEvent.Type.MouseButtonDblClick,
+            click_pt, click_pt, Qt.LeftButton, Qt.LeftButton, Qt.NoModifier,
+        )
+        mw.text_canvas.mouseDoubleClickEvent(dbl)
+        self.assertIsNone(target_w.get("manual_status"))
+        self.assertIsNotNone(mw.text_canvas._inline_editor)
+        self.assertTrue(mw.text_canvas._inline_editor.isVisible())
+
+        # Escape cancels inline edit cleanly
+        esc = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key_Escape, Qt.NoModifier)
+        mw.text_canvas._inline_editor.keyPressEvent(esc)
+        self.assertIsNone(mw.text_canvas._inline_editor)
+
+        # Undo snapshot restores original (...) run cleanly
+        mw.undo_manager.undo()
+        self.assertTrue(any(w.get("is_inaudible") for w in mw.text_canvas.words_data))
+        mw.undo_manager.redo()
+        self.assertFalse(any(w.get("is_inaudible") for w in mw.text_canvas.words_data))
+
+    def test_rmb_short_click_context_menu_vs_marquee_drag_and_render_artifact(self):
+        mw = _FakeMainWindow()
+        words = self._make_sample_words()
+        peaks = self._make_peaks_with_valley()
+        mw.waveform_timeline.resize(900, 140)
+        mw.waveform_timeline.set_waveform_data(peaks, clip_name="Stage4 Demo")
+        mw.text_canvas.resize(900, 180)
+        mw.text_canvas.words_data = words
+        mw._rebuild_segments_and_refresh_editor()
+
+        # Verify RMB context menu actions localized
+        target_w = mw.text_canvas.words_data[1]
+        menu = mw.text_canvas.build_word_context_menu(target_w)
+        labels = [a.text() for a in menu.actions() if not a.isSeparator()]
+        self.assertEqual(labels, ["Edit word", "Split word (add space)", "Jump to waveform"])
+
+        inaud_menu = mw.text_canvas.build_word_context_menu(mw.text_canvas.words_data[2])
+        self.assertEqual(inaud_menu.actions()[0].text(), "Transcribe (...)")
+
+        # Trigger "Jump to waveform" and verify seek + zoom
+        inaud_menu.actions()[-1].trigger()
+        QApplication.processEvents()
+        self.assertTrue(len(mw.jump_calls) >= 1)
+
+        # Short RMB click (< 5px) must NOT mark the word with brush; instead invokes _open_word_context_menu
+        opened_menus = []
+        mw.text_canvas._open_word_context_menu = lambda w, gp: opened_menus.append(w["id"])
+        pt = target_w["_rect"].center()
+        QTest.mousePress(mw.text_canvas, Qt.RightButton, Qt.NoModifier, pt)
+        QTest.mouseRelease(mw.text_canvas, Qt.RightButton, Qt.NoModifier, pt + QPoint(2, 1))
+        self.assertEqual(opened_menus, [target_w["id"]])
+        self.assertIsNone(target_w.get("manual_status"))
+
+        # RMB drag (>= 5px) MUST execute marquee box selection and mark the word
+        p0 = QPoint(max(0, target_w["_rect"].left() - 6), max(0, target_w["_rect"].top() - 4))
+        p1 = QPoint(target_w["_rect"].right() + 6, target_w["_rect"].bottom() + 4)
+        QTest.mousePress(mw.text_canvas, Qt.RightButton, Qt.NoModifier, p0)
+        QTest.mouseMove(mw.text_canvas, p1)
+        QTest.mouseRelease(mw.text_canvas, Qt.RightButton, Qt.NoModifier, p1)
+        self.assertEqual(target_w.get("manual_status"), "bad")
+
+        # Render Stage 4 visual artifact (inline word editor over (...) right after split words)
+        mw.undo_manager.undo()
+        mw.text_canvas.apply_word_edit_or_split(mw.text_canvas.words_data[1], "bad words")
+        mw.setCentralWidget(mw.text_canvas)
+        mw.show()
+        QApplication.processEvents()
+        inaud_tok = next(w for w in mw.text_canvas.words_data if w.get("is_inaudible"))
+        mw.text_canvas.open_inline_word_editor(inaud_tok, split_mode=False)
+        mw.text_canvas._inline_editor.setText("uh oh")
+        QApplication.processEvents()
+        os.makedirs(ROOT / "tests" / "artifacts", exist_ok=True)
+        out_png = ROOT / "tests" / "artifacts" / "stage4_word_editing.png"
+        mw.text_canvas.grab().save(str(out_png))
+        self.assertTrue(out_png.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

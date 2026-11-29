@@ -12,9 +12,10 @@ Main canvas displaying analyzed word segments.
 """
 
 
+import copy
 import time
 from PySide6.QtWidgets import (
-    QWidget
+    QWidget, QLineEdit, QMenu, QApplication
 )
 from PySide6.QtCore import (
     Qt, QRect, QRectF, QTimer
@@ -101,6 +102,21 @@ def merge_manual_marks_into_words(source_words: list, target_words: list, layer_
     return merged_count
 
 
+class _InlineWordEdit(QLineEdit):
+    """Frameless compact inline editor that cancels cleanly on Escape."""
+    def __init__(self, canvas: "TranscriptionCanvas"):
+        super().__init__(canvas)
+        self._canvas = canvas
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            self._canvas._close_inline_editor(commit=False)
+            self._canvas.setFocus()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
 class TranscriptionCanvas(QWidget):
     def __init__(self, main_window, parent=None):
         super().__init__(parent)
@@ -126,6 +142,13 @@ class TranscriptionCanvas(QWidget):
         self._text_selection_start_word_id = None
         self._text_selection_current_word_id = None
         self._current_undo_action = None
+        self._last_lmb_click_revert = None
+        self._rmb_press_pos = None
+        self._rmb_press_word = None
+        self._inline_editor = None
+        self._inline_edit_word = None
+        self._inline_committing = False
+        self.manual_edits = {}
 
         # --- VIEWPORT CULLING: cache visible_words so paintEvent never recomputes it ---
         self._cached_visible_words = []
@@ -433,7 +456,16 @@ class TranscriptionCanvas(QWidget):
 
         self.update()
 
+    def recalculate_layout(self):
+        """Public alias that clears stale text measurements and recalculates word pill layout."""
+        for w in (self.words_data or []):
+            if isinstance(w, dict):
+                w.pop('_display_text', None)
+                w.pop('_calc_w', None)
+        self._calculate_layout()
+
     def load_data(self, words_data):
+        self._close_inline_editor(commit=False)
         if hasattr(self, '_stream_timer') and self._stream_timer.isActive():
             self._stream_timer.stop()
         self._stream_token_queue = []
@@ -540,6 +572,7 @@ class TranscriptionCanvas(QWidget):
             self._calculate_layout()
 
     def _calculate_layout(self):
+        self._close_inline_editor(commit=False)
         if not hasattr(self, 'words_data') or not self.words_data:
             self._cached_visible_words = []
             return
@@ -1460,6 +1493,8 @@ class TranscriptionCanvas(QWidget):
                             self._cut_preview.pop(wid, None)
 
         if changes and self._current_undo_action:
+            if len(matched_words) == 1:
+                self._last_lmb_click_revert = (time.monotonic(), matched_words[0].get('id'), self._current_undo_action)
             if hasattr(self.main_window, 'undo_manager'):
                 self.main_window.undo_manager.push(self._current_undo_action)
             if hasattr(self.main_window, '_refresh_cut_preview'):
@@ -1535,7 +1570,402 @@ class TranscriptionCanvas(QWidget):
                 break
 
 
+    def _hit_word_strict(self, pos):
+        """Returns the exact visible transcript word or (...) token directly under pos."""
+        for w in self._cached_visible_words:
+            if w.get('is_script_word') or w.get('is_script_bg') or w.get('is_script_placeholder'):
+                continue
+            rect = w.get('_rect')
+            if rect and rect.adjusted(-4, -2, 4, 2).contains(pos):
+                return w
+        return None
+
+    def _revert_recent_single_lmb_click(self, word_obj) -> None:
+        """Reverts an accidental 1-word mark caused by the first click of an LMB double-click."""
+        info = getattr(self, '_last_lmb_click_revert', None)
+        self._last_lmb_click_revert = None
+        if not info or not word_obj:
+            return
+        ts, wid, action_ref = info
+        if (time.monotonic() - ts) > 0.65 or wid != word_obj.get('id'):
+            return
+        um = getattr(self.main_window, 'undo_manager', None)
+        if not um or not getattr(um, 'undo_stack', None):
+            return
+        if um.undo_stack and um.undo_stack[-1] is action_ref:
+            um.undo()
+            if getattr(um, 'redo_stack', None):
+                um.redo_stack.pop()
+
+    def _close_inline_editor(self, commit: bool = True) -> None:
+        ed = getattr(self, '_inline_editor', None)
+        word_obj = getattr(self, '_inline_edit_word', None)
+        if ed is None:
+            return
+        if self._inline_committing:
+            return
+        self._inline_committing = True
+        try:
+            new_text = ed.text() if ed else ""
+            self._inline_editor = None
+            self._inline_edit_word = None
+            ed.hide()
+            ed.deleteLater()
+            if commit and word_obj is not None:
+                self.apply_word_edit_or_split(word_obj, new_text)
+        finally:
+            self._inline_committing = False
+
+    def open_inline_word_editor(self, word_obj, split_mode: bool = False):
+        """Opens a dark inline QLineEdit over word_obj for renaming, splitting, or (...) expansion."""
+        if not word_obj or word_obj.get('type') == 'silence':
+            return None
+        if word_obj.get('is_script_word') or word_obj.get('is_script_bg') or word_obj.get('is_script_placeholder'):
+            return None
+
+        self._close_inline_editor(commit=False)
+
+        is_inaud = bool(word_obj.get('is_inaudible') or word_obj.get('type') == 'inaudible')
+        init_txt = "" if is_inaud else str(word_obj.get('text', '')).strip()
+
+        ed = _InlineWordEdit(self)
+        ed.setObjectName("InlineWordEdit")
+        _prefs, active_font, metrics, *_ = self._get_font_and_metrics()
+        ed.setFont(active_font)
+        ph_txt = (
+            self.main_window.txt("ph_inline_word_edit", "Type word(s)...")
+            if (self.main_window and hasattr(self.main_window, "txt"))
+            else "Type word(s)..."
+        )
+        ed.setPlaceholderText(ph_txt)
+        ed.setText(init_txt)
+        ed.setStyleSheet(f"""
+            QLineEdit {{
+                background-color: #14171c;
+                color: #f0f6fa;
+                border: 1.5px solid #5ce192;
+                border-radius: {config.S(4)}px;
+                padding: 0px {config.S(5)}px;
+                selection-background-color: #2f614d;
+                selection-color: #ffffff;
+            }}
+        """)
+
+        rect = word_obj.get('_rect') or QRect(config.S(20), config.S(20), config.S(90), config.S(24))
+        text_w = metrics.horizontalAdvance(init_txt or ph_txt)
+        ed_w = max(rect.width() + config.S(44), text_w + config.S(36), config.S(120))
+        max_w = max(ed_w, self.width() - config.S(12))
+        ed_h = max(rect.height() + config.S(6), config.S(24))
+        ed_x = max(config.S(6), min(max_w - ed_w, rect.x() - config.S(4)))
+        ed_y = max(config.S(4), rect.center().y() - ed_h // 2)
+        ed.setGeometry(ed_x, ed_y, ed_w, ed_h)
+
+        self._inline_editor = ed
+        self._inline_edit_word = word_obj
+        ed.returnPressed.connect(lambda: self._close_inline_editor(commit=True))
+        ed.editingFinished.connect(lambda: self._close_inline_editor(commit=True))
+
+        ed.show()
+        ed.raise_()
+        ed.setFocus(Qt.MouseFocusReason)
+        if split_mode and init_txt:
+            ed.setCursorPosition(len(init_txt) // 2)
+        else:
+            ed.selectAll()
+        if hasattr(self.main_window, '_update_shortcut_enabled_states'):
+            self.main_window._update_shortcut_enabled_states()
+        return ed
+
+    def _compute_split_timestamps(self, tokens, span_start: float, span_end: float):
+        """Splits [span_start, span_end] across multiple tokens using RMS energy valleys + char weights."""
+        k = len(tokens)
+        s0 = max(0.0, float(span_start))
+        s1 = max(s0 + 0.005 * k, float(span_end))
+        total_dur = s1 - s0
+        min_piece = min(0.020, total_dur / max(1, k))
+
+        weights = [max(1, len(tok.strip('.,!?;:"\' '))) for tok in tokens]
+        total_w = float(sum(weights))
+        cum = 0.0
+        prop_bounds = []
+        for w_val in weights[:-1]:
+            cum += float(w_val)
+            prop_bounds.append(s0 + (cum / total_w) * total_dur)
+
+        peaks = None
+        wt = getattr(self.main_window, 'waveform_timeline', None)
+        if wt is not None:
+            peaks = getattr(wt, '_peaks', None)
+
+        rms_arr = getattr(peaks, 'peaks_rms', None) if peaks is not None else None
+        pps = float(getattr(peaks, 'points_per_second', 0) or 0) if peaks is not None else 0.0
+        has_rms = rms_arr is not None and len(rms_arr) > 4 and pps > 0.0
+
+        bounds = [s0]
+        search_half = min(0.12, 0.35 * (total_dur / k))
+        for i in range(k - 1):
+            lo_b = bounds[-1] + min_piece
+            hi_b = s1 - min_piece * (k - 1 - i)
+            if hi_b < lo_b:
+                hi_b = lo_b
+            target_t = max(lo_b, min(hi_b, prop_bounds[i]))
+            chosen_t = target_t
+
+            if has_rms and search_half > 0.005:
+                win_lo = max(lo_b, target_t - search_half)
+                win_hi = min(hi_b, target_t + search_half)
+                idx0 = max(0, int(win_lo * pps))
+                idx1 = min(len(rms_arr) - 1, int(win_hi * pps))
+                if idx1 > idx0:
+                    best_idx = idx0
+                    best_score = float('inf')
+                    span_win = max(1e-6, win_hi - win_lo)
+                    for idx_p in range(idx0, idx1 + 1):
+                        pt_t = idx_p / pps
+                        dist_pen = 1e-4 * (abs(pt_t - target_t) / span_win)
+                        score = float(rms_arr[idx_p]) + dist_pen
+                        if score < best_score:
+                            best_score = score
+                            best_idx = idx_p
+                    chosen_t = max(lo_b, min(hi_b, best_idx / pps))
+
+            bounds.append(chosen_t)
+        bounds.append(s1)
+
+        return [(round(bounds[j], 4), round(bounds[j + 1], 4)) for j in range(k)]
+
+    def apply_word_edit_or_split(self, word_obj, new_text: str) -> bool:
+        """Applies an inline text edit, multi-word split, or (...) expansion with Snapshot Undo."""
+        if not self.words_data or word_obj is None:
+            return False
+
+        tokens = [t for t in str(new_text or "").strip().split() if t]
+        if not tokens:
+            return False
+
+        idx = -1
+        for i, cand in enumerate(self.words_data):
+            if cand is word_obj or (word_obj.get('id') is not None and cand.get('id') == word_obj.get('id') and cand.get('text') == word_obj.get('text')):
+                idx = i
+                word_obj = cand
+                break
+        if idx < 0:
+            return False
+
+        is_inaud = bool(word_obj.get('is_inaudible') or word_obj.get('type') == 'inaudible')
+        end_idx = idx
+        if is_inaud:
+            while end_idx + 1 < len(self.words_data):
+                nxt = self.words_data[end_idx + 1]
+                if isinstance(nxt, dict) and (nxt.get('is_inaudible') or nxt.get('type') == 'inaudible'):
+                    end_idx += 1
+                else:
+                    break
+
+        if len(tokens) == 1 and not is_inaud and tokens[0] == str(word_obj.get('text', '')).strip():
+            return False
+
+        pre_words = copy.deepcopy(self.words_data)
+        pre_manual = copy.deepcopy(getattr(self, 'manual_edits', {}))
+
+        orig_s = float(word_obj.get('start', 0.0))
+        orig_e = float(self.words_data[end_idx].get('end', orig_s + 0.1))
+        layer_engine = getattr(self.main_window, '_calculate_visual_layer', None)
+
+        if len(tokens) == 1:
+            tok = tokens[0]
+            if is_inaud:
+                word_obj['type'] = 'word'
+                word_obj.pop('is_inaudible', None)
+                word_obj['algo_status'] = 'normal'
+                if word_obj.get('manual_status') == 'inaudible':
+                    word_obj.pop('manual_status', None)
+                if word_obj.get('status') == 'inaudible':
+                    word_obj['status'] = 'normal'
+                    word_obj['selected'] = False
+                word_obj['end'] = round(orig_e, 4)
+            word_obj['text'] = tok
+            word_obj['word'] = tok
+            word_obj['manual_text_edited'] = True
+            word_obj.pop('_display_text', None)
+            word_obj.pop('_calc_w', None)
+            if layer_engine:
+                layer_engine(word_obj)
+            if end_idx > idx:
+                del self.words_data[idx + 1 : end_idx + 1]
+        else:
+            spans = self._compute_split_timestamps(tokens, orig_s, orig_e)
+            head_meta = {k: v for k, v in word_obj.items() if str(k).startswith('meta_')} if idx == 0 else {}
+            base_manual_status = None if is_inaud else word_obj.get('manual_status')
+            base_algo = 'normal' if is_inaud else word_obj.get('algo_status', 'normal')
+            base_is_bad = False if is_inaud else bool(word_obj.get('is_bad', False))
+            last_locked_end = bool(self.words_data[end_idx].get('manual_locked_end'))
+
+            replacement = []
+            for j, (tok, (s_j, e_j)) in enumerate(zip(tokens, spans)):
+                nw = {
+                    'text': tok,
+                    'word': tok,
+                    'start': s_j,
+                    'end': e_j,
+                    'anchor_start': s_j,
+                    'type': 'word',
+                    'algo_status': base_algo,
+                    'is_bad': base_is_bad,
+                    'manual_status': base_manual_status,
+                    'manual_text_edited': True,
+                    'is_segment_start': bool(word_obj.get('is_segment_start')) if j == 0 else False,
+                    'seg_start': word_obj.get('seg_start', orig_s),
+                    'seg_end': word_obj.get('seg_end', orig_e),
+                }
+                if word_obj.get('overlay_suppressed') and not is_inaud:
+                    nw['overlay_suppressed'] = True
+                if j == 0 and head_meta:
+                    nw.update(head_meta)
+                if j == 0 and word_obj.get('manual_locked_start'):
+                    nw['manual_locked_start'] = True
+                    nw['manual_time_edited'] = True
+                if j == len(tokens) - 1 and last_locked_end:
+                    nw['manual_locked_end'] = True
+                    nw['manual_time_edited'] = True
+                if layer_engine:
+                    layer_engine(nw)
+                replacement.append(nw)
+
+            self.words_data[idx : end_idx + 1] = replacement
+
+        if not hasattr(self, 'manual_edits') or self.manual_edits is None:
+            self.manual_edits = {}
+        self.manual_edits[f"{round(orig_s, 4)}:{idx}"] = " ".join(tokens)
+
+        um = getattr(self.main_window, 'undo_manager', None)
+        if um is not None:
+            um.push({
+                "type": "snapshot",
+                "changes": True,
+                "words_data": pre_words,
+                "manual_edits": pre_manual,
+            })
+
+        if hasattr(self.main_window, '_rebuild_segments_and_refresh_editor'):
+            self.main_window._rebuild_segments_and_refresh_editor()
+        else:
+            self.recalculate_layout()
+            self.update()
+        return True
+
+    def _jump_word_to_waveform(self, word_obj) -> None:
+        """Moves waveform viewport and playhead directly to word_obj."""
+        if not word_obj:
+            return
+        start_time = float(word_obj.get('start', 0.0))
+        end_time = float(word_obj.get('end', start_time + 0.25))
+        words_list = getattr(self, 'words_data', None) or []
+        head_meta = words_list[0] if words_list and isinstance(words_list[0], dict) else {}
+        is_v2 = (
+            head_meta.get('meta_asr_version') == 2
+            or head_meta.get('meta_exp_align') in (
+                'wav2vec2_onnx_int8', 'mms_fa_onnx_int8', 'whisper_fallback_133ms'
+            )
+        )
+        prefs = getattr(getattr(self.main_window, 'engine', None), 'load_preferences', lambda: {})() or {}
+        off = 0.0 if is_v2 else float(prefs.get('offset', 0.133))
+        audio_ts = float(word_obj.get('anchor_start', max(0.0, start_time + off)))
+
+        is_assembled = bool(hasattr(self.main_window, '_current_chapter_idx') and self.main_window._current_chapter_idx > 0)
+        idx = word_obj.get('id', -1)
+        if is_assembled and hasattr(self.main_window, 'audio_preview'):
+            audio_ts = self.main_window.audio_preview._original_to_audio_time(audio_ts)
+            self.main_window.audio_preview.set_position_ms(int(audio_ts * 1000), force_word_idx=idx)
+        elif hasattr(self.main_window, 'audio_preview') and self.main_window.audio_preview.is_preview_active():
+            self.main_window.audio_preview.set_position_ms(int(audio_ts * 1000), force_word_idx=idx)
+
+        wt = getattr(self.main_window, 'waveform_timeline', None)
+        if wt is not None:
+            wt.set_playhead_time(audio_ts)
+            dur = float(getattr(wt, '_duration', 0.0) or 0.0)
+            if dur > 0.0:
+                center_t = 0.5 * (start_time + end_time)
+                if wt.visible_duration() > 6.5:
+                    wt.set_zoom(max(float(getattr(wt, '_zoom_level', 1.0)), dur / 4.5), center_time=center_t)
+                wt.scroll_to_time(max(0.0, center_t - wt.visible_duration() * 0.5))
+
+        if hasattr(self.main_window, '_jump_playhead'):
+            QTimer.singleShot(0, lambda t=audio_ts: self.main_window._jump_playhead(t))
+
+    def build_word_context_menu(self, word_obj) -> QMenu:
+        """Builds themed context menu for editing, splitting, or locating a transcript token."""
+        menu = QMenu(self)
+        menu.setObjectName("WordContextMenu")
+        menu.setStyleSheet(f"""
+            QMenu {{
+                background-color: #1a1d22;
+                color: #e8f0f6;
+                border: 1px solid #2e343d;
+                border-radius: {config.S(6)}px;
+                padding: {config.S(4)}px;
+            }}
+            QMenu::item {{
+                padding: {config.S(6)}px {config.S(14)}px;
+                border-radius: {config.S(4)}px;
+            }}
+            QMenu::item:selected {{
+                background-color: #263c32;
+                color: #ffffff;
+            }}
+            QMenu::separator {{
+                height: 1px;
+                background: #2b313a;
+                margin: {config.S(4)}px {config.S(6)}px;
+            }}
+        """)
+
+        mw = self.main_window
+        txt_fn = getattr(mw, 'txt', lambda _k, d='': d)
+        is_inaud = bool(word_obj.get('is_inaudible') or word_obj.get('type') == 'inaudible')
+
+        edit_label = (
+            txt_fn("ctx_expand_inaudible", "Transcribe (...)")
+            if is_inaud
+            else txt_fn("ctx_edit_word", "Edit word")
+        )
+        act_edit = menu.addAction(edit_label)
+        act_edit.setData("edit")
+        act_edit.triggered.connect(lambda _=False, w=word_obj: self.open_inline_word_editor(w, split_mode=False))
+
+        act_split = menu.addAction(txt_fn("ctx_split_word", "Split word (add space)"))
+        act_split.setData("split")
+        act_split.triggered.connect(lambda _=False, w=word_obj: self.open_inline_word_editor(w, split_mode=True))
+
+        menu.addSeparator()
+
+        act_jump = menu.addAction(txt_fn("ctx_jump_to_waveform", "Jump to waveform"))
+        act_jump.setData("jump")
+        act_jump.triggered.connect(lambda _=False, w=word_obj: self._jump_word_to_waveform(w))
+
+        return menu
+
+    def _open_word_context_menu(self, word_obj, global_pos) -> None:
+        menu = self.build_word_context_menu(word_obj)
+        menu.exec(global_pos)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton and not getattr(self, 'is_sbs_mode', False):
+            hit_w = self._hit_word_strict(event.pos())
+            if hit_w is not None and hit_w.get('type') != 'silence':
+                self._is_text_selecting = False
+                self._is_box_selecting = False
+                self._is_painting = False
+                self._revert_recent_single_lmb_click(hit_w)
+                self.open_inline_word_editor(hit_w, split_mode=False)
+                event.accept()
+                return
+        super().mouseDoubleClickEvent(event)
+
     def mousePressEvent(self, event):
+        if getattr(self, '_inline_editor', None) and self._inline_editor.isVisible():
+            self._close_inline_editor(commit=True)
+
         from PySide6.QtGui import QGuiApplication
         prefs = getattr(self.main_window.engine, 'load_preferences', lambda: {})() or {}
         shortcuts = prefs.get('shortcuts', getattr(config, 'DEFAULT_SETTINGS', {}).get('shortcuts', {}))
@@ -1579,28 +2009,17 @@ class TranscriptionCanvas(QWidget):
                                 if getattr(self.main_window.engine, 'resolve_handler', None):
                                     fps = getattr(self.main_window.engine.resolve_handler, 'fps', 24.0)
 
-                            offset_s = prefs.get('offset', 0.133)
-                            snap_max = prefs.get('snap_max', 0.25)
-
+                            words_list = getattr(self, 'words_data', None) or []
+                            head_meta = words_list[0] if words_list and isinstance(words_list[0], dict) else {}
+                            is_v2 = (
+                                head_meta.get('meta_asr_version') == 2
+                                or head_meta.get('meta_exp_align') in (
+                                    'wav2vec2_onnx_int8', 'mms_fa_onnx_int8', 'whisper_fallback_133ms'
+                                )
+                            )
+                            offset_s = 0.0 if is_v2 else prefs.get('offset', 0.133)
                             offset_f = int(round(offset_s * fps))
-                            snap_f = int(round(snap_max * fps))
-
-                            def t2f(t): return int(round(t * fps))
-
-                            w_start_f = t2f(start_time) + offset_f
-
-                            if hasattr(self, 'words_data'):
-                                for dw in self.words_data:
-                                    if dw.get('type') == 'silence':
-                                        s_start_f = t2f(dw.get('start', 0.0))
-                                        s_end_f = t2f(dw.get('end', 0.0))
-                                        if abs(w_start_f - s_start_f) <= snap_f:
-                                            w_start_f = s_start_f
-                                            break
-                                        if abs(w_start_f - s_end_f) <= snap_f:
-                                            w_start_f = s_end_f
-                                            break
-
+                            w_start_f = int(round(start_time * fps)) + offset_f
                             audio_ts = max(0.0, w_start_f / fps)
 
                         idx = -1
@@ -1630,10 +2049,16 @@ class TranscriptionCanvas(QWidget):
 
         lmb_mode, rmb_mode = self.get_mouse_modes()
         if event.button() == Qt.LeftButton:
+            self._rmb_press_pos = None
+            self._rmb_press_word = None
             action_mode = lmb_mode
         elif event.button() == Qt.RightButton:
+            self._rmb_press_pos = event.pos()
+            self._rmb_press_word = self._hit_word_strict(event.pos())
             action_mode = rmb_mode
         else:
+            self._rmb_press_pos = None
+            self._rmb_press_word = None
             action_mode = None
 
         if action_mode == 'box':
@@ -1657,7 +2082,8 @@ class TranscriptionCanvas(QWidget):
             self._active_paint_btn = event.button()
             self._last_dragged_id = -1
             self._current_undo_action = {"type": "paint", "changes": {}}
-            self._handle_mouse(event.pos())
+            if not (event.button() == Qt.RightButton and self._rmb_press_word is not None):
+                self._handle_mouse(event.pos())
 
     def mouseMoveEvent(self, event):
         if getattr(self, '_is_box_selecting', False) and (event.buttons() & getattr(self, '_active_box_btn', Qt.NoButton)):
@@ -1700,6 +2126,30 @@ class TranscriptionCanvas(QWidget):
             self._handle_mouse(event.pos())
 
     def mouseReleaseEvent(self, event):
+        if event.button() == Qt.RightButton and self._rmb_press_pos is not None:
+            dx = abs(event.pos().x() - self._rmb_press_pos.x())
+            dy = abs(event.pos().y() - self._rmb_press_pos.y())
+            press_word = self._rmb_press_word
+            self._rmb_press_pos = None
+            self._rmb_press_word = None
+            if dx < 5 and dy < 5 and press_word is not None and not getattr(self, 'is_sbs_mode', False):
+                self._is_box_selecting = False
+                self._active_box_btn = None
+                self._selection_start_pos = None
+                self._selection_current_pos = None
+                self._is_text_selecting = False
+                self._active_text_btn = None
+                self._text_selection_start_word_id = None
+                self._text_selection_current_word_id = None
+                self._is_painting = False
+                self._active_paint_btn = None
+                self._current_undo_action = None
+                self.update()
+                g_pos = event.globalPosition().toPoint() if hasattr(event, 'globalPosition') else event.globalPos()
+                self._open_word_context_menu(press_word, g_pos)
+                event.accept()
+                return
+
         if getattr(self, '_is_box_selecting', False) and event.button() == getattr(self, '_active_box_btn', None):
             self._is_box_selecting = False
             self._active_box_btn = None

@@ -61,14 +61,14 @@
           "https://github.com/veritus-git/BadWords",
           "https://www.reddit.com/r/badwordsapp"
         ],
-        "description": "Free, 100% local open-source AI rough cut studio. Transcribe dialogue offline with Faster-Whisper and Apple MLX, delete silences and bad takes via text editing, and export frame-accurate timelines to DaVinci Resolve, Premiere Pro, and Final Cut Pro.",
+        "description": "Free, 100% local open-source AI rough cut studio. Transcribe dialogue offline with Faster-Whisper CUDA, AMD/Intel Vulkan & CPU whisper.cpp, Apple MLX, and ONNX word alignment, delete silences and bad takes via text editing, and export frame-accurate timelines to DaVinci Resolve, Premiere Pro, and Final Cut Pro.",
         "offers": {
           "@type": "Offer",
           "price": "0",
           "priceCurrency": "USD"
         },
         "featureList": [
-          "100% offline local AI transcription (Faster-Whisper CUDA and Apple Silicon MLX)",
+          "100% offline local AI transcription (NVIDIA CUDA, AMD/Intel Vulkan GPU, CPU whisper.cpp q5_0, and Apple Silicon MLX + ONNX forced alignment)",
           "Text-based rough cutting with color markers and marquee selection",
           "Instant silence removal with island absorption in under 5 ms",
           "DNA-inspired script comparison for .txt, .docx, and .pdf",
@@ -113,7 +113,7 @@
             "name": "Do my videos or audio files ever get uploaded to the cloud?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Never. Transcription (Faster-Whisper or Apple Silicon MLX), silence detection, script comparison, and timeline export run strictly offline on your own drive and RAM."
+              "text": "Never. Transcription (Faster-Whisper CUDA, whisper.cpp Vulkan/CPU, Apple MLX, and ONNX word alignment), silence detection, script comparison, and timeline export run strictly offline on your own drive and RAM."
             }
           },
           {
@@ -121,7 +121,7 @@
             "name": "What hardware or GPU do I need for fast local transcription?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "NVIDIA CUDA GPUs (driver 525+) and Apple Silicon Macs (native MLX, up to ~11x faster than CPU) transcribe 30 minutes of dialogue in minutes. Laptops without dedicated GPUs run cleanly offline on CPU fallback."
+              "text": "BadWords accelerates across all major GPUs: NVIDIA CUDA (driver 525+), AMD Radeon & Intel Arc/iGPU via Vulkan (whisper.cpp q5_0), and Apple Silicon Macs (native MLX). PCs without dedicated GPUs run cleanly offline via quantized CPU whisper.cpp (q5_0)."
             }
           },
           {
@@ -258,7 +258,7 @@
             </div>
             <div>
               <h2 class="proof-title">100% Local &amp; Free (MIT)</h2>
-              <p class="proof-desc">Runs offline on CUDA, Apple Silicon MLX, or CPU. Zero cloud uploads or subscriptions.</p>
+              <p class="proof-desc">Offline on NVIDIA CUDA, AMD/Intel Vulkan, Apple MLX, or CPU. Zero cloud fees.</p>
             </div>
           </div>
 
@@ -409,7 +409,7 @@
           <div class="card feature-stage-card col-span-8">
             <div class="feature-spec-head">
               <h3 id="featureTitle" class="h3-card" style="font-size:1.22rem;">True Verbatim Transcription</h3>
-              <span id="featureBadge" class="feature-spec-pill">Faster-Whisper &amp; MLX</span>
+              <span id="featureBadge" class="feature-spec-pill">CUDA, Vulkan, MLX &amp; ONNX</span>
             </div>
 
             <p id="featureSummary" class="feature-summary">
@@ -498,8 +498,8 @@
                 <td class="text-muted">Resolve only</td>
               </tr>
               <tr>
-                <th scope="row">True Verbatim Stutter Detection</th>
-                <td class="col-bw-cell">Tuned Faster-Whisper + MLX</td>
+              <th scope="row">True Verbatim Stutter Detection</th>
+              <td class="col-bw-cell">ASR v2 + ONNX Alignment</td>
                 <td class="text-muted">Standard transcription</td>
                 <td class="text-muted">Cleans/smooths speech</td>
               </tr>
@@ -542,7 +542,7 @@
             <p class="eyebrow">Performance</p>
             <h3 class="h3-card">Hardware &amp; AI Models</h3>
             <p class="mt-1 text-sm text-muted">
-              NVIDIA CUDA recommended, Apple Silicon M1-M5 native MLX up to ~11x faster than CPU, plus safe CPU fallback. Models: Large Turbo (default), Large v3, Medium (~4 GB app + 1-5 GB models).
+              NVIDIA CUDA, AMD/Intel Vulkan GPUs, Apple Silicon MLX, and lightweight CPU (q5_0), paired with ONNX word alignment. Models in Settings: Large v3 (default), Turbo, Medium (~2.1-5.5 GB app + 1-4 GB models).
             </p>
           </div>
 
@@ -585,11 +585,11 @@
           </details>
           <details class="faq-item">
             <summary><span>Do my videos or audio files ever get uploaded to the cloud?</span><span class="faq-plus">+</span></summary>
-            <p>Never. Transcription (Faster-Whisper or Apple Silicon MLX), silence detection, script comparison, and timeline export run strictly offline on your own drive and RAM.</p>
+            <p>Never. Transcription (Faster-Whisper CUDA, whisper.cpp Vulkan/CPU, Apple Silicon MLX, and ONNX alignment), silence detection, script comparison, and timeline export run strictly offline on your own drive and RAM.</p>
           </details>
           <details class="faq-item">
             <summary><span>What hardware or GPU do I need for fast local transcription?</span><span class="faq-plus">+</span></summary>
-            <p>NVIDIA CUDA GPUs (driver 525+) and Apple Silicon Macs (native MLX, up to ~11x faster than CPU) transcribe 30 minutes of dialogue in minutes. Laptops without dedicated GPUs run cleanly offline on CPU fallback.</p>
+            <p>NVIDIA CUDA GPUs (driver 525+), AMD Radeon / Intel Arc &amp; integrated GPUs via Vulkan (whisper.cpp q5_0), and Apple Silicon Macs (native MLX) all run accelerated locally. CPU-only systems run quantized whisper.cpp q5_0 offline.</p>
           </details>
           <details class="faq-item">
             <summary><span>Can I use BadWords without a written script, like on podcasts or gameplay?</span><span class="faq-plus">+</span></summary>

@@ -1015,7 +1015,7 @@ class WelcomePageView(QWidget):
         self._y_anim = None
 
         self.H_HEADER = config.S(110)
-        self.H_MAX_CONTENT = config.S(540)
+        self.H_MAX_CONTENT = config.S(480)
 
         from PySide6.QtWidgets import QScrollArea
         self._scroll = QScrollArea(self)
@@ -1153,10 +1153,10 @@ class WelcomePageView(QWidget):
             source_type = getattr(self.win, 'current_source_type', 'file')
 
         if not is_standalone:
-            content_h = config.S(322) if idx == 0 else config.S(404)
+            content_h = config.S(274) if idx == 0 else config.S(404)
         else:
             if idx == 0:
-                content_h = config.S(408)
+                content_h = config.S(358)
             else:
                 content_h = config.S(408) if source_type == 'file' else config.S(458)
 
@@ -1663,50 +1663,9 @@ def build_welcome_view(win) -> QWidget:
     win.settings_layout.addLayout(_row(win.txt("lbl_lang"), win._combo_lang))
     win.settings_layout.addSpacing(config.S(14))
 
-    # ── 3. Model Selection ────────────────────────────────────────────────────
-    model_items = [
-        "Tiny (I wouldn't, ~0.3GB)",
-        "Base (Dogsh!t, ~0.5GB)",
-        "Small (Bearable, ~1.0GB)",
-        "Medium (Okayish, ~1.5GB)",
-        "Large Turbo (Best Balance, ~2.5GB)",
-        "Large (Recommended, ~3.5GB)",
-    ]
-    win._combo_model = CustomDropdown(model_items)
-    win._combo_model.max_visible_items = 6
-    win._combo_model.setFixedHeight(config.S(30))
-    saved_model = prefs.get("model", "")
-    if saved_model in model_items:
-        win._combo_model.setText(saved_model)
-    else:
-        win._combo_model.setText(model_items[4])
-        win.engine.save_preferences({"model": model_items[4]})
-
-    win._combo_model.valueChanged.connect(lambda v: win.engine.save_preferences({"model": v}))
-
-    info_model = win._create_info_icon("tt_model_size_info")
-
-    row_model_lbl = QHBoxLayout()
-    row_model_lbl.setContentsMargins(0, 0, 0, 0)
-    row_model_lbl.setSpacing(config.S(5))
-    lbl_model = QLabel(win.txt("lbl_model"))
-    lbl_model.setFixedHeight(config.S(18))
-    lbl_model.setStyleSheet(
-        f"color: #9e9e9e; font-size: {config.FS_PX(9.5)}px; font-weight: 500;"
-        f" font-family: '{config.UI_FONT_NAME}'; background: transparent; padding: 0;"
-    )
-    row_model_lbl.addWidget(lbl_model)
-    row_model_lbl.addWidget(info_model)
-    row_model_lbl.addStretch()
-
-    vbox_model = QVBoxLayout()
-    vbox_model.setContentsMargins(0, 0, 0, 0)
-    vbox_model.setSpacing(config.S(4))
-    vbox_model.addLayout(row_model_lbl)
-    vbox_model.addWidget(win._combo_model)
-
-    win.settings_layout.addLayout(vbox_model)
-    win.settings_layout.addSpacing(config.S(14))
+    # Model selection moved to Settings -> AI Engine (defaults to large-v3 for maximum word precision)
+    if not str(prefs.get("model", "") or "").strip():
+        win.engine.save_preferences({"model": "large-v3"})
 
     # ── 4. More Accurate Mode Toggle ──────────────────────────────────────────
     win.tgl_more_accurate = ToggleSwitch()
@@ -1734,9 +1693,8 @@ def build_welcome_view(win) -> QWidget:
 
     # ── Right Column: Full-Height Script Container (325px + shake padding) ───
     target_script_w = config.S(16) + config.S(325) + pad
-    win.script_container = QWidget()
+    win.script_container = QWidget(win.slider_widget)
     win.script_container.setFixedWidth(target_script_w if is_more_accurate else 0)
-    win.script_container.setVisible(bool(is_more_accurate))
     win.script_container.setStyleSheet("background: transparent;")
 
     win.script_container_layout = QHBoxLayout(win.script_container)
@@ -1760,7 +1718,7 @@ def build_welcome_view(win) -> QWidget:
     win.script_layout.addSpacing(config.S(4))
 
     win.welcome_script_edit = QTextEdit()
-    win.welcome_script_edit.setFixedHeight(config.S(333) if is_standalone else config.S(267))
+    win.welcome_script_edit.setFixedHeight(config.S(267) if is_standalone else config.S(201))
     win.welcome_script_edit.setAcceptRichText(False)
     win.welcome_script_edit.setStyleSheet(f"""
         QTextEdit {{
@@ -1774,6 +1732,7 @@ def build_welcome_view(win) -> QWidget:
     win.script_layout.addWidget(win.welcome_script_edit)
     win.script_container_layout.addWidget(win.script_content_widget)
     win.slider_layout.addWidget(win.script_container)
+    win.script_container.setVisible(bool(is_more_accurate))
 
     w_settings = config.S(325) + 2 * pad
     w_initial_slider = (w_settings + target_script_w) if is_more_accurate else w_settings
@@ -1843,14 +1802,13 @@ def build_welcome_view(win) -> QWidget:
     """)
     win.btn_import_welcome_script.clicked.connect(win._on_import_script)
 
-    win.btn_import_wrapper = QWidget()
+    win.btn_import_wrapper = QWidget(p_transcription)
     win.btn_import_wrapper.setStyleSheet("background: transparent;")
     wrapper_l = QHBoxLayout(win.btn_import_wrapper)
     wrapper_l.setContentsMargins(config.S(8), 0, 0, 0)
     wrapper_l.setSpacing(0)
     wrapper_l.addWidget(win.btn_import_welcome_script)
     btn_row_t.addWidget(win.btn_import_wrapper)
-    win.btn_import_wrapper.setVisible(bool(is_more_accurate))
 
     btn_row_t_centered = QHBoxLayout()
     btn_row_t_centered.setContentsMargins(0, 0, 0, 0)
@@ -1862,6 +1820,7 @@ def build_welcome_view(win) -> QWidget:
     l_trans.addStretch()
 
     win.welcome_stack.addWidget(p_transcription)
+    win.btn_import_wrapper.setVisible(bool(is_more_accurate))
 
     # ═══════════════════════════════════════════════════════════════
     # PAGE 1: FAST SILENCE WORKSPACE (325px)

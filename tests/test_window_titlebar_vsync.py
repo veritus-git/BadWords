@@ -282,6 +282,7 @@ class TestPoint3WindowsTitlebarVSync(unittest.TestCase):
         import osdoc, api, engine, gui
         gui.BadWordsGUI.check_telemetry = lambda self: None
         gui.BadWordsGUI._start_update_check = lambda self: None
+        gui.BadWordsGUI._check_crash_recovery = lambda self: None
         od = osdoc.OSDoctor()
         rh = api.ResolveHandler(od)
         eng = engine.AudioEngine(od, rh)
@@ -353,6 +354,7 @@ class TestPoint3WindowsTitlebarVSync(unittest.TestCase):
         import osdoc, api, engine, gui
         gui.BadWordsGUI.check_telemetry = lambda self: None
         gui.BadWordsGUI._start_update_check = lambda self: None
+        gui.BadWordsGUI._check_crash_recovery = lambda self: None
 
         flashes = []
         class _Spy(QObject):

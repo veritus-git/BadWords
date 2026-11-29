@@ -40,17 +40,36 @@ class PreferencesMixin:
         if kwargs: return text.format(**kwargs)
         return text
 
+    def set_live_pref_override(self, key: str, value):
+        """Updates an in-memory preference override for zero-latency 60 FPS UI sliders."""
+        overrides = getattr(self, "_live_pref_overrides", None)
+        if overrides is None:
+            overrides = {}
+            self._live_pref_overrides = overrides
+        overrides[key] = value
+
     def save_preferences(self, settings_dict):
         """Delegates all preference saving to OSDoctor's smart router.
         Keys are automatically routed to user.json or settings.json.
         """
+        overrides = getattr(self, "_live_pref_overrides", None)
+        if overrides and isinstance(settings_dict, dict):
+            for k, v in settings_dict.items():
+                if k in overrides:
+                    overrides[k] = v
         self.os_doc.save_all_prefs(settings_dict)
 
     def load_preferences(self):
         """Delegates all preference loading to OSDoctor's smart router.
         Returns a merged dict of user data + settings.
         """
-        return self.os_doc.get_all_prefs()
+        prefs = self.os_doc.get_all_prefs()
+        overrides = getattr(self, "_live_pref_overrides", None)
+        if overrides and isinstance(prefs, dict):
+            merged = dict(prefs)
+            merged.update(overrides)
+            return merged
+        return prefs
 
     def send_telemetry_ping(self, event_name="app_started"):
         """
@@ -173,10 +192,11 @@ class PreferencesMixin:
             optimized_words = []
             for w in data_packet.get("words_data", []):
                 w_clean = w.copy()
-                w_clean['start'] = round(w['start'], 3)
-                w_clean['end'] = round(w['end'], 3)
-                if 'seg_start' in w_clean: w_clean['seg_start'] = round(w['seg_start'], 3)
-                if 'seg_end' in w_clean: w_clean['seg_end'] = round(w['seg_end'], 3)
+                w_clean['start'] = round(w['start'], 4)
+                w_clean['end'] = round(w['end'], 4)
+                if 'anchor_start' in w_clean: w_clean['anchor_start'] = round(w['anchor_start'], 4)
+                if 'seg_start' in w_clean: w_clean['seg_start'] = round(w['seg_start'], 4)
+                if 'seg_end' in w_clean: w_clean['seg_end'] = round(w['seg_end'], 4)
                 optimized_words.append(w_clean)
 
             # Optimize chapters floats if present

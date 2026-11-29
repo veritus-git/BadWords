@@ -326,47 +326,61 @@ class CompareEngineBase:
         cleaned = []
         i = 0
 
+        def _is_protected_manual(word_item):
+            return bool(
+                word_item.get('manual_locked_start')
+                or word_item.get('manual_locked_end')
+                or word_item.get('manual_time_edited')
+                or word_item.get('manual_text_edited')
+            )
+
         while i < len(self.words_data):
             w = self.words_data[i]
-            
+            if _is_protected_manual(w):
+                cleaned.append(w)
+                i += 1
+                continue
+
             t1 = w.get('text', '').strip()
             c1 = super_clean(t1)
             
             if c1 and c1.isdigit() and i + 1 < len(self.words_data):
                 next_w = self.words_data[i + 1]
-                t2 = next_w.get('text', '').strip()
-                c2 = super_clean(t2)
-                
-                # Case 1: `0` and `.5` (or `.5.`)
-                if c2 and c2.isdigit() and len(t2) > 0 and t2[0] in '.,':
-                    merged = w.copy()
-                    merged['text'] = t1 + t2
-                    merged['end'] = next_w.get('end', w.get('end'))
-                    cleaned.append(merged)
-                    i += 2
-                    continue
+                if not _is_protected_manual(next_w):
+                    t2 = next_w.get('text', '').strip()
+                    c2 = super_clean(t2)
                     
-                # Case 3: `0.` and `5`
-                if c2 and c2.isdigit() and len(t1) > 0 and t1[-1] in '.,':
-                    merged = w.copy()
-                    merged['text'] = t1 + t2
-                    merged['end'] = next_w.get('end', w.get('end'))
-                    cleaned.append(merged)
-                    i += 2
-                    continue
-                
-                # Case 2: `0` and `.` and `5`
-                if not c2 and len(t2) > 0 and t2[0] in '.,' and i + 2 < len(self.words_data):
-                    next_next_w = self.words_data[i + 2]
-                    t3 = next_next_w.get('text', '').strip()
-                    c3 = super_clean(t3)
-                    if c3 and c3.isdigit():
+                    # Case 1: `0` and `.5` (or `.5.`)
+                    if c2 and c2.isdigit() and len(t2) > 0 and t2[0] in '.,':
                         merged = w.copy()
-                        merged['text'] = t1 + t2 + t3
-                        merged['end'] = next_next_w.get('end', w.get('end'))
+                        merged['text'] = t1 + t2
+                        merged['end'] = next_w.get('end', w.get('end'))
                         cleaned.append(merged)
-                        i += 3
+                        i += 2
                         continue
+                        
+                    # Case 3: `0.` and `5`
+                    if c2 and c2.isdigit() and len(t1) > 0 and t1[-1] in '.,':
+                        merged = w.copy()
+                        merged['text'] = t1 + t2
+                        merged['end'] = next_w.get('end', w.get('end'))
+                        cleaned.append(merged)
+                        i += 2
+                        continue
+                    
+                    # Case 2: `0` and `.` and `5`
+                    if not c2 and len(t2) > 0 and t2[0] in '.,' and i + 2 < len(self.words_data):
+                        next_next_w = self.words_data[i + 2]
+                        if not _is_protected_manual(next_next_w):
+                            t3 = next_next_w.get('text', '').strip()
+                            c3 = super_clean(t3)
+                            if c3 and c3.isdigit():
+                                merged = w.copy()
+                                merged['text'] = t1 + t2 + t3
+                                merged['end'] = next_next_w.get('end', w.get('end'))
+                                cleaned.append(merged)
+                                i += 3
+                                continue
                     
             cleaned.append(w)
             i += 1
@@ -1358,10 +1372,16 @@ class CompareEngine(CompareEngineBase):
             s_to_t[s_idx].append(t_idx)
             
         merge_groups = []
+        import re
         for s_idx, t_indices in s_to_t.items():
             if not t_indices:
                 continue
             t_indices.sort()
+
+            script_raw_chk = self.script_tokens[s_idx]
+            is_tech_chk = bool(
+                re.search(r'[/.\\+\-_@#*]|\b[a-zA-Z]+[0-9]+|[0-9]+[a-zA-Z]+', script_raw_chk)
+            )
             
             # Check contiguity for merging
             is_contiguous = True
@@ -1369,6 +1389,26 @@ class CompareEngine(CompareEngineBase):
                 if t_indices[i] != t_indices[i-1] + 1:
                     is_contiguous = False
                     break
+                # For regular non-technical words, never glue separate words across a
+                # silence/inaudible block, a >=0.35s pause, or an aborted stutter ending
+                # in '...' (e.g. 'ta...' + 1.5s pause + 'Type'). Technical tokens from
+                # the script (paths/filenames/shortcuts like '/etc/netplan', '01-netcfg.yaml',
+                # '/usr/share/doc/.../static.yaml', 'CTRL+K') are allowed to merge across
+                # brief pauses so Phase G smart auto-correction stays intact.
+                if not is_tech_chk:
+                    r_prev = self.trans_indices[t_indices[i - 1]]
+                    r_curr = self.trans_indices[t_indices[i]]
+                    if r_curr != r_prev + 1:
+                        is_contiguous = False
+                        break
+                    w_prev = self.words_data[r_prev]
+                    w_curr = self.words_data[r_curr]
+                    prev_txt = str(w_prev.get('text', '')).strip()
+                    curr_txt = str(w_curr.get('text', '')).strip()
+                    gap_s = float(w_curr.get('start', 0.0)) - float(w_prev.get('end', 0.0))
+                    if gap_s >= 0.35 or prev_txt.endswith('...') or curr_txt.startswith('...'):
+                        is_contiguous = False
+                        break
                     
             if is_contiguous:
                 merge_groups.append((s_idx, t_indices))
@@ -1380,7 +1420,16 @@ class CompareEngine(CompareEngineBase):
             real_indices = [self.trans_indices[t] for t in t_indices]
             first_real = real_indices[0]
             last_real = real_indices[-1]
-            
+
+            if any(
+                self.words_data[r].get('manual_locked_start')
+                or self.words_data[r].get('manual_locked_end')
+                or self.words_data[r].get('manual_time_edited')
+                or self.words_data[r].get('manual_text_edited')
+                for r in real_indices
+            ):
+                continue
+
             merged = self.words_data[first_real].copy()
             
             # Combine the text if multiple words
