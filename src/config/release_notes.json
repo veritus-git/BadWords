@@ -4,7 +4,7 @@
     "New: faster and more accurate transcription (CUDA, Vulkan, CPU and Apple MLX backends), a full DaVinci Resolve style waveform timeline with draggable word cuts, silence blocks and padlocks, live headphone/speaker switching plus an Audio Output Device setting, a lighter timeline grid, and a working Eraser for Standalone retakes.",
     "Known issue: exporting with 'Preserve original audio tracks' can produce two STEREO tracks in your NLE instead of two single-channel tracks (assembling inside DaVinci Resolve itself is not affected).",
     "Known issue: 360p video proxy rendering from DaVinci Resolve can still fail or render audio only on some systems.",
-    "Known issue: the app can feel slower to start and less responsive than 4.1.x; a short piece at the very end of the timeline can be impossible to cut; Analyze (Standalone) works only once until you Undo; Analyze (Compare) can clear the transcript colors, leaving only auto fillers and inaudible fragments.",
+    "Known issue: the app can feel slower to start and less responsive than 4.1.x; a short piece at the very end of the timeline can be impossible to cut; Analyze (Standalone) works only once until you Undo; Analyze (Compare) can clear the transcript colors, leaving only auto fillers and inaudible fragments; the Export option that auto-converts .ogg (and other unsupported audio) to .wav in File mode can freeze the app without any error.",
     "This beta is published as a pre-release, so stable 4.1.x users are not offered it automatically. When the final 4.2.0 is released it will be detected and offered normally."
   ]
 }
