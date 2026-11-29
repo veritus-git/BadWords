@@ -1957,6 +1957,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             updated_words = algorithms.apply_auto_filler_logic(self.text_canvas.words_data, fillers, is_checked)
             self.text_canvas.words_data = updated_words
             self.text_canvas.update()
+            self._refresh_cut_preview()
 
     def _on_save_inline_fillers(self):
         raw_text = self.txt_fillers.toPlainText()
@@ -1978,6 +1979,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 updated_words = algorithms.apply_auto_filler_logic(self.text_canvas.words_data, new_fillers, True)
                 self.text_canvas.words_data = updated_words
                 self.text_canvas.update()
+                self._refresh_cut_preview()
 
     def _on_reset_inline_fillers(self):
         self.txt_fillers.setText(", ".join(config.DEFAULT_BAD_WORDS))
@@ -2638,7 +2640,14 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         # --- BASE LAYER ---
         base = word_obj.get('manual_status')  # None means 'not set by user'
         if base is None:
+            auto_filler_on = (
+                self.tgl_auto_filler.isChecked()
+                if hasattr(self, 'tgl_auto_filler')
+                else True
+            )
             if word_obj.get('_is_hallucination') or word_obj.get('is_bad'):
+                base = 'bad'
+            elif word_obj.get('is_filler') and auto_filler_on and not word_obj.get('overlay_suppressed', False):
                 base = 'bad'
             elif word_obj.get('algo_status') == 'repeat':
                 base = 'repeat'
@@ -4343,13 +4352,18 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         # 2. Switch stack to index 1 (Processing page with full-screen progress bar and hints)
         self.go_to_page(1)
         
-        # Reset progress bar UI
+        # Reset progress bar UI immediately before ANY heavy work
         if hasattr(self, 'bar_processing'):
             self.bar_processing.set_value(-1)
         if hasattr(self, 'lbl_processing_status'):
             self.lbl_processing_status.setText(self.txt("status_whisper_init", "Initializing transcription..."))
 
-        # ── First-run hint: check if chosen model has been run before ────────────
+        # Reset waveform timeline session view cleanly for the brand-new analysis
+        _wf_pre = getattr(self, 'waveform_timeline', None) or getattr(getattr(self, 'audio_preview', None), 'waveform_timeline', None)
+        if _wf_pre and hasattr(_wf_pre, 'reset_view_for_new_session'):
+            _wf_pre.reset_view_for_new_session()
+
+        # ── First-run hint: fast filesystem-only check (ZERO subprocess / CUDA probe on GUI thread!) ──
         _prefs_hint = self.engine.load_preferences() or {}
         raw_model_for_check = str(_prefs_hint.get('model') or 'large-v3')
         model_key = raw_model_for_check.split()[0].lower()
@@ -4358,13 +4372,16 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         elif model_key == 'large':
             model_key = 'large-v3'
 
-        # Check for marker file (ASR v2 resolves backend dynamically for folder check)
-        _dev = (self.engine.load_preferences() or {}).get('device', 'auto').upper()
-        _asr_be, _ = self.engine.resolve_transcription_backend(_dev)
-        _use_mlx = (_asr_be == "mlx")
-        model_folder_name = self.engine.model_cache_folder(model_key, _use_mlx, backend=_asr_be)
-        marker_path = os.path.join(self.engine.models_dir, model_folder_name, ".badwords_initialized")
-        _is_first_model_run = not os.path.exists(marker_path)
+        _candidate_folders = {
+            self.engine.model_cache_folder(model_key, False, backend="cuda_fw"),
+            self.engine.model_cache_folder(model_key, False, backend="wcpp_cpu"),
+            self.engine.model_cache_folder(model_key, True, backend="mlx"),
+        }
+        _is_first_model_run = not any(
+            os.path.exists(os.path.join(self.engine.models_dir, fld, ".badwords_initialized"))
+            for fld in _candidate_folders
+            if fld
+        )
 
         # Stop any existing hint timer / animations
         if hasattr(self, '_hint_timer') and self._hint_timer is not None:
@@ -4474,36 +4491,116 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
         selected_tracks_combo = getattr(self, 'combo_tr_0', None)
         selected_track_names = list(selected_tracks_combo.selected_items) if selected_tracks_combo else []
-        track_indices = self._track_names_to_indices(selected_tl_name, selected_track_names)
 
         _device_val = _current_prefs.get('device', 'auto').upper()
         if _device_val == 'AUTO': _device_val = 'Auto'
 
-        settings = {
-            "lang": lang_code,
-            "model": model,
-            "device": _device_val,
-            "filler_words": config.DEFAULT_BAD_WORDS,
-            "timeline_name": selected_tl_name or None,
-            "track_indices": track_indices or None,
-            "expected_script": self.text_script.toPlainText(),
-            "source_file": source_file_path,
-            "source_files": source_files if is_file_source else None,
-        }
+        # Respect saved custom fillers & Auto-Filler toggle
+        _auto_fillers_on = (
+            self.tgl_auto_filler.isChecked()
+            if hasattr(self, 'tgl_auto_filler')
+            else bool(_current_prefs.get('auto_filler_enabled', True))
+        )
+        _active_fillers = (
+            list(_current_prefs.get('filler_words', config.DEFAULT_BAD_WORDS))
+            if _auto_fillers_on
+            else []
+        )
+        _expected_script_txt = self.text_script.toPlainText() if hasattr(self, 'text_script') else ""
 
-        # 4. Start QThread targeting self.engine.run_analysis_pipeline()
-        import time
-        self._transcription_start_time = time.time()
-        self._detect_and_store_clips_layout(is_file_source, source_files, selected_tl_name, track_indices)
-        if is_file_source and source_files:
-            self._maybe_start_background_proxy(source_files)
-        self._analysis_worker = AnalysisWorker(self.engine, 'run_analysis_pipeline', settings)
-        self._analysis_worker.progress.connect(self._on_analysis_progress)
-        self._analysis_worker.status.connect(self._on_analysis_status)
-        self._analysis_worker.chunk_ready.connect(self._on_analysis_chunk_ready)
-        self._analysis_worker.finished_ok.connect(self._on_analysis_finished)
-        self._analysis_worker.error.connect(self._on_analysis_error)
-        self._analysis_worker.start()
+        # Paint the Processing page + indeterminate progress bar IMMEDIATELY before launching background workers
+        self.repaint()
+        QApplication.processEvents()
+
+        def _launch_analysis_async():
+            import time
+            self._transcription_start_time = time.time()
+            track_indices = self._track_names_to_indices(selected_tl_name, selected_track_names)
+            settings = {
+                "lang": lang_code,
+                "model": model,
+                "device": _device_val,
+                "filler_words": _active_fillers,
+                "timeline_name": selected_tl_name or None,
+                "track_indices": track_indices or None,
+                "expected_script": _expected_script_txt,
+                "source_file": source_file_path,
+                "source_files": source_files if is_file_source else None,
+            }
+
+            # Start AnalysisWorker immediately so progress updates begin without waiting for media probes
+            self._analysis_worker = AnalysisWorker(self.engine, 'run_analysis_pipeline', settings)
+            self._analysis_worker.progress.connect(self._on_analysis_progress)
+            self._analysis_worker.status.connect(self._on_analysis_status)
+            self._analysis_worker.chunk_ready.connect(self._on_analysis_chunk_ready)
+            self._analysis_worker.finished_ok.connect(self._on_analysis_finished)
+            self._analysis_worker.error.connect(self._on_analysis_error)
+            self._analysis_worker.start()
+
+            # Probe multi-clip layout / proxy strictly off the GUI thread so Analyze never freezes UI
+            self._start_async_clips_layout_and_proxy(
+                is_file_source, list(source_files or []), selected_tl_name, list(track_indices or [])
+            )
+
+        QTimer.singleShot(0, _launch_analysis_async)
+
+    def _start_async_clips_layout_and_proxy(self, is_file_source: bool, source_files: list, selected_tl_name: str, track_indices: list):
+        """Runs multi-clip ffprobe / Resolve clip-layout discovery on a background QThread (never blocks GUI)."""
+        self._current_clips_layout = []
+        if is_file_source and len(source_files) <= 1:
+            return
+
+        from PySide6.QtCore import QThread, Signal as _Signal
+
+        class _ClipsProbeWorker(QThread):
+            ready = _Signal(list, object)
+
+            def __init__(self, engine, is_file, sfiles, tl_name, t_indices):
+                super().__init__()
+                self._engine = engine
+                self._is_file = is_file
+                self._sfiles = sfiles
+                self._tl_name = tl_name
+                self._t_indices = t_indices
+
+            def run(self):
+                layout = []
+                clips_info = None
+                try:
+                    if self._is_file and len(self._sfiles) > 1:
+                        clips_info = self._engine.probe_media_files(self._sfiles)
+                        self._engine.current_clips_info = clips_info
+                        cur_t = 0.0
+                        for c in (clips_info or []):
+                            dur = float(c.get("duration", 0.0))
+                            name = c.get("name") or os.path.basename(c.get("path", ""))
+                            layout.append({
+                                "name": name,
+                                "start": cur_t,
+                                "end": cur_t + dur,
+                                "start_s": cur_t,
+                                "end_s": cur_t + dur,
+                            })
+                            cur_t += dur
+                    elif not self._is_file and getattr(self._engine, 'resolve_handler', None):
+                        layout = self._engine.resolve_handler.get_timeline_clips_layout(self._tl_name, self._t_indices) or []
+                except Exception as e:
+                    from osdoc import log_warn
+                    log_warn(f"_ClipsProbeWorker: {e}")
+                self.ready.emit(layout, clips_info)
+
+        def _on_probe_ready(layout, _clips_info):
+            self._current_clips_layout = layout or []
+            wf_tl = getattr(self, 'waveform_timeline', None) or getattr(getattr(self, 'audio_preview', None), 'waveform_timeline', None)
+            if wf_tl:
+                wf_tl.set_clips_layout(self._current_clips_layout)
+            if is_file_source and len(source_files) > 1:
+                self._maybe_start_background_proxy(source_files)
+
+        worker = _ClipsProbeWorker(self.engine, is_file_source, source_files, selected_tl_name, track_indices)
+        worker.ready.connect(_on_probe_ready)
+        self._clips_probe_worker = worker
+        worker.start()
 
     def _detect_and_store_clips_layout(self, is_file_source: bool, source_files: list, selected_tl_name: str, track_indices: list):
         """Extracts and stores clip boundaries for multi-clip visual layout on the timeline ribbon."""
@@ -4777,7 +4874,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         if hasattr(self, 'text_canvas') and words:
             self.text_canvas.load_streamed_words(words)
 
-        # Update waveform timeline live as chunks arrive!
+        # Update waveform timeline live as chunks arrive (cuts, silences & word boundaries appear immediately!)
         wf_tl = getattr(self, 'waveform_timeline', None)
         if not wf_tl and hasattr(self, 'audio_preview') and hasattr(self.audio_preview, 'waveform_timeline'):
             wf_tl = self.audio_preview.waveform_timeline
@@ -4786,6 +4883,13 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 wf_tl.load_from_audio(chunk_audio)
             if hasattr(self, '_current_clips_layout') and self._current_clips_layout and not wf_tl._clips_layout:
                 wf_tl.set_clips_layout(self._current_clips_layout)
+            live_words = (
+                self.text_canvas.words_data
+                if (hasattr(self, 'text_canvas') and self.text_canvas.words_data)
+                else words
+            )
+            if live_words:
+                wf_tl.set_words_data(live_words)
 
             end_s = float(chunk_info.get("end", 0.0))
             dur = getattr(wf_tl, '_duration', 0.0)
@@ -5017,6 +5121,15 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             wf_tl.set_transcription_progress(None)
             if hasattr(self, '_current_clips_layout') and self._current_clips_layout:
                 wf_tl.set_clips_layout(self._current_clips_layout)
+            final_words_ref = (
+                self.text_canvas.words_data
+                if (hasattr(self, 'text_canvas') and self.text_canvas.words_data)
+                else words_data
+            )
+            if final_words_ref:
+                wf_tl.set_words_data(final_words_ref)
+            wf_tl._needs_pixmap_rebuild = True
+            wf_tl.update()
         if slider:
             slider.set_transcription_progress(None)
         

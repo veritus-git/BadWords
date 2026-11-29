@@ -865,11 +865,13 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             # (Silently normalizes audio under the fast motion process without flashing screen)
             normalized_wav = self.normalize_audio(current_wav_path)
             target_wav = normalized_wav
-            self.current_analysis_audio_path = target_wav
+            # Keep current_analysis_audio_path pointing at permanent current_wav_path so
+            # waveform_timeline extracts peaks ONCE during live streaming and keeps zoom on finish.
+            self.current_analysis_audio_path = current_wav_path
             if hasattr(self.os_doc, "register_active_temp_path"):
                 self.os_doc.register_active_temp_path(current_wav_path)
                 self.os_doc.register_active_temp_path(target_wav)
-            self.last_audio_path = target_wav
+            self.last_audio_path = current_wav_path
 
             update_progress(100)
             # FIX OP-03: Removed time.sleep(0.3) — UI logic does not belong in the Engine layer
@@ -970,6 +972,8 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 if chunked_words:
                     chunked_words[0]["meta_asr_version"] = 2
                     chunked_words[0]["meta_asr_backend"] = asr_backend
+                    if silence_ranges and "meta_global_silence" not in chunked_words[0]:
+                        chunked_words[0]["meta_global_silence"] = silence_ranges
                     _lang_code = str(lang or "").strip().lower()
                     if _lang_code in ("en",) or _lang_code.startswith(("en-", "en_")):
                         chunked_words[0]["meta_exp_align"] = "wav2vec2_onnx_int8"
@@ -1281,7 +1285,10 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                         "id": word_id
                     }
                     word_id += 1
-                    
+
+                    if is_bad and not is_hallucination:
+                        w_obj['is_auto'] = True
+                        w_obj['algo_status'] = 'bad'
                     if is_hallucination:
                         w_obj['_is_hallucination'] = True
                         w_obj['is_auto'] = True

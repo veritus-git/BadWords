@@ -45,7 +45,7 @@ def merge_manual_marks_into_words(source_words: list, target_words: list, layer_
         has_user_edit = bool(
             sw.get('overlay_suppressed')
             or sw.get('manual_status') is not None
-            or sw.get('selected')
+            or (sw.get('selected') and not sw.get('is_filler') and not sw.get('is_auto'))
         )
         if not has_user_edit:
             continue

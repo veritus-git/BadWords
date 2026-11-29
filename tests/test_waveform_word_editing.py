@@ -1046,6 +1046,155 @@ class TestWaveformAndWordEditing(unittest.TestCase):
             mw.close()
             QApplication.processEvents()
 
+    def test_pre_4_2_0_fixes_zoom_preserve_fillers_cut_edges_and_green_color(self):
+        """
+        Regression suite for the 6 pre-4.2.0 fixes:
+        1) _on_start_analysis never calls resolve_transcription_backend synchronously on GUI thread,
+        2) Zoom & viewport stay intact on same-session load_from_audio / _on_peaks_ready,
+        3) Auto-filler markings survive streaming -> 100% merge_manual_marks_into_words + _calculate_visual_layer,
+        4) set_words_data immediately seeds duration and shows word boundaries / cuts with zero clicks,
+        5) With Word cuts OFF, hidden inaudible/typo inside solid green produces ZERO phantom handles,
+        6) Green marker timeline color matches config.WORD_TYPO_BG (#27ae60) and contrasts clearly with normal green.
+        """
+        import inspect
+        import json
+        import config
+        from engine.audio_engine import AudioEngine
+        from osdoc import OSDoctor
+        from gui.main_window import BadWordsGUI
+        from gui.components.audio_preview import AudioPreviewWidget
+        from gui.components.transcription_canvas import merge_manual_marks_into_words
+        from gui.components.waveform_timeline import WaveformPeaks, RESOLVE_CLIP_COLORS
+        from PySide6.QtWidgets import QMainWindow
+
+        # Fix #1: _on_start_analysis must NEVER block GUI thread with resolve_transcription_backend
+        start_src = inspect.getsource(BadWordsGUI._on_start_analysis)
+        self.assertNotIn("resolve_transcription_backend", start_src)
+        self.assertIn("QTimer.singleShot(0", start_src)
+
+        # Fix #6: Green marker timeline color matches transcript WORD_TYPO_BG (#27ae60)
+        self.assertEqual(RESOLVE_CLIP_COLORS["typo"].name().lower(), config.WORD_TYPO_BG.lower())
+        self.assertEqual(RESOLVE_CLIP_COLORS["green"].name().lower(), config.WORD_TYPO_BG.lower())
+        self.assertNotEqual(RESOLVE_CLIP_COLORS["typo"].name().lower(), RESOLVE_CLIP_COLORS["normal"].name().lower())
+
+        # Fix #3: Auto-filler survives streaming -> 100% merge_manual_marks_into_words + _calculate_visual_layer
+        eng = AudioEngine(OSDoctor(), None)
+        raw = [
+            {"word": "hello", "start": 0.2, "end": 0.6},
+            {"word": "yyy", "start": 0.7, "end": 1.0},
+            {"word": "world", "start": 1.1, "end": 1.6},
+        ]
+        streamed = eng._chunk_raw_words(raw, ["yyy"], {}, quick=True, safe_sanitizer=True)
+        final_w = eng._chunk_raw_words(raw, ["yyy"], {}, quick=False, safe_sanitizer=True)
+        self.assertEqual(streamed[1]["status"], "bad")
+        self.assertTrue(streamed[1]["is_filler"])
+        self.assertTrue(streamed[1]["is_auto"])
+
+        # Simulate BadWordsGUI._calculate_visual_layer with auto-filler toggle ON
+        dummy_mw = type("MW", (), {
+            "tgl_auto_filler": type("T", (), {"isChecked": lambda _s: True})(),
+            "tgl_show_typos": type("T", (), {"isChecked": lambda _s: True})(),
+            "tgl_mark_inaudible": type("T", (), {"isChecked": lambda _s: False})(),
+        })()
+        layer_fn = lambda w: BadWordsGUI._calculate_visual_layer(dummy_mw, w)
+        merge_manual_marks_into_words(streamed, final_w, layer_fn=layer_fn)
+        self.assertEqual(final_w[1]["status"], "bad")
+        self.assertTrue(final_w[1]["selected"])
+        # Also verify explicit layer_fn call preserves filler when auto-filler is ON!
+        layer_fn(final_w[1])
+        self.assertEqual(final_w[1]["status"], "bad")
+        self.assertTrue(final_w[1]["selected"])
+
+        # Fixes #2, #4, #5, #6 visual verification
+        with open(ROOT / "src" / "i18n" / "en.json", "r", encoding="utf-8") as _ef:
+            _en_i18n = json.load(_ef)
+
+        class _Pre42MW(QMainWindow):
+            def __init__(self):
+                super().__init__()
+                self.engine = AudioEngine(OSDoctor(), None)
+                self._prefs = {
+                    "silence_cut": True,
+                    "silence_mark": False,
+                    "silence_keep": 0.0,
+                    "panel_silence_min_dur": 0.2,
+                    "mark_inaudible": False,  # inaudible renders solid green!
+                    "show_typos": True,
+                    "show_word_bounds": False,
+                    "show_video_preview": False,
+                }
+                self.engine.load_preferences = lambda: dict(self._prefs)
+                self.engine.save_preferences = lambda p: self._prefs.update(p)
+                self.text_canvas = type("C", (), {"words_data": [], "update": lambda _s: None})()
+
+            def txt(self, key, default=""):
+                return _en_i18n.get(key) or default or key
+
+        mw = _Pre42MW()
+        dock = AudioPreviewWidget(mw, main_window=mw)
+        wt = dock.waveform_timeline
+        try:
+            words = [
+                {"id": 0, "text": "intro", "start": 0.20, "end": 0.90, "status": "normal",
+                 "meta_asr_version": 2, "meta_global_silence": [{"s": 4.20, "e": 4.80}]},
+                # Hidden inaudible inside solid green -> MUST NOT create phantom draggable edge when Word cuts OFF!
+                {"id": 1, "text": "(...)", "start": 0.95, "end": 1.60, "type": "inaudible",
+                 "is_inaudible": True, "status": "inaudible", "is_auto": True},
+                {"id": 2, "text": "normal2", "start": 1.65, "end": 2.20, "status": "normal"},
+                # Visible GREEN marker block (typo) -> crisp #27ae60 contrast + real draggable outer edges!
+                {"id": 3, "text": "greenmark", "start": 2.25, "end": 3.00, "status": "typo", "manual_status": "typo"},
+                # Visible RED marker block (bad) -> real draggable outer edges!
+                {"id": 4, "text": "redmark", "start": 3.05, "end": 3.70, "status": "bad", "manual_status": "bad"},
+                {"id": 5, "text": "outro", "start": 3.75, "end": 5.80, "status": "normal"},
+            ]
+            mw.text_canvas.words_data = words
+            dock.resize(1040, dock.sizeHint().height())
+
+            # Fix #4: Even BEFORE waveform peaks arrive (_duration == 0), set_words_data seeds duration & cuts immediately!
+            wt.set_show_word_bounds(True)
+            wt.set_words_data(words)
+            self.assertGreater(wt._duration, 5.0)
+            self.assertTrue(len(wt.get_word_boundary_handles()) >= 5)
+
+            # Fix #2: Zoom in, then simulate _on_peaks_ready for same session -> zoom & viewport MUST stay intact!
+            peaks = WaveformPeaks(
+                peaks_max=np.full(600, 0.5, dtype=np.float32),
+                peaks_min=np.full(600, -0.5, dtype=np.float32),
+                peaks_rms=np.full(600, 0.25, dtype=np.float32),
+                duration=6.0,
+                sample_rate=48000,
+                points_per_second=100,
+            )
+            wt._audio_path = "/tmp/same_session.wav"
+            wt.set_zoom(3.0, center_time=3.0)
+            saved_zoom = wt._zoom_level
+            saved_start = wt._view_start_time
+            wt._on_peaks_ready(peaks, "/tmp/same_session.wav")
+            self.assertAlmostEqual(wt._zoom_level, saved_zoom, places=3)
+            self.assertAlmostEqual(wt._view_start_time, saved_start, places=3)
+
+            # Fix #5: With Word cuts OFF, hidden inaudible (idx=1 -> 0.95s, idx=2 -> 1.65s) has ZERO phantom handles!
+            wt.zoom_fit()
+            wt.set_show_word_bounds(False)
+            off_handles = wt.get_word_boundary_handles()
+            off_ids = {h["id"] for h in off_handles}
+            self.assertNotIn("1:start", off_ids)  # hidden inaudible start -> NO phantom edge in solid green!
+            self.assertNotIn("2:start", off_ids)  # hidden inaudible end   -> NO phantom edge in solid green!
+            self.assertIn("3:start", off_ids)     # real GREEN block left edge!
+            self.assertIn("4:start", off_ids)     # real GREEN <-> RED edge!
+            self.assertIn("5:start", off_ids)     # real RED block right edge!
+
+            # Render PNG to visually verify #27ae60 green marker contrast vs #2f614d normal green clip!
+            dock.show()
+            QApplication.processEvents()
+            png_out = ROOT / "tests" / "artifacts" / "pre_4_2_0_green_marker_and_cuts.png"
+            dock.grab().save(str(png_out))
+            self.assertTrue(png_out.exists())
+        finally:
+            dock.close()
+            mw.close()
+            QApplication.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()

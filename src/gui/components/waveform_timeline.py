@@ -53,9 +53,9 @@ RESOLVE_CLIP_COLORS = {
     "repeat": QColor("#2b5278"),       # DaVinci Navy / Blue (Retakes)
     "blue": QColor("#2b5278"),
     "navy": QColor("#2b5278"),
-    "typo": QColor("#356844"),         # DaVinci Olive (Typo)
-    "green": QColor("#356844"),
-    "olive": QColor("#356844"),
+    "typo": QColor(getattr(config, "WORD_TYPO_BG", "#27ae60")),   # Matches transcript Green marker highlight (#27ae60)
+    "green": QColor(getattr(config, "WORD_TYPO_BG", "#27ae60")),
+    "olive": QColor(getattr(config, "WORD_TYPO_BG", "#27ae60")),
     "silence_mark": QColor("#8a7154"), # DaVinci Tan (Silence marked)
     "tan": QColor("#8a7154"),
     "silence": QColor("#8a7154"),
@@ -401,6 +401,22 @@ class WaveformTimelineWidget(QWidget):
         self._needs_pixmap_rebuild = True
         self.update()
 
+    def reset_view_for_new_session(self) -> None:
+        """Resets waveform data, zoom, and viewport cleanly when starting a brand-new analysis."""
+        self._audio_path = None
+        self._peaks = None
+        self._words_data = []
+        self._cut_ranges.clear()
+        self._timeline_segments = []
+        self._duration = 0.0
+        self._zoom_level = 1.0
+        self._view_start_time = 0.0
+        self._playhead_time = 0.0
+        self._transcribed_until_s = None
+        self._sync_scrollbar()
+        self._needs_pixmap_rebuild = True
+        self.update()
+
     def load_from_audio(
         self,
         audio_path: str,
@@ -410,7 +426,7 @@ class WaveformTimelineWidget(QWidget):
     ) -> None:
         """
         Loads waveform from audio file in background without blocking the UI.
-        If the file has already been loaded, avoids duplicate processing.
+        If the file has already been loaded, avoids duplicate processing and preserves user zoom.
         """
         if not audio_path or not os.path.isfile(audio_path):
             return
@@ -420,10 +436,14 @@ class WaveformTimelineWidget(QWidget):
             self._clip_name = effective_name
         if duration and duration > 0:
             self._duration = duration
-        self._transcribed_until_s = None
+        is_transcribing = bool(self.main_window and getattr(self.main_window, '_is_live_transcribing', False))
+        if not is_transcribing:
+            self._transcribed_until_s = None
 
         if self._audio_path == audio_path and self._peaks is not None and self._peaks.num_points > 0:
-            return  # Already loaded
+            self._needs_pixmap_rebuild = True
+            self.update()
+            return  # Already loaded - keep current zoom and viewport intact!
 
         self._audio_path = audio_path
 
@@ -467,6 +487,16 @@ class WaveformTimelineWidget(QWidget):
         if words_data is not self._words_data:
             self.clear_pending_locks()
         self._words_data = words_data or []
+        if self._duration <= 0.0 and self._words_data:
+            try:
+                max_end = max(
+                    (float(w.get("end", 0.0)) for w in self._words_data if isinstance(w, dict)),
+                    default=0.0,
+                )
+                if max_end > 0.0:
+                    self._duration = max_end
+            except Exception:
+                pass
         if self._words_data and isinstance(self._words_data[0], dict) and self._words_data[0].get("meta_asr_version") == 2:
             self._cached_default_offset = 0.0
         elif self.main_window and hasattr(self.main_window, "engine") and self.main_window.engine:
@@ -946,11 +976,21 @@ class WaveformTimelineWidget(QWidget):
 
     def _on_peaks_ready(self, peaks: WaveformPeaks, audio_path: str) -> None:
         if self._audio_path == audio_path:
+            prev_dur = self._duration
+            preserve_view = bool(
+                (self._zoom_level > 1.01 or self._view_start_time > 0.0)
+                and (prev_dur <= 0.0 or abs(peaks.duration - prev_dur) <= 1.5)
+            )
             self._peaks = peaks
             self._duration = peaks.duration
             self._recalculate_cut_ranges()
-            self._zoom_level = 1.0
-            self._view_start_time = 0.0
+            if preserve_view and self._duration > 0:
+                vis_dur = self.visible_duration()
+                max_start = max(0.0, self._duration - vis_dur)
+                self._view_start_time = max(0.0, min(max_start, self._view_start_time))
+            else:
+                self._zoom_level = 1.0
+                self._view_start_time = 0.0
             self._sync_scrollbar()
             self._needs_pixmap_rebuild = True
             self.update()
@@ -2096,6 +2136,20 @@ class WaveformTimelineWidget(QWidget):
 
         default_off = 0.0 if real_words[0].get("meta_asr_version") == 2 else self._cached_default_offset
 
+        # When Word cuts is OFF, expose ONLY boundaries that match an actual visible non-normal
+        # (colored or cut) word segment edge on the timeline - NEVER phantom edges inside solid green clips!
+        visible_word_cut_edges: List[float] = []
+        active_drag_id = self._active_drag["handle"]["id"] if self._active_drag else None
+        if cut_edges_only:
+            for seg in self._timeline_segments:
+                st = str(seg.get("type") or "normal").lower()
+                if st in ("normal", "silence_cut", "silence_mark"):
+                    continue
+                visible_word_cut_edges.append(float(seg.get("start_s", -1.0)))
+                visible_word_cut_edges.append(float(seg.get("end_s", -1.0)))
+            if not visible_word_cut_edges and not active_drag_id:
+                return []
+
         handles: List[Dict[str, Any]] = []
         n_words = len(real_words)
 
@@ -2103,16 +2157,23 @@ class WaveformTimelineWidget(QWidget):
             prev_w = real_words[idx - 1] if idx > 0 else None
             next_w = real_words[idx + 1] if idx + 1 < n_words else None
 
-            w_status = str(w.get("status") or "normal").lower()
-            prev_status = str(prev_w.get("status") or "normal").lower() if prev_w is not None else "normal"
-            is_cut_edge = bool(prev_w is not None and w_status != prev_status)
-            if cut_edges_only and not is_cut_edge:
-                continue
-
             raw_s = float(w.get("start", 0.0))
             raw_e = float(w.get("end", raw_s + 0.05))
             is_exact_s = bool(w.get("manual_locked_start") or w.get("manual_time_edited"))
             disp_s = raw_s if is_exact_s else float(w.get("anchor_start", raw_s + default_off))
+
+            handle_id = f"{idx}:start"
+            if cut_edges_only:
+                is_cut_edge = bool(
+                    any(abs(disp_s - et) <= 0.025 for et in visible_word_cut_edges)
+                    or (active_drag_id == handle_id)
+                )
+                if not is_cut_edge:
+                    continue
+            else:
+                w_status = str(w.get("status") or "normal").lower()
+                prev_status = str(prev_w.get("status") or "normal").lower() if prev_w is not None else "normal"
+                is_cut_edge = bool(prev_w is not None and w_status != prev_status)
 
             if next_w is not None:
                 nxt_exact = bool(next_w.get("manual_locked_start") or next_w.get("manual_time_edited"))
