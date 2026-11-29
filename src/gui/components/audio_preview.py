@@ -65,7 +65,7 @@ class _DockResizeHandle(QWidget):
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.setObjectName("DockResizeHandle")
-        self.setFixedHeight(config.S(7))
+        self.setFixedHeight(config.S(8))
         self.setCursor(Qt.SplitVCursor)
         self.setMouseTracking(True)
         self._dragging = False
@@ -123,27 +123,36 @@ class _DockResizeHandle(QWidget):
         p.setRenderHint(QPainter.Antialiasing, True)
         w = float(self.width())
         h = float(self.height())
-        p.fillRect(QRectF(0, 0, w, h), QColor("#17191e"))
-        # Subtle top hairline divider
-        line_col = QColor("#2ecc71") if (self._dragging or self._hovered) else QColor("#252932")
+        p.fillRect(QRectF(0, 0, w, h), QColor("#191919"))
+        # Subtle top hairline divider in neutral BadWords charcoal
+        line_col = QColor("#2ecc71") if (self._dragging or self._hovered) else QColor("#2a2a2a")
         p.setPen(QPen(line_col, 1.0))
         p.drawLine(QPointF(0, 0.5), QPointF(w, 0.5))
         # Centered minimalist grab pill
-        pill_w = float(config.S(38))
+        pill_w = float(config.S(42))
         pill_h = float(config.S(2.5))
         pill_x = (w - pill_w) / 2.0
         pill_y = (h - pill_h) / 2.0
-        pill_col = QColor("#2ecc71") if self._dragging else (QColor("#788394") if self._hovered else QColor("#363c48"))
+        pill_col = QColor("#2ecc71") if self._dragging else (QColor("#969696") if self._hovered else QColor("#3c3c3c"))
         p.setPen(Qt.NoPen)
         p.setBrush(QBrush(pill_col))
         p.drawRoundedRect(QRectF(pill_x, pill_y, pill_w, pill_h), pill_h / 2.0, pill_h / 2.0)
 
 
 class PreviewToggleBtn(QPushButton):
-    """Clean minimalist toggle icon button for Timeline, Video, Skip Cuts, Word Cuts, and Snap Magnet."""
+    """Clean minimalist toggle icon button for Timeline, Video, Skip Cuts, Word Bounds, and Snap Magnet."""
+    _MODE_TO_VECTOR = {
+        "video": "video_preview",
+        "timeline": "timeline_preview",
+        "skip_cuts": "skip_cuts",
+        "word_bounds": "word_bounds",
+        "snap": "magnet",
+    }
+
     def __init__(self, mode: str = "timeline", parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.mode = mode
+        self._hovered = False
         self.setCheckable(True)
         self.setChecked(True)
         self.setFixedSize(config.S(26), config.S(24))
@@ -159,97 +168,35 @@ class PreviewToggleBtn(QPushButton):
                 background-color: rgba(255, 255, 255, 0.08);
             }}
         """)
+        self._vector_kind = self._MODE_TO_VECTOR.get(mode, "video_preview")
 
-        from gui.utils import get_layout_icon_path
-        self._vector_kind = None
-        if mode == "timeline":
-            svg_name = "timeline-preview.svg"
-        elif mode == "skip_cuts":
-            svg_name = "skip-cuts.svg"
-        elif mode == "word_bounds":
-            svg_name = "word-cuts.svg"
-        elif mode == "snap":
-            svg_name = ""
-            self._vector_kind = "magnet"
-        else:
-            svg_name = "video-preview.svg"
-        svg_path = get_layout_icon_path(svg_name) if svg_name else ""
-        self._renderer = None
-        if svg_path and os.path.isfile(svg_path):
-            try:
-                from PySide6.QtSvg import QSvgRenderer
-                self._renderer = QSvgRenderer(svg_path)
-            except Exception:
-                self._renderer = None
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
 
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
-        color = QColor("#2ecc71") if self.isChecked() else QColor("#737c8a")
+        if self.isChecked():
+            color = QColor("#2ecc71")
+        else:
+            color = QColor("#b8b8b8") if self._hovered else QColor("#828282")
         w = float(self.width())
         h = float(self.height())
 
-        if self._vector_kind:
-            from gui.utils import get_vector_pixmap
-            dpr = max(2.0, float(self.devicePixelRatioF() if hasattr(self, "devicePixelRatioF") else 2.0))
-            sz = max(12, int(round(config.S(14))))
-            pm = get_vector_pixmap(self._vector_kind, size=sz, color=color.name(), dpr=dpr)
-            if not pm.isNull():
-                painter.drawPixmap(QPointF((w - sz) / 2.0, (h - sz) / 2.0), pm)
-                return
-
-        if self._renderer and self._renderer.isValid():
-            dpr = self.devicePixelRatioF() if hasattr(self, "devicePixelRatioF") else 1.0
-            vb = self._renderer.viewBoxF()
-            native_w = vb.width() if vb.isValid() and vb.width() > 0 else 1.0
-            native_h = vb.height() if vb.isValid() and vb.height() > 0 else 1.0
-            aspect = native_w / native_h
-
-            # Max bounding box for the icon inside the 26x26 button preserving natural aspect ratio
-            max_w = float(config.S(16))
-            max_h = float(config.S(14))
-
-            draw_w = max_w
-            draw_h = draw_w / aspect
-            if draw_h > max_h:
-                draw_h = max_h
-                draw_w = draw_h * aspect
-
-            px_w = max(1, int(round(draw_w * dpr)))
-            px_h = max(1, int(round(draw_h * dpr)))
-
-            img = QImage(px_w, px_h, QImage.Format_ARGB32_Premultiplied)
-            img.fill(Qt.transparent)
-            ip = QPainter(img)
-            self._renderer.render(ip, QRectF(0, 0, px_w, px_h))
-            ip.setCompositionMode(QPainter.CompositionMode_SourceIn)
-            ip.fillRect(img.rect(), color)
-            ip.end()
-
-            x = (w - draw_w) / 2.0
-            y = (h - draw_h) / 2.0
-            painter.drawImage(QRectF(x, y, draw_w, draw_h), img)
-        else:
-            if self.mode == "timeline":
-                # Fallback waveform bars icon
-                painter.setPen(QPen(color, float(config.S(1.8)), Qt.SolidLine, Qt.RoundCap))
-                xs = [w * 0.26, w * 0.42, w * 0.58, w * 0.74]
-                heights = [h * 0.30, h * 0.60, h * 0.42, h * 0.65]
-                for x_bar, bar_h in zip(xs, heights):
-                    painter.drawLine(QPointF(x_bar, (h - bar_h) / 2.0), QPointF(x_bar, (h + bar_h) / 2.0))
-            elif self.mode == "video":
-                # Fallback filmstrip frame with center play triangle
-                painter.setPen(QPen(color, float(config.S(1.4)), Qt.SolidLine, Qt.RoundCap))
-                rect = QRectF(w * 0.18, h * 0.25, w * 0.64, h * 0.50)
-                painter.drawRoundedRect(rect, config.S(2), config.S(2))
-                tri = QPolygonF([
-                    QPointF(w * 0.43, h * 0.36),
-                    QPointF(w * 0.43, h * 0.64),
-                    QPointF(w * 0.63, h * 0.50),
-                ])
-                painter.setBrush(QBrush(color))
-                painter.drawPolygon(tri)
+        from gui.utils import get_vector_pixmap
+        dpr = max(2.0, float(self.devicePixelRatioF() if hasattr(self, "devicePixelRatioF") else 2.0))
+        sz = max(13, int(round(config.S(15))))
+        pm = get_vector_pixmap(self._vector_kind, size=sz, color=color.name(), dpr=dpr)
+        if not pm.isNull():
+            painter.drawPixmap(QPointF((w - sz) / 2.0, (h - sz) / 2.0), pm)
 
 
 class AudioPreviewWidget(QFrame):
@@ -268,7 +215,9 @@ class AudioPreviewWidget(QFrame):
         if self.main_window and hasattr(self.main_window, "engine"):
             prefs = self.main_window.engine.load_preferences() or {}
         self.show_timeline = bool(prefs.get("show_timeline_preview", True))
-        self.show_video = bool(prefs.get("show_video_preview", True))
+        self._pref_show_video = bool(prefs.get("show_video_preview", True))
+        self.show_video = self._pref_show_video
+        self._is_audio_only_source = False
         try:
             self._custom_media_height = int(prefs.get("timeline_dock_height", 0) or 0)
         except Exception:
@@ -285,11 +234,11 @@ class AudioPreviewWidget(QFrame):
         self.setObjectName("AudioPreview")
         self.setStyleSheet(f"""
             QFrame#AudioPreview {{
-                background: transparent;
+                background-color: #191919;
                 border: none;
             }}
             QWidget#AudioContent {{
-                background: transparent;
+                background-color: #191919;
                 border: none;
             }}
             QWidget#TabContainer {{
@@ -297,20 +246,24 @@ class AudioPreviewWidget(QFrame):
                 border: none;
             }}
             QWidget#AudioControls {{
-                background-color: #17191e;
-                border-bottom: 1px solid #22262e;
+                background-color: #191919;
+                border-bottom: 1px solid #262626;
+            }}
+            QFrame#SeekBarRow {{
+                background-color: #161616;
+                border-bottom: 1px solid #242424;
             }}
             QWidget#MediaContainer {{
-                background-color: #14161a;
+                background-color: #151515;
             }}
             QFrame#DockPillGroup {{
-                background-color: #1e2128;
-                border: 1px solid rgba(255, 255, 255, 0.06);
+                background-color: #212121;
+                border: 1px solid rgba(255, 255, 255, 0.07);
                 border-radius: {config.S(6)}px;
             }}
             QFrame#TimecodePill {{
-                background-color: #111317;
-                border: 1px solid rgba(255, 255, 255, 0.07);
+                background-color: #141414;
+                border: 1px solid #2a2a2a;
                 border-radius: {config.S(5)}px;
             }}
             QPushButton#DockZoomBtn {{
@@ -492,7 +445,7 @@ class AudioPreviewWidget(QFrame):
         left_layout.addWidget(self.tgl_centered)
 
         self.lbl_centered = QLabel(self.main_window.txt("msg_keep_centered") if self.main_window else "Keep centered")
-        self.lbl_centered.setStyleSheet(f"color: #b4bcc8; font-size: {config.FS_PX(8.8)}px;")
+        self.lbl_centered.setStyleSheet(f"color: #b0b0b0; font-size: {config.FS_PX(8.8)}px;")
         left_layout.addWidget(self.lbl_centered)
 
         # Unified dark pill container for view & editing tools
@@ -586,8 +539,8 @@ class AudioPreviewWidget(QFrame):
         self.btn_zoom_out.setObjectName("DockZoomBtn")
         self.btn_zoom_out.setCursor(Qt.PointingHandCursor)
         self.btn_zoom_out.setFixedSize(config.S(24), config.S(22))
-        self.btn_zoom_out.setIcon(get_vector_icon("minus", size=12, color="#b8c2d0"))
-        self.btn_zoom_out.setIconSize(QSize(config.S(12), config.S(12)))
+        self.btn_zoom_out.setIcon(get_vector_icon("minus", size=13, color="#c8c8c8"))
+        self.btn_zoom_out.setIconSize(QSize(config.S(13), config.S(13)))
         self.btn_zoom_out.setToolTip(self.main_window.txt("tt_zoom_out", "Zoom Out (Ctrl + -)") if self.main_window else "Zoom Out (Ctrl + -)")
         zoom_lay.addWidget(self.btn_zoom_out)
 
@@ -595,8 +548,8 @@ class AudioPreviewWidget(QFrame):
         self.btn_zoom_fit.setObjectName("DockZoomBtn")
         self.btn_zoom_fit.setCursor(Qt.PointingHandCursor)
         self.btn_zoom_fit.setFixedSize(config.S(26), config.S(22))
-        self.btn_zoom_fit.setIcon(get_vector_icon("fit_timeline", size=13, color="#b8c2d0"))
-        self.btn_zoom_fit.setIconSize(QSize(config.S(13), config.S(13)))
+        self.btn_zoom_fit.setIcon(get_vector_icon("fit_timeline", size=14, color="#c8c8c8"))
+        self.btn_zoom_fit.setIconSize(QSize(config.S(14), config.S(14)))
         self.btn_zoom_fit.setToolTip(self.main_window.txt("tt_zoom_fit", "Fit Timeline (Shift + Z)") if self.main_window else "Fit Timeline (Shift + Z)")
         zoom_lay.addWidget(self.btn_zoom_fit)
 
@@ -604,8 +557,8 @@ class AudioPreviewWidget(QFrame):
         self.btn_zoom_in.setObjectName("DockZoomBtn")
         self.btn_zoom_in.setCursor(Qt.PointingHandCursor)
         self.btn_zoom_in.setFixedSize(config.S(24), config.S(22))
-        self.btn_zoom_in.setIcon(get_vector_icon("plus", size=12, color="#b8c2d0"))
-        self.btn_zoom_in.setIconSize(QSize(config.S(12), config.S(12)))
+        self.btn_zoom_in.setIcon(get_vector_icon("plus", size=13, color="#c8c8c8"))
+        self.btn_zoom_in.setIconSize(QSize(config.S(13), config.S(13)))
         self.btn_zoom_in.setToolTip(self.main_window.txt("tt_zoom_in", "Zoom In (Alt + Wheel / Ctrl + =)") if self.main_window else "Zoom In (Alt + Wheel)")
         zoom_lay.addWidget(self.btn_zoom_in)
         right_layout.addWidget(zoom_pill)
@@ -632,6 +585,29 @@ class AudioPreviewWidget(QFrame):
         controls_layout.addWidget(right_widget, 2, Qt.AlignRight | Qt.AlignVCenter)
 
         self.content_layout.addWidget(self.controls_widget)
+
+        # 5.5 Embedded Seek Bar Row (between Controls and Timeline, leaving the top resize handle 100% unobstructed)
+        self.seek_row = QFrame(self.content_widget)
+        self.seek_row.setObjectName("SeekBarRow")
+        self.seek_row.setFixedHeight(config.S(18))
+        seek_row_layout = QHBoxLayout(self.seek_row)
+        seek_row_layout.setContentsMargins(config.S(14), config.S(2), config.S(14), config.S(2))
+        seek_row_layout.setSpacing(0)
+        if self.slider_seek is None:
+            from gui.widgets.sliders import SlimAudioSeekBar
+            self.slider_seek = SlimAudioSeekBar(Qt.Horizontal, parent=self.seek_row)
+            self.slider_seek.sliderPressed.connect(self._on_seek_pressed)
+            self.slider_seek.sliderReleased.connect(self._on_seek_released)
+            self.slider_seek.sliderMoved.connect(self._on_seek_moved)
+            if self.main_window is not None and getattr(self.main_window, "slider_seek", None) is None:
+                self.main_window.slider_seek = self.slider_seek
+        if isinstance(self.slider_seek, QWidget):
+            self.slider_seek.setParent(self.seek_row)
+            self.slider_seek.setFixedHeight(config.S(14))
+            self.slider_seek.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            self.slider_seek.show()
+            seek_row_layout.addWidget(self.slider_seek, 1)
+        self.content_layout.addWidget(self.seek_row)
 
         # 6. Bottom Media Container: Video Preview + Timeline Preview
         self.media_container = QWidget()
@@ -711,6 +687,7 @@ class AudioPreviewWidget(QFrame):
     def toggle_video_preview(self) -> None:
         """Toggles visibility of the 16:9 Video Monitor."""
         self.show_video = self.btn_toggle_video.isChecked()
+        self._pref_show_video = self.show_video
         self._apply_modularity_state()
         self._save_modularity_prefs()
 
@@ -785,7 +762,7 @@ class AudioPreviewWidget(QFrame):
         if self.main_window and hasattr(self.main_window, "engine"):
             prefs = self.main_window.engine.load_preferences() or {}
             prefs["show_timeline_preview"] = self.show_timeline
-            prefs["show_video_preview"] = self.show_video
+            prefs["show_video_preview"] = bool(getattr(self, "_pref_show_video", self.show_video))
             self.main_window.engine.save_preferences(prefs)
 
     def _get_media_target_size(self) -> tuple[int, int]:
@@ -845,9 +822,6 @@ class AudioPreviewWidget(QFrame):
         if not parent or not self.isVisible():
             if hasattr(self, "toggle_tab") and self.toggle_tab:
                 self.toggle_tab.hide()
-            slider = getattr(self, "slider_seek", None) or (getattr(self.main_window, "slider_seek", None) if self.main_window else None)
-            if slider:
-                slider.hide()
             return
 
         tw = self.toggle_tab.width()
@@ -867,43 +841,24 @@ class AudioPreviewWidget(QFrame):
         self.update_seek_geometry()
 
     def update_seek_geometry(self) -> None:
-        """Positions the slim seek slider directly on the top edge of audio_preview, bounded by the editor."""
-        slider = getattr(self, "slider_seek", None) or (getattr(self.main_window, "slider_seek", None) if self.main_window else None)
-        if not slider:
+        """Keeps the embedded SeekBarRow synced with dock visibility (never overlaps the top resize handle)."""
+        seek_row = getattr(self, "seek_row", None)
+        slider = getattr(self, "slider_seek", None)
+        if not seek_row and not slider:
             return
-        if not self.isVisible() or getattr(self, "is_collapsed", False) or not self.is_preview_active():
-            slider.hide()
-            return
-
-        # Check current main window page: only show on Editor page (index 2)
-        stack = getattr(self.main_window, "_stack", None)
-        if stack and stack.currentIndex() != 2:
-            slider.hide()
-            return
-
-        ref_w = getattr(self.main_window, "scroll_area", None)
-        parent = slider.parentWidget()
-        if not ref_w or not parent:
-            slider.hide()
-            return
-
-        from PySide6.QtCore import QPoint
-        pt = ref_w.mapTo(parent, QPoint(0, 0))
-        x = pt.x()
-        w = ref_w.width()
-        if w <= 0:
-            slider.hide()
-            return
-
-        sh = slider.height()
-        cy = sh // 2
-        # Position slider so its 4px track line is centered literally on the top edge of audio preview
-        target_y = self.y() - cy
-
-        slider.setGeometry(x, target_y, w, sh)
-        if not slider.isVisible():
-            slider.show()
-        slider.raise_()
+        status_shown = hasattr(self, "lbl_status") and not self.lbl_status.isHidden()
+        show_seek = (
+            not self.isHidden()
+            and not getattr(self, "is_collapsed", False)
+            and not status_shown
+        )
+        stack = getattr(self.main_window, "_stack", None) if self.main_window else None
+        if stack is not None and stack.currentIndex() != 2:
+            show_seek = False
+        if seek_row is not None:
+            seek_row.setVisible(show_seek)
+        if slider is not None:
+            slider.setVisible(show_seek)
 
     def eventFilter(self, watched, event):
         mw = getattr(self, "main_window", None)
@@ -932,9 +887,6 @@ class AudioPreviewWidget(QFrame):
         super().hideEvent(event)
         if hasattr(self, "toggle_tab") and self.toggle_tab:
             self.toggle_tab.hide()
-        slider = getattr(self, "slider_seek", None) or (getattr(self.main_window, "slider_seek", None) if self.main_window else None)
-        if slider:
-            slider.hide()
 
     def export_state_for_rebuild(self) -> dict:
         """Captures media/playback/waveform state and cleanly halts player/timers prior to UI scale rebuild."""
@@ -988,6 +940,8 @@ class AudioPreviewWidget(QFrame):
             "skip_cuts": bool(getattr(self, "skip_cuts", False)),
             "show_timeline": bool(getattr(self, "show_timeline", True)),
             "show_video": bool(getattr(self, "show_video", True)),
+            "_pref_show_video": bool(getattr(self, "_pref_show_video", True)),
+            "_is_audio_only_source": bool(getattr(self, "_is_audio_only_source", False)),
             "original_audio_path": getattr(self, "original_audio_path", None),
             "_source_audio_path": getattr(self, "_source_audio_path", None),
             "_source_video_path": getattr(self, "_source_video_path", None),
@@ -1033,6 +987,8 @@ class AudioPreviewWidget(QFrame):
         self.clean_ops = state.get("clean_ops")
         self.show_timeline = bool(state.get("show_timeline", self.show_timeline))
         self.show_video = bool(state.get("show_video", self.show_video))
+        self._pref_show_video = bool(state.get("_pref_show_video", self._pref_show_video))
+        self._is_audio_only_source = bool(state.get("_is_audio_only_source", False))
         if hasattr(self, "btn_toggle_timeline"):
             self.btn_toggle_timeline.setChecked(self.show_timeline)
         if hasattr(self, "btn_toggle_video"):
@@ -1092,11 +1048,13 @@ class AudioPreviewWidget(QFrame):
         return self.isVisible() and not getattr(self, "is_collapsed", False)
 
     def _get_expanded_target_height(self) -> int:
-        h = self.controls_widget.sizeHint().height()
+        h = self.controls_widget.sizeHint().height() + self.resize_handle.height()
+        if hasattr(self, "seek_row") and self.seek_row is not None:
+            h += self.seek_row.height()
         if self.show_timeline or self.show_video:
             target_h, _ = self._get_media_target_size()
             h += target_h + config.S(14)
-        return max(config.S(50), h)
+        return max(config.S(64), h)
 
     def toggle_collapse(self) -> None:
         """Smoothly collapses or expands the entire preview dock."""
@@ -1175,6 +1133,8 @@ class AudioPreviewWidget(QFrame):
 
         self.lbl_status.show()
         self.controls_widget.hide()
+        if hasattr(self, "seek_row") and self.seek_row:
+            self.seek_row.hide()
         if self.slider_seek:
             self.slider_seek.hide()
         self.media_container.hide()
@@ -1264,6 +1224,8 @@ class AudioPreviewWidget(QFrame):
         # Restore UI controls
         self.lbl_status.hide()
         self.controls_widget.show()
+        if hasattr(self, "seek_row") and self.seek_row:
+            self.seek_row.show()
         if self.slider_seek:
             self.slider_seek.show()
         self._apply_modularity_state()
@@ -1375,18 +1337,44 @@ class AudioPreviewWidget(QFrame):
             target_source = audio_path
             self.video_preview_widget.show_loading(False)
             self.video_preview_widget.show_placeholder(True, _txt("lbl_davinci_timeline", "DaVinci Resolve Timeline"))
+            is_audio_only_now = False
         elif is_bg_proxy_pending:
             target_source = audio_path
             msg = _txt("status_generating_proxy_bg", "Generating video preview...")
             self.video_preview_widget.show_loading(True, msg)
+            is_audio_only_now = False
         else:
             target_source = video_file if (video_file and self.clean_ops is None) else audio_path
             if video_file:
                 self.video_preview_widget.show_loading(False)
                 self.video_preview_widget.show_placeholder(False)
+                is_audio_only_now = False
             else:
                 self.video_preview_widget.show_loading(False)
                 self.video_preview_widget.show_placeholder(True, _txt("lbl_audio_only", "Audio Only"))
+                is_audio_only_now = True
+
+        # Auto-hide the 16:9 video monitor on Audio-Only projects without overwriting the user's saved video preference
+        if is_audio_only_now:
+            self._is_audio_only_source = True
+            if self.show_video:
+                self.show_video = False
+                if hasattr(self, "btn_toggle_video"):
+                    self.btn_toggle_video.blockSignals(True)
+                    self.btn_toggle_video.setChecked(False)
+                    self.btn_toggle_video.blockSignals(False)
+                self._apply_modularity_state()
+        else:
+            if getattr(self, "_is_audio_only_source", False):
+                self._is_audio_only_source = False
+                want_video = bool(getattr(self, "_pref_show_video", True))
+                if self.show_video != want_video:
+                    self.show_video = want_video
+                    if hasattr(self, "btn_toggle_video"):
+                        self.btn_toggle_video.blockSignals(True)
+                        self.btn_toggle_video.setChecked(want_video)
+                        self.btn_toggle_video.blockSignals(False)
+                    self._apply_modularity_state()
 
         # Set media player source
         if self._source_audio_path != target_source:
@@ -1427,12 +1415,24 @@ class AudioPreviewWidget(QFrame):
         if was_playing and not (dur > 0 and pos >= int(round(dur * 1000))):
             self.player.play()
         self.video_preview_widget.show_placeholder(False)
+        if getattr(self, "_is_audio_only_source", False):
+            self._is_audio_only_source = False
+            want_video = bool(getattr(self, "_pref_show_video", True))
+            if self.show_video != want_video:
+                self.show_video = want_video
+                if hasattr(self, "btn_toggle_video"):
+                    self.btn_toggle_video.blockSignals(True)
+                    self.btn_toggle_video.setChecked(want_video)
+                    self.btn_toggle_video.blockSignals(False)
+                self._apply_modularity_state()
 
     def load_assembled_audio(self, assembled_audio_path: Optional[str] = None, clean_ops: Optional[List[Dict[str, Any]]] = None) -> None:
         """Called after timeline assembly. Keeps full timeline audio intact and activates real-time skip-cuts."""
         self.clean_ops = None
         self.lbl_status.hide()
         self.controls_widget.show()
+        if hasattr(self, "seek_row") and self.seek_row:
+            self.seek_row.show()
         if self.slider_seek:
             self.slider_seek.show()
         self._apply_modularity_state()
@@ -1508,35 +1508,105 @@ class AudioPreviewWidget(QFrame):
             return getattr(self, "_start_pos_s", self.player.position() / 1000.0)
         return getattr(self, "_start_pos_s", 0.0) + (time.time() - getattr(self, "_real_start_time", 0.0)) * self.player.playbackRate()
 
+    def _start_playback_now(self) -> None:
+        if self.player is None:
+            return
+        dur = self.get_total_duration()
+        pos_s = self.player.position() / 1000.0
+        eff_s = max(pos_s, getattr(self, "_start_pos_s", 0.0))
+        if getattr(self, "_at_timeline_end", False) or (dur > 0 and eff_s >= max(0.0, dur - 0.05)):
+            self._at_timeline_end = False
+            self.player.setPosition(0)
+            self._start_pos_s = 0.0
+            if hasattr(self, "waveform_timeline") and self.waveform_timeline:
+                self.waveform_timeline.set_playhead_time(0.0)
+            if self.slider_seek:
+                self.slider_seek.setValue(0)
+            self.lbl_timecode.setText(self._format_timecode(0.0))
+        else:
+            self._start_pos_s = eff_s
+        # If playhead is outside the zoomed waveform viewport, auto-enable Keep centered and jump to Page Scroll view
+        if hasattr(self, "waveform_timeline") and self.waveform_timeline:
+            self.waveform_timeline.ensure_playhead_visible_on_play()
+        self._real_start_time = time.time()
+        self.player.play()
+        self.update_timer.start()
+
+    def _pause_playback_now(self) -> None:
+        if self.player is None:
+            return
+        cur_t = self._get_audio_t()
+        dur = self.get_total_duration()
+        if dur > 0:
+            cur_t = min(dur, cur_t)
+        self._start_pos_s = max(0.0, cur_t)
+        self._at_timeline_end = bool(dur > 0 and self._start_pos_s >= max(0.0, dur - 0.05))
+        self.player.pause()
+
     def toggle_play(self) -> None:
         if self.player is None:
             return
         if self.player.playbackState() == QMediaPlayer.PlayingState:
-            cur_t = self._get_audio_t()
-            dur = self.get_total_duration()
-            if dur > 0:
-                cur_t = min(dur, cur_t)
-            self._start_pos_s = max(0.0, cur_t)
-            self._at_timeline_end = bool(dur > 0 and self._start_pos_s >= max(0.0, dur - 0.05))
-            self.player.pause()
+            self._pause_playback_now()
         else:
-            dur = self.get_total_duration()
-            pos_s = self.player.position() / 1000.0
-            eff_s = max(pos_s, getattr(self, "_start_pos_s", 0.0))
-            if getattr(self, "_at_timeline_end", False) or (dur > 0 and eff_s >= max(0.0, dur - 0.05)):
-                self._at_timeline_end = False
-                self.player.setPosition(0)
-                self._start_pos_s = 0.0
-                if hasattr(self, "waveform_timeline") and self.waveform_timeline:
-                    self.waveform_timeline.set_playhead_time(0.0)
-                if self.slider_seek:
-                    self.slider_seek.setValue(0)
-                self.lbl_timecode.setText(self._format_timecode(0.0))
-            else:
-                self._start_pos_s = pos_s
-            self._real_start_time = time.time()
-            self.player.play()
-            self.update_timer.start()
+            self._start_playback_now()
+
+    def shuttle_stop(self) -> None:
+        """DaVinci Resolve K key: pause playback and reset playback speed to 1.0x."""
+        if self.player is not None and self.player.playbackState() == QMediaPlayer.PlayingState:
+            self._pause_playback_now()
+        if hasattr(self, "cb_speed") and self.cb_speed.currentText() != "1.0x":
+            self.cb_speed.setCurrentText("1.0x")
+
+    def shuttle_forward(self) -> None:
+        """DaVinci Resolve L key: start playing at 1.0x, or step playback speed up (1.0x -> 1.5x -> 2.0x -> 3.0x)."""
+        if self.player is None:
+            return
+        ladder = ["1.0x", "1.5x", "2.0x", "3.0x"]
+        is_playing = (self.player.playbackState() == QMediaPlayer.PlayingState)
+        if not is_playing:
+            if hasattr(self, "cb_speed"):
+                cur_txt = self.cb_speed.currentText()
+                try:
+                    cur_val = float(cur_txt.rstrip("x"))
+                except Exception:
+                    cur_val = 1.0
+                if cur_val < 1.0 or cur_txt not in ladder:
+                    self.cb_speed.setCurrentText("1.0x")
+            self._start_playback_now()
+            return
+        if hasattr(self, "cb_speed"):
+            cur_txt = self.cb_speed.currentText()
+            try:
+                cur_val = float(cur_txt.rstrip("x"))
+            except Exception:
+                cur_val = 1.0
+            for step_txt in ladder:
+                if float(step_txt.rstrip("x")) > cur_val + 0.01:
+                    self.cb_speed.setCurrentText(step_txt)
+                    return
+
+    def shuttle_reverse(self) -> None:
+        """DaVinci Resolve J key: step down fast playback speed, or cleanly rewind -1.5s for instant review."""
+        if self.player is None:
+            return
+        ladder = ["1.0x", "1.5x", "2.0x", "3.0x"]
+        is_playing = (self.player.playbackState() == QMediaPlayer.PlayingState)
+        if is_playing and hasattr(self, "cb_speed"):
+            cur_txt = self.cb_speed.currentText()
+            try:
+                cur_val = float(cur_txt.rstrip("x"))
+            except Exception:
+                cur_val = 1.0
+            if cur_val > 1.01:
+                prev_txt = "1.0x"
+                for step_txt in ladder:
+                    if float(step_txt.rstrip("x")) < cur_val - 0.01:
+                        prev_txt = step_txt
+                self.cb_speed.setCurrentText(prev_txt)
+                return
+        curr_t = self._get_audio_t()
+        self.set_position_ms(int(max(0.0, curr_t - 1.5) * 1000))
 
     def on_state_changed(self, state: QMediaPlayer.PlaybackState) -> None:
         if state == QMediaPlayer.PlayingState:
@@ -1610,7 +1680,8 @@ class AudioPreviewWidget(QFrame):
             wt = getattr(self, "waveform_timeline", None)
             if wt is not None and getattr(wt, "_zoom_level", 1.0) > 1.01 and getattr(wt, "_duration", 0.0) > 0:
                 vis_dur = wt.visible_duration()
-                wt.scroll_to_time(getattr(wt, "_playhead_time", 0.0) - vis_dur * 0.5)
+                # DaVinci Page Scroll: place playhead ~15% from left so ~85% lookahead stays visible
+                wt.scroll_to_time(max(0.0, getattr(wt, "_playhead_time", 0.0) - vis_dur * 0.15))
 
     def _center_current_word(self) -> None:
         if getattr(self, "current_word_idx", -1) == -1:
@@ -1761,7 +1832,6 @@ class AudioPreviewWidget(QFrame):
         dur = max(0.0, float(dur))
         # INVARIANT: Always pause and clamp playhead at timeline end; underlying raw media
         # (e.g., tail-trimmed DaVinci Resolve clips) must never keep playing past dur.
-    def _stop_at_timeline_end(self, dur: float) -> None:
         if self.player is not None and self.player.playbackState() == QMediaPlayer.PlayingState:
             self.player.pause()
         if hasattr(self, "update_timer") and self.update_timer.isActive():

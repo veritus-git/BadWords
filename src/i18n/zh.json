@@ -668,5 +668,8 @@
     "shortcut_timeline_go_end": "跳至时间轴末尾",
     "tt_resize_timeline_dock": "上下拖动调整时间轴高度 (双击重置)",
     "tt_toggle_snap": "切换磁性吸附 (N)",
-    "tt_cancel_inline_edit": "取消 (Esc)"
+    "tt_cancel_inline_edit": "取消 (Esc)",
+    "shortcut_shuttle_reverse": "后退 / 减速播放 (J)",
+    "shortcut_shuttle_stop": "停止 / 重置 1x 速度 (K)",
+    "shortcut_shuttle_forward": "播放 / 加速 (L)"
 }

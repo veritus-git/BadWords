@@ -1789,7 +1789,7 @@ class TranscriptionCanvas(QWidget):
         box.setObjectName("InlineWordEditBox")
         box.setStyleSheet(f"""
             QFrame#InlineWordEditBox {{
-                background-color: #14171c;
+                background-color: #181818;
                 border: 1.5px solid #2ecc71;
                 border-radius: {config.S(5)}px;
             }}
@@ -2097,9 +2097,9 @@ class TranscriptionCanvas(QWidget):
         menu.setObjectName("WordContextMenu")
         menu.setStyleSheet(f"""
             QMenu {{
-                background-color: #1a1d22;
-                color: #e8f0f6;
-                border: 1px solid #2e343d;
+                background-color: #1e1e1e;
+                color: #e6e6e6;
+                border: 1px solid #323232;
                 border-radius: {config.S(6)}px;
                 padding: {config.S(4)}px;
             }}
@@ -2113,7 +2113,7 @@ class TranscriptionCanvas(QWidget):
             }}
             QMenu::separator {{
                 height: 1px;
-                background: #2b313a;
+                background: #2c2c2c;
                 margin: {config.S(4)}px {config.S(6)}px;
             }}
         """)

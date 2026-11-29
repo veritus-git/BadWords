@@ -5381,6 +5381,24 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             if hasattr(self, 'audio_preview') and self.audio_preview.is_preview_active():
                 self.audio_preview.toggle_play()
 
+        def safe_shuttle_reverse():
+            if self._is_input_widget():
+                return
+            if hasattr(self, 'audio_preview') and self.audio_preview.is_preview_active():
+                self.audio_preview.shuttle_reverse()
+
+        def safe_shuttle_stop():
+            if self._is_input_widget():
+                return
+            if hasattr(self, 'audio_preview') and self.audio_preview.is_preview_active():
+                self.audio_preview.shuttle_stop()
+
+        def safe_shuttle_forward():
+            if self._is_input_widget():
+                return
+            if hasattr(self, 'audio_preview') and self.audio_preview.is_preview_active():
+                self.audio_preview.shuttle_forward()
+
         def safe_skip_backward():
             if self._is_input_widget():
                 return
@@ -5432,17 +5450,12 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         def safe_timeline_home():
             wt = _active_waveform()
             if wt is not None:
-                wt._playhead_time = 0.0
-                wt.scroll_to_time(0.0)
-                wt.seek_requested.emit(0.0, False)
+                wt.jump_to_start(sync_resolve=False)
 
         def safe_timeline_end():
             wt = _active_waveform()
             if wt is not None:
-                dur = float(getattr(wt, '_duration', 0.0))
-                wt._playhead_time = dur
-                wt.scroll_to_time(max(0.0, dur - wt.visible_duration()))
-                wt.seek_requested.emit(dur, False)
+                wt.jump_to_end(sync_resolve=False)
 
         def safe_timeline_playhead_to_cursor():
             wt = _active_waveform()
@@ -5462,6 +5475,9 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                     wt.set_snap_enabled(not getattr(wt, '_snap_enabled', True))
 
         _make(shortcuts.get('play_stop', 'Space'), safe_toggle_play)
+        _make(shortcuts.get('shuttle_reverse', 'J'), safe_shuttle_reverse)
+        _make(shortcuts.get('shuttle_stop', 'K'), safe_shuttle_stop)
+        _make(shortcuts.get('shuttle_forward', 'L'), safe_shuttle_forward)
         _make(shortcuts.get('skip_backward', 'Left'), safe_skip_backward)
         _make(shortcuts.get('skip_forward', 'Right'), safe_skip_forward)
 
@@ -5472,7 +5488,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             _make('Ctrl++', safe_timeline_zoom_in)
         _make(shortcuts.get('timeline_zoom_out', 'Ctrl+-'), safe_timeline_zoom_out)
         _make(shortcuts.get('timeline_zoom_fit', 'Shift+Z'), safe_timeline_zoom_fit)
-        _make(shortcuts.get('timeline_playhead_to_cursor', 'Q'), safe_timeline_playhead_to_cursor)
+        _make(shortcuts.get('timeline_playhead_to_cursor', ''), safe_timeline_playhead_to_cursor)
         _make(shortcuts.get('timeline_toggle_snap', 'N'), safe_timeline_toggle_snap)
         _make(shortcuts.get('timeline_prev_word', ','), safe_timeline_prev_word)
         _make(shortcuts.get('timeline_next_word', '.'), safe_timeline_next_word)

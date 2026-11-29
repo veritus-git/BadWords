@@ -2705,7 +2705,17 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         card_nav = SettingsCard(parent=page_shorts)
 
         MARKER_KEYS = ['mark_red', 'mark_blue', 'mark_green', 'mark_eraser']
-        NAV_KEYS = ['play_stop', 'skip_backward', 'skip_forward', 'jump_to_word', 'search', 'open_settings']
+        NAV_KEYS = [
+            'play_stop',
+            'shuttle_reverse',
+            'shuttle_stop',
+            'shuttle_forward',
+            'skip_backward',
+            'skip_forward',
+            'jump_to_word',
+            'search',
+            'open_settings',
+        ]
         TIMELINE_KEYS = [
             'timeline_zoom_in',
             'timeline_zoom_out',

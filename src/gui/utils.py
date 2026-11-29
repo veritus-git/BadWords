@@ -91,7 +91,7 @@ _VECTOR_SVGS = {
     ),
     "plus": (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
-        '<path d="M12 5.5v13M5.5 12h13" stroke="{color}" stroke-width="2.4" stroke-linecap="round"/>'
+        '<path d="M12 6v12M6 12h12" stroke="{color}" stroke-width="2.0" stroke-linecap="round"/>'
         '</svg>'
     ),
     "lock_closed": (
@@ -112,24 +112,54 @@ _VECTOR_SVGS = {
     ),
     "minus": (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
-        '<path d="M5.5 12h13" stroke="{color}" stroke-width="2.4" stroke-linecap="round"/>'
+        '<path d="M6 12h12" stroke="{color}" stroke-width="2.0" stroke-linecap="round"/>'
         '</svg>'
     ),
     "fit_timeline": (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
-        '<path d="M3.5 5.5v13M20.5 5.5v13M7 12h10M9.8 9.2L7 12l2.8 2.8M14.2 9.2L17 12l-2.8 2.8" '
-        'stroke="{color}" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"/>'
+        '<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16" '
+        'stroke="{color}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>'
+        '<path d="M8.5 12h7" stroke="{color}" stroke-width="1.9" stroke-linecap="round"/>'
         '</svg>'
     ),
     "magnet": (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
-        '<path d="M6.5 4.5v7.5a5.5 5.5 0 0 0 11 0V4.5" stroke="{color}" stroke-width="2.2" stroke-linecap="round"/>'
-        '<path d="M4.5 7.5h4M15.5 7.5h4" stroke="{color}" stroke-width="2.2" stroke-linecap="round"/>'
+        '<path d="M6 4.5v7.5a6 6 0 0 0 12 0V4.5" stroke="{color}" stroke-width="2.2" stroke-linecap="round"/>'
+        '<path d="M6 8.5h0.01M18 8.5h0.01" stroke="{color}" stroke-width="3.2" stroke-linecap="round"/>'
+        '<rect x="4.6" y="3.8" width="2.8" height="3.2" rx="0.8" fill="{color}"/>'
+        '<rect x="16.6" y="3.8" width="2.8" height="3.2" rx="0.8" fill="{color}"/>'
+        '</svg>'
+    ),
+    "skip_cuts": (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
+        '<path d="M4.5 16.5V13a5.5 5.5 0 0 1 11 0v1.5" stroke="{color}" stroke-width="2.0" stroke-linecap="round"/>'
+        '<path d="M12.8 12.2l2.7 2.8 2.7-2.8" stroke="{color}" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"/>'
+        '<path d="M4.5 19.5h4M15.5 19.5h4" stroke="{color}" stroke-width="2.0" stroke-linecap="round"/>'
+        '<path d="M10.5 19.5h3" stroke="{color}" stroke-width="1.6" stroke-linecap="round" stroke-opacity="0.45"/>'
+        '</svg>'
+    ),
+    "word_bounds": (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
+        '<rect x="3.5" y="7" width="6.2" height="10" rx="1.6" stroke="{color}" stroke-width="1.8"/>'
+        '<rect x="14.3" y="7" width="6.2" height="10" rx="1.6" stroke="{color}" stroke-width="1.8"/>'
+        '<path d="M12 4v16" stroke="{color}" stroke-width="2.0" stroke-linecap="round"/>'
+        '</svg>'
+    ),
+    "video_preview": (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
+        '<rect x="3.5" y="5.5" width="17" height="13" rx="2.4" stroke="{color}" stroke-width="1.9"/>'
+        '<path d="M10 9.2l5.2 2.8-5.2 2.8V9.2z" fill="{color}"/>'
+        '</svg>'
+    ),
+    "timeline_preview": (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
+        '<path d="M4 12v0M7.2 8.5v7M10.4 5.5v13M13.6 9v6M16.8 6.5v11M20 11v2" '
+        'stroke="{color}" stroke-width="2.0" stroke-linecap="round"/>'
         '</svg>'
     ),
     "close_x": (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
-        '<path d="M7 7l10 10M17 7L7 17" stroke="{color}" stroke-width="2.2" stroke-linecap="round"/>'
+        '<path d="M7 7l10 10M17 7L7 17" stroke="{color}" stroke-width="2.1" stroke-linecap="round"/>'
         '</svg>'
     ),
 }

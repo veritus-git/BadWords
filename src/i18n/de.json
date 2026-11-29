@@ -668,5 +668,8 @@
     "shortcut_timeline_go_end": "Zum Ende springen",
     "tt_resize_timeline_dock": "Nach oben/unten ziehen fuer Zeitleistenhoehe (Doppelklick setzt zurueck)",
     "tt_toggle_snap": "Magnetisches Einrasten umschalten (N)",
-    "tt_cancel_inline_edit": "Abbrechen (Esc)"
+    "tt_cancel_inline_edit": "Abbrechen (Esc)",
+    "shortcut_shuttle_reverse": "Zurückspulen / Langsamer (J)",
+    "shortcut_shuttle_stop": "Stopp / Tempo 1x zurücksetzen (K)",
+    "shortcut_shuttle_forward": "Vorwärts / Schneller abspielen (L)"
 }

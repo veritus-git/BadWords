@@ -668,5 +668,8 @@
     "shortcut_timeline_go_end": "Aller a la fin",
     "tt_resize_timeline_dock": "Glisser haut/bas pour redimensionner la timeline (double-clic pour reinitialiser)",
     "tt_toggle_snap": "Activer/desactiver le magnetisme (N)",
-    "tt_cancel_inline_edit": "Annuler (Esc)"
+    "tt_cancel_inline_edit": "Annuler (Esc)",
+    "shortcut_shuttle_reverse": "Reculer / Ralentir la lecture (J)",
+    "shortcut_shuttle_stop": "Arrêter / Réinitialiser 1x (K)",
+    "shortcut_shuttle_forward": "Lire / Accélérer (L)"
 }

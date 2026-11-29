@@ -668,5 +668,8 @@
     "shortcut_timeline_go_end": "В конец таймлайна",
     "tt_resize_timeline_dock": "Потяните вверх/вниз для изменения высоты таймлайна (двойной клик сбрасывает)",
     "tt_toggle_snap": "Переключить магнитную привязку (N)",
-    "tt_cancel_inline_edit": "Отмена (Esc)"
+    "tt_cancel_inline_edit": "Отмена (Esc)",
+    "shortcut_shuttle_reverse": "Назад / Замедлить (J)",
+    "shortcut_shuttle_stop": "Стоп / Сброс скорости 1x (K)",
+    "shortcut_shuttle_forward": "Вперёд / Ускорить (L)"
 }

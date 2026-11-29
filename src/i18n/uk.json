@@ -668,5 +668,8 @@
     "shortcut_timeline_go_end": "У кінець таймлайну",
     "tt_resize_timeline_dock": "Потягніть вгору/вниз для зміни висоти таймлайну (подвійний клік скидає)",
     "tt_toggle_snap": "Перемкнути магнітне прилипання (N)",
-    "tt_cancel_inline_edit": "Скасувати (Esc)"
+    "tt_cancel_inline_edit": "Скасувати (Esc)",
+    "shortcut_shuttle_reverse": "Назад / Сповільнити (J)",
+    "shortcut_shuttle_stop": "Стоп / Скинути швидкість 1x (K)",
+    "shortcut_shuttle_forward": "Вперед / Прискорити (L)"
 }

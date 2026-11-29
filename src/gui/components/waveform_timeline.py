@@ -164,7 +164,9 @@ class WaveformTimelineWidget(QWidget):
         # Zoom & Viewport Pan State
         self._zoom_level: float = 1.0  # 1.0 = Fit all, up to 0.2s visible
         self._view_start_time: float = 0.0
+        self._prev_zoom_state: Optional[Tuple[float, float]] = None
         self._cached_default_offset: float = 0.0
+        self._track_clip_height: int = config.S(112)
 
         # Cuts & Marking Ranges for Visual Design System (Solid vs Hatched)
         self._words_data: Optional[List[Dict[str, Any]]] = None
@@ -178,6 +180,9 @@ class WaveformTimelineWidget(QWidget):
                 self._show_word_bounds = bool(_p.get("show_word_bounds", _p.get("exp_show_word_bounds", True)))
                 self._snap_enabled = bool(_p.get("timeline_snap_enabled", True))
                 self._cached_default_offset = float(_p.get("offset", 0.133))
+                saved_th = int(_p.get("timeline_track_height", 0) or 0)
+                if saved_th >= config.S(54):
+                    self._track_clip_height = saved_th
             except Exception:
                 pass
 
@@ -222,21 +227,21 @@ class WaveformTimelineWidget(QWidget):
         self.scrollbar.setStyleSheet(f"""
             QScrollBar:horizontal {{
                 height: {config.S(8)}px;
-                background: #14161a;
+                background: #141414;
                 margin: 0px;
                 border: none;
                 border-radius: {config.S(4)}px;
             }}
             QScrollBar::handle:horizontal {{
-                background: #333842;
+                background: #363636;
                 min-width: {config.S(28)}px;
                 border-radius: {config.S(4)}px;
             }}
             QScrollBar::handle:horizontal:hover {{
-                background: #4b5260;
+                background: #4e4e4e;
             }}
             QScrollBar::handle:horizontal:pressed {{
-                background: #2ecc71;
+                background: #23a559;
             }}
             QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{
                 width: 0px;
@@ -633,12 +638,52 @@ class WaveformTimelineWidget(QWidget):
                     keep_centered = bool(getattr(self.main_window.audio_preview.tgl_centered, 'isChecked', lambda: False)())
 
                 if keep_centered:
+                    # DaVinci Resolve "Page Scroll": waveform stays rock-steady while playhead travels
+                    # left-to-right, then flips cleanly so playhead resumes at ~15% from left edge.
                     vis_dur = self.visible_duration()
                     t0 = self._view_start_time
-                    if seconds < t0 + vis_dur * 0.15 or seconds > t0 + vis_dur * 0.85:
-                        self.scroll_to_time(seconds - vis_dur * 0.5)
+                    if seconds < t0 or seconds > t0 + vis_dur * 0.92:
+                        self.scroll_to_time(seconds - vis_dur * 0.15)
 
             self.update()
+
+    def ensure_playhead_visible_on_play(self) -> None:
+        """
+        When playback starts while the playhead is outside the current zoomed viewport,
+        auto-enables Keep Centered (Page Scroll) and flips viewport so playhead sits at ~15% from left.
+        """
+        if self._duration <= 0 or self._zoom_level <= 1.01:
+            return
+        vis_dur = self.visible_duration()
+        t0 = self._view_start_time
+        t1 = t0 + vis_dur
+        if self._playhead_time < t0 or self._playhead_time > t1:
+            mw = self.main_window
+            ap = getattr(mw, "audio_preview", None) if mw is not None else None
+            tgl = getattr(ap, "tgl_centered", None) if ap is not None else None
+            if tgl is not None and not getattr(tgl, "isChecked", lambda: False)():
+                try:
+                    tgl.setChecked(True)
+                except Exception:
+                    pass
+            self.scroll_to_time(self._playhead_time - vis_dur * 0.15)
+
+    def adjust_track_height(self, delta_px: int) -> None:
+        """DaVinci Resolve Shift+Scroll vertical track height zoom inside the timeline workspace."""
+        ruler = self._get_ruler_rect()
+        sb_h = float(config.S(14)) if (hasattr(self, 'scrollbar') and self.scrollbar.isVisible()) else float(config.S(6))
+        avail_h = max(config.S(54), int(self.height() - (ruler.bottom() + config.S(4)) - sb_h))
+        min_h = config.S(54)
+        new_h = max(min_h, min(avail_h, int(self._track_clip_height + delta_px)))
+        if new_h != self._track_clip_height:
+            self._track_clip_height = new_h
+            self._needs_pixmap_rebuild = True
+            self.update()
+            if self.main_window and hasattr(self.main_window, "engine") and self.main_window.engine:
+                try:
+                    self.main_window.engine.save_preferences({"timeline_track_height": int(self._track_clip_height)})
+                except Exception:
+                    pass
 
     def set_clip_info(self, clip_name: str, duration: Optional[float] = None) -> None:
         """Updates clip label or duration badge."""
@@ -731,7 +776,35 @@ class WaveformTimelineWidget(QWidget):
         self.set_zoom(self._zoom_level / 1.45)
 
     def zoom_fit(self) -> None:
-        self.set_zoom(1.0, center_time=0.0)
+        """DaVinci Resolve Shift+Z: toggles between Fit Timeline (1.0x) and previous zoomed view."""
+        if self._zoom_level > 1.05:
+            self._prev_zoom_state = (self._zoom_level, self._view_start_time)
+            self.set_zoom(1.0, center_time=0.0)
+        elif self._prev_zoom_state is not None and self._prev_zoom_state[0] > 1.05:
+            prev_z, prev_start = self._prev_zoom_state
+            self._prev_zoom_state = None
+            self.set_zoom(prev_z)
+            self.scroll_to_time(prev_start)
+        else:
+            self.set_zoom(1.0, center_time=0.0)
+
+    def jump_to_start(self) -> None:
+        """Jumps playhead cleanly to 0.0s and always repaints immediately (Home key)."""
+        if self._duration <= 0:
+            return
+        self._playhead_time = 0.0
+        self.scroll_to_time(0.0)
+        self.update()
+        self.seek_requested.emit(0.0, False)
+
+    def jump_to_end(self) -> None:
+        """Jumps playhead cleanly to end of timeline and always repaints immediately (End key)."""
+        if self._duration <= 0:
+            return
+        self._playhead_time = self._duration
+        self.scroll_to_time(max(0.0, self._duration - self.visible_duration()))
+        self.update()
+        self.seek_requested.emit(self._duration, False)
 
     def scroll_to_time(self, t: float) -> None:
         vis_dur = self.visible_duration()
@@ -849,26 +922,32 @@ class WaveformTimelineWidget(QWidget):
         return QRectF(m_x, float(config.S(2)), available_w, ruler_h)
 
     def _get_clip_rect(self) -> QRectF:
-        """Calculates the Fairlight audio clip ribbon rectangle below the top ruler and above the scrollbar."""
+        """
+        Calculates the Fairlight audio clip ribbon rectangle below the top ruler.
+        Height is governed independently by self._track_clip_height (Shift+Scroll in DaVinci),
+        clamped to available workspace height so expanding the dock adds room without forcing giant clips.
+        """
         m_x = float(config.S(8))
         h = float(self.height())
         ruler = self._get_ruler_rect()
-        top_y = ruler.bottom() + float(config.S(3))
+        top_y = ruler.bottom() + float(config.S(4))
         sb_h = float(config.S(14)) if (hasattr(self, 'scrollbar') and self.scrollbar.isVisible()) else float(config.S(6))
-        clip_h = max(44.0, h - top_y - sb_h)
+        avail_h = max(44.0, h - top_y - sb_h)
+        desired_h = float(max(config.S(54), getattr(self, "_track_clip_height", config.S(112))))
+        clip_h = min(avail_h, desired_h)
         available_w = max(10.0, float(self.width()) - 2.0 * m_x)
         return QRectF(m_x, top_y, available_w, clip_h)
 
     def _paint_time_ruler(self, painter: QPainter, ruler_rect: QRectF, vis_dur: float, t_start: float) -> None:
-        """Renders crisp NLE time ruler ticks and labels above the waveform."""
+        """Renders crisp NLE time ruler ticks and labels above the waveform in BadWords neutral charcoal."""
         rx = ruler_rect.x()
         ry = ruler_rect.y()
         rw = ruler_rect.width()
         rh = ruler_rect.height()
 
-        # Subtle ruler header strip
-        painter.fillRect(QRectF(0.0, 0.0, float(self.width()), ruler_rect.bottom() + 1.0), QColor("#121418"))
-        painter.setPen(QPen(QColor("#262a31"), 1.0))
+        # Neutral dark charcoal ruler strip matching BadWords palette (#151515 / #2a2a2a)
+        painter.fillRect(QRectF(0.0, 0.0, float(self.width()), ruler_rect.bottom() + 1.0), QColor("#151515"))
+        painter.setPen(QPen(QColor("#2a2a2a"), 1.0))
         painter.drawLine(QPointF(0.0, ruler_rect.bottom() + 1.0), QPointF(float(self.width()), ruler_rect.bottom() + 1.0))
 
         if self._duration <= 0 or vis_dur <= 0 or rw <= 20:
@@ -887,7 +966,6 @@ class WaveformTimelineWidget(QWidget):
         minor_divs = 5 if major_step in (0.5, 1.0, 5.0, 10.0, 30.0, 60.0) else 4
         minor_step = major_step / float(minor_divs)
 
-        # Full ruler width is now unobstructed (zoom controls live in bottom dock control bar)
         ctrl_right_guard = rx + rw - float(config.S(4))
 
         ruler_font = config.make_font("JetBrains Mono", 7.2)
@@ -901,9 +979,9 @@ class WaveformTimelineWidget(QWidget):
         n_ticks = int(math.ceil((t_end - first_minor) / minor_step)) + 2
         n_ticks = min(n_ticks, 600)
 
-        minor_pen = QPen(QColor("#2c313a"), 1.0)
-        major_pen = QPen(QColor("#4c5563"), 1.0)
-        label_col = QColor("#8f98a6")
+        minor_pen = QPen(QColor("#2e2e2e"), 1.0)
+        major_pen = QPen(QColor("#4e4e4e"), 1.0)
+        label_col = QColor("#8e8e8e")
         last_lbl_right = -1e9
 
         for k in range(n_ticks):
@@ -967,8 +1045,8 @@ class WaveformTimelineWidget(QWidget):
         t_start = self._view_start_time
         t_end = t_start + vis_dur
 
-        # 1. Dark timeline track lane background + crisp NLE Top Time Ruler
-        painter.fillRect(QRectF(0, 0, w, h), QColor("#15171b"))
+        # 1. Neutral dark charcoal timeline track well + Top Time Ruler
+        painter.fillRect(QRectF(0, 0, w, h), QColor("#181818"))
         self._paint_time_ruler(painter, ruler_rect, vis_dur, t_start)
 
         # 2. Fairlight Audio Clip Ribbon
@@ -1260,42 +1338,54 @@ class WaveformTimelineWidget(QWidget):
 
     def wheelEvent(self, event) -> None:
         """
-        DaVinci Resolve 1:1 Wheel Navigation:
-        - Alt + Wheel: smooth cursor-centered zoom (DaVinci default)
-        - Ctrl + Wheel / Shift + Wheel / plain Wheel / horizontal touchpad: smooth horizontal pan
+        DaVinci Resolve Official Reference Manual Wheel Controls (2A):
+        - Alt + Wheel (macOS Option + Wheel): Horizontal Zoom centered on cursor
+          (NOTE: Qt6 swaps vertical wheel into angleDelta().x() when Alt is held on Linux/macOS,
+          so we ALWAYS read wheel_delta = dy if dy != 0 else dx!)
+        - Shift + Wheel: Vertical Track / Clip Height Zoom inside the timeline workspace
+        - Ctrl + Wheel / plain Wheel / horizontal trackpad: Horizontal Pan left/right
         """
         dy = event.angleDelta().y()
         dx = event.angleDelta().x()
-        if dy == 0 and dx == 0 or self._duration <= 0:
+        wheel_delta = dy if dy != 0 else dx
+        if wheel_delta == 0 or self._duration <= 0:
             return
 
         self._hide_bw_tooltip()
-        self._on_user_manual_viewport_nav()
-
-        clip_rect = self._get_clip_rect()
-        pos_x = event.position().x()
         mods = event.modifiers()
 
-        if (mods & Qt.AltModifier) and dy != 0:
+        # 1. Shift + Wheel -> Vertical Audio Track Height Zoom (DaVinci Resolve 1:1)
+        if (mods & Qt.ShiftModifier) and not (mods & Qt.ControlModifier):
+            steps = wheel_delta / 120.0
+            self.adjust_track_height(int(round(steps * config.S(16))))
+            event.accept()
+            return
+
+        self._on_user_manual_viewport_nav()
+
+        # 2. Alt + Wheel -> Horizontal Zoom centered at cursor (DaVinci Resolve 1:1)
+        if mods & Qt.AltModifier:
+            clip_rect = self._get_clip_rect()
+            pos_x = event.position().x()
             rx = clip_rect.x()
             rw = clip_rect.width()
             vis_dur = self.visible_duration()
             cursor_ratio = max(0.0, min(1.0, (pos_x - rx) / max(1.0, rw)))
             t_cursor = self._view_start_time + cursor_ratio * vis_dur
 
-            steps = dy / 120.0
+            steps = wheel_delta / 120.0
             factor = 1.28 ** steps
             self.set_zoom(self._zoom_level * factor, center_time=t_cursor)
             event.accept()
             return
 
-        # Horizontal pan (DaVinci Ctrl+Wheel, Shift+Wheel, plain Wheel, and native horizontal trackpad)
-        delta = dx if (dx != 0 and abs(dx) >= abs(dy)) else dy
-        if delta == 0:
+        # 3. Ctrl + Wheel / plain Wheel / horizontal trackpad -> Horizontal Pan (2A)
+        pan_delta = dx if (dx != 0 and abs(dx) >= abs(dy)) else dy
+        if pan_delta == 0:
             return
         vis_dur = self.visible_duration()
         if self._zoom_level > 1.01:
-            steps = delta / 120.0
+            steps = pan_delta / 120.0
             pan_s = -(steps * vis_dur * 0.14)
             self.scroll_to_time(self._view_start_time + pan_s)
         event.accept()
@@ -1327,15 +1417,11 @@ class WaveformTimelineWidget(QWidget):
             event.accept()
             return
         if key == Qt.Key_Home and self._duration > 0:
-            self._playhead_time = 0.0
-            self.scroll_to_time(0.0)
-            self.seek_requested.emit(0.0, False)
+            self.jump_to_start()
             event.accept()
             return
         if key == Qt.Key_End and self._duration > 0:
-            self._playhead_time = self._duration
-            self.scroll_to_time(max(0.0, self._duration - self.visible_duration()))
-            self.seek_requested.emit(self._duration, False)
+            self.jump_to_end()
             event.accept()
             return
         super().keyPressEvent(event)
@@ -1440,9 +1526,9 @@ class WaveformTimelineWidget(QWidget):
                         }
                         snap_suffix = f"  [{snap_map.get(self._snap_indicator[1], 'SNAP')}]"
                     tc_str = f"{hm:02d}:{hs:02d}.{hms3:03d}{snap_suffix}"
-                    tip_border = QColor("#52c8ff") if self._snap_indicator else QColor("#2ecc71")
-                    tip_bg = QColor(14, 17, 22, 236)
-                    tip_fg = QColor("#f2f7fb")
+                    tip_border = QColor("#52c8ff") if self._snap_indicator else QColor("#23a559")
+                    tip_bg = QColor(20, 20, 20, 238)
+                    tip_fg = QColor("#f0f0f0")
                 else:
                     hover_t = self._playhead_time if self._is_scrubbing else (
                         max(0.0, min(self._duration, t_start + ((self._hover_x - rx) / rw) * vis_dur))
@@ -1452,8 +1538,8 @@ class WaveformTimelineWidget(QWidget):
                     hms = int((hover_t - int(hover_t)) * 100)
                     tc_str = f"{hm:02d}:{hs:02d}.{hms:02d}"
                     tip_border = QColor(255, 255, 255, 52) if self._is_scrubbing else QColor(255, 255, 255, 36)
-                    tip_bg = QColor(16, 18, 22, 232)
-                    tip_fg = QColor("#e4ebf3")
+                    tip_bg = QColor(22, 22, 22, 234)
+                    tip_fg = QColor("#e6e6e6")
 
                 tc_font = config.make_font("JetBrains Mono", 7.6)
                 if not tc_font.exactMatch():
@@ -2225,9 +2311,9 @@ class WaveformTimelineWidget(QWidget):
         menu.setObjectName("WaveformBoundaryMenu")
         menu.setStyleSheet(f"""
             QMenu {{
-                background-color: #1a1d22;
-                color: #e8f0f6;
-                border: 1px solid #2e343d;
+                background-color: #1e1e1e;
+                color: #e6e6e6;
+                border: 1px solid #323232;
                 border-radius: {config.S(6)}px;
                 padding: {config.S(4)}px;
             }}
@@ -2236,15 +2322,15 @@ class WaveformTimelineWidget(QWidget):
                 border-radius: {config.S(4)}px;
             }}
             QMenu::item:selected {{
-                background-color: #263c32;
+                background-color: #273b2f;
                 color: #ffffff;
             }}
             QMenu::item:disabled {{
-                color: #636b78;
+                color: #666666;
             }}
             QMenu::separator {{
                 height: 1px;
-                background: #2b313a;
+                background: #2c2c2c;
                 margin: {config.S(4)}px {config.S(6)}px;
             }}
         """)

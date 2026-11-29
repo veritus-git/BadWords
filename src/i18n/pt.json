@@ -668,5 +668,8 @@
     "shortcut_timeline_go_end": "Ir para o final",
     "tt_resize_timeline_dock": "Arraste para cima/baixo para redimensionar (duplo clique para redefinir)",
     "tt_toggle_snap": "Alternar ajuste magnetico (N)",
-    "tt_cancel_inline_edit": "Cancelar (Esc)"
+    "tt_cancel_inline_edit": "Cancelar (Esc)",
+    "shortcut_shuttle_reverse": "Voltar / Reduzir velocidade (J)",
+    "shortcut_shuttle_stop": "Parar / Redefinir 1x (K)",
+    "shortcut_shuttle_forward": "Reproduzir / Acelerar (L)"
 }

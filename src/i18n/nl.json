@@ -668,5 +668,8 @@
     "shortcut_timeline_go_end": "Naar einde van tijdlijn",
     "tt_resize_timeline_dock": "Omhoog/omlaag slepen om tijdlijnhoogte aan te passen (dubbelklik reset)",
     "tt_toggle_snap": "Magnetisch vastklikken schakelen (N)",
-    "tt_cancel_inline_edit": "Annuleren (Esc)"
+    "tt_cancel_inline_edit": "Annuleren (Esc)",
+    "shortcut_shuttle_reverse": "Terugspoelen / Vertragen (J)",
+    "shortcut_shuttle_stop": "Stoppen / Reset naar 1x (K)",
+    "shortcut_shuttle_forward": "Afspelen / Versnellen (L)"
 }

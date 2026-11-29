@@ -494,6 +494,7 @@ class TestWaveformAndWordEditing(unittest.TestCase):
         from gui.components.audio_preview import AudioPreviewWidget
 
         mw = _FakeMainWindow()
+        mw.resize(1280, 820)
         mw._prefs["auto_cut_colors"] = []  # Keep 'bad' visible as violet/red clip to verify 2B alignment
         mw.color_cut_buttons = {}
         words = self._make_sample_words()
@@ -506,7 +507,7 @@ class TestWaveformAndWordEditing(unittest.TestCase):
         dock = AudioPreviewWidget(mw, mw)
         dock.show_video = False
         dock.show_timeline = True
-        dock.resize(980, 260)
+        dock.resize(1040, 310)
         dock._apply_modularity_state()
         wt = dock.waveform_timeline
         mw.waveform_timeline = wt
@@ -524,16 +525,23 @@ class TestWaveformAndWordEditing(unittest.TestCase):
             wt.set_playhead_time(5.2)
             self.assertAlmostEqual(wt._view_start_time, saved_view_start, places=4)
 
-            # DaVinci 1:1 Wheel: Alt+Wheel zooms, Ctrl+Wheel & plain Wheel pan horizontally
+            # DaVinci 1:1 Wheel: Alt+Wheel zooms (including Qt6 Linux quirk where Alt swaps dy->dx!)
             wt.scroll_to_time(0.5)
             z0 = wt._zoom_level
             clip_center = wt._get_clip_rect().center()
             ev_zoom = QWheelEvent(
-                clip_center, clip_center, QPoint(0, 0), QPoint(0, 120),
+                clip_center, clip_center, QPoint(0, 0), QPoint(120, 0),
                 Qt.NoButton, Qt.AltModifier, Qt.NoScrollPhase, False,
             )
             wt.wheelEvent(ev_zoom)
             self.assertGreater(wt._zoom_level, z0)
+
+            # Shift+Z toggles Fit (1.0x) and restores previous zoom when pressed again
+            zoom_before_fit = wt._zoom_level
+            wt.zoom_fit()
+            self.assertAlmostEqual(wt._zoom_level, 1.0, places=3)
+            wt.zoom_fit()
+            self.assertAlmostEqual(wt._zoom_level, zoom_before_fit, places=2)
 
             v0 = wt._view_start_time
             ev_pan = QWheelEvent(
@@ -543,7 +551,56 @@ class TestWaveformAndWordEditing(unittest.TestCase):
             wt.wheelEvent(ev_pan)
             self.assertNotEqual(wt._view_start_time, v0)
 
-            # DaVinci Q shortcut helper: jump_playhead_to_cursor jumps straight to hovered X
+            # Shift+Scroll zooms clip vertical height independently of dock workspace height
+            clip_h0 = wt._get_clip_rect().height()
+            ev_vzoom = QWheelEvent(
+                clip_center, clip_center, QPoint(0, 0), QPoint(0, 120),
+                Qt.NoButton, Qt.ShiftModifier, Qt.NoScrollPhase, False,
+            )
+            wt.wheelEvent(ev_vzoom)
+            self.assertGreater(wt._track_clip_height, clip_h0)
+
+            # DaVinci Page Scroll + Auto-enable Keep Centered when starting playback with playhead off-screen
+            mw.audio_preview = dock
+            dock.tgl_centered.setChecked(False, animated=False)
+            wt.set_zoom(4.0, center_time=1.0)
+            wt.scroll_to_time(0.0)
+            wt.set_playhead_time(2.4)  # off-screen while Keep centered is OFF
+            self.assertAlmostEqual(wt._view_start_time, 0.0, places=3)
+            wt.ensure_playhead_visible_on_play()
+            self.assertTrue(dock.tgl_centered.isChecked())
+            # Playhead lands ~15% from left edge
+            vis_d = wt.visible_duration()
+            self.assertAlmostEqual(wt._playhead_time - wt._view_start_time, vis_d * 0.15, places=1)
+            # While moving within the page (< 92%), viewport stays rock-steady (Page Scroll)
+            page_start = wt._view_start_time
+            wt.set_playhead_time(page_start + vis_d * 0.60)
+            self.assertAlmostEqual(wt._view_start_time, page_start, places=3)
+            # Crossing > 92% flips page cleanly so playhead is back near ~15% from left
+            wt.set_playhead_time(page_start + vis_d * 0.95)
+            self.assertGreater(wt._view_start_time, page_start + vis_d * 0.5)
+            dock.tgl_centered.setChecked(False, animated=False)
+
+            # Home / End jump helpers update playhead & emit seek immediately
+            seeks = []
+            wt.seek_requested.connect(lambda t, s: seeks.append(t))
+            wt.jump_to_end()
+            self.assertAlmostEqual(wt._playhead_time, wt._duration, places=3)
+            self.assertAlmostEqual(seeks[-1], wt._duration, places=3)
+            wt.jump_to_start()
+            self.assertAlmostEqual(wt._playhead_time, 0.0, places=3)
+            self.assertAlmostEqual(seeks[-1], 0.0, places=3)
+
+            # 1A: slider_seek is embedded inside dock.seek_row (between controls and timeline, never overlapping resize_handle)
+            self.assertIs(dock.slider_seek.parentWidget(), dock.seek_row)
+            self.assertGreaterEqual(dock.seek_row.geometry().top(), dock.controls_widget.geometry().bottom())
+
+            # DaVinci Playhead-to-Cursor helper jumps straight to hovered X (unassigned by default in Settings)
+            from config.settings_defaults import DEFAULT_SETTINGS
+            self.assertEqual(DEFAULT_SETTINGS["shortcuts"]["timeline_playhead_to_cursor"], "")
+            self.assertEqual(DEFAULT_SETTINGS["shortcuts"]["shuttle_reverse"], "J")
+            self.assertEqual(DEFAULT_SETTINGS["shortcuts"]["shuttle_stop"], "K")
+            self.assertEqual(DEFAULT_SETTINGS["shortcuts"]["shuttle_forward"], "L")
             wt.set_zoom(1.8, center_time=2.2)
             wt.scroll_to_time(0.7)
             clip_r = wt._get_clip_rect()
@@ -551,6 +608,54 @@ class TestWaveformAndWordEditing(unittest.TestCase):
             expected_t = wt._view_start_time + wt.visible_duration() * 0.5
             self.assertTrue(wt.jump_playhead_to_cursor())
             self.assertAlmostEqual(wt._playhead_time, expected_t, places=2)
+
+            # 3A: J / K / L shuttle controls (speed ladder & safe reverse step)
+            dock.cb_speed.setCurrentText("1.0x")
+            dock.set_position_ms(3000)
+            dock.shuttle_reverse()
+            self.assertAlmostEqual(dock._start_pos_s, 1.5, places=1)
+            dock.cb_speed.setCurrentText("2.0x")
+            dock.shuttle_stop()
+            self.assertEqual(dock.cb_speed.currentText(), "1.0x")
+
+            # Audio-only auto-hide video without overwriting saved show_video_preview preference
+            import tempfile, wave
+            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
+                tmp_wav = tf.name
+            try:
+                with wave.open(tmp_wav, "wb") as wf:
+                    wf.setnchannels(1)
+                    wf.setsampwidth(2)
+                    wf.setframerate(8000)
+                    wf.writeframes(b"\x00\x00" * 8000)
+                mw._prefs["show_video_preview"] = True
+                dock._pref_show_video = True
+                dock.show_video = True
+                dock.btn_toggle_video.setChecked(True)
+                mw._transcription_source = {"source_type": "file", "source_files": [tmp_wav]}
+                words[0]["meta_audio_path"] = tmp_wav
+                dock.check_audio_availability()
+                self.assertFalse(dock.show_video)
+                self.assertFalse(dock.btn_toggle_video.isChecked())
+                self.assertTrue(dock._pref_show_video)
+                self.assertTrue(mw._prefs.get("show_video_preview", True))
+            finally:
+                if getattr(wt, "_worker", None) is not None and wt._worker.isRunning():
+                    wt._worker.requestInterruption()
+                    wt._worker.wait(1500)
+                if getattr(dock, "player", None) is not None:
+                    from PySide6.QtCore import QUrl
+                    dock.player.stop()
+                    dock.player.setSource(QUrl())
+                try:
+                    os.remove(tmp_wav)
+                except OSError:
+                    pass
+                # Restore synthetic peaks & zoom for the visual checks below
+                wt.set_waveform_data(peaks, clip_name="NLE Timeline Demo")
+                mw._rebuild_segments_and_refresh_editor()
+                wt.set_zoom(2.2, center_time=2.0)
+                wt.set_playhead_time(2.50)
 
             # 2B exact alignment: move word 1 ('bad', violet) to sub-frame 1.5317s -> violet segment starts at EXACT 1.5317s!
             self.assertTrue(wt.drag_boundary_to_time("1:start", 1.5317))
@@ -580,10 +685,13 @@ class TestWaveformAndWordEditing(unittest.TestCase):
             self.assertIsNone(no_snap)
             wt.set_snap_enabled(True)
 
-            # Vertical resize handle changes dock height cleanly
+            # Vertical resize handle grows dock workspace height WITHOUT blindly stretching clip height
             h_before = wt.height()
-            dock._on_dock_height_dragged(60)
+            clip_h_fixed = wt._track_clip_height
+            dock._on_dock_height_dragged(70)
             self.assertGreater(wt.height(), h_before)
+            self.assertEqual(wt._track_clip_height, clip_h_fixed)
+            self.assertLessEqual(wt._get_clip_rect().height(), clip_h_fixed + 1.0)
 
             # Render redesigned bottom dock PNG for visual inspection (padlock above wave, exact 2B red/amber alignment, neutral hover pill)
             dock.show()

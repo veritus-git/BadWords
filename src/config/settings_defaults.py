@@ -103,6 +103,9 @@ DEFAULT_SETTINGS = {
         "mark_eraser":     "4",
         "jump_to_word":    "opt_ctrl_lmb",
         "play_stop":       "Space",
+        "shuttle_reverse": "J",
+        "shuttle_stop":    "K",
+        "shuttle_forward": "L",
         "skip_backward":   "Left",
         "skip_forward":    "Right",
         "search":          "Ctrl+F",
@@ -110,7 +113,7 @@ DEFAULT_SETTINGS = {
         "timeline_zoom_in":            "Ctrl+=",
         "timeline_zoom_out":           "Ctrl+-",
         "timeline_zoom_fit":           "Shift+Z",
-        "timeline_playhead_to_cursor": "Q",
+        "timeline_playhead_to_cursor": "",
         "timeline_toggle_snap":        "N",
         "timeline_prev_word":          ",",
         "timeline_next_word":          ".",
@@ -119,6 +122,7 @@ DEFAULT_SETTINGS = {
     },
     "timeline_snap_enabled": True,
     "timeline_dock_height":  0,
+    "timeline_track_height": 0,
     # ── Custom markers ───────────────────────────────────────────────────────
     "custom_markers":       [],
     # ── Assembly / XML Pipeline ──────────────────────────────────────────────

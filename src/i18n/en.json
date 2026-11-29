@@ -668,5 +668,8 @@
     "shortcut_timeline_go_end": "Jump to Timeline End",
     "tt_resize_timeline_dock": "Drag up/down to resize timeline (double-click to reset)",
     "tt_toggle_snap": "Toggle Magnetic Snapping (N)",
-    "tt_cancel_inline_edit": "Cancel (Esc)"
+    "tt_cancel_inline_edit": "Cancel (Esc)",
+    "shortcut_shuttle_reverse": "Shuttle Reverse / Slow Down (J)",
+    "shortcut_shuttle_stop": "Shuttle Stop / Reset 1x (K)",
+    "shortcut_shuttle_forward": "Shuttle Forward / Speed Up (L)"
 }

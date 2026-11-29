@@ -668,5 +668,8 @@
     "shortcut_timeline_go_end": "Vai alla fine",
     "tt_resize_timeline_dock": "Trascina su/giu per ridimensionare la timeline (doppio clic per ripristinare)",
     "tt_toggle_snap": "Attiva/disattiva aggancio magnetico (N)",
-    "tt_cancel_inline_edit": "Annulla (Esc)"
+    "tt_cancel_inline_edit": "Annulla (Esc)",
+    "shortcut_shuttle_reverse": "Indietro / Rallenta riproduzione (J)",
+    "shortcut_shuttle_stop": "Stop / Ripristina 1x (K)",
+    "shortcut_shuttle_forward": "Riproduci / Accelera (L)"
 }
