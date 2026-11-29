@@ -16,11 +16,12 @@ cut range hatching (solid vs hatched), High-DPI scaling, and bidirectional playh
 
 from __future__ import annotations
 
+import math
 import os
 from typing import Optional, List, Dict, Any, Tuple
 
 import numpy as np
-from PySide6.QtCore import Qt, QRectF, QPointF, QLineF, Signal, QThread, QTimer, QSize
+from PySide6.QtCore import Qt, QRectF, QPointF, QPoint, QLineF, Signal, QThread, QTimer, QSize
 from PySide6.QtGui import (
     QPainter,
     QColor,
@@ -33,7 +34,7 @@ from PySide6.QtGui import (
     QLinearGradient,
     QPolygonF,
 )
-from PySide6.QtWidgets import QWidget, QSizePolicy, QToolTip
+from PySide6.QtWidgets import QWidget, QSizePolicy, QMenu
 
 import config
 from engine.waveform import WaveformPeaks, WaveformExtractor
@@ -121,17 +122,22 @@ class WaveformWorker(QThread):
 
 class WaveformTimelineWidget(QWidget):
     """
-    DaVinci Resolve / Fairlight styled timeline waveform preview ribbon.
-    Pre-renders the waveform and cut regions to QPixmap for zero-latency 60 FPS playhead movement.
+    DaVinci Resolve / Fairlight styled NLE waveform timeline ribbon.
+    Features a top time ruler + padlock lane above the waveform, vectorized NumPy
+    QPixmap waveform rendering for 60-144 FPS zooming/panning, zero-lag word
+    boundary dragging with magnetic snapping, BadWords custom tooltips, and
+    bidirectional transcript jump/highlight synchronization.
     """
     seek_requested = Signal(float, bool)  # Emits (target_timestamp_s, sync_resolve)
     scrub_started = Signal()
     scrub_finished = Signal()
     word_timing_changed = Signal()
+    show_in_transcript_requested = Signal(object)  # Emits target word dict
 
     _MIN_WORD_DUR_S = 0.020
     _COUPLED_GAP_S = 0.045
     _AUTO_LOCK_MS = 3000
+    _SCROLL_RES = 100000
 
     def __init__(self, parent: Optional[QWidget] = None, main_window: Optional[QWidget] = None):
         super().__init__(parent)
@@ -148,12 +154,17 @@ class WaveformTimelineWidget(QWidget):
         self._duration: float = 0.0
         self._playhead_time: float = 0.0
         self._is_scrubbing: bool = False
+        self._is_panning: bool = False
+        self._pan_start_x: float = 0.0
+        self._pan_start_view_t: float = 0.0
         self._hover_x: Optional[float] = None
+        self._hover_pos: Optional[QPointF] = None
         self._worker: Optional[WaveformWorker] = None
 
         # Zoom & Viewport Pan State
-        self._zoom_level: float = 1.0  # 1.0 = Fit all, up to 120.0 = deep zoom
+        self._zoom_level: float = 1.0  # 1.0 = Fit all, up to 0.2s visible
         self._view_start_time: float = 0.0
+        self._cached_default_offset: float = 0.0
 
         # Cuts & Marking Ranges for Visual Design System (Solid vs Hatched)
         self._words_data: Optional[List[Dict[str, Any]]] = None
@@ -164,6 +175,7 @@ class WaveformTimelineWidget(QWidget):
             try:
                 _p = main_window.engine.load_preferences() or {}
                 self._show_word_bounds = bool(_p.get("show_word_bounds", _p.get("exp_show_word_bounds", True)))
+                self._cached_default_offset = float(_p.get("offset", 0.133))
             except Exception:
                 pass
 
@@ -173,40 +185,53 @@ class WaveformTimelineWidget(QWidget):
         # Multi-clip layout table (list of {start_s, end_s, name, track})
         self._clips_layout: List[Dict[str, Any]] = []
 
-        # Interactive word boundary handles & 3.0s auto-lock grace timer
+        # Interactive word boundary handles, hover word span, snapping & 3.0s auto-lock grace
         self._hover_handle: Optional[Dict[str, Any]] = None
+        self._hover_word_idx: Optional[int] = None
         self._active_drag: Optional[Dict[str, Any]] = None
+        self._snap_indicator: Optional[Tuple[float, str]] = None
         self._pending_lock_edges: Dict[Tuple[int, str], Tuple[Dict[str, Any], str]] = {}
         self._padlock_hitboxes: List[Tuple[QRectF, Dict[str, Any]]] = []
         self._line_hitboxes: List[Tuple[float, Dict[str, Any]]] = []
+        self._word_span_hitboxes: List[Tuple[QRectF, int, Dict[str, Any]]] = []
         self._auto_lock_timer = QTimer(self)
         self._auto_lock_timer.setSingleShot(True)
         self._auto_lock_timer.setInterval(self._AUTO_LOCK_MS)
         self._auto_lock_timer.timeout.connect(self._commit_pending_locks)
 
+        # BadWords custom tooltip state (never uses native system QToolTip)
+        self._local_tooltip = None
+        self._tooltip_pending_text: str = ""
+        self._tooltip_pending_pos: Optional[QPoint] = None
+        self._tooltip_active_key: Optional[str] = None
+        self._tooltip_timer = QTimer(self)
+        self._tooltip_timer.setSingleShot(True)
+        self._tooltip_timer.setInterval(260)
+        self._tooltip_timer.timeout.connect(self._flush_bw_tooltip)
+
         # Pre-rendered cache
         self._waveform_pixmap: Optional[QPixmap] = None
         self._needs_pixmap_rebuild: bool = True
 
-        # Horizontal ScrollBar for panning when zoomed in
+        # High-precision Horizontal ScrollBar for silky panning when zoomed in
         from PySide6.QtWidgets import QScrollBar, QPushButton, QHBoxLayout
         self.scrollbar = QScrollBar(Qt.Horizontal, self)
         self.scrollbar.setObjectName("TimelineScrollBar")
         self.scrollbar.setStyleSheet(f"""
             QScrollBar:horizontal {{
-                height: {config.S(7)}px;
-                background: #141414;
+                height: {config.S(8)}px;
+                background: #14161a;
                 margin: 0px;
                 border: none;
-                border-radius: {config.S(3)}px;
+                border-radius: {config.S(4)}px;
             }}
             QScrollBar::handle:horizontal {{
-                background: #2f2f2f;
-                min-width: {config.S(24)}px;
-                border-radius: {config.S(3)}px;
+                background: #333842;
+                min-width: {config.S(28)}px;
+                border-radius: {config.S(4)}px;
             }}
             QScrollBar::handle:horizontal:hover {{
-                background: #444444;
+                background: #4b5260;
             }}
             QScrollBar::handle:horizontal:pressed {{
                 background: #2ecc71;
@@ -220,12 +245,13 @@ class WaveformTimelineWidget(QWidget):
                 background: transparent;
             }}
         """)
-        self.scrollbar.setRange(0, 1000)
+        self.scrollbar.setRange(0, self._SCROLL_RES)
         self.scrollbar.setValue(0)
         self.scrollbar.hide()
         self.scrollbar.valueChanged.connect(self._on_scrollbar_changed)
+        self.scrollbar.actionTriggered.connect(self._on_user_manual_viewport_nav)
 
-        # Zoom Controls Widget ([-] [Fit] [+]) at top-right corner of track lane
+        # Zoom Controls Widget ([-] [Fit] [+]) at top-right corner of ruler lane
         self.zoom_ctrl_widget = QWidget(self)
         self.zoom_ctrl_widget.setObjectName("ZoomCtrlWidget")
         zoom_layout = QHBoxLayout(self.zoom_ctrl_widget)
@@ -234,18 +260,18 @@ class WaveformTimelineWidget(QWidget):
 
         btn_style = f"""
             QPushButton {{
-                background-color: rgba(22, 22, 22, 0.85);
+                background-color: rgba(24, 27, 32, 0.92);
                 border: 1px solid rgba(255, 255, 255, 0.12);
-                border-radius: {config.S(3)}px;
-                color: #b0b0b0;
+                border-radius: {config.S(4)}px;
+                color: #b8c0cc;
                 font-family: "{config.UI_FONT_NAME}";
                 font-size: {config.FS_PX(8)}px;
                 font-weight: bold;
                 padding: 0px {config.S(5)}px;
             }}
             QPushButton:hover {{
-                background-color: rgba(45, 45, 45, 0.95);
-                border-color: rgba(46, 204, 113, 0.7);
+                background-color: rgba(44, 50, 58, 0.98);
+                border-color: rgba(92, 225, 146, 0.75);
                 color: #ffffff;
             }}
             QPushButton:pressed {{
@@ -253,29 +279,29 @@ class WaveformTimelineWidget(QWidget):
             }}
         """
         self.btn_zoom_out = QPushButton("", self.zoom_ctrl_widget)
-        self.btn_zoom_out.setIcon(get_vector_icon("minus", size=10, color="#b0b0b0"))
+        self.btn_zoom_out.setIcon(get_vector_icon("minus", size=10, color="#b8c0cc"))
         self.btn_zoom_out.setIconSize(QSize(config.S(10), config.S(10)))
-        self.btn_zoom_out.setToolTip(self.main_window.txt("tt_zoom_out", "Zoom Out") if self.main_window else "Zoom Out")
+        self.btn_zoom_out.setToolTip(self.main_window.txt("tt_zoom_out", "Zoom Out (Ctrl + -)") if self.main_window else "Zoom Out (Ctrl + -)")
         self.btn_zoom_out.setStyleSheet(btn_style)
         self.btn_zoom_out.clicked.connect(self.zoom_out)
-        self.btn_zoom_out.setFixedSize(config.S(22), config.S(18))
+        self.btn_zoom_out.setFixedSize(config.S(22), config.S(19))
 
         fit_txt = self.main_window.txt("btn_zoom_fit", "Fit") if (self.main_window and hasattr(self.main_window, "txt")) else "Fit"
         self.btn_zoom_fit = QPushButton(fit_txt, self.zoom_ctrl_widget)
-        self.btn_zoom_fit.setToolTip(self.main_window.txt("tt_zoom_fit", "Fit Timeline") if self.main_window else "Fit Timeline")
+        self.btn_zoom_fit.setToolTip(self.main_window.txt("tt_zoom_fit", "Fit Timeline (Shift + Z)") if self.main_window else "Fit Timeline (Shift + Z)")
         self.btn_zoom_fit.setStyleSheet(btn_style)
         self.btn_zoom_fit.clicked.connect(self.zoom_fit)
         fit_font = config.make_font(config.UI_FONT_NAME, 8, bold=True)
-        fit_w = max(config.S(28), QFontMetrics(fit_font).horizontalAdvance(fit_txt) + config.S(12))
-        self.btn_zoom_fit.setFixedSize(fit_w, config.S(18))
+        fit_w = max(config.S(30), QFontMetrics(fit_font).horizontalAdvance(fit_txt) + config.S(12))
+        self.btn_zoom_fit.setFixedSize(fit_w, config.S(19))
 
         self.btn_zoom_in = QPushButton("", self.zoom_ctrl_widget)
-        self.btn_zoom_in.setIcon(get_vector_icon("plus", size=10, color="#b0b0b0"))
+        self.btn_zoom_in.setIcon(get_vector_icon("plus", size=10, color="#b8c0cc"))
         self.btn_zoom_in.setIconSize(QSize(config.S(10), config.S(10)))
-        self.btn_zoom_in.setToolTip(self.main_window.txt("tt_zoom_in", "Zoom In (or Ctrl + Wheel)") if self.main_window else "Zoom In")
+        self.btn_zoom_in.setToolTip(self.main_window.txt("tt_zoom_in", "Zoom In (Ctrl + Wheel / Ctrl + +)") if self.main_window else "Zoom In (Ctrl + Wheel)")
         self.btn_zoom_in.setStyleSheet(btn_style)
         self.btn_zoom_in.clicked.connect(self.zoom_in)
-        self.btn_zoom_in.setFixedSize(config.S(22), config.S(18))
+        self.btn_zoom_in.setFixedSize(config.S(22), config.S(19))
 
         zoom_layout.addWidget(self.btn_zoom_out)
         zoom_layout.addWidget(self.btn_zoom_fit)
@@ -283,10 +309,76 @@ class WaveformTimelineWidget(QWidget):
 
         # Widget styling & sizing
         self.setObjectName("WaveformTimelineWidget")
-        self.setMinimumHeight(config.S(105))
+        self.setMinimumHeight(config.S(138))
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setFocusPolicy(Qt.ClickFocus)
         self.setMouseTracking(True)
-        self.setCursor(Qt.PointingHandCursor)
+        self.setCursor(Qt.ArrowCursor)
+
+    # -------------------------------------------------------------------------
+    # BadWords Custom Tooltip Helpers (IDETooltip - Zero System QToolTip)
+    # -------------------------------------------------------------------------
+
+    def _get_bw_tooltip(self):
+        mw = self.main_window
+        tip = getattr(mw, "shared_tooltip", None) if mw is not None else None
+        if tip is not None:
+            return tip
+        if self._local_tooltip is None:
+            try:
+                from gui.widgets.labels import IDETooltip
+                self._local_tooltip = IDETooltip()
+                self._local_tooltip.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+                self._local_tooltip.setWindowFlag(Qt.WindowTransparentForInput, True)
+            except Exception:
+                self._local_tooltip = None
+        return self._local_tooltip
+
+    def _schedule_bw_tooltip(self, key: str, text: str, global_pos: QPoint) -> None:
+        if not text:
+            self._hide_bw_tooltip()
+            return
+        self._tooltip_pending_text = text
+        self._tooltip_pending_pos = QPoint(global_pos)
+        tip = self._get_bw_tooltip()
+        if tip is not None and tip.isVisible() and self._tooltip_active_key == key:
+            tip.show_global(text, global_pos)
+            return
+        if tip is not None and tip.isVisible():
+            self._tooltip_active_key = key
+            tip.show_global(text, global_pos)
+            return
+        self._tooltip_active_key = key
+        self._tooltip_timer.start()
+
+    def _flush_bw_tooltip(self) -> None:
+        if not self._tooltip_pending_text or self._tooltip_pending_pos is None:
+            return
+        if self._active_drag is not None or self._is_scrubbing or self._is_panning:
+            return
+        tip = self._get_bw_tooltip()
+        if tip is not None:
+            tip.show_global(self._tooltip_pending_text, self._tooltip_pending_pos)
+
+    def _hide_bw_tooltip(self) -> None:
+        self._tooltip_timer.stop()
+        self._tooltip_pending_text = ""
+        self._tooltip_pending_pos = None
+        self._tooltip_active_key = None
+        tip = self._get_bw_tooltip()
+        if tip is not None and tip.isVisible():
+            tip.hide()
+
+    def _on_user_manual_viewport_nav(self, *_args) -> None:
+        """Yields playback viewport auto-follow immediately whenever the user manually pans or zooms."""
+        mw = self.main_window
+        ap = getattr(mw, "audio_preview", None) if mw is not None else None
+        tgl = getattr(ap, "tgl_centered", None) if ap is not None else None
+        if tgl is not None and getattr(tgl, "isChecked", lambda: False)():
+            try:
+                tgl.setChecked(False)
+            except Exception:
+                pass
 
     # -------------------------------------------------------------------------
     # Public API
@@ -390,11 +482,20 @@ class WaveformTimelineWidget(QWidget):
 
     def set_words_data(self, words_data: Optional[List[Dict[str, Any]]]) -> None:
         """
-        Passes transcript words to calculate visual cut ranges (Solid vs Hatched).
+        Passes transcript words to calculate visual cut ranges (Solid vs Hatched)
+        and refreshes cached alignment offset so paintEvent never reads disk.
         """
         if words_data is not self._words_data:
             self.clear_pending_locks()
         self._words_data = words_data or []
+        if self._words_data and isinstance(self._words_data[0], dict) and self._words_data[0].get("meta_asr_version") == 2:
+            self._cached_default_offset = 0.0
+        elif self.main_window and hasattr(self.main_window, "engine") and self.main_window.engine:
+            try:
+                _p = self.main_window.engine.load_preferences() or {}
+                self._cached_default_offset = float(_p.get("offset", 0.133))
+            except Exception:
+                self._cached_default_offset = 0.0
         self._recalculate_cut_ranges()
         self._needs_pixmap_rebuild = True
         self.update()
@@ -530,7 +631,8 @@ class WaveformTimelineWidget(QWidget):
     def set_playhead_time(self, seconds: float) -> None:
         """
         Updates the playhead position in seconds and requests an ultra-fast repaint.
-        Called on playback tick (60 FPS) without rebuilding the waveform pixmap!
+        Called on playback tick (60-144 FPS) without rebuilding the waveform pixmap!
+        INVARIANT (4A): Never hijack/auto-scroll viewport when Keep Centered is OFF.
         """
         seconds = max(0.0, seconds)
         if self._duration > 0:
@@ -539,25 +641,26 @@ class WaveformTimelineWidget(QWidget):
         if is_transcribing and self._transcribed_until_s is not None:
             seconds = min(self._transcribed_until_s, seconds)
 
-        if abs(self._playhead_time - seconds) > 0.001:
+        if abs(self._playhead_time - seconds) > 0.0005:
             self._playhead_time = seconds
 
-            # Auto-scroll if keep centered is checked or playhead leaves viewport during playback
-            if self._duration > 0 and self._zoom_level > 1.01:
-                vis_dur = self.visible_duration()
-                t0 = self._view_start_time
-                t1 = t0 + vis_dur
-
+            # Auto-scroll ONLY when Keep Centered is explicitly enabled and user isn't interacting
+            if (
+                self._duration > 0
+                and self._zoom_level > 1.01
+                and not self._is_scrubbing
+                and not self._is_panning
+                and self._active_drag is None
+            ):
                 keep_centered = False
                 if self.main_window and hasattr(self.main_window, 'audio_preview') and self.main_window.audio_preview:
-                    keep_centered = getattr(self.main_window.audio_preview.tgl_centered, 'isChecked', lambda: False)()
+                    keep_centered = bool(getattr(self.main_window.audio_preview.tgl_centered, 'isChecked', lambda: False)())
 
                 if keep_centered:
-                    if seconds < t0 + vis_dur * 0.2 or seconds > t0 + vis_dur * 0.8:
+                    vis_dur = self.visible_duration()
+                    t0 = self._view_start_time
+                    if seconds < t0 + vis_dur * 0.15 or seconds > t0 + vis_dur * 0.85:
                         self.scroll_to_time(seconds - vis_dur * 0.5)
-                else:
-                    if seconds > t1 or seconds < t0:
-                        self.scroll_to_time(seconds - vis_dur * 0.1)
 
             self.update()
 
@@ -574,11 +677,15 @@ class WaveformTimelineWidget(QWidget):
 
     def clear(self) -> None:
         """Resets waveform data and playhead state."""
+        self._hide_bw_tooltip()
         self.clear_pending_locks()
         self._hover_handle = None
+        self._hover_word_idx = None
         self._active_drag = None
+        self._snap_indicator = None
         self._padlock_hitboxes.clear()
         self._line_hitboxes.clear()
+        self._word_span_hitboxes.clear()
         self._peaks = None
         self._audio_path = None
         self._duration = 0.0
@@ -605,8 +712,8 @@ class WaveformTimelineWidget(QWidget):
 
     def set_zoom(self, zoom: float, center_time: Optional[float] = None) -> None:
         """
-        Sets zoom level and maintains relative cursor position in viewport.
-        Allows zooming in so deeply that individual peaks/nodes can be seen (down to 0.2s visible).
+        Sets zoom level and maintains relative anchor position in viewport.
+        Allows zooming in deeply (down to 0.2s visible).
         """
         if self._duration <= 0:
             self._zoom_level = 1.0
@@ -617,13 +724,17 @@ class WaveformTimelineWidget(QWidget):
             return
 
         max_zoom = max(1.0, self._duration / 0.2)
-        new_zoom = max(1.0, min(max_zoom, zoom))
+        new_zoom = max(1.0, min(max_zoom, float(zoom)))
 
         old_vis_dur = self.visible_duration()
         new_vis_dur = max(0.2, self._duration / new_zoom)
 
         if center_time is None:
-            center_time = self._playhead_time
+            # Prefer centering around playhead if visible, else viewport center
+            if self._view_start_time <= self._playhead_time <= self._view_start_time + old_vis_dur:
+                center_time = self._playhead_time
+            else:
+                center_time = self._view_start_time + old_vis_dur * 0.5
 
         ratio = (center_time - self._view_start_time) / max(0.001, old_vis_dur)
         ratio = max(0.0, min(1.0, ratio))
@@ -638,10 +749,10 @@ class WaveformTimelineWidget(QWidget):
         self.update()
 
     def zoom_in(self) -> None:
-        self.set_zoom(self._zoom_level * 1.5, center_time=self._playhead_time)
+        self.set_zoom(self._zoom_level * 1.45)
 
     def zoom_out(self) -> None:
-        self.set_zoom(self._zoom_level / 1.5, center_time=self._playhead_time)
+        self.set_zoom(self._zoom_level / 1.45)
 
     def zoom_fit(self) -> None:
         self.set_zoom(1.0, center_time=0.0)
@@ -649,10 +760,50 @@ class WaveformTimelineWidget(QWidget):
     def scroll_to_time(self, t: float) -> None:
         vis_dur = self.visible_duration()
         max_start = max(0.0, self._duration - vis_dur)
-        self._view_start_time = max(0.0, min(max_start, t))
-        self._sync_scrollbar()
-        self._needs_pixmap_rebuild = True
-        self.update()
+        new_start = max(0.0, min(max_start, float(t)))
+        if abs(new_start - self._view_start_time) > 1e-6:
+            self._view_start_time = new_start
+            self._sync_scrollbar()
+            self._needs_pixmap_rebuild = True
+            self.update()
+
+    def jump_to_adjacent_word(self, direction: int) -> bool:
+        """Moves playhead to the previous (-1) or next (+1) transcript word start."""
+        if not self._words_data or self._duration <= 0:
+            return False
+        starts = sorted({
+            float(w.get("anchor_start", float(w.get("start", 0.0)) + self._cached_default_offset))
+            for w in self._words_data
+            if isinstance(w, dict) and w.get("type") != "silence"
+        })
+        if not starts:
+            return False
+        cur = self._playhead_time
+        target = None
+        if direction < 0:
+            for s in reversed(starts):
+                if s < cur - 0.015:
+                    target = s
+                    break
+            if target is None:
+                target = starts[0]
+        else:
+            for s in starts:
+                if s > cur + 0.015:
+                    target = s
+                    break
+            if target is None:
+                target = starts[-1]
+
+        target = max(0.0, min(self._duration, target))
+        self._playhead_time = target
+        vis_dur = self.visible_duration()
+        if target < self._view_start_time or target > self._view_start_time + vis_dur:
+            self.scroll_to_time(target - vis_dur * 0.35)
+        else:
+            self.update()
+        self.seek_requested.emit(target, False)
+        return True
 
     def _sync_scrollbar(self) -> None:
         if not hasattr(self, 'scrollbar'):
@@ -663,7 +814,7 @@ class WaveformTimelineWidget(QWidget):
             self.scrollbar.setEnabled(False)
             self.scrollbar.blockSignals(True)
             self.scrollbar.setRange(0, 0)
-            self.scrollbar.setPageStep(1000)
+            self.scrollbar.setPageStep(self._SCROLL_RES)
             self.scrollbar.setValue(0)
             self.scrollbar.blockSignals(False)
             self.scrollbar.hide()
@@ -671,12 +822,12 @@ class WaveformTimelineWidget(QWidget):
             self.scrollbar.setEnabled(True)
             self.scrollbar.show()
             page_ratio = min(1.0, vis_dur / max(0.001, self._duration))
-            page_step = max(1, int(page_ratio * 1000))
-            max_scroll = max(0, 1000 - page_step)
+            page_step = max(10, int(round(page_ratio * self._SCROLL_RES)))
+            max_scroll = max(1, self._SCROLL_RES - page_step)
             self.scrollbar.blockSignals(True)
             self.scrollbar.setRange(0, max_scroll)
             self.scrollbar.setPageStep(page_step)
-            val = int((self._view_start_time / max_start) * max_scroll) if max_start > 0 else 0
+            val = int(round((self._view_start_time / max_start) * max_scroll)) if max_start > 0 else 0
             self.scrollbar.setValue(max(0, min(max_scroll, val)))
             self.scrollbar.blockSignals(False)
 
@@ -714,25 +865,111 @@ class WaveformTimelineWidget(QWidget):
     # Pre-rendered Waveform Cache (QPixmap)
     # -------------------------------------------------------------------------
 
+    def _get_ruler_rect(self) -> QRectF:
+        """Top Time Ruler + dedicated Padlock Lane sitting cleanly above the waveform clip."""
+        m_x = float(config.S(8))
+        ruler_h = float(config.S(36))
+        available_w = max(10.0, float(self.width()) - 2.0 * m_x)
+        return QRectF(m_x, float(config.S(2)), available_w, ruler_h)
+
     def _get_clip_rect(self) -> QRectF:
-        """Calculates the Fairlight clip ribbon rectangle inside the widget taking ~70% of widget height."""
+        """Calculates the Fairlight audio clip ribbon rectangle below the top ruler and above the scrollbar."""
         m_x = float(config.S(8))
         h = float(self.height())
-        sb_h = float(config.S(7)) if (hasattr(self, 'scrollbar') and self.scrollbar.isVisible()) else 0.0
-
-        usable_h = max(20.0, h - sb_h)
-        # Bounded to 70% of available height with balanced top/bottom margin
-        clip_h = round(usable_h * 0.70)
-        clip_y = round((usable_h - clip_h) / 2.0)
-
+        ruler = self._get_ruler_rect()
+        top_y = ruler.bottom() + float(config.S(3))
+        sb_h = float(config.S(14)) if (hasattr(self, 'scrollbar') and self.scrollbar.isVisible()) else float(config.S(6))
+        clip_h = max(44.0, h - top_y - sb_h)
         available_w = max(10.0, float(self.width()) - 2.0 * m_x)
-        return QRectF(m_x, clip_y, available_w, clip_h)
+        return QRectF(m_x, top_y, available_w, clip_h)
+
+    def _paint_time_ruler(self, painter: QPainter, ruler_rect: QRectF, vis_dur: float, t_start: float) -> None:
+        """Renders crisp NLE time ruler ticks and labels above the waveform."""
+        rx = ruler_rect.x()
+        ry = ruler_rect.y()
+        rw = ruler_rect.width()
+        rh = ruler_rect.height()
+
+        # Subtle ruler header strip
+        painter.fillRect(QRectF(0.0, 0.0, float(self.width()), ruler_rect.bottom() + 1.0), QColor("#121418"))
+        painter.setPen(QPen(QColor("#262a31"), 1.0))
+        painter.drawLine(QPointF(0.0, ruler_rect.bottom() + 1.0), QPointF(float(self.width()), ruler_rect.bottom() + 1.0))
+
+        if self._duration <= 0 or vis_dur <= 0 or rw <= 20:
+            return
+
+        # Choose clean NLE major tick interval based on pixels per second
+        px_per_sec = rw / vis_dur
+        min_major_px = float(config.S(78))
+        candidates = (0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0)
+        major_step = candidates[-1]
+        for cand in candidates:
+            if cand * px_per_sec >= min_major_px:
+                major_step = cand
+                break
+
+        minor_divs = 5 if major_step in (0.5, 1.0, 5.0, 10.0, 30.0, 60.0) else 4
+        minor_step = major_step / float(minor_divs)
+
+        # Keep clear of top-right zoom controls
+        ctrl_right_guard = (
+            float(self.zoom_ctrl_widget.x()) - float(config.S(8))
+            if hasattr(self, "zoom_ctrl_widget") and self.zoom_ctrl_widget.isVisible()
+            else rx + rw
+        )
+
+        ruler_font = config.make_font("JetBrains Mono", 7.2)
+        if not ruler_font.exactMatch():
+            ruler_font = config.make_font("Consolas", 7.2)
+        painter.setFont(ruler_font)
+        fm = painter.fontMetrics()
+
+        first_minor = math.floor(t_start / minor_step) * minor_step
+        t_end = t_start + vis_dur
+        n_ticks = int(math.ceil((t_end - first_minor) / minor_step)) + 2
+        n_ticks = min(n_ticks, 600)
+
+        minor_pen = QPen(QColor("#2c313a"), 1.0)
+        major_pen = QPen(QColor("#4c5563"), 1.0)
+        label_col = QColor("#8f98a6")
+        last_lbl_right = -1e9
+
+        for k in range(n_ticks):
+            tick_t = first_minor + k * minor_step
+            if tick_t < t_start - 1e-6 or tick_t > t_end + 1e-6:
+                continue
+            tx = rx + ((tick_t - t_start) / vis_dur) * rw
+            if tx < rx or tx > rx + rw:
+                continue
+            ratio_major = tick_t / major_step
+            is_major = abs(ratio_major - round(ratio_major)) < 1e-3
+
+            if is_major:
+                painter.setPen(major_pen)
+                painter.drawLine(QPointF(tx, ry + rh - float(config.S(8))), QPointF(tx, ry + rh))
+                if tx + float(config.S(34)) < ctrl_right_guard and tx >= last_lbl_right + float(config.S(6)):
+                    t_pos = max(0.0, tick_t)
+                    mm = int(t_pos // 60)
+                    ss = t_pos - mm * 60.0
+                    if major_step < 1.0:
+                        lbl = f"{mm:02d}:{ss:04.1f}" if major_step >= 0.1 else f"{mm:02d}:{ss:05.2f}"
+                    else:
+                        lbl = f"{mm:02d}:{int(round(ss)) % 60:02d}"
+                        if int(round(ss)) >= 60:
+                            lbl = f"{mm + 1:02d}:00"
+                    tw = float(fm.horizontalAdvance(lbl))
+                    painter.setPen(label_col)
+                    painter.drawText(QPointF(tx + float(config.S(3)), ry + float(config.S(10))), lbl)
+                    last_lbl_right = tx + float(config.S(3)) + tw
+            else:
+                painter.setPen(minor_pen)
+                painter.drawLine(QPointF(tx, ry + rh - float(config.S(4))), QPointF(tx, ry + rh))
 
     def _rebuild_waveform_pixmap(self) -> None:
         """
-        Pre-renders the Fairlight clip background, waveform geometry, cut hatching,
-        and bottom clip badge into a QPixmap.
-        Executes only on resize or data changes, keeping paintEvent < 0.2ms!
+        Pre-renders the Time Ruler, Fairlight clip background, vectorized NumPy waveform
+        silhouette, cut hatching, and bottom clip badge into a QPixmap.
+        Fast vectorized NumPy executes in ~1ms, keeping zoom/pan silky smooth at 60-144 FPS.
         """
         w = max(1, self.width())
         h = max(1, self.height())
@@ -746,6 +983,7 @@ class WaveformTimelineWidget(QWidget):
         painter.setRenderHint(QPainter.Antialiasing, True)
         painter.setRenderHint(QPainter.TextAntialiasing, True)
 
+        ruler_rect = self._get_ruler_rect()
         clip_rect = self._get_clip_rect()
         rx = clip_rect.x()
         ry = clip_rect.y()
@@ -753,15 +991,13 @@ class WaveformTimelineWidget(QWidget):
         rh = clip_rect.height()
         radius = float(config.S(4))
 
-        # 1. Dark timeline track lane background
-        bg_container = QRectF(0, 0, w, h)
-        painter.fillRect(bg_container, QColor("#151515"))
+        vis_dur = self.visible_duration()
+        t_start = self._view_start_time
+        t_end = t_start + vis_dur
 
-        # Subtle timeline track boundary separator lines top and bottom
-        track_pen = QPen(QColor("#242424"), 1.0)
-        painter.setPen(track_pen)
-        painter.drawLine(QPointF(0, ry - float(config.S(3))), QPointF(w, ry - float(config.S(3))))
-        painter.drawLine(QPointF(0, ry + rh + float(config.S(3))), QPointF(w, ry + rh + float(config.S(3))))
+        # 1. Dark timeline track lane background + crisp NLE Top Time Ruler
+        painter.fillRect(QRectF(0, 0, w, h), QColor("#15171b"))
+        self._paint_time_ruler(painter, ruler_rect, vis_dur, t_start)
 
         # 2. Fairlight Audio Clip Ribbon
         clip_path = QPainterPath()
@@ -770,14 +1006,9 @@ class WaveformTimelineWidget(QWidget):
         painter.save()
         painter.setClipPath(clip_path)
 
-        vis_dur = self.visible_duration()
-        t_start = self._view_start_time
-        t_end = t_start + vis_dur
-
         # 3. Draw Solid Timeline Segments (DaVinci Resolve Style Solid Colors)
         segments = self._timeline_segments
         if not segments:
-            # Default normal Fairlight clip
             painter.fillRect(clip_rect, RESOLVE_CLIP_COLORS["normal"])
         else:
             for seg in segments:
@@ -791,106 +1022,92 @@ class WaveformTimelineWidget(QWidget):
                 seg_rect = QRectF(x0, ry, seg_w, rh)
 
                 if seg["is_cut"]:
-                    # Cut elements: clean, matte disabled charcoal grey (matches DaVinci Resolve disabled clips)
                     painter.fillRect(seg_rect, QColor(36, 38, 42))
-                    # Subtle dark seam borders
                     painter.setPen(QPen(QColor(24, 25, 28), 1.0))
                     painter.drawLine(QPointF(x0, ry), QPointF(x1, ry))
                     painter.drawLine(QPointF(x0, ry + rh), QPointF(x1, ry + rh))
                 else:
-                    # Base clip color
                     painter.fillRect(seg_rect, seg["color"])
-                    # Subtle top highlight
                     painter.setPen(QPen(seg["color"].lighter(112), 1.0))
                     painter.drawLine(QPointF(x0, ry), QPointF(x1, ry))
-                    # Subtle bottom shadow
                     painter.setPen(QPen(seg["color"].darker(118), 1.0))
                     painter.drawLine(QPointF(x0, ry + rh), QPointF(x1, ry + rh))
 
         # 4. Subtle horizontal audio midline (0dB baseline)
         mid_y = ry + rh / 2.0
-        # Scaled to 0.60 for natural breathing room above and below waveform
-        half_h = (rh / 2.0) * 0.60
+        half_h = (rh / 2.0) * 0.64
 
         midline_pen = QPen(QColor(22, 54, 38, 140), 1.0, Qt.SolidLine)
         painter.setPen(midline_pen)
         painter.drawLine(QPointF(rx, mid_y), QPointF(rx + rw, mid_y))
 
-        # 5. Draw Waveform Silhouette (Continuous, interpolated silhouette matching DaVinci Resolve)
+        # 5. Vectorized NumPy Waveform Silhouette (10-30x faster than Python per-pixel loop)
         if self._peaks is not None and self._peaks.num_points > 0 and self._duration > 0:
             num_cols = max(1, int(rw))
             pts_per_sec = float(self._peaks.points_per_second)
-            total_pts = self._peaks.num_points
-            peaks_max = self._peaks.peaks_max
-            peaks_min = self._peaks.peaks_min
-
-            def scale_amp(v: float) -> float:
-                if abs(v) < 1e-4:
-                    return 0.0
-                return float(np.sign(v) * (abs(v) ** 0.65))
-
-            top_pts = []
-            bot_pts = []
+            total_pts = int(self._peaks.num_points)
+            peaks_max = np.asarray(self._peaks.peaks_max, dtype=np.float32)
+            peaks_min = np.asarray(self._peaks.peaks_min, dtype=np.float32)
 
             dt_per_pixel = vis_dur / float(num_cols)
-            is_zoomed_in = (dt_per_pixel * pts_per_sec) < 1.5
+            cols = np.arange(num_cols, dtype=np.float64)
+            x_vals = rx + cols + 0.5
 
-            for col in range(num_cols):
-                t_mid = t_start + (col + 0.5) * dt_per_pixel
-                x_val = rx + col + 0.5
-
-                if is_zoomed_in:
-                    # Continuous linear interpolation between peak samples eliminates blocky steps
-                    exact_idx = t_mid * pts_per_sec
-                    idx0 = max(0, min(total_pts - 1, int(exact_idx)))
-                    idx1 = min(total_pts - 1, idx0 + 1)
-                    frac = exact_idx - idx0
-
-                    v_max = (1.0 - frac) * float(peaks_max[idx0]) + frac * float(peaks_max[idx1])
-                    v_min = (1.0 - frac) * float(peaks_min[idx0]) + frac * float(peaks_min[idx1])
+            if (dt_per_pixel * pts_per_sec) < 1.5:
+                exact_idx = np.clip((t_start + (cols + 0.5) * dt_per_pixel) * pts_per_sec, 0.0, float(total_pts - 1))
+                idx0 = np.floor(exact_idx).astype(np.int64)
+                idx1 = np.minimum(total_pts - 1, idx0 + 1)
+                frac = (exact_idx - idx0).astype(np.float32)
+                v_max = (1.0 - frac) * peaks_max[idx0] + frac * peaks_max[idx1]
+                v_min = (1.0 - frac) * peaks_min[idx0] + frac * peaks_min[idx1]
+            else:
+                edges = np.linspace(t_start * pts_per_sec, t_end * pts_per_sec, num_cols + 1)
+                starts = np.clip(np.floor(edges[:-1]).astype(np.int64), 0, total_pts - 1)
+                ends = np.clip(np.ceil(edges[1:]).astype(np.int64), starts + 1, total_pts)
+                # Fast reduceat when monotonic; safe fallback if any duplicate start
+                if num_cols > 1 and np.all(starts[1:] > starts[:-1]):
+                    v_max = np.maximum.reduceat(peaks_max, starts)
+                    v_min = np.minimum.reduceat(peaks_min, starts)
+                    # Clamp last bin to ends[-1]
+                    if ends[-1] < total_pts and ends[-1] > starts[-1]:
+                        v_max[-1] = float(np.max(peaks_max[starts[-1]:ends[-1]]))
+                        v_min[-1] = float(np.min(peaks_min[starts[-1]:ends[-1]]))
                 else:
-                    t0 = t_start + col * dt_per_pixel
-                    t1 = t0 + dt_per_pixel
-                    p_min, p_max, _, _ = self._peaks.get_visible_peaks(t0, t1)
-                    if len(p_max) > 0:
-                        v_max = float(np.max(p_max))
-                        v_min = float(np.min(p_min))
-                    else:
-                        v_max = 0.0
-                        v_min = 0.0
+                    exact_idx = np.clip((t_start + (cols + 0.5) * dt_per_pixel) * pts_per_sec, 0.0, float(total_pts - 1)).astype(np.int64)
+                    v_max = peaks_max[exact_idx]
+                    v_min = peaks_min[exact_idx]
 
-                if abs(v_max) < 0.002 and abs(v_min) < 0.002:
-                    s_max = 0.003
-                    s_min = -0.003
-                else:
-                    s_max = scale_amp(v_max)
-                    s_min = scale_amp(v_min)
+            abs_max = np.abs(v_max)
+            abs_min = np.abs(v_min)
+            quiet = (abs_max < 0.002) & (abs_min < 0.002)
+            s_max = np.where(abs_max < 1e-4, 0.0, np.sign(v_max) * np.power(np.maximum(abs_max, 1e-8), 0.65))
+            s_min = np.where(abs_min < 1e-4, 0.0, np.sign(v_min) * np.power(np.maximum(abs_min, 1e-8), 0.65))
+            s_max = np.where(quiet, 0.003, s_max)
+            s_min = np.where(quiet, -0.003, s_min)
 
-                y_top = mid_y - (s_max * half_h)
-                y_bot = mid_y - (s_min * half_h)
+            y_top = mid_y - (s_max * half_h)
+            y_bot = mid_y - (s_min * half_h)
+            thin = (y_bot - y_top) < 1.0
+            y_top = np.where(thin, mid_y - 0.5, y_top)
+            y_bot = np.where(thin, mid_y + 0.5, y_bot)
 
-                if y_bot - y_top < 1.0:
-                    y_top = mid_y - 0.5
-                    y_bot = mid_y + 0.5
+            x_list = x_vals.tolist()
+            yt_list = y_top.tolist()
+            yb_list = y_bot.tolist()
 
-                top_pts.append(QPointF(x_val, y_top))
-                bot_pts.append(QPointF(x_val, y_bot))
+            wf_poly = QPolygonF()
+            wf_poly.reserve(num_cols * 2)
+            for xv, ytv in zip(x_list, yt_list):
+                wf_poly.append(QPointF(xv, ytv))
+            for idx_r in range(num_cols - 1, -1, -1):
+                wf_poly.append(QPointF(x_list[idx_r], yb_list[idx_r]))
 
-            if top_pts:
-                wf_poly = QPolygonF()
-                for pt in top_pts:
-                    wf_poly.append(pt)
-                for pt in reversed(bot_pts):
-                    wf_poly.append(pt)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QBrush(QColor("#f0fcf6")))
+            painter.drawPolygon(wf_poly)
 
-                # Solid filled continuous silhouette in crisp off-white / pale mint (#f0fcf6)
-                painter.setPen(Qt.NoPen)
-                painter.setBrush(QBrush(QColor("#f0fcf6")))
-                painter.drawPolygon(wf_poly)
-
-                # Clean razor center trace across silence/quiet portions
-                painter.setPen(QPen(QColor("#f0fcf6"), 1.0))
-                painter.drawLine(QPointF(rx, mid_y), QPointF(rx + rw, mid_y))
+            painter.setPen(QPen(QColor("#f0fcf6"), 1.0))
+            painter.drawLine(QPointF(rx, mid_y), QPointF(rx + rw, mid_y))
 
             # Clean cut overlay: mute waveform to dark slate and apply zoom-dependent progressive hatching
             # Zoom-based smooth Anti-Moiré Level-Of-Detail:
@@ -1057,52 +1274,114 @@ class WaveformTimelineWidget(QWidget):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        sb_h = config.S(7)
+        sb_h = config.S(8)
         m_x = config.S(8)
         if hasattr(self, 'scrollbar'):
             self.scrollbar.setGeometry(
                 m_x,
-                self.height() - sb_h - config.S(3),
+                self.height() - sb_h - config.S(2),
                 max(10, self.width() - 2 * m_x),
                 sb_h,
             )
             self._sync_scrollbar()
         if hasattr(self, 'zoom_ctrl_widget'):
-            ctrl_w = config.S(80)
-            ctrl_h = config.S(18)
+            ctrl_h = config.S(19)
+            ctrl_w = (
+                self.btn_zoom_out.width()
+                + self.btn_zoom_fit.width()
+                + self.btn_zoom_in.width()
+                + config.S(8)
+            )
+            ruler = self._get_ruler_rect()
             self.zoom_ctrl_widget.setGeometry(
-                self.width() - ctrl_w - config.S(12),
-                config.S(2),
+                int(self.width() - ctrl_w - config.S(10)),
+                int(ruler.y() + config.S(1)),
                 ctrl_w,
                 ctrl_h,
             )
         self._needs_pixmap_rebuild = True
 
     def wheelEvent(self, event) -> None:
-        delta = event.angleDelta().y()
-        if abs(delta) < 1:
-            delta = event.angleDelta().x()
-        if delta == 0 or self._duration <= 0:
+        """
+        4A NLE Wheel Navigation:
+        - Ctrl + Wheel: smooth cursor-centered zoom
+        - Alt + Wheel / Shift + Wheel / plain Wheel / horizontal touchpad scroll: smooth horizontal pan
+        """
+        dy = event.angleDelta().y()
+        dx = event.angleDelta().x()
+        if dy == 0 and dx == 0 or self._duration <= 0:
             return
+
+        self._hide_bw_tooltip()
+        self._on_user_manual_viewport_nav()
 
         clip_rect = self._get_clip_rect()
         pos_x = event.position().x()
+        mods = event.modifiers()
 
-        if event.modifiers() & (Qt.ControlModifier | Qt.AltModifier):
-            # Zoom centered at cursor position
+        if (mods & Qt.ControlModifier) and dy != 0:
             rx = clip_rect.x()
             rw = clip_rect.width()
             vis_dur = self.visible_duration()
             cursor_ratio = max(0.0, min(1.0, (pos_x - rx) / max(1.0, rw)))
             t_cursor = self._view_start_time + cursor_ratio * vis_dur
 
-            factor = 1.3 if delta > 0 else (1.0 / 1.3)
+            steps = dy / 120.0
+            factor = 1.28 ** steps
             self.set_zoom(self._zoom_level * factor, center_time=t_cursor)
-        else:
-            # Horizontal Pan
-            vis_dur = self.visible_duration()
-            pan_s = (vis_dur * 0.15) * (-1 if delta > 0 else 1)
+            event.accept()
+            return
+
+        # Horizontal pan (supports Alt+Wheel, Shift+Wheel, plain Wheel, and native horizontal trackpad)
+        delta = dx if (dx != 0 and abs(dx) >= abs(dy)) else dy
+        if delta == 0:
+            return
+        vis_dur = self.visible_duration()
+        if self._zoom_level > 1.01:
+            steps = delta / 120.0
+            pan_s = -(steps * vis_dur * 0.14)
             self.scroll_to_time(self._view_start_time + pan_s)
+        event.accept()
+
+    def keyPressEvent(self, event) -> None:
+        key = event.key()
+        mods = event.modifiers()
+        if key in (Qt.Key_Plus, Qt.Key_Equal):
+            self._on_user_manual_viewport_nav()
+            self.zoom_in()
+            event.accept()
+            return
+        if key == Qt.Key_Minus:
+            self._on_user_manual_viewport_nav()
+            self.zoom_out()
+            event.accept()
+            return
+        if key == Qt.Key_Z and (mods & Qt.ShiftModifier) and not (mods & Qt.ControlModifier):
+            self._on_user_manual_viewport_nav()
+            self.zoom_fit()
+            event.accept()
+            return
+        if key == Qt.Key_Comma:
+            self.jump_to_adjacent_word(-1)
+            event.accept()
+            return
+        if key == Qt.Key_Period:
+            self.jump_to_adjacent_word(1)
+            event.accept()
+            return
+        if key == Qt.Key_Home and self._duration > 0:
+            self._playhead_time = 0.0
+            self.scroll_to_time(0.0)
+            self.seek_requested.emit(0.0, False)
+            event.accept()
+            return
+        if key == Qt.Key_End and self._duration > 0:
+            self._playhead_time = self._duration
+            self.scroll_to_time(max(0.0, self._duration - self.visible_duration()))
+            self.seek_requested.emit(self._duration, False)
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def paintEvent(self, event) -> None:
         if self._needs_pixmap_rebuild or self._waveform_pixmap is None:
@@ -1112,10 +1391,11 @@ class WaveformTimelineWidget(QWidget):
         painter.setRenderHint(QPainter.Antialiasing, True)
         painter.setRenderHint(QPainter.TextAntialiasing, True)
 
-        # 1. Blit pre-rendered waveform pixmap (ultra-fast, ~0.05ms)
+        # 1. Blit pre-rendered ruler + waveform pixmap (ultra-fast, ~0.05ms)
         if self._waveform_pixmap is not None:
             painter.drawPixmap(0, 0, self._waveform_pixmap)
 
+        ruler_rect = self._get_ruler_rect()
         clip_rect = self._get_clip_rect()
         rx = clip_rect.x()
         ry = clip_rect.y()
@@ -1135,19 +1415,27 @@ class WaveformTimelineWidget(QWidget):
                 untrans_left = max(rx, prog_x)
                 untrans_w = (rx + rw) - untrans_left
                 if untrans_w > 0:
-                    # Inactive greyout wash over untranscribed territory
                     painter.fillRect(QRectF(untrans_left, ry, untrans_w, rh), QColor(22, 22, 26, 215))
 
-                # Sleek, subtle solid boundary line at the live transcription front
                 if rx <= prog_x <= rx + rw:
                     pen_trans = QPen(QColor(65, 65, 75, 230), float(config.S(1.5)), Qt.SolidLine)
                     painter.setPen(pen_trans)
                     painter.drawLine(QPointF(prog_x, ry), QPointF(prog_x, ry + rh))
 
-        # 1.6 Live Interactive Word Boundaries + Padlocks (Zoomed View)
-        self._paint_word_boundaries(painter, clip_rect)
+        # 1.6 Live Interactive Word Boundaries + Hover Span + ABOVE-Waveform SVG Padlocks
+        self._paint_word_boundaries(painter, clip_rect, ruler_rect)
 
-        # 2. Draw DaVinci Resolve Style Playhead (downward pentagon chevron head + vertical hairline)
+        # 1.7 Magnetic Snap Guide Glow during active boundary drag
+        if self._active_drag is not None and self._snap_indicator is not None and self._duration > 0:
+            snap_t, _snap_kind = self._snap_indicator
+            vis_dur = self.visible_duration()
+            t_start = self._view_start_time
+            if t_start <= snap_t <= t_start + vis_dur:
+                sx = rx + ((snap_t - t_start) / vis_dur) * rw
+                painter.setPen(QPen(QColor(82, 230, 255, 210), float(config.S(1.4)), Qt.DotLine))
+                painter.drawLine(QPointF(sx, ruler_rect.bottom()), QPointF(sx, ry + rh))
+
+        # 2. Draw DaVinci Resolve Style Playhead (head anchored cleanly in Top Ruler above clip)
         if self._duration > 0:
             vis_dur = self.visible_duration()
             t_start = self._view_start_time
@@ -1157,37 +1445,45 @@ class WaveformTimelineWidget(QWidget):
                 pct = (self._playhead_time - t_start) / vis_dur
                 playhead_x = rx + (pct * rw)
 
-                # Playhead geometry (DaVinci Resolve vector shape)
-                hw = float(config.S(5.5))        # Half width of top bar
-                stem_h = float(config.S(5.0))    # Height of vertical side edges
-                head_h = float(config.S(12.0))   # Total height to downward tip
+                hw = float(config.S(6.0))
+                stem_h = float(config.S(6.0))
+                head_h = float(config.S(12.0))
+                head_top = ruler_rect.bottom() - head_h + float(config.S(2.0))
 
                 head_poly = QPolygonF([
-                    QPointF(playhead_x - hw, ry),
-                    QPointF(playhead_x + hw, ry),
-                    QPointF(playhead_x + hw, ry + stem_h),
-                    QPointF(playhead_x, ry + head_h),
-                    QPointF(playhead_x - hw, ry + stem_h),
+                    QPointF(playhead_x - hw, head_top),
+                    QPointF(playhead_x + hw, head_top),
+                    QPointF(playhead_x + hw, head_top + stem_h),
+                    QPointF(playhead_x, head_top + head_h),
+                    QPointF(playhead_x - hw, head_top + stem_h),
                 ])
 
-                # Vertical hairline extending from tip down to bottom of clip
+                # Vertical hairline extending from ruler chevron down across clip
                 line_pen = QPen(QColor("#ff3824"), config.S(1.5))
                 painter.setPen(line_pen)
-                painter.drawLine(QPointF(playhead_x, ry + head_h), QPointF(playhead_x, ry + rh))
+                painter.drawLine(QPointF(playhead_x, head_top + head_h), QPointF(playhead_x, ry + rh))
 
-                # Draw solid Resolve playhead head
                 painter.setPen(QPen(QColor("#a82315"), config.S(0.8)))
                 painter.setBrush(QBrush(QColor("#ff3824")))
                 painter.drawPolygon(head_poly)
 
-            # Optional scrubbing or active boundary drag time tooltip
+            # Live scrubbing / boundary drag / hover timecode readout pill
             if self._active_drag is not None or self._is_scrubbing or self._hover_x is not None:
                 if self._active_drag is not None:
                     hover_t = float(self._active_drag["handle"].get("time", self._playhead_time))
                     hm, hs = divmod(int(hover_t), 60)
                     hms3 = int(round((hover_t - int(hover_t)) * 1000.0)) % 1000
-                    tc_str = f"{hm:02d}:{hs:02d}.{hms3:03d}"
-                    tip_border = QColor("#5ce192")
+                    snap_suffix = ""
+                    if self._snap_indicator is not None:
+                        snap_map = {
+                            "playhead": "SNAP",
+                            "orig": "ORIG",
+                            "cut": "SNAP",
+                            "valley": "SNAP",
+                        }
+                        snap_suffix = f"  [{snap_map.get(self._snap_indicator[1], 'SNAP')}]"
+                    tc_str = f"{hm:02d}:{hs:02d}.{hms3:03d}{snap_suffix}"
+                    tip_border = QColor("#52e6ff") if self._snap_indicator else QColor("#5ce192")
                 else:
                     hover_t = self._playhead_time if self._is_scrubbing else (
                         max(0.0, min(self._duration, t_start + ((self._hover_x - rx) / rw) * vis_dur))
@@ -1203,8 +1499,8 @@ class WaveformTimelineWidget(QWidget):
                     tc_font = config.make_font("Consolas", 7.5)
                 painter.setFont(tc_font)
                 fm = painter.fontMetrics()
-                box_w = fm.horizontalAdvance(tc_str) + config.S(8)
-                box_h = fm.height() + config.S(2)
+                box_w = fm.horizontalAdvance(tc_str) + config.S(10)
+                box_h = fm.height() + config.S(3)
 
                 tip_pct = (hover_t - t_start) / vis_dur
                 tip_center_x = rx + (tip_pct * rw)
@@ -1214,7 +1510,7 @@ class WaveformTimelineWidget(QWidget):
 
                 tip_path = QPainterPath()
                 tip_path.addRoundedRect(tip_rect, config.S(3), config.S(3))
-                painter.fillPath(tip_path, QColor(0, 0, 0, 215))
+                painter.fillPath(tip_path, QColor(12, 14, 18, 224))
                 painter.setPen(QPen(tip_border, 1.0))
                 painter.drawPath(tip_path)
 
@@ -1222,11 +1518,12 @@ class WaveformTimelineWidget(QWidget):
                 painter.drawText(tip_rect, Qt.AlignCenter, tc_str)
 
     # -------------------------------------------------------------------------
-    # Interactive Word Boundaries & Padlock Locking API
+    # Interactive Word Boundaries, Magnetic Snapping, Reset & Padlocks
     # -------------------------------------------------------------------------
 
     _TIMING_UNDO_KEYS = (
         "start", "end", "anchor_start", "seg_start", "seg_end",
+        "orig_start", "orig_end", "orig_anchor_start",
         "manual_locked_start", "manual_locked_end", "manual_time_edited",
     )
 
@@ -1282,8 +1579,111 @@ class WaveformTimelineWidget(QWidget):
                 "changes": pre_snap,
             })
 
+    def _ensure_original_timestamps(self, target_w: Dict[str, Any], edge: str) -> None:
+        """Records the original BadWords ASR timestamp once before the first manual move."""
+        if edge == "start":
+            if "orig_start" not in target_w:
+                target_w["orig_start"] = round(float(target_w.get("start", 0.0)), 4)
+            if "orig_anchor_start" not in target_w:
+                default_off = self._cached_default_offset
+                target_w["orig_anchor_start"] = round(
+                    float(target_w.get("anchor_start", float(target_w.get("start", 0.0)) + default_off)),
+                    4,
+                )
+        else:
+            if "orig_end" not in target_w:
+                target_w["orig_end"] = round(float(target_w.get("end", float(target_w.get("start", 0.0)) + 0.05)), 4)
+
+    def _handle_can_reset(self, handle: Dict[str, Any]) -> bool:
+        """Returns True if any target edge of handle has a recorded BadWords original timestamp or lock."""
+        for tw, edge in handle.get("targets", []):
+            if edge == "start":
+                if "orig_start" in tw and abs(float(tw.get("start", 0.0)) - float(tw["orig_start"])) > 1e-4:
+                    return True
+                if tw.get("manual_locked_start"):
+                    return True
+            else:
+                if "orig_end" in tw and abs(float(tw.get("end", 0.0)) - float(tw["orig_end"])) > 1e-4:
+                    return True
+                if tw.get("manual_locked_end"):
+                    return True
+        return bool(handle.get("is_locked") or handle.get("is_grace"))
+
+    def _snap_boundary_time(
+        self,
+        handle: Dict[str, Any],
+        raw_t: float,
+        vis_dur: float,
+        rw: float,
+        bypass_snap: bool = False,
+    ) -> Tuple[float, Optional[Tuple[float, str]]]:
+        """Applies subtle magnetic snapping (playhead, original timestamp, cut edges, quiet RMS valleys)."""
+        min_t = float(handle["min_t"])
+        max_t = float(handle["max_t"])
+        clamped_raw = max(min_t, min(max_t, float(raw_t)))
+        if bypass_snap or rw <= 10 or vis_dur <= 0:
+            return clamped_raw, None
+
+        snap_tol_s = (float(config.S(7.5)) / max(1.0, rw)) * vis_dur
+        candidates: List[Tuple[float, float, str]] = []  # (dist, time_s, kind)
+
+        # 1. Playhead snap
+        if min_t <= self._playhead_time <= max_t:
+            d = abs(clamped_raw - self._playhead_time)
+            if d <= snap_tol_s:
+                candidates.append((d * 0.85, self._playhead_time, "playhead"))
+
+        # 2. Original BadWords ASR timestamp snap
+        for tw, edge in handle.get("targets", []):
+            orig_k = "orig_start" if edge == "start" else "orig_end"
+            if orig_k in tw:
+                ot = float(tw[orig_k])
+                if min_t <= ot <= max_t:
+                    d = abs(clamped_raw - ot)
+                    if d <= snap_tol_s:
+                        candidates.append((d * 0.80, ot, "orig"))
+
+        # 3. Cut segment edges
+        for seg in self._timeline_segments:
+            if not seg.get("is_cut"):
+                continue
+            for edge_t in (float(seg.get("start_s", -1.0)), float(seg.get("end_s", -1.0))):
+                if min_t <= edge_t <= max_t:
+                    d = abs(clamped_raw - edge_t)
+                    if d <= snap_tol_s:
+                        candidates.append((d, edge_t, "cut"))
+
+        # 4. Quiet RMS valley snap (snaps cleanly to silent pause dips near cursor)
+        peaks = self._peaks
+        if peaks is not None and getattr(peaks, "peaks_rms", None) is not None:
+            rms = peaks.peaks_rms
+            pps = float(getattr(peaks, "points_per_second", 0) or 0)
+            if pps > 0 and len(rms) > 4:
+                win_s = min(0.055, snap_tol_s * 1.15)
+                lo_t = max(min_t, clamped_raw - win_s)
+                hi_t = min(max_t, clamped_raw + win_s)
+                i0 = max(0, int(lo_t * pps))
+                i1 = min(len(rms) - 1, int(hi_t * pps))
+                if i1 > i0 + 1:
+                    seg_rms = rms[i0 : i1 + 1]
+                    min_rel = int(np.argmin(seg_rms))
+                    min_val = float(seg_rms[min_rel])
+                    med_val = float(np.median(seg_rms))
+                    if med_val > 0.015 and min_val < med_val * 0.45:
+                        vt = (i0 + min_rel) / pps
+                        if min_t <= vt <= max_t:
+                            d = abs(clamped_raw - vt)
+                            if d <= snap_tol_s:
+                                candidates.append((d * 1.15, vt, "valley"))
+
+        if not candidates:
+            return clamped_raw, None
+        candidates.sort(key=lambda item: item[0])
+        _, best_t, best_kind = candidates[0]
+        return best_t, (best_t, best_kind)
+
     def _collect_word_handles(self, vis_dur: float, t_start: float, t_end: float, rx: float, rw: float) -> List[Dict[str, Any]]:
-        """Builds interactive word start, coupled-seam, and pause/trailing end handles."""
+        """Builds interactive word start, coupled-seam, and pause/trailing end handles without disk I/O."""
         if not self._show_word_bounds or not self._words_data or self._duration <= 0 or vis_dur > 28.0:
             return []
 
@@ -1296,15 +1696,7 @@ class WaveformTimelineWidget(QWidget):
         if not real_words:
             return []
 
-        prefs_live: Dict[str, Any] = {}
-        if self.main_window and hasattr(self.main_window, "engine") and self.main_window.engine:
-            try:
-                prefs_live = self.main_window.engine.load_preferences() or {}
-            except Exception:
-                prefs_live = {}
-        default_off = float(prefs_live.get("offset", 0.133))
-        if real_words[0].get("meta_asr_version") == 2:
-            default_off = 0.0
+        default_off = 0.0 if real_words[0].get("meta_asr_version") == 2 else self._cached_default_offset
 
         handles: List[Dict[str, Any]] = []
         n_words = len(real_words)
@@ -1348,19 +1740,26 @@ class WaveformTimelineWidget(QWidget):
                 kind = "start"
 
             x_s = rx + ((disp_s - t_start) / vis_dur) * rw
+            x_e_word = rx + ((raw_e - t_start) / vis_dur) * rw
             next_start_s = float(next_w.get("anchor_start", float(next_w.get("start", raw_e)) + default_off)) if next_w else raw_e
+            lbl = str(w.get("text", "")).strip() or "(...)"
             handles.append({
                 "id": f"{idx}:start",
                 "idx": idx,
                 "kind": kind,
                 "time": disp_s,
+                "word_start": disp_s,
+                "word_end": raw_e,
                 "x": x_s,
+                "word_x0": x_s,
+                "word_x1": x_e_word,
                 "min_t": min_t,
                 "max_t": max_t,
                 "targets": targets,
+                "primary_word": w,
                 "is_locked": is_locked,
                 "is_grace": is_grace,
-                "label": str(w.get("text", "")).strip(),
+                "label": lbl,
                 "next_anchor_s": next_start_s if next_w is not None else None,
             })
 
@@ -1380,22 +1779,35 @@ class WaveformTimelineWidget(QWidget):
                     "idx": idx,
                     "kind": "end",
                     "time": raw_e,
+                    "word_start": disp_s,
+                    "word_end": raw_e,
                     "x": x_e,
+                    "word_x0": x_s,
+                    "word_x1": x_e,
                     "min_t": end_min,
                     "max_t": end_max,
                     "targets": [(w, "end")],
+                    "primary_word": w,
                     "is_locked": bool(w.get("manual_locked_end")),
                     "is_grace": (id(w), "end") in self._pending_lock_edges,
                     "label": "",
+                    "owner_label": lbl,
                     "next_anchor_s": None,
                 })
 
         return handles
 
-    def _apply_handle_time(self, handle: Dict[str, Any], target_time_s: float, arm_grace: bool = True) -> float:
-        """Applies clamped boundary edit to target word(s) and refreshes timeline cuts."""
+    def _apply_handle_time(
+        self,
+        handle: Dict[str, Any],
+        target_time_s: float,
+        arm_grace: bool = True,
+        defer_recalc: bool = False,
+    ) -> float:
+        """Applies clamped boundary edit. When defer_recalc=True (active mouse drag), skips heavy cut/pixmap rebuild for 60-144 FPS."""
         clamped = round(max(float(handle["min_t"]), min(float(handle["max_t"]), float(target_time_s))), 4)
         for target_w, edge in handle["targets"]:
+            self._ensure_original_timestamps(target_w, edge)
             if edge == "start":
                 target_w["start"] = clamped
                 target_w["anchor_start"] = clamped
@@ -1408,26 +1820,40 @@ class WaveformTimelineWidget(QWidget):
             target_w["manual_time_edited"] = True
 
         handle["time"] = clamped
-        if arm_grace and self._pending_lock_edges:
+        if arm_grace and self._pending_lock_edges and not defer_recalc:
             self._auto_lock_timer.start()
 
+        if not defer_recalc:
+            self._recalculate_cut_ranges()
+            self._needs_pixmap_rebuild = True
+            if self.main_window and hasattr(self.main_window, "text_canvas") and self.main_window.text_canvas:
+                self.main_window.text_canvas.update()
+            self.word_timing_changed.emit()
+
+        self.update()
+        return clamped
+
+    def _finalize_drag_timing(self) -> None:
+        """Commits heavy cut recalculation + pixmap rebuild once on mouse release after smooth drag."""
+        if self._pending_lock_edges:
+            self._auto_lock_timer.start()
         self._recalculate_cut_ranges()
         self._needs_pixmap_rebuild = True
         if self.main_window and hasattr(self.main_window, "text_canvas") and self.main_window.text_canvas:
             self.main_window.text_canvas.update()
         self.word_timing_changed.emit()
+        self._schedule_autosave()
         self.update()
-        return clamped
 
     def _toggle_padlock_handle(self, handle: Dict[str, Any]) -> None:
-        """Unlocks a locked boundary or immediately locks a grace-period boundary."""
+        """Locks an unlocked/grace boundary or unlocks a locked boundary."""
         pre_snap = self._capture_timing_undo(handle["targets"])
         is_grace = bool(handle.get("is_grace"))
         is_locked = bool(handle.get("is_locked"))
 
-        if is_grace and not is_locked:
-            # Lock immediately instead of waiting remaining 3s grace
+        if not is_locked:
             for target_w, edge in handle["targets"]:
+                self._ensure_original_timestamps(target_w, edge)
                 self._pending_lock_edges.pop((id(target_w), edge), None)
                 if edge == "start":
                     target_w["manual_locked_start"] = True
@@ -1436,8 +1862,7 @@ class WaveformTimelineWidget(QWidget):
                 target_w["manual_time_edited"] = True
             if not self._pending_lock_edges:
                 self._auto_lock_timer.stop()
-        elif is_locked:
-            # Explicit unlock releases lock & removes manual_time_edited if no locked edge remains
+        else:
             for target_w, edge in handle["targets"]:
                 self._pending_lock_edges.pop((id(target_w), edge), None)
                 if edge == "start":
@@ -1458,6 +1883,69 @@ class WaveformTimelineWidget(QWidget):
         self._schedule_autosave()
         self.update()
 
+    def reset_boundary_to_original(self, handle: Dict[str, Any]) -> bool:
+        """Resets a manually moved/locked word boundary back to its original BadWords ASR timestamp."""
+        targets = handle.get("targets") or []
+        if not targets:
+            return False
+        pre_snap = self._capture_timing_undo(targets)
+        changed = False
+        min_t = float(handle.get("min_t", 0.0))
+        max_t = float(handle.get("max_t", self._duration if self._duration > 0 else 1e9))
+
+        for target_w, edge in targets:
+            self._pending_lock_edges.pop((id(target_w), edge), None)
+            if edge == "start":
+                if "orig_start" in target_w:
+                    restored = round(max(min_t, min(max_t, float(target_w["orig_start"]))), 4)
+                    if abs(float(target_w.get("start", 0.0)) - restored) > 1e-5:
+                        changed = True
+                    target_w["start"] = restored
+                    orig_anc = float(target_w.get("orig_anchor_start", restored))
+                    target_w["anchor_start"] = round(max(min_t, min(max_t, orig_anc)), 4)
+                if target_w.get("manual_locked_start"):
+                    target_w["manual_locked_start"] = False
+                    changed = True
+            else:
+                if "orig_end" in target_w:
+                    restored = round(max(min_t, min(max_t, float(target_w["orig_end"]))), 4)
+                    if abs(float(target_w.get("end", 0.0)) - restored) > 1e-5:
+                        changed = True
+                    target_w["end"] = restored
+                if target_w.get("manual_locked_end"):
+                    target_w["manual_locked_end"] = False
+                    changed = True
+
+            # Clear manual_time_edited if neither edge remains locked or shifted from original
+            s_shifted = "orig_start" in target_w and abs(float(target_w.get("start", 0.0)) - float(target_w["orig_start"])) > 1e-4
+            e_shifted = "orig_end" in target_w and abs(float(target_w.get("end", 0.0)) - float(target_w["orig_end"])) > 1e-4
+            if not target_w.get("manual_locked_start") and not target_w.get("manual_locked_end") and not s_shifted and not e_shifted:
+                target_w["manual_time_edited"] = False
+
+        if not self._pending_lock_edges:
+            self._auto_lock_timer.stop()
+
+        if not changed:
+            return False
+
+        self._push_timing_undo(pre_snap)
+        self._recalculate_cut_ranges()
+        self._needs_pixmap_rebuild = True
+        self.word_timing_changed.emit()
+        if self.main_window and hasattr(self.main_window, "text_canvas") and self.main_window.text_canvas:
+            self.main_window.text_canvas.update()
+        self._schedule_autosave()
+        self.update()
+        return True
+
+    def reset_boundary_handle(self, handle_id: str) -> bool:
+        """Public helper to reset a boundary handle by ID back to BadWords original timestamps."""
+        handles = self.get_word_boundary_handles()
+        match = next((h for h in handles if h["id"] == handle_id), None)
+        if match is None:
+            return False
+        return self.reset_boundary_to_original(match)
+
     def get_word_boundary_handles(self) -> List[Dict[str, Any]]:
         """Returns active interactive word boundary handles for the visible timeline viewport."""
         clip_rect = self._get_clip_rect()
@@ -1474,7 +1962,7 @@ class WaveformTimelineWidget(QWidget):
         if match is None:
             return False
         pre_snap = self._capture_timing_undo(match["targets"])
-        new_t = self._apply_handle_time(match, target_time_s, arm_grace=True)
+        new_t = self._apply_handle_time(match, target_time_s, arm_grace=True, defer_recalc=False)
         if pre_snap:
             self._push_timing_undo(pre_snap)
         self._schedule_autosave()
@@ -1491,28 +1979,37 @@ class WaveformTimelineWidget(QWidget):
 
     def _boundary_tooltip(self, handle: Dict[str, Any], is_padlock: bool = False) -> str:
         mw = self.main_window
-        if handle.get("is_locked"):
-            return (
-                mw.txt("tt_word_bound_locked", "Locked boundary (click padlock to unlock)")
-                if (mw and hasattr(mw, "txt"))
-                else "Locked boundary (click padlock to unlock)"
-            )
-        if handle.get("is_grace"):
-            return (
-                mw.txt("tt_word_bound_grace", "Auto-locking in 3s (click padlock to lock now)")
-                if (mw and hasattr(mw, "txt"))
-                else "Auto-locking in 3s (click padlock to lock now)"
-            )
-        return (
-            mw.txt("tt_word_bound_drag", "Drag horizontally to adjust word boundary")
-            if (mw and hasattr(mw, "txt"))
-            else "Drag horizontally to adjust word boundary"
-        )
+        txt_fn = getattr(mw, "txt", lambda _k, d="": d)
+        is_end = (handle.get("kind") == "end")
+        owner = handle.get("owner_label") or handle.get("label") or ""
+        t_val = float(handle.get("time", 0.0))
+        mm, ss = divmod(int(t_val), 60)
+        ms3 = int(round((t_val - int(t_val)) * 1000.0)) % 1000
+        t_str = f"{mm:02d}:{ss:02d}.{ms3:03d}"
 
-    def _paint_word_boundaries(self, painter: QPainter, clip_rect: QRectF) -> None:
-        """Draws cool pearl-white word bounds, emerald hover/drag states, and amber padlocks."""
+        if is_padlock:
+            if handle.get("is_locked"):
+                return txt_fn("tt_word_bound_locked", "Locked boundary (click padlock to unlock; RMB for options)")
+            return txt_fn("tt_word_bound_grace", "Auto-locking in 3s (click padlock to lock now)")
+
+        if is_end and owner:
+            base = txt_fn("tt_word_end_drag", "End of '{word}' ({time}) - Drag to adjust (hold Alt to disable snap)")
+            return base.replace("{word}", owner).replace("{time}", t_str)
+
+        if handle.get("is_locked"):
+            return txt_fn("tt_word_bound_locked", "Locked boundary (click padlock to unlock; RMB for options)")
+        if handle.get("is_grace"):
+            return txt_fn("tt_word_bound_grace", "Auto-locking in 3s (click padlock to lock now)")
+        return txt_fn("tt_word_bound_drag", "Drag horizontally to adjust word boundary (hold Alt to disable snap, RMB for options)")
+
+    def _paint_word_boundaries(self, painter: QPainter, clip_rect: QRectF, ruler_rect: QRectF) -> None:
+        """
+        Draws cool pearl-white start bounds, 1A hover-revealed pause ends with word-span tint,
+        emerald hover/drag handles, and LARGE crisp SVG padlocks ABOVE the waveform in the top ruler lane.
+        """
         self._padlock_hitboxes.clear()
         self._line_hitboxes.clear()
+        self._word_span_hitboxes.clear()
 
         if self._duration <= 0 or not self._show_word_bounds or not self._words_data:
             return
@@ -1532,26 +2029,53 @@ class WaveformTimelineWidget(QWidget):
         if not handles:
             return
 
+        active_id = self._active_drag["handle"]["id"] if self._active_drag else None
+        active_word_idx = self._active_drag["handle"].get("idx") if self._active_drag else None
+        hover_id = self._hover_handle["handle"]["id"] if self._hover_handle else None
+        hover_kind = self._hover_handle.get("kind") if self._hover_handle else None
+        hover_word_idx = self._hover_word_idx
+        if self._hover_handle is not None:
+            hover_word_idx = self._hover_handle["handle"].get("idx")
+        if active_word_idx is not None:
+            hover_word_idx = active_word_idx
+
+        # Register visible word-span hitboxes for hover reveal (1A) and RMB "Show in transcript"
+        for h in handles:
+            if h["kind"] == "end":
+                continue
+            wx0 = max(rx, float(h["word_x0"]))
+            wx1 = min(rx + rw, float(h["word_x1"]))
+            if wx1 > rx and wx0 < rx + rw:
+                span_rect = QRectF(wx0, ry, max(float(config.S(6)), wx1 - wx0), rh)
+                self._word_span_hitboxes.append((span_rect, int(h["idx"]), h["primary_word"]))
+
+        # --- Pass A: Inside Clip Ribbon (word-span highlight, lines, pills) ---
         painter.save()
         painter.setClipRect(clip_rect)
+
+        # 1A: Subtle word-span highlight + top bracket for hovered / dragged word
+        if hover_word_idx is not None:
+            for h in handles:
+                if h["kind"] != "end" and int(h["idx"]) == int(hover_word_idx):
+                    sx0 = max(rx, float(h["word_x0"]))
+                    sx1 = min(rx + rw, float(h["word_x1"]))
+                    if sx1 > sx0 + 1.0:
+                        painter.fillRect(QRectF(sx0, ry, sx1 - sx0, rh), QColor(92, 225, 146, 22))
+                        painter.setPen(QPen(QColor(92, 225, 146, 170), float(config.S(2.0))))
+                        painter.drawLine(QPointF(sx0, ry + 1.0), QPointF(sx1, ry + 1.0))
+                    break
 
         w_font = config.make_font(config.UI_FONT_NAME, 7.5, bold=True)
         painter.setFont(w_font)
         w_fm = painter.fontMetrics()
-        pill_h = float(w_fm.height() + config.S(2))
+        pill_h = float(w_fm.height() + config.S(3))
         last_label_right_x = -1e9
 
-        active_id = self._active_drag["handle"]["id"] if self._active_drag else None
-        hover_id = self._hover_handle["handle"]["id"] if self._hover_handle else None
-        hover_kind = self._hover_handle.get("kind") if self._hover_handle else None
-
-        badge_sz = float(config.S(14))
-        last_badge_x = -1e9
-        badge_row = 0
+        padlock_queue: List[Tuple[float, Dict[str, Any], bool, bool, bool]] = []
 
         for h in handles:
             hx = float(h["x"])
-            if hx < rx - float(config.S(24)) or hx > rx + rw + float(config.S(24)):
+            if hx < rx - float(config.S(28)) or hx > rx + rw + float(config.S(28)):
                 continue
 
             is_dragging = (active_id == h["id"])
@@ -1561,25 +2085,40 @@ class WaveformTimelineWidget(QWidget):
             is_grace = bool(h["is_grace"])
             is_end = (h["kind"] == "end")
 
-            if rx - 2.0 <= hx <= rx + rw + 2.0:
+            # 1A Rule: Pause/trailing end lines stay hidden unless locked/grace, dragged,
+            # or user hovers this word's span / end handle.
+            is_end_revealed = (
+                (not is_end)
+                or is_locked
+                or is_grace
+                or is_dragging
+                or is_hovered_line
+                or is_hovered_lock
+                or (hover_word_idx is not None and int(h["idx"]) == int(hover_word_idx))
+            )
+
+            # Always keep end handles hit-testable when revealed (and near cursor via word hover)
+            if rx - 2.0 <= hx <= rx + rw + 2.0 and is_end_revealed:
                 self._line_hitboxes.append((hx, h))
 
-            # Color harmony: pearl white default, emerald active/hover, warm amber locked/grace
+            if not is_end_revealed:
+                continue
+
             if is_dragging or is_hovered_line:
                 line_col = QColor(92, 225, 146, 245)      # BadWords Emerald #5ce192
-                line_w = max(1.8, float(config.S(1.8)))
+                line_w = max(2.0, float(config.S(2.0)))
                 line_style = Qt.SolidLine
                 pill_text_col = QColor("#e9fff2")
                 pill_border_col = QColor("#5ce192")
             elif is_locked or is_grace:
-                line_col = QColor(245, 176, 65, 225)      # Warm Amber #f5b041
-                line_w = max(1.3, float(config.S(1.35)))
+                line_col = QColor(245, 176, 65, 230)      # Warm Amber #f5b041
+                line_w = max(1.4, float(config.S(1.45)))
                 line_style = Qt.DashLine if is_end else Qt.SolidLine
                 pill_text_col = QColor("#ffe3a8")
-                pill_border_col = QColor(245, 176, 65, 165)
+                pill_border_col = QColor(245, 176, 65, 175)
             elif is_end:
-                line_col = QColor(200, 215, 228, 130)     # Soft Cool Silver (trailing/pause ends)
-                line_w = max(1.0, float(config.S(1.0)))
+                line_col = QColor(148, 232, 186, 195)     # Revealed End Bracket Mint-Silver
+                line_w = max(1.3, float(config.S(1.3)))
                 line_style = Qt.DashLine
                 pill_text_col = QColor(232, 240, 246, 220)
                 pill_border_col = None
@@ -1594,10 +2133,22 @@ class WaveformTimelineWidget(QWidget):
                 continue
 
             if is_dragging or is_hovered_line:
-                painter.fillRect(QRectF(hx - 2.5, ry, 5.0, rh), QColor(92, 225, 146, 38))
+                painter.fillRect(QRectF(hx - float(config.S(3)), ry, float(config.S(6)), rh), QColor(92, 225, 146, 42))
 
             painter.setPen(QPen(line_col, line_w, line_style))
             painter.drawLine(QPointF(hx, ry), QPointF(hx, ry + rh))
+
+            # Subtle top grab-tab on hovered/dragged or revealed-end boundary for easy visual target
+            if is_dragging or is_hovered_line or is_end:
+                tab_w = float(config.S(7))
+                tab_h = float(config.S(5))
+                if is_end:
+                    # Bracket tick pointing left toward the owning word
+                    painter.setPen(QPen(line_col, max(1.6, float(config.S(1.6)))))
+                    painter.drawLine(QPointF(hx - tab_w, ry + 1.5), QPointF(hx, ry + 1.5))
+                else:
+                    tab_rect = QRectF(hx - tab_w / 2.0, ry + 1.0, tab_w, tab_h)
+                    painter.fillRect(tab_rect, line_col)
 
             # Word label pill at top-right of start/seam lines
             lbl_txt = h.get("label", "")
@@ -1605,73 +2156,96 @@ class WaveformTimelineWidget(QWidget):
                 next_x = rx + rw
                 if h.get("next_anchor_s") is not None:
                     next_x = rx + ((float(h["next_anchor_s"]) - t_start) / vis_dur) * rw
-                avail_w = min(float(config.S(95)), next_x - hx - float(config.S(3)))
+                avail_w = min(float(config.S(105)), next_x - hx - float(config.S(3)))
                 if avail_w >= float(config.S(20)):
                     elided = w_fm.elidedText(lbl_txt, Qt.ElideRight, int(avail_w - config.S(4)))
                     tw = float(w_fm.horizontalAdvance(elided) + config.S(6))
-                    pill_rect = QRectF(hx + 1.5, ry + 2.0, tw, pill_h)
-                    painter.fillRect(pill_rect, QColor(14, 16, 20, 195))
+                    pill_rect = QRectF(hx + 2.0, ry + float(config.S(3)), tw, pill_h)
+                    painter.fillRect(pill_rect, QColor(14, 16, 20, 200))
                     if pill_border_col is not None:
                         painter.setPen(QPen(pill_border_col, 1.0))
                         painter.drawRect(pill_rect)
                     painter.setPen(pill_text_col)
                     painter.drawText(pill_rect, Qt.AlignCenter, elided)
-                    last_label_right_x = hx + 1.5 + tw
+                    last_label_right_x = hx + 2.0 + tw
 
-            # Clickable padlock badge for locked or 3s grace-period boundaries
             if is_locked or is_grace:
-                if abs(hx - last_badge_x) < badge_sz + float(config.S(3)):
-                    badge_row = 1 - badge_row
-                else:
-                    badge_row = 0
-                last_badge_x = hx
-
-                bx = max(rx + 2.0, min(rx + rw - badge_sz - 2.0, hx - badge_sz / 2.0))
-                by = ry + pill_h + float(config.S(4)) + badge_row * (badge_sz + float(config.S(2)))
-                if by + badge_sz <= ry + rh - 2.0:
-                    badge_rect = QRectF(bx, by, badge_sz, badge_sz)
-                    badge_path = QPainterPath()
-                    badge_path.addRoundedRect(badge_rect, config.S(3), config.S(3))
-                    painter.fillPath(badge_path, QColor(14, 16, 20, 232))
-                    b_col = QColor("#5ce192") if is_hovered_lock else QColor("#f5b041")
-                    painter.setPen(QPen(b_col, 1.1 if is_hovered_lock else 0.9))
-                    painter.drawPath(badge_path)
-
-                    icon_name = "lock_open" if (is_grace and not is_locked) else "lock_closed"
-                    ico_px = max(8, int(round(config.S(10))))
-                    pm = get_vector_pixmap(icon_name, size=ico_px, color=b_col.name())
-                    ix = bx + (badge_sz - ico_px) / 2.0
-                    iy = by + (badge_sz - ico_px) / 2.0
-                    painter.drawPixmap(QPointF(ix, iy), pm)
-
-                    hit_pad = float(config.S(2))
-                    self._padlock_hitboxes.append((
-                        badge_rect.adjusted(-hit_pad, -hit_pad, hit_pad, hit_pad),
-                        h,
-                    ))
+                padlock_queue.append((hx, h, is_locked, is_grace, is_hovered_lock))
 
         painter.restore()
 
-    def _hit_test_boundary(self, pos: QPointF) -> Optional[Tuple[str, Dict[str, Any]]]:
-        """Returns ('padlock'|'line', handle) if cursor hits a padlock badge or boundary line."""
+        # --- Pass B: ABOVE-Waveform Large Crisp Vector SVG Padlocks (inside Top Ruler Lane) ---
+        if padlock_queue:
+            dpr = self.devicePixelRatioF() if hasattr(self, "devicePixelRatioF") else 2.0
+            dpr = max(2.0, float(dpr or 2.0))
+            badge_sz = float(config.S(20))
+            ico_px = max(12, int(round(config.S(14))))
+            ctrl_left_guard = (
+                float(self.zoom_ctrl_widget.x()) - float(config.S(6))
+                if hasattr(self, "zoom_ctrl_widget") and self.zoom_ctrl_widget.isVisible()
+                else rx + rw
+            )
+            by = ruler_rect.bottom() - badge_sz - float(config.S(2))
+
+            placed_right = -1e9
+            for hx, h, is_locked, is_grace, is_hovered_lock in padlock_queue:
+                bx = max(rx + 1.0, min(ctrl_left_guard - badge_sz - 1.0, hx - badge_sz / 2.0))
+                if bx < placed_right + float(config.S(2)):
+                    bx = min(ctrl_left_guard - badge_sz - 1.0, placed_right + float(config.S(2)))
+                if bx + badge_sz > ctrl_left_guard:
+                    continue
+                placed_right = bx + badge_sz
+
+                badge_rect = QRectF(bx, by, badge_sz, badge_sz)
+                b_col = QColor("#5ce192") if is_hovered_lock else QColor("#f5b041")
+
+                # Connecting stem from padlock down to the exact boundary line top
+                painter.setPen(QPen(b_col, max(1.2, float(config.S(1.2)))))
+                painter.drawLine(QPointF(hx, badge_rect.bottom()), QPointF(hx, clip_rect.top()))
+
+                badge_path = QPainterPath()
+                badge_path.addRoundedRect(badge_rect, config.S(5), config.S(5))
+                bg_fill = QColor(24, 34, 28, 245) if is_hovered_lock else QColor(24, 21, 16, 242)
+                painter.fillPath(badge_path, bg_fill)
+                painter.setPen(QPen(b_col, 1.35 if is_hovered_lock else 1.15))
+                painter.drawPath(badge_path)
+
+                icon_name = "lock_open" if (is_grace and not is_locked) else "lock_closed"
+                pm = get_vector_pixmap(icon_name, size=ico_px, color=b_col.name(), dpr=dpr)
+                ix = bx + (badge_sz - ico_px) / 2.0
+                iy = by + (badge_sz - ico_px) / 2.0
+                painter.drawPixmap(QPointF(ix, iy), pm)
+
+                hit_pad = float(config.S(3))
+                self._padlock_hitboxes.append((
+                    badge_rect.adjusted(-hit_pad, -hit_pad, hit_pad, hit_pad),
+                    h,
+                ))
+
+    def _hit_word_span_at(self, pos: QPointF) -> Optional[Tuple[int, Dict[str, Any]]]:
+        """Returns (word_idx, word_dict) if cursor is over a visible word span or close to its trailing end."""
         clip_rect = self._get_clip_rect()
         if not clip_rect.contains(pos):
             return None
+        pad = float(config.S(12))
+        for rect, w_idx, w_obj in self._word_span_hitboxes:
+            if rect.adjusted(-2.0, 0.0, pad, 0.0).contains(pos):
+                return (w_idx, w_obj)
+        return None
 
+    def _hit_test_boundary(self, pos: QPointF) -> Optional[Tuple[str, Dict[str, Any]]]:
+        """Returns ('padlock'|'line', handle) if cursor hits an ABOVE-waveform padlock or a clip boundary line."""
+        # 1. Check ABOVE-waveform padlock badges first (inside Top Ruler lane!)
         for rect, handle in self._padlock_hitboxes:
             if rect.contains(pos):
                 return ("padlock", handle)
 
-        # Keep playhead chevron draggable when cursor is directly on top of the head
-        if self._duration > 0:
-            vis_dur = self.visible_duration()
-            t_start = self._view_start_time
-            if t_start <= self._playhead_time <= t_start + vis_dur:
-                playhead_x = clip_rect.x() + ((self._playhead_time - t_start) / vis_dur) * clip_rect.width()
-                if pos.y() <= clip_rect.y() + float(config.S(16)) and abs(pos.x() - playhead_x) <= float(config.S(7)):
-                    return None
+        # 2. Check boundary lines inside the clip ribbon with generous 10px targeting
+        clip_rect = self._get_clip_rect()
+        if not clip_rect.contains(pos):
+            return None
 
-        best_dist = float(config.S(6))
+        best_dist = float(config.S(10))
         best_handle: Optional[Dict[str, Any]] = None
         for hx, handle in self._line_hitboxes:
             dist = abs(pos.x() - hx)
@@ -1682,94 +2256,258 @@ class WaveformTimelineWidget(QWidget):
             return ("line", best_handle)
         return None
 
-    def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.LeftButton:
-            clip_rect = self._get_clip_rect()
-            if clip_rect.contains(event.position()) and self._duration > 0:
-                is_transcribing = bool(self.main_window and getattr(self.main_window, '_is_live_transcribing', False))
-                if not is_transcribing:
-                    hit = self._hit_test_boundary(event.position())
-                    if hit is not None:
-                        kind, handle = hit
-                        if kind == "padlock":
-                            self._toggle_padlock_handle(handle)
-                            event.accept()
-                            return
-                        if kind == "line":
-                            pre_snap = self._capture_timing_undo(handle["targets"])
-                            self._active_drag = {
-                                "handle": handle,
-                                "pre_undo": pre_snap,
-                                "moved": False,
-                                "press_x": event.position().x(),
-                            }
-                            self.setCursor(Qt.SplitHCursor)
-                            event.accept()
-                            return
+    def _show_word_in_transcript(self, word_obj: Optional[Dict[str, Any]]) -> None:
+        """Scrolls the transcript view directly to word_obj and flashes a visual highlight."""
+        if not word_obj:
+            return
+        self.show_in_transcript_requested.emit(word_obj)
+        mw = self.main_window
+        if mw is not None and hasattr(mw, "scroll_to_word_in_transcript"):
+            mw.scroll_to_word_in_transcript(word_obj)
+        elif mw is not None and hasattr(mw, "text_canvas") and hasattr(mw.text_canvas, "scroll_and_highlight_word"):
+            mw.text_canvas.scroll_and_highlight_word(word_obj)
 
+    def build_boundary_context_menu(
+        self,
+        handle: Optional[Dict[str, Any]] = None,
+        word_obj: Optional[Dict[str, Any]] = None,
+    ) -> QMenu:
+        """Builds dark BadWords context menu for waveform boundary lines, padlocks, and word spans."""
+        menu = QMenu(self)
+        menu.setObjectName("WaveformBoundaryMenu")
+        menu.setStyleSheet(f"""
+            QMenu {{
+                background-color: #1a1d22;
+                color: #e8f0f6;
+                border: 1px solid #2e343d;
+                border-radius: {config.S(6)}px;
+                padding: {config.S(4)}px;
+            }}
+            QMenu::item {{
+                padding: {config.S(6)}px {config.S(14)}px;
+                border-radius: {config.S(4)}px;
+            }}
+            QMenu::item:selected {{
+                background-color: #263c32;
+                color: #ffffff;
+            }}
+            QMenu::item:disabled {{
+                color: #636b78;
+            }}
+            QMenu::separator {{
+                height: 1px;
+                background: #2b313a;
+                margin: {config.S(4)}px {config.S(6)}px;
+            }}
+        """)
+
+        mw = self.main_window
+        txt_fn = getattr(mw, "txt", lambda _k, d="": d)
+        target_word = word_obj or (handle.get("primary_word") if handle else None)
+
+        if target_word is not None:
+            word_txt = str(target_word.get("text", "")).strip() or "(...)"
+            if len(word_txt) > 22:
+                word_txt = word_txt[:21] + "..."
+            show_tpl = txt_fn("ctx_show_in_transcript", "Show '{word}' in transcript")
+            show_lbl = show_tpl.replace("{word}", word_txt) if "{word}" in show_tpl else f"{show_tpl}: {word_txt}"
+            act_show = menu.addAction(show_lbl)
+            act_show.setData("show_in_transcript")
+            act_show.triggered.connect(lambda _=False, w=target_word: self._show_word_in_transcript(w))
+
+        if handle is not None:
+            if target_word is not None:
+                menu.addSeparator()
+            is_locked = bool(handle.get("is_locked"))
+            lock_lbl = (
+                txt_fn("ctx_unlock_boundary", "Unlock boundary")
+                if is_locked
+                else txt_fn("ctx_lock_boundary", "Lock boundary")
+            )
+            act_lock = menu.addAction(lock_lbl)
+            act_lock.setData("toggle_lock")
+            act_lock.triggered.connect(lambda _=False, h=handle: self._toggle_padlock_handle(h))
+
+            can_reset = self._handle_can_reset(handle)
+            act_reset = menu.addAction(txt_fn("ctx_reset_word_timing", "Reset boundary to BadWords default"))
+            act_reset.setData("reset_timing")
+            act_reset.setEnabled(can_reset)
+            act_reset.triggered.connect(lambda _=False, h=handle: self.reset_boundary_to_original(h))
+
+        if menu.actions():
+            menu.addSeparator()
+        act_fit = menu.addAction(txt_fn("ctx_zoom_fit", "Zoom to fit (Shift+Z)"))
+        act_fit.setData("zoom_fit")
+        act_fit.triggered.connect(self.zoom_fit)
+        return menu
+
+    def mousePressEvent(self, event) -> None:
+        self._hide_bw_tooltip()
+        pos = event.position()
+
+        # Middle Mouse Button -> smooth 1:1 horizontal pan anywhere
+        if event.button() == Qt.MiddleButton and self._duration > 0 and self._zoom_level > 1.01:
+            self._is_panning = True
+            self._pan_start_x = pos.x()
+            self._pan_start_view_t = self._view_start_time
+            self._on_user_manual_viewport_nav()
+            self.setCursor(Qt.ClosedHandCursor)
+            event.accept()
+            return
+
+        # Right Mouse Button -> Context menu for boundary / padlock / word ("Show in transcript", Lock, Reset)
+        if event.button() == Qt.RightButton and self._duration > 0:
+            is_transcribing = bool(self.main_window and getattr(self.main_window, '_is_live_transcribing', False))
+            if not is_transcribing:
+                hit = self._hit_test_boundary(pos)
+                handle = hit[1] if hit is not None else None
+                span = self._hit_word_span_at(pos)
+                word_obj = handle.get("primary_word") if handle is not None else (span[1] if span is not None else None)
+                menu = self.build_boundary_context_menu(handle=handle, word_obj=word_obj)
+                g_pos = event.globalPosition().toPoint() if hasattr(event, "globalPosition") else event.globalPos()
+                menu.exec(g_pos)
+                event.accept()
+                return
+
+        if event.button() == Qt.LeftButton and self._duration > 0:
+            ruler_rect = self._get_ruler_rect()
+            clip_rect = self._get_clip_rect()
+            is_transcribing = bool(self.main_window and getattr(self.main_window, '_is_live_transcribing', False))
+
+            # 1. Check ABOVE-waveform padlock click first (inside ruler lane)
+            if not is_transcribing:
+                hit = self._hit_test_boundary(pos)
+                if hit is not None:
+                    kind, handle = hit
+                    if kind == "padlock":
+                        self._toggle_padlock_handle(handle)
+                        event.accept()
+                        return
+                    if kind == "line":
+                        pre_snap = self._capture_timing_undo(handle["targets"])
+                        self._active_drag = {
+                            "handle": handle,
+                            "pre_undo": pre_snap,
+                            "moved": False,
+                            "press_x": pos.x(),
+                        }
+                        self._snap_indicator = None
+                        self.setCursor(Qt.SplitHCursor)
+                        event.accept()
+                        return
+
+            # 2. Clicking anywhere in Top Ruler OR empty clip ribbon scrubs/jumps playhead smoothly
+            if ruler_rect.contains(pos) or clip_rect.contains(pos):
                 self._is_scrubbing = True
                 self.scrub_started.emit()
                 is_jump = bool(event.modifiers() & (Qt.ControlModifier | Qt.AltModifier))
-                self._update_from_mouse_x(event.position().x(), sync_resolve=is_jump)
+                self._update_from_mouse_x(pos.x(), sync_resolve=is_jump)
+                event.accept()
+                return
 
     def mouseMoveEvent(self, event) -> None:
         pos = event.position()
         pos_x = pos.x()
+        self._hover_pos = pos
+        ruler_rect = self._get_ruler_rect()
         clip_rect = self._get_clip_rect()
 
+        # 1. Active MMB smooth 1:1 pan
+        if self._is_panning and self._duration > 0:
+            rw = max(1.0, clip_rect.width())
+            vis_dur = self.visible_duration()
+            dt = -((pos_x - self._pan_start_x) / rw) * vis_dur
+            self.scroll_to_time(self._pan_start_view_t + dt)
+            self.setCursor(Qt.ClosedHandCursor)
+            return
+
+        # 2. Active boundary drag (zero-lag 60-144 FPS + magnetic snapping; hold Alt to bypass snap)
         if self._active_drag is not None and self._duration > 0:
             rw = max(1.0, clip_rect.width())
             vis_dur = self.visible_duration()
-            target_t = self._view_start_time + ((pos_x - clip_rect.x()) / rw) * vis_dur
+            raw_t = self._view_start_time + ((pos_x - clip_rect.x()) / rw) * vis_dur
             if abs(pos_x - self._active_drag["press_x"]) >= 1.0:
                 self._active_drag["moved"] = True
-            self._apply_handle_time(self._active_drag["handle"], target_t, arm_grace=True)
+            bypass_snap = bool(event.modifiers() & Qt.AltModifier)
+            snapped_t, snap_info = self._snap_boundary_time(
+                self._active_drag["handle"], raw_t, vis_dur, rw, bypass_snap=bypass_snap
+            )
+            self._snap_indicator = snap_info
+            self._apply_handle_time(
+                self._active_drag["handle"],
+                snapped_t,
+                arm_grace=True,
+                defer_recalc=True,
+            )
             self._hover_x = pos_x
             self.setCursor(Qt.SplitHCursor)
             return
 
+        # 3. Active playhead scrubbing
         if self._is_scrubbing and self._duration > 0:
             self._hover_x = pos_x
             self._update_from_mouse_x(pos_x, sync_resolve=False)
             return
 
-        if clip_rect.contains(pos):
-            self._hover_x = pos_x
+        # 4. Hover inspection (padlocks in ruler, boundary lines & 1A word spans in clip)
+        in_interactive = ruler_rect.contains(pos) or clip_rect.contains(pos)
+        if in_interactive:
+            self._hover_x = pos_x if clip_rect.contains(pos) or ruler_rect.contains(pos) else None
             is_transcribing = bool(self.main_window and getattr(self.main_window, '_is_live_transcribing', False))
+            old_word_idx = self._hover_word_idx
+            span = None if is_transcribing else self._hit_word_span_at(pos)
+            self._hover_word_idx = span[0] if span is not None else None
+
             hit = None if is_transcribing else self._hit_test_boundary(pos)
             if hit is not None:
                 hkind, handle = hit
                 self._hover_handle = {"kind": hkind, "handle": handle}
+                self._hover_word_idx = int(handle.get("idx", self._hover_word_idx or 0))
                 self.setCursor(Qt.PointingHandCursor if hkind == "padlock" else Qt.SplitHCursor)
-                QToolTip.showText(event.globalPosition().toPoint(), self._boundary_tooltip(handle, hkind == "padlock"), self)
+                g_pt = event.globalPosition().toPoint() if hasattr(event, "globalPosition") else event.globalPos()
+                tip_key = f"{hkind}:{handle['id']}:{handle.get('is_locked')}:{handle.get('is_grace')}"
+                self._schedule_bw_tooltip(tip_key, self._boundary_tooltip(handle, hkind == "padlock"), g_pt)
             else:
                 if self._hover_handle is not None:
                     self._hover_handle = None
-                    QToolTip.hideText()
-                self.setCursor(Qt.PointingHandCursor)
+                    self._hide_bw_tooltip()
+                elif old_word_idx != self._hover_word_idx:
+                    self._hide_bw_tooltip()
+                self.setCursor(Qt.PointingHandCursor if ruler_rect.contains(pos) else Qt.ArrowCursor)
             self.update()
         else:
-            changed = (self._hover_x is not None) or (self._hover_handle is not None)
+            changed = (
+                (self._hover_x is not None)
+                or (self._hover_handle is not None)
+                or (self._hover_word_idx is not None)
+            )
             self._hover_x = None
+            self._hover_word_idx = None
             if self._hover_handle is not None:
                 self._hover_handle = None
-                QToolTip.hideText()
-            self.setCursor(Qt.PointingHandCursor)
+            self._hide_bw_tooltip()
+            self.setCursor(Qt.ArrowCursor)
             if changed:
                 self.update()
 
     def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.MiddleButton and self._is_panning:
+            self._is_panning = False
+            self.setCursor(Qt.ArrowCursor)
+            event.accept()
+            return
+
         if event.button() == Qt.LeftButton and self._active_drag is not None:
             drag = self._active_drag
             self._active_drag = None
+            self._snap_indicator = None
             if drag.get("moved"):
                 self._push_timing_undo(drag.get("pre_undo") or {})
-                if self._pending_lock_edges:
-                    self._auto_lock_timer.start()
-                self._schedule_autosave()
+                self._finalize_drag_timing()
+            else:
+                self.update()
             hit = self._hit_test_boundary(event.position())
-            self.setCursor(Qt.SplitHCursor if (hit and hit[0] == "line") else Qt.PointingHandCursor)
-            self.update()
+            self.setCursor(Qt.SplitHCursor if (hit and hit[0] == "line") else Qt.ArrowCursor)
             event.accept()
             return
 
@@ -1780,17 +2518,25 @@ class WaveformTimelineWidget(QWidget):
                 is_jump = bool(event.modifiers() & (Qt.ControlModifier | Qt.AltModifier))
                 self._update_from_mouse_x(event.position().x(), sync_resolve=is_jump)
             clip_rect = self._get_clip_rect()
-            if not clip_rect.contains(event.position()):
+            ruler_rect = self._get_ruler_rect()
+            if not (clip_rect.contains(event.position()) or ruler_rect.contains(event.position())):
                 self._hover_x = None
             self.update()
 
     def leaveEvent(self, event) -> None:
         super().leaveEvent(event)
-        if not self._is_scrubbing and self._active_drag is None:
-            changed = (self._hover_x is not None) or (self._hover_handle is not None)
+        self._hide_bw_tooltip()
+        if not self._is_scrubbing and self._active_drag is None and not self._is_panning:
+            changed = (
+                (self._hover_x is not None)
+                or (self._hover_handle is not None)
+                or (self._hover_word_idx is not None)
+            )
             self._hover_x = None
+            self._hover_pos = None
             self._hover_handle = None
-            self.setCursor(Qt.PointingHandCursor)
+            self._hover_word_idx = None
+            self.setCursor(Qt.ArrowCursor)
             if changed:
                 self.update()
 
@@ -1812,7 +2558,7 @@ class WaveformTimelineWidget(QWidget):
         self._playhead_time = target_t
         self.update()
 
-        # Local immediate seek (60 FPS playback / video frame update)
+        # Local immediate seek (60-144 FPS playback / video frame update)
         self.seek_requested.emit(target_t, sync_resolve)
 
         # DaVinci Resolve seek: ONLY when explicit shortcut (Ctrl + click) was triggered!

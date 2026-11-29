@@ -46,7 +46,7 @@ DEFAULT_SETTINGS = {
     "show_panel_headers":   True,
     # ── Mouse marking modes ──────────────────────────────────────────────────
     "mouse_lmb_mode":       "text",         # "text" (Notepad-style text selection / zaznaczanie tekstu), "box", "brush", "none"
-    "mouse_rmb_mode":       "box",          # "box" (Marquee selection / zaznaczanie ramką), "text", "brush", "none"
+    "mouse_rmb_mode":       "context_menu", # Dedicated to transcript word context menu (2A)
     # ── Chunking ────────────────────────────────────────────────────────────
     "chunk_punct_count":    1,
     "chunk_max_words":      15,

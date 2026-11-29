@@ -5393,9 +5393,70 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             if hasattr(self, 'audio_preview') and self.audio_preview.is_preview_active():
                 self.audio_preview.skip_forward()
 
+        def _active_waveform():
+            if self._is_input_widget():
+                return None
+            wt = getattr(self, 'waveform_timeline', None)
+            if wt is not None and wt.isVisible() and getattr(wt, '_duration', 0.0) > 0:
+                return wt
+            return None
+
+        def safe_timeline_zoom_in():
+            wt = _active_waveform()
+            if wt is not None:
+                wt._on_user_manual_viewport_nav()
+                wt.zoom_in()
+
+        def safe_timeline_zoom_out():
+            wt = _active_waveform()
+            if wt is not None:
+                wt._on_user_manual_viewport_nav()
+                wt.zoom_out()
+
+        def safe_timeline_zoom_fit():
+            wt = _active_waveform()
+            if wt is not None:
+                wt._on_user_manual_viewport_nav()
+                wt.zoom_fit()
+
+        def safe_timeline_prev_word():
+            wt = _active_waveform()
+            if wt is not None:
+                wt.jump_to_adjacent_word(-1)
+
+        def safe_timeline_next_word():
+            wt = _active_waveform()
+            if wt is not None:
+                wt.jump_to_adjacent_word(1)
+
+        def safe_timeline_home():
+            wt = _active_waveform()
+            if wt is not None:
+                wt._playhead_time = 0.0
+                wt.scroll_to_time(0.0)
+                wt.seek_requested.emit(0.0, False)
+
+        def safe_timeline_end():
+            wt = _active_waveform()
+            if wt is not None:
+                dur = float(getattr(wt, '_duration', 0.0))
+                wt._playhead_time = dur
+                wt.scroll_to_time(max(0.0, dur - wt.visible_duration()))
+                wt.seek_requested.emit(dur, False)
+
         _make(shortcuts.get('play_stop', 'Space'), safe_toggle_play)
         _make(shortcuts.get('skip_backward', 'Left'), safe_skip_backward)
         _make(shortcuts.get('skip_forward', 'Right'), safe_skip_forward)
+
+        # NLE Timeline navigation shortcuts (DaVinci Resolve style, disabled inside text inputs)
+        _make("Ctrl+=", safe_timeline_zoom_in)
+        _make("Ctrl++", safe_timeline_zoom_in)
+        _make("Ctrl+-", safe_timeline_zoom_out)
+        _make("Shift+Z", safe_timeline_zoom_fit)
+        _make(",", safe_timeline_prev_word)
+        _make(".", safe_timeline_next_word)
+        _make("Home", safe_timeline_home)
+        _make("End", safe_timeline_end)
 
         # Marker shortcuts - click the corresponding radio button
         def _check_rb(rb):
@@ -5446,6 +5507,13 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
         self._update_shortcut_enabled_states()
 
+
+    def scroll_to_word_in_transcript(self, word_obj):
+        """Locates word_obj in the transcript canvas, centers it vertically, and flashes an emerald halo."""
+        canvas = getattr(self, 'text_canvas', None)
+        if canvas is not None and hasattr(canvas, 'scroll_and_highlight_word'):
+            return canvas.scroll_and_highlight_word(word_obj)
+        return False
 
     def _on_settings(self):
         """Open independent Settings window cleanly (non-modal so Alt+Tab works freely)."""

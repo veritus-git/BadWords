@@ -179,6 +179,7 @@ class TestPlaybackBoundaryAndProxyMux(unittest.TestCase):
                 ap.waveform_timeline._worker.wait(3000)
             ap.close()
             mw.close()
+            QApplication.processEvents()
 
     def test_toggle_play_at_end_rewinds_to_zero(self):
         _, ap = self._build_preview(dur_s=2.0)
@@ -253,6 +254,7 @@ class TestPlaybackBoundaryAndProxyMux(unittest.TestCase):
                 ap.waveform_timeline._worker.wait(3000)
             ap.close()
             mw.close()
+            QApplication.processEvents()
 
     def test_resolve_proxy_muxes_selected_audio_stream(self):
         self.assertIsNotNone(self.ffmpeg)

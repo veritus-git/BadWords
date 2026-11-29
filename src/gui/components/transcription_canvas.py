@@ -142,12 +142,14 @@ class TranscriptionCanvas(QWidget):
         self._text_selection_start_word_id = None
         self._text_selection_current_word_id = None
         self._current_undo_action = None
-        self._last_lmb_click_revert = None
-        self._rmb_press_pos = None
-        self._rmb_press_word = None
         self._inline_editor = None
         self._inline_edit_word = None
         self._inline_committing = False
+        self._located_word_id = None
+        self._located_timer = QTimer(self)
+        self._located_timer.setSingleShot(True)
+        self._located_timer.setInterval(1800)
+        self._located_timer.timeout.connect(self._clear_located_word_highlight)
         self.manual_edits = {}
 
         # --- VIEWPORT CULLING: cache visible_words so paintEvent never recomputes it ---
@@ -1246,6 +1248,15 @@ class TranscriptionCanvas(QWidget):
                 active_rect = w['_rect'].adjusted(-ax, -ay, ax, ay)
                 p.drawRoundedRect(active_rect, ar, ar)
                 final_fg = QColor("#222222")
+            elif self._located_word_id is not None and w.get('id') == self._located_word_id:
+                p.save()
+                p.setRenderHint(QPainter.Antialiasing, True)
+                p.setBrush(QColor(92, 225, 146, 52))
+                p.setPen(QPen(QColor("#5ce192"), max(1.4, float(config.S(1.6)))))
+                lx, ly = config.S(5), config.S(2)
+                loc_rect = w['_rect'].adjusted(-lx, -ly, lx, ly)
+                p.drawRoundedRect(loc_rect, config.S(5), config.S(5))
+                p.restore()
                 
             preview_state = cut_preview.get(w.get('id'))
             is_cut = w.get('is_assembled_cut') or preview_state == 'cut'
@@ -1362,11 +1373,10 @@ class TranscriptionCanvas(QWidget):
         return QColor(config.WORD_BAD_BG)
 
     def get_mouse_modes(self):
-        """Returns (lmb_mode, rmb_mode) preference tuple."""
+        """Returns (lmb_mode, rmb_mode). Under 2A, LMB handles selection and RMB is dedicated to the context menu."""
         prefs = getattr(self.main_window.engine, 'load_preferences', lambda: {})() or {}
         lmb = prefs.get('mouse_lmb_mode', 'text')
-        rmb = prefs.get('mouse_rmb_mode', 'box')
-        return lmb, rmb
+        return lmb, 'none'
 
     def _word_at_pos(self, pos):
         """Finds the transcription word under or closest to the given QPoint."""
@@ -1493,8 +1503,6 @@ class TranscriptionCanvas(QWidget):
                             self._cut_preview.pop(wid, None)
 
         if changes and self._current_undo_action:
-            if len(matched_words) == 1:
-                self._last_lmb_click_revert = (time.monotonic(), matched_words[0].get('id'), self._current_undo_action)
             if hasattr(self.main_window, 'undo_manager'):
                 self.main_window.undo_manager.push(self._current_undo_action)
             if hasattr(self.main_window, '_refresh_cut_preview'):
@@ -1580,22 +1588,160 @@ class TranscriptionCanvas(QWidget):
                 return w
         return None
 
-    def _revert_recent_single_lmb_click(self, word_obj) -> None:
-        """Reverts an accidental 1-word mark caused by the first click of an LMB double-click."""
-        info = getattr(self, '_last_lmb_click_revert', None)
-        self._last_lmb_click_revert = None
-        if not info or not word_obj:
-            return
-        ts, wid, action_ref = info
-        if (time.monotonic() - ts) > 0.65 or wid != word_obj.get('id'):
-            return
+    def _clear_located_word_highlight(self) -> None:
+        if self._located_word_id is not None:
+            self._located_word_id = None
+            self.update()
+
+    def scroll_and_highlight_word(self, word_obj) -> bool:
+        """Scrolls the transcript view to center word_obj and flashes an emerald highlight halo."""
+        if not word_obj or not self._cached_visible_words:
+            return False
+
+        target_w = None
+        target_id = word_obj.get('id')
+        target_s = float(word_obj.get('start', -1.0))
+
+        for w in self._cached_visible_words:
+            if w is word_obj or (target_id is not None and w.get('id') == target_id):
+                target_w = w
+                break
+        if target_w is None and target_s >= 0.0:
+            # Fallback if word_obj was part of a collapsed (...) run or copied dict
+            best_diff = float('inf')
+            for w in self._cached_visible_words:
+                if w.get('is_script_word') or w.get('is_script_bg') or w.get('is_script_placeholder'):
+                    continue
+                ws = float(w.get('start', -1.0))
+                we = float(w.get('end', ws))
+                if ws <= target_s <= we:
+                    target_w = w
+                    break
+                d = abs(ws - target_s)
+                if d < best_diff:
+                    best_diff = d
+                    target_w = w
+
+        if target_w is None or '_rect' not in target_w:
+            return False
+
+        rect = target_w['_rect']
+        scroll_area = getattr(self.main_window, 'scroll_area', None)
+        if scroll_area is not None:
+            vp_h = scroll_area.viewport().height()
+            vbar = scroll_area.verticalScrollBar()
+            target_y = int(rect.center().y() - vp_h / 2)
+            vbar.setValue(max(vbar.minimum(), min(target_y, vbar.maximum())))
+
+        self._located_word_id = target_w.get('id')
+        self._located_timer.start()
+        self.update()
+        return True
+
+    def delete_word_from_transcript(self, word_obj) -> bool:
+        """
+        Physically removes a token (or contiguous (...) run) from the transcript (3B).
+        Stitches timestamps by extending the previous word's end to the removed token's end,
+        or extending the next word's start backward when deleting the first word.
+        Preserves words_data[0] metadata, segment boundaries, and Snapshot Undo (Ctrl+Z).
+        """
+        if not self.words_data or word_obj is None:
+            return False
+
+        idx = -1
+        for i, cand in enumerate(self.words_data):
+            if cand is word_obj or (
+                word_obj.get('id') is not None
+                and cand.get('id') == word_obj.get('id')
+                and cand.get('text') == word_obj.get('text')
+            ):
+                idx = i
+                word_obj = cand
+                break
+        if idx < 0:
+            return False
+
+        is_inaud = bool(word_obj.get('is_inaudible') or word_obj.get('type') == 'inaudible')
+        end_idx = idx
+        if is_inaud:
+            while end_idx + 1 < len(self.words_data):
+                nxt = self.words_data[end_idx + 1]
+                if isinstance(nxt, dict) and (nxt.get('is_inaudible') or nxt.get('type') == 'inaudible'):
+                    end_idx += 1
+                else:
+                    break
+
+        # Find nearest real non-silence neighbors outside [idx..end_idx]
+        prev_idx = None
+        for i in range(idx - 1, -1, -1):
+            cand = self.words_data[i]
+            if isinstance(cand, dict) and cand.get('type') != 'silence':
+                prev_idx = i
+                break
+        next_idx = None
+        for i in range(end_idx + 1, len(self.words_data)):
+            cand = self.words_data[i]
+            if isinstance(cand, dict) and cand.get('type') != 'silence':
+                next_idx = i
+                break
+
+        # Never delete the sole remaining word in the transcript (preserves timeline & metadata)
+        if prev_idx is None and next_idx is None:
+            return False
+
+        pre_words = copy.deepcopy(self.words_data)
+        pre_manual = copy.deepcopy(getattr(self, 'manual_edits', {}))
+
+        rem_start = float(self.words_data[idx].get('start', 0.0))
+        rem_end = float(self.words_data[end_idx].get('end', rem_start))
+        was_seg_start = any(bool(self.words_data[k].get('is_segment_start')) for k in range(idx, end_idx + 1))
+        head_meta = {k: v for k, v in self.words_data[0].items() if str(k).startswith('meta_')} if idx == 0 else {}
+
+        # 3B neighbor timestamp stitching:
+        # Extend previous word's end to removed end; if no previous word, extend next word's start backward.
+        if prev_idx is not None:
+            prev_w = self.words_data[prev_idx]
+            if 'orig_end' not in prev_w:
+                prev_w['orig_end'] = round(float(prev_w.get('end', rem_start)), 4)
+            prev_w['end'] = round(max(float(prev_w.get('end', rem_start)), rem_end), 4)
+        elif next_idx is not None:
+            next_w = self.words_data[next_idx]
+            if 'orig_start' not in next_w:
+                next_w['orig_start'] = round(float(next_w.get('start', rem_end)), 4)
+            if 'orig_anchor_start' not in next_w:
+                next_w['orig_anchor_start'] = round(float(next_w.get('anchor_start', next_w.get('start', rem_end))), 4)
+            new_s = round(min(float(next_w.get('start', rem_end)), rem_start), 4)
+            next_w['start'] = new_s
+            next_w['anchor_start'] = new_s
+
+        if was_seg_start and next_idx is not None:
+            self.words_data[next_idx]['is_segment_start'] = True
+
+        del self.words_data[idx : end_idx + 1]
+
+        if head_meta and self.words_data and isinstance(self.words_data[0], dict):
+            for mk, mv in head_meta.items():
+                self.words_data[0].setdefault(mk, mv)
+
         um = getattr(self.main_window, 'undo_manager', None)
-        if not um or not getattr(um, 'undo_stack', None):
-            return
-        if um.undo_stack and um.undo_stack[-1] is action_ref:
-            um.undo()
-            if getattr(um, 'redo_stack', None):
-                um.redo_stack.pop()
+        if um is not None:
+            um.push({
+                "type": "snapshot",
+                "changes": True,
+                "words_data": pre_words,
+                "manual_edits": pre_manual,
+            })
+
+        if hasattr(self.main_window, '_rebuild_segments_and_refresh_editor'):
+            self.main_window._rebuild_segments_and_refresh_editor()
+        else:
+            self.recalculate_layout()
+            self.update()
+
+        mw = self.main_window
+        if mw and getattr(mw, 'autosave_manager', None) and hasattr(mw, '_build_autosave_payload'):
+            mw.autosave_manager.schedule(mw._build_autosave_payload)
+        return True
 
     def _close_inline_editor(self, commit: bool = True) -> None:
         ed = getattr(self, '_inline_editor', None)
@@ -1894,7 +2040,7 @@ class TranscriptionCanvas(QWidget):
             QTimer.singleShot(0, lambda t=audio_ts: self.main_window._jump_playhead(t))
 
     def build_word_context_menu(self, word_obj) -> QMenu:
-        """Builds themed context menu for editing, splitting, or locating a transcript token."""
+        """Builds themed context menu for editing, splitting, locating, or deleting a transcript token."""
         menu = QMenu(self)
         menu.setObjectName("WordContextMenu")
         menu.setStyleSheet(f"""
@@ -1943,6 +2089,12 @@ class TranscriptionCanvas(QWidget):
         act_jump.setData("jump")
         act_jump.triggered.connect(lambda _=False, w=word_obj: self._jump_word_to_waveform(w))
 
+        menu.addSeparator()
+
+        act_del = menu.addAction(txt_fn("ctx_delete_word", "Delete from transcript"))
+        act_del.setData("delete")
+        act_del.triggered.connect(lambda _=False, w=word_obj: self.delete_word_from_transcript(w))
+
         return menu
 
     def _open_word_context_menu(self, word_obj, global_pos) -> None:
@@ -1950,16 +2102,8 @@ class TranscriptionCanvas(QWidget):
         menu.exec(global_pos)
 
     def mouseDoubleClickEvent(self, event):
-        if event.button() == Qt.LeftButton and not getattr(self, 'is_sbs_mode', False):
-            hit_w = self._hit_word_strict(event.pos())
-            if hit_w is not None and hit_w.get('type') != 'silence':
-                self._is_text_selecting = False
-                self._is_box_selecting = False
-                self._is_painting = False
-                self._revert_recent_single_lmb_click(hit_w)
-                self.open_inline_word_editor(hit_w, split_mode=False)
-                event.accept()
-                return
+        # 2A: LMB double-click does NOT open inline word editing (avoids accidental eraser/marker flashes).
+        # Word editing, splitting, locating, and deletion live cleanly in the RMB context menu.
         super().mouseDoubleClickEvent(event)
 
     def mousePressEvent(self, event):
@@ -2043,23 +2187,23 @@ class TranscriptionCanvas(QWidget):
                         break
                 return  # Block painting if jump shortcut was used
 
+        # 2A: Pure RMB opens the word context menu immediately (never starts selection)
+        if event.button() == Qt.RightButton:
+            if not getattr(self, 'is_sbs_mode', False):
+                hit_w = self._hit_word_strict(event.pos())
+                if hit_w is not None and hit_w.get('type') != 'silence':
+                    g_pos = event.globalPosition().toPoint() if hasattr(event, 'globalPosition') else event.globalPos()
+                    self._open_word_context_menu(hit_w, g_pos)
+                    event.accept()
+                    return
+            return
+
         # Prevent dual-button conflict while dragging
         if getattr(self, '_is_box_selecting', False) or getattr(self, '_is_painting', False) or getattr(self, '_is_text_selecting', False):
             return
 
-        lmb_mode, rmb_mode = self.get_mouse_modes()
-        if event.button() == Qt.LeftButton:
-            self._rmb_press_pos = None
-            self._rmb_press_word = None
-            action_mode = lmb_mode
-        elif event.button() == Qt.RightButton:
-            self._rmb_press_pos = event.pos()
-            self._rmb_press_word = self._hit_word_strict(event.pos())
-            action_mode = rmb_mode
-        else:
-            self._rmb_press_pos = None
-            self._rmb_press_word = None
-            action_mode = None
+        lmb_mode, _rmb_mode = self.get_mouse_modes()
+        action_mode = lmb_mode if event.button() == Qt.LeftButton else None
 
         if action_mode == 'box':
             self._is_box_selecting = True
@@ -2082,8 +2226,7 @@ class TranscriptionCanvas(QWidget):
             self._active_paint_btn = event.button()
             self._last_dragged_id = -1
             self._current_undo_action = {"type": "paint", "changes": {}}
-            if not (event.button() == Qt.RightButton and self._rmb_press_word is not None):
-                self._handle_mouse(event.pos())
+            self._handle_mouse(event.pos())
 
     def mouseMoveEvent(self, event):
         if getattr(self, '_is_box_selecting', False) and (event.buttons() & getattr(self, '_active_box_btn', Qt.NoButton)):
@@ -2126,30 +2269,6 @@ class TranscriptionCanvas(QWidget):
             self._handle_mouse(event.pos())
 
     def mouseReleaseEvent(self, event):
-        if event.button() == Qt.RightButton and self._rmb_press_pos is not None:
-            dx = abs(event.pos().x() - self._rmb_press_pos.x())
-            dy = abs(event.pos().y() - self._rmb_press_pos.y())
-            press_word = self._rmb_press_word
-            self._rmb_press_pos = None
-            self._rmb_press_word = None
-            if dx < 5 and dy < 5 and press_word is not None and not getattr(self, 'is_sbs_mode', False):
-                self._is_box_selecting = False
-                self._active_box_btn = None
-                self._selection_start_pos = None
-                self._selection_current_pos = None
-                self._is_text_selecting = False
-                self._active_text_btn = None
-                self._text_selection_start_word_id = None
-                self._text_selection_current_word_id = None
-                self._is_painting = False
-                self._active_paint_btn = None
-                self._current_undo_action = None
-                self.update()
-                g_pos = event.globalPosition().toPoint() if hasattr(event, 'globalPosition') else event.globalPos()
-                self._open_word_context_menu(press_word, g_pos)
-                event.accept()
-                return
-
         if getattr(self, '_is_box_selecting', False) and event.button() == getattr(self, '_active_box_btn', None):
             self._is_box_selecting = False
             self._active_box_btn = None

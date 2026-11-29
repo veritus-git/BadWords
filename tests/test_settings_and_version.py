@@ -814,9 +814,9 @@ class TestSettingsAndVersion(unittest.TestCase):
         dialog._ensure_page_built(dialog.TAB_EDITOR)
         app.processEvents()
 
-        # Editor dropdowns share identical width (Display Mode == LMB == RMB)
+        # Editor dropdowns share identical width (Display Mode == LMB; RMB is dedicated to context menu)
         self.assertEqual(dialog.combo_view.width(), dialog.combo_mouse_lmb.width())
-        self.assertEqual(dialog.combo_mouse_lmb.width(), dialog.combo_mouse_rmb.width())
+        self.assertFalse(hasattr(dialog, "combo_mouse_rmb"))
 
         # Appearance UI scaling slider keeps fixed percentage column and puts green System text on the left
         dialog.category_list.setCurrentRow(dialog.TAB_APPEARANCE)

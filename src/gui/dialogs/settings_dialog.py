@@ -1960,15 +1960,6 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                 self.combo_mouse_lmb.setText(lmb_map.get(cur_lmb, target.get("opt_mouse_text", "Text selection")))
                 self.combo_mouse_lmb.blockSignals(False)
 
-            if hasattr(self, 'combo_mouse_rmb') and self.combo_mouse_rmb is not None:
-                cur_rmb = self.combo_mouse_rmb.property("mouse_mode_key") or _get_mouse_mode_from_text(self.combo_mouse_rmb.currentText(), cur_prefs.get('mouse_rmb_mode', 'box'))
-                self.combo_mouse_rmb.setProperty("mouse_mode_key", cur_rmb)
-                self.combo_mouse_rmb.options_list = [target.get("opt_mouse_box", "Box selection"), target.get("opt_mouse_text", "Text selection"), target.get("opt_mouse_brush", "Brush selection"), target.get("opt_mouse_none", "None")]
-                rmb_map = {'box': target.get("opt_mouse_box", "Box selection"), 'text': target.get("opt_mouse_text", "Text selection"), 'brush': target.get("opt_mouse_brush", "Brush selection"), 'none': target.get("opt_mouse_none", "None")}
-                self.combo_mouse_rmb.blockSignals(True)
-                self.combo_mouse_rmb.setText(rmb_map.get(cur_rmb, target.get("opt_mouse_box", "Box selection")))
-                self.combo_mouse_rmb.blockSignals(False)
-
             if hasattr(self, 'textedit_prompt') and self.textedit_prompt:
                 new_auto = config.get_whisper_prompt_for_lang(cur_prefs.get('lang', 'Auto'), gui_lang=code)
                 self.textedit_prompt.setPlaceholderText(new_auto)
@@ -2418,21 +2409,6 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             info_key="tt_mouse_lmb_mode", section_key="sec_ed_canvas", tab_key="tab_editor",
             options_keys=["opt_mouse_box", "opt_mouse_text", "opt_mouse_brush", "opt_mouse_none"],
             keywords_en="left mouse button click marquee box brush text selection",
-        )
-
-        mouse_rmb_items = [self.txt("opt_mouse_box"), self.txt("opt_mouse_text"), self.txt("opt_mouse_brush"), self.txt("opt_mouse_none")]
-        self.combo_mouse_rmb = CustomDropdown(mouse_rmb_items, options_getter=lambda: [self.txt("opt_mouse_box"), self.txt("opt_mouse_text"), self.txt("opt_mouse_brush"), self.txt("opt_mouse_none")])
-        curr_rmb = prefs.get('mouse_rmb_mode', 'box')
-        self.combo_mouse_rmb.setProperty("mouse_mode_key", curr_rmb)
-        rmb_text_map = {'box': self.txt("opt_mouse_box"), 'text': self.txt("opt_mouse_text"), 'brush': self.txt("opt_mouse_brush"), 'none': self.txt("opt_mouse_none")}
-        self.combo_mouse_rmb.setText(rmb_text_map.get(curr_rmb, self.txt("opt_mouse_box")))
-        self.combo_mouse_rmb.valueChanged.connect(lambda v: self.combo_mouse_rmb.setProperty("mouse_mode_key", _get_mouse_mode_from_text(v, self.combo_mouse_rmb.property("mouse_mode_key") or "box")))
-        self._add_card_row(
-            card_canvas, "lbl_mouse_rmb_mode", self.combo_mouse_rmb,
-            self.txt("opt_mouse_box"), lambda v: self.combo_mouse_rmb.setValue(self.txt("opt_mouse_box")),
-            info_key="tt_mouse_rmb_mode", is_advanced=True, section_key="sec_ed_canvas", tab_key="tab_editor",
-            options_keys=["opt_mouse_box", "opt_mouse_text", "opt_mouse_brush", "opt_mouse_none"],
-            keywords_en="right mouse button click marquee box brush text selection",
         )
 
         l_ed.addWidget(card_canvas)
@@ -4608,10 +4584,6 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         prop_lmb = self.combo_mouse_lmb.property("mouse_mode_key") if hasattr(self, 'combo_mouse_lmb') and self.combo_mouse_lmb else None
         lmb_mode = prop_lmb if prop_lmb in ('text', 'box', 'brush', 'none') else _get_mouse_mode_from_text(lmb_text, old_prefs.get('mouse_lmb_mode', 'text'))
 
-        rmb_text = self._safe_get('combo_mouse_rmb', '', 'currentText')
-        prop_rmb = self.combo_mouse_rmb.property("mouse_mode_key") if hasattr(self, 'combo_mouse_rmb') and self.combo_mouse_rmb else None
-        rmb_mode = prop_rmb if prop_rmb in ('box', 'text', 'brush', 'none') else _get_mouse_mode_from_text(rmb_text, old_prefs.get('mouse_rmb_mode', 'box'))
-
         # Merge shortcuts across _pending_shortcuts and Shortcuts tab
         shortcuts_dict = dict(old_prefs.get('shortcuts', {}))
         shortcuts_dict.update(getattr(self, '_pending_shortcuts', {}))
@@ -4639,7 +4611,7 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             'auto_crash_report':  self._safe_get('chk_auto_crash_report', crash_fallback, 'isChecked'),
             'view_mode':          view_mode,
             'mouse_lmb_mode':     lmb_mode,
-            'mouse_rmb_mode':     rmb_mode,
+            'mouse_rmb_mode':     'context_menu',
             'editor_font_family': self._safe_get('combo_font', old_prefs.get('editor_font_family', config.UI_FONT_NAME), 'currentText'),
             'editor_font_size':   self._safe_get('spin_fsize', old_prefs.get('editor_font_size', 12), 'value'),
             'editor_line_height': self._safe_get('spin_lheight', old_prefs.get('editor_line_height', 7), 'value'),
@@ -4756,12 +4728,6 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             self.combo_mouse_lmb.setProperty("mouse_mode_key", lmb_mode)
             lmb_map = {'text': self.txt("opt_mouse_text"), 'box': self.txt("opt_mouse_box"), 'brush': self.txt("opt_mouse_brush"), 'none': self.txt("opt_mouse_none")}
             self._safe_set('combo_mouse_lmb', lmb_map.get(lmb_mode, self.txt("opt_mouse_text")), 'setText')
-
-        rmb_mode = _g('mouse_rmb_mode', 'box')
-        if hasattr(self, 'combo_mouse_rmb') and self.combo_mouse_rmb is not None:
-            self.combo_mouse_rmb.setProperty("mouse_mode_key", rmb_mode)
-            rmb_map = {'box': self.txt("opt_mouse_box"), 'text': self.txt("opt_mouse_text"), 'brush': self.txt("opt_mouse_brush"), 'none': self.txt("opt_mouse_none")}
-            self._safe_set('combo_mouse_rmb', rmb_map.get(rmb_mode, self.txt("opt_mouse_box")), 'setText')
 
         self._safe_set('combo_font', _g('editor_font_family', config.UI_FONT_NAME), 'setText')
         self._safe_set('spin_fsize', _g('editor_font_size', 12), 'setValue')

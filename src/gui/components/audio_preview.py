@@ -464,8 +464,8 @@ class AudioPreviewWidget(QFrame):
         self.player = None
         self.audio_output = None
         try:
-            self.player = QMediaPlayer()
-            self.audio_output = QAudioOutput()
+            self.player = QMediaPlayer(self)
+            self.audio_output = QAudioOutput(self)
             self.player.setAudioOutput(self.audio_output)
             self.audio_output.setVolume(1.0)
             vw = getattr(self.video_preview_widget, "video_widget", None)
@@ -1364,6 +1364,10 @@ class AudioPreviewWidget(QFrame):
     def _on_tgl_centered_changed(self, state: bool) -> None:
         if state:
             self._center_current_word()
+            wt = getattr(self, "waveform_timeline", None)
+            if wt is not None and getattr(wt, "_zoom_level", 1.0) > 1.01 and getattr(wt, "_duration", 0.0) > 0:
+                vis_dur = wt.visible_duration()
+                wt.scroll_to_time(getattr(wt, "_playhead_time", 0.0) - vis_dur * 0.5)
 
     def _center_current_word(self) -> None:
         if getattr(self, "current_word_idx", -1) == -1:
@@ -1635,6 +1639,24 @@ class AudioPreviewWidget(QFrame):
             for w in canvas.words_data:
                 w.pop("_audio_active", None)
             canvas.update()
+
+    def closeEvent(self, event) -> None:
+        try:
+            if hasattr(self, "update_timer") and self.update_timer is not None:
+                self.update_timer.stop()
+            if getattr(self, "player", None) is not None:
+                self.player.stop()
+                self.player.setSource(QUrl())
+            wt = getattr(self, "waveform_timeline", None)
+            if wt is not None:
+                if hasattr(wt, "_hide_bw_tooltip"):
+                    wt._hide_bw_tooltip()
+                if getattr(wt, "_worker", None) is not None and wt._worker.isRunning():
+                    wt._worker.requestInterruption()
+                    wt._worker.wait(1500)
+        except Exception:
+            pass
+        super().closeEvent(event)
 
     def _force_system_volume(self, v: int) -> None:
         if os.name != "posix":

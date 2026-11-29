@@ -118,10 +118,17 @@ class _FakeMainWindow(QMainWindow):
             "ctx_expand_inaudible": "Transcribe (...)",
             "ctx_split_word": "Split word (add space)",
             "ctx_jump_to_waveform": "Jump to waveform",
+            "ctx_delete_word": "Delete from transcript",
+            "ctx_show_in_transcript": "Show '{word}' in transcript",
+            "ctx_lock_boundary": "Lock boundary",
+            "ctx_unlock_boundary": "Unlock boundary",
+            "ctx_reset_word_timing": "Reset boundary to BadWords default",
+            "ctx_zoom_fit": "Zoom to fit (Shift+Z)",
             "ph_inline_word_edit": "Type word(s)...",
-            "tt_word_bound_drag": "Drag horizontally to adjust word boundary",
-            "tt_word_bound_locked": "Locked boundary (click padlock to unlock)",
+            "tt_word_bound_drag": "Drag horizontally to adjust word boundary (hold Alt to disable snap, RMB for options)",
+            "tt_word_bound_locked": "Locked boundary (click padlock to unlock; RMB for options)",
             "tt_word_bound_grace": "Auto-locking in 3s (click padlock to lock now)",
+            "tt_word_end_drag": "End of '{word}' ({time}) - Drag to adjust (hold Alt to disable snap)",
         }
         return mapping.get(key, default or key)
 
@@ -363,7 +370,7 @@ class TestWaveformAndWordEditing(unittest.TestCase):
         self.assertEqual(texts, ["Hello", "bad", "words", "uh", "oh", "cut!"])
         self.assertFalse(any(w.get("is_inaudible") for w in mw.text_canvas.words_data))
 
-        # 3. Single-click LMB mark followed immediately by double-click must revert accidental mark flip
+        # 3. 2A: LMB double-click must NOT open inline editor (prevents accidental eraser/marker flashes)
         mw.setCentralWidget(mw.text_canvas)
         mw.show()
         QApplication.processEvents()
@@ -377,22 +384,24 @@ class TestWaveformAndWordEditing(unittest.TestCase):
             click_pt, click_pt, Qt.LeftButton, Qt.LeftButton, Qt.NoModifier,
         )
         mw.text_canvas.mouseDoubleClickEvent(dbl)
-        self.assertIsNone(target_w.get("manual_status"))
+        self.assertIsNone(mw.text_canvas._inline_editor)
+
+        # Inline editor opened cleanly from RMB action & Escape cancels cleanly
+        mw.text_canvas.open_inline_word_editor(target_w, split_mode=False)
         self.assertIsNotNone(mw.text_canvas._inline_editor)
         self.assertTrue(mw.text_canvas._inline_editor.isVisible())
-
-        # Escape cancels inline edit cleanly
         esc = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key_Escape, Qt.NoModifier)
         mw.text_canvas._inline_editor.keyPressEvent(esc)
         self.assertIsNone(mw.text_canvas._inline_editor)
 
-        # Undo snapshot restores original (...) run cleanly
+        # Undo paint + undo (...) expansion snapshot restores original (...) run cleanly
+        mw.undo_manager.undo()
         mw.undo_manager.undo()
         self.assertTrue(any(w.get("is_inaudible") for w in mw.text_canvas.words_data))
         mw.undo_manager.redo()
         self.assertFalse(any(w.get("is_inaudible") for w in mw.text_canvas.words_data))
 
-    def test_rmb_short_click_context_menu_vs_marquee_drag_and_render_artifact(self):
+    def test_rmb_context_menu_delete_3b_and_render_artifact(self):
         mw = _FakeMainWindow()
         words = self._make_sample_words()
         peaks = self._make_peaks_with_valley()
@@ -402,39 +411,51 @@ class TestWaveformAndWordEditing(unittest.TestCase):
         mw.text_canvas.words_data = words
         mw._rebuild_segments_and_refresh_editor()
 
-        # Verify RMB context menu actions localized
+        # Verify RMB context menu actions include Delete from transcript (2A/3B)
         target_w = mw.text_canvas.words_data[1]
         menu = mw.text_canvas.build_word_context_menu(target_w)
         labels = [a.text() for a in menu.actions() if not a.isSeparator()]
-        self.assertEqual(labels, ["Edit word", "Split word (add space)", "Jump to waveform"])
+        self.assertEqual(
+            labels,
+            ["Edit word", "Split word (add space)", "Jump to waveform", "Delete from transcript"],
+        )
 
         inaud_menu = mw.text_canvas.build_word_context_menu(mw.text_canvas.words_data[2])
         self.assertEqual(inaud_menu.actions()[0].text(), "Transcribe (...)")
 
         # Trigger "Jump to waveform" and verify seek + zoom
-        inaud_menu.actions()[-1].trigger()
+        jump_act = next(a for a in inaud_menu.actions() if a.data() == "jump")
+        jump_act.trigger()
         QApplication.processEvents()
         self.assertTrue(len(mw.jump_calls) >= 1)
 
-        # Short RMB click (< 5px) must NOT mark the word with brush; instead invokes _open_word_context_menu
+        # 2A: Pure RMB press opens context menu immediately and NEVER starts marquee/paint selection
         opened_menus = []
         mw.text_canvas._open_word_context_menu = lambda w, gp: opened_menus.append(w["id"])
         pt = target_w["_rect"].center()
         QTest.mousePress(mw.text_canvas, Qt.RightButton, Qt.NoModifier, pt)
-        QTest.mouseRelease(mw.text_canvas, Qt.RightButton, Qt.NoModifier, pt + QPoint(2, 1))
+        QTest.mouseRelease(mw.text_canvas, Qt.RightButton, Qt.NoModifier, pt + QPoint(24, 10))
         self.assertEqual(opened_menus, [target_w["id"]])
         self.assertIsNone(target_w.get("manual_status"))
 
-        # RMB drag (>= 5px) MUST execute marquee box selection and mark the word
-        p0 = QPoint(max(0, target_w["_rect"].left() - 6), max(0, target_w["_rect"].top() - 4))
-        p1 = QPoint(target_w["_rect"].right() + 6, target_w["_rect"].bottom() + 4)
-        QTest.mousePress(mw.text_canvas, Qt.RightButton, Qt.NoModifier, p0)
-        QTest.mouseMove(mw.text_canvas, p1)
-        QTest.mouseRelease(mw.text_canvas, Qt.RightButton, Qt.NoModifier, p1)
-        self.assertEqual(target_w.get("manual_status"), "bad")
+        # 3B: Delete middle word ('badwords' [1.40, 2.10]) extends prev word ('Hello') end to 2.10
+        self.assertTrue(mw.text_canvas.delete_word_from_transcript(mw.text_canvas.words_data[1]))
+        self.assertEqual([w["text"] for w in mw.text_canvas.words_data[:2]], ["Hello", "(...)"])
+        self.assertAlmostEqual(mw.text_canvas.words_data[0]["end"], 2.100, places=4)
+
+        # 3B: Delete first word ('Hello' [1.00, 2.10]) extends next word start backward to 1.00 & preserves meta_asr_version
+        self.assertTrue(mw.text_canvas.delete_word_from_transcript(mw.text_canvas.words_data[0]))
+        self.assertAlmostEqual(mw.text_canvas.words_data[0]["start"], 1.000, places=4)
+        self.assertEqual(mw.text_canvas.words_data[0].get("meta_asr_version"), 2)
+        self.assertTrue(mw.text_canvas.words_data[0].get("is_segment_start"))
+
+        # Undo restores both deletions cleanly
+        mw.undo_manager.undo()
+        mw.undo_manager.undo()
+        self.assertEqual(mw.text_canvas.words_data[1]["text"], "badwords")
+        self.assertAlmostEqual(mw.text_canvas.words_data[0]["end"], 1.400, places=4)
 
         # Render Stage 4 visual artifact (inline word editor over (...) right after split words)
-        mw.undo_manager.undo()
         mw.text_canvas.apply_word_edit_or_split(mw.text_canvas.words_data[1], "bad words")
         mw.setCentralWidget(mw.text_canvas)
         mw.show()
@@ -447,6 +468,112 @@ class TestWaveformAndWordEditing(unittest.TestCase):
         out_png = ROOT / "tests" / "artifacts" / "stage4_word_editing.png"
         mw.text_canvas.grab().save(str(out_png))
         self.assertTrue(out_png.exists())
+
+    def test_nle_timeline_above_padlocks_1a_hover_reset_snap_4a_and_show_in_transcript(self):
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QWheelEvent
+
+        mw = _FakeMainWindow()
+        words = self._make_sample_words()
+        peaks = self._make_peaks_with_valley(dur=6.0, pps=400, valley_s=1.72)
+        wt = mw.waveform_timeline
+        wt.resize(960, 148)
+        wt.set_waveform_data(peaks, clip_name="NLE Timeline Demo")
+        mw.text_canvas.resize(960, 220)
+        mw.text_canvas.words_data = words
+        mw._rebuild_segments_and_refresh_editor()
+        wt.set_zoom(2.4, center_time=2.2)
+        wt.set_playhead_time(2.50)
+
+        # 4A: Playback tick must NOT hijack/auto-scroll viewport when Keep Centered is OFF
+        wt.scroll_to_time(0.2)
+        saved_view_start = wt._view_start_time
+        wt.set_playhead_time(5.2)
+        self.assertAlmostEqual(wt._view_start_time, saved_view_start, places=4)
+
+        # 4A: Ctrl+Wheel zooms, Alt+Wheel pans horizontally
+        wt.scroll_to_time(0.5)
+        z0 = wt._zoom_level
+        clip_center = wt._get_clip_rect().center()
+        ev_zoom = QWheelEvent(
+            clip_center, clip_center, QPoint(0, 0), QPoint(0, 120),
+            Qt.NoButton, Qt.ControlModifier, Qt.NoScrollPhase, False,
+        )
+        wt.wheelEvent(ev_zoom)
+        self.assertGreater(wt._zoom_level, z0)
+
+        v0 = wt._view_start_time
+        ev_pan = QWheelEvent(
+            clip_center, clip_center, QPoint(0, 0), QPoint(0, -120),
+            Qt.NoButton, Qt.AltModifier, Qt.NoScrollPhase, False,
+        )
+        wt.wheelEvent(ev_pan)
+        self.assertNotEqual(wt._view_start_time, v0)
+
+        # Reset view to clean zoomed window showing Hello, badwords, (...), cut!
+        wt.set_zoom(1.8, center_time=2.2)
+        wt.scroll_to_time(0.7)
+        wt.set_playhead_time(2.45)
+
+        # 1A: Trailing/pause end handle (1:end) is HIDDEN from hitboxes by default when unlocked & unhovered
+        wt.grab()
+        self.assertFalse(any(h["id"] == "1:end" for _, h in wt._line_hitboxes))
+
+        # Drag seam 1:start and commit lock -> padlock must sit ABOVE the waveform clip (inside ruler lane!)
+        wt.drag_boundary_to_time("1:start", 1.520)
+        self.assertAlmostEqual(words[1].get("orig_start"), 1.400, places=4)
+        self.assertAlmostEqual(words[0].get("orig_end"), 1.400, places=4)
+        wt.commit_pending_locks()
+        wt.grab()
+        self.assertTrue(len(wt._padlock_hitboxes) >= 1)
+        clip_top = wt._get_clip_rect().top()
+        padlock_rect, _ph = wt._padlock_hitboxes[0]
+        self.assertLessEqual(padlock_rect.bottom(), clip_top + 4.0)
+
+        # Magnetic snapping: snapping near playhead snaps to playhead; Alt bypass disables snap
+        wt.set_playhead_time(1.600)
+        handles = wt.get_word_boundary_handles()
+        seam = next(h for h in handles if h["id"] == "1:start")
+        snapped_t, snap_info = wt._snap_boundary_time(seam, 1.608, wt.visible_duration(), wt._get_clip_rect().width(), bypass_snap=False)
+        self.assertAlmostEqual(snapped_t, 1.600, places=4)
+        self.assertIsNotNone(snap_info)
+        self.assertEqual(snap_info[1], "playhead")
+        raw_t, no_snap = wt._snap_boundary_time(seam, 1.608, wt.visible_duration(), wt._get_clip_rect().width(), bypass_snap=True)
+        self.assertAlmostEqual(raw_t, 1.608, places=4)
+        self.assertIsNone(no_snap)
+
+        # Save PNG #1: Clean 1A view + Top Time Ruler + Large SVG Padlock ABOVE waveform
+        os.makedirs(ROOT / "tests" / "artifacts", exist_ok=True)
+        png_clean = ROOT / "tests" / "artifacts" / "nle_waveform_padlocks_above.png"
+        wt.grab().save(str(png_clean))
+        self.assertTrue(png_clean.exists())
+
+        # Hover over word #1 ('badwords') -> reveals its trailing end line (1:end) + word-span tint!
+        wt._hover_word_idx = 1
+        wt.grab()
+        self.assertTrue(any(h["id"] == "1:end" for _, h in wt._line_hitboxes))
+        png_hover = ROOT / "tests" / "artifacts" / "nle_waveform_hover_end_reveal.png"
+        wt.grab().save(str(png_hover))
+        self.assertTrue(png_hover.exists())
+
+        # Waveform RMB context menu includes "Show in transcript", Lock/Unlock, Reset to BadWords default, Zoom to fit
+        menu = wt.build_boundary_context_menu(handle=seam, word_obj=words[1])
+        act_data = [a.data() for a in menu.actions() if not a.isSeparator()]
+        self.assertEqual(act_data, ["show_in_transcript", "toggle_lock", "reset_timing", "zoom_fit"])
+
+        # Trigger "Show in transcript" -> sets located highlight on TranscriptionCanvas
+        show_act = next(a for a in menu.actions() if a.data() == "show_in_transcript")
+        show_act.trigger()
+        self.assertEqual(mw.text_canvas._located_word_id, words[1]["id"])
+
+        # Trigger "Reset boundary to BadWords default" -> restores exact original 1.400s and unlocks; Ctrl+Z undoes reset
+        self.assertTrue(wt.reset_boundary_handle("1:start"))
+        self.assertAlmostEqual(words[1]["start"], 1.400, places=4)
+        self.assertAlmostEqual(words[0]["end"], 1.400, places=4)
+        self.assertFalse(words[1].get("manual_locked_start", False))
+        mw.undo_manager.undo()
+        self.assertAlmostEqual(words[1]["start"], 1.520, places=4)
+        self.assertTrue(words[1].get("manual_locked_start", False))
 
 
 if __name__ == "__main__":

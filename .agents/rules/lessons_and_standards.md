@@ -27,3 +27,4 @@ Whenever the Product Owner (PO) corrects an output, requests missing proof, or s
 - **11-Lang i18n & Zero Emojis**: Keep all 11 `src/i18n/*.json` key-identical, fallback to English on missing/empty strings, vector SVG icons only.
 - **OS Theme Immunity**: Enforce `Fusion` style + full dark `QPalette` globally so OS Light themes never paint black text on dark UI.
 - **Windows / Clean-OS Safety**: Static CRT (`+crt-static`) on Rust/C launchers, BOM-free ASCII `setupfiles/*.ps1`, zero `QGraphicsOpacityEffect` inside frameless dialogs, `user.json` privacy keys isolated from `settings.json`, `Apply`-deferred scaling.
+- **Custom Tooltips & NLE Timeline UX**: Never use native `QToolTip` (always `IDETooltip` / `shared_tooltip`); keep timeline drags/zooms vectorized & disk-free (60-144 FPS), padlocks above waveform, never hijack viewport when `Keep centered` is OFF; LMB = selection, RMB = context menu.

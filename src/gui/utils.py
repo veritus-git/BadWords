@@ -96,14 +96,18 @@ _VECTOR_SVGS = {
     ),
     "lock_closed": (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
-        '<rect x="5" y="11" width="14" height="10" rx="2.2" fill="{color}" fill-opacity="0.22" stroke="{color}" stroke-width="2"/>'
-        '<path d="M8 11V7.5a4 4 0 018 0V11" stroke="{color}" stroke-width="2" stroke-linecap="round"/>'
+        '<path d="M7.5 10.5V7.5a4.5 4.5 0 0 1 9 0v3" stroke="{color}" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>'
+        '<rect x="4.5" y="10.5" width="15" height="10.5" rx="2.5" fill="{color}" fill-opacity="0.24" stroke="{color}" stroke-width="2.1"/>'
+        '<circle cx="12" cy="15.2" r="1.35" fill="{color}"/>'
+        '<path d="M12 16.4v2" stroke="{color}" stroke-width="1.8" stroke-linecap="round"/>'
         '</svg>'
     ),
     "lock_open": (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
-        '<rect x="5" y="11" width="14" height="10" rx="2.2" stroke="{color}" stroke-width="2"/>'
-        '<path d="M8 11V7.5a4 4 0 017.5-1.9" stroke="{color}" stroke-width="2" stroke-linecap="round"/>'
+        '<path d="M7.5 10.5V7.5a4.5 4.5 0 0 1 8.4-2.2" stroke="{color}" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>'
+        '<rect x="4.5" y="10.5" width="15" height="10.5" rx="2.5" fill="{color}" fill-opacity="0.12" stroke="{color}" stroke-width="2.1"/>'
+        '<circle cx="12" cy="15.2" r="1.35" fill="{color}"/>'
+        '<path d="M12 16.4v2" stroke="{color}" stroke-width="1.8" stroke-linecap="round"/>'
         '</svg>'
     ),
     "minus": (
