@@ -685,5 +685,6 @@
     "ctx_unmark_silence": "Не отмечать эту тишину",
     "ctx_reset_silence_auto": "Сбросить к автоматической тишине",
     "ctx_restore_silence_auto": "Восстановить автоматическую тишину",
-    "ctx_add_silence_here": "Добавить блок тишины здесь"
+    "ctx_add_silence_here": "Добавить блок тишины здесь",
+    "tt_chunking_requires_segmented": "Применяется только в режиме отображения Сегментированные блоки."
 }

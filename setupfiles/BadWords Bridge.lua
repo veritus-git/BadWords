@@ -802,94 +802,338 @@ handlers.CheckComplexVideo = function(req)
     return { ok = true, is_complex = false }
 end
 
+local function select_video_proxy_format_and_codec(proj)
+    -- Clear any previous "Audio Only" preset left over from RenderAudio and switch to Single Clip mode
+    pcall(function() proj:LoadRenderPreset("Custom") end)
+    pcall(function() proj:SetCurrentRenderMode(1) end)
+
+    local fmts = {}
+    pcall(function() fmts = proj:GetRenderFormats() or {} end)
+
+    -- Build ordered candidate formats: MP4 (Win/Mac/Studio) first, then QuickTime/MOV (Linux Free!), AVI, MKV
+    local ordered_fmt_candidates = {}
+    local seen_fmt = {}
+    local function push_fmt(name, ext)
+        local key = tostring(name or "") .. "|" .. tostring(ext or "")
+        if not seen_fmt[key] then
+            seen_fmt[key] = true
+            table.insert(ordered_fmt_candidates, { name = name, ext = ext })
+        end
+    end
+
+    local preferred_exts = { "mp4", "mov", "avi", "mkv" }
+    for _, want_ext in ipairs(preferred_exts) do
+        for k, v in pairs(fmts) do
+            local ks = tostring(k):lower()
+            local vs = tostring(v):lower()
+            if vs == want_ext or ks == want_ext or (want_ext == "mov" and ks:find("quicktime")) then
+                push_fmt(k, v)
+            end
+        end
+    end
+    for k, v in pairs(fmts) do
+        local ks = tostring(k):lower()
+        local vs = tostring(v):lower()
+        if not ks:find("audio") and vs ~= "wav" and vs ~= "mp3" and vs ~= "flac" and vs ~= "dpx" and vs ~= "exr" and vs ~= "tif" and vs ~= "tiff" and vs ~= "png" and vs ~= "jpg" and vs ~= "jpeg" then
+            push_fmt(k, v)
+        end
+    end
+
+    -- Preferred codec IDs/names: H.264 first (Win/Mac/Studio), then fast lightweight Linux-Free codecs
+    -- (MPEG4, MJPEG, ProRes Proxy, DNxHR LB/SQ, Grass Valley) before falling back to any available video codec.
+    local preferred_codec_patterns = {
+        "h264", "h%.264", "avc",
+        "mpeg4", "mp4v",
+        "mjpeg", "photojpeg", "jpeg",
+        "prores422proxy", "prores.*proxy", "prores422lt",
+        "dnxhr_lb", "dnxhr lb", "dnxhr_sq", "dnxhr sq", "dnxhd",
+        "vp9", "av1", "h265", "hevc",
+        "gv_hq", "grass"
+    }
+
+    local function try_set_fmt_codec(fmt_entry, codec_id)
+        if not codec_id or codec_id == "" then return false end
+        local try_fmts = { fmt_entry.ext, fmt_entry.name }
+        for _, f_arg in ipairs(try_fmts) do
+            if f_arg and f_arg ~= "" then
+                local ok_call, ok_set = pcall(function()
+                    return proj:SetCurrentRenderFormatAndCodec(f_arg, codec_id)
+                end)
+                if ok_call and (ok_set == true or ok_set == 1) then
+                    return true, f_arg, codec_id
+                end
+            end
+        end
+        return false
+    end
+
+    for _, fe in ipairs(ordered_fmt_candidates) do
+        local codecs = nil
+        local ok_c, c_tbl = pcall(function() return proj:GetRenderCodecs(fe.ext) end)
+        if ok_c and type(c_tbl) == "table" and next(c_tbl) ~= nil then
+            codecs = c_tbl
+        else
+            ok_c, c_tbl = pcall(function() return proj:GetRenderCodecs(fe.name) end)
+            if ok_c and type(c_tbl) == "table" and next(c_tbl) ~= nil then
+                codecs = c_tbl
+            end
+        end
+
+        if codecs then
+            -- First pass: match preferred lightweight codecs (inspecting both description key and codec value)
+            for _, pat in ipairs(preferred_codec_patterns) do
+                for desc, cid in pairs(codecs) do
+                    local d_low = tostring(desc):lower()
+                    local c_low = tostring(cid):lower()
+                    if c_low:find(pat) or d_low:find(pat) then
+                        local ok_s, used_f, used_c = try_set_fmt_codec(fe, cid)
+                        if ok_s then return true, used_f, used_c, fe.ext end
+                        ok_s, used_f, used_c = try_set_fmt_codec(fe, desc)
+                        if ok_s then return true, used_f, used_c, fe.ext end
+                    end
+                end
+            end
+            -- Second pass: any non-uncompressed codec supported by this format
+            for desc, cid in pairs(codecs) do
+                local d_low = tostring(desc):lower()
+                local c_low = tostring(cid):lower()
+                if not d_low:find("uncompressed") and not c_low:find("uncompressed") then
+                    local ok_s, used_f, used_c = try_set_fmt_codec(fe, cid)
+                    if ok_s then return true, used_f, used_c, fe.ext end
+                end
+            end
+            -- Third pass: literally any available codec
+            for desc, cid in pairs(codecs) do
+                local ok_s, used_f, used_c = try_set_fmt_codec(fe, cid)
+                if ok_s then return true, used_f, used_c, fe.ext end
+            end
+        end
+    end
+
+    return false, nil, nil, nil
+end
+
+local function find_rendered_proxy_file(export_path, unique_id)
+    local sep_c = "/"
+    local exts = { ".mp4", ".mov", ".avi", ".mkv", ".mxf" }
+    for _, ext in ipairs(exts) do
+        local cand = export_path .. sep_c .. unique_id .. ext
+        if bmd.fileexists(cand) then
+            return cand
+        end
+    end
+    return nil
+end
+
+local function queue_and_start_video_proxy_render(proj, req)
+    local export_path = (req.export_path or ""):gsub("\\", "/")
+    local unique_id = req.unique_id or "BW_timeline_preview"
+    local tl_name = req.timeline_name
+
+    local current_tl = resolve_and_activate_timeline(proj, tl_name)
+    if not current_tl then return nil, "Timeline not found" end
+
+    pcall(function() res_app:OpenPage("deliver") end)
+    pcall(function() proj:DeleteAllRenderJobs() end)
+
+    local fmt_ok, used_fmt, used_codec, used_ext = select_video_proxy_format_and_codec(proj)
+    print("[BadWords Bridge] Video proxy format=" .. tostring(used_fmt) .. " codec=" .. tostring(used_codec) .. " ok=" .. tostring(fmt_ok))
+
+    local r_settings = {
+        TargetDir = export_path,
+        CustomName = unique_id,
+        ExportAudio = false, -- Video-only from Resolve; ResolveTimelineProxyWorker muxes the exact selected-tracks WAV via FFmpeg
+        ExportVideo = true,
+        SelectAllFrames = true,
+        FormatWidth = 640,
+        FormatHeight = 360,
+        ReplaceExistingFilesInPlace = true,
+    }
+
+    pcall(function() proj:SetRenderSettings(r_settings) end)
+    local job_id = proj:AddRenderJob()
+    if not job_id or job_id == "" then
+        -- Fallback: some codecs (e.g. DNxHD) require timeline native resolution instead of 640x360;
+        -- FFmpeg in ResolveTimelineProxyWorker will downscale cleanly to 360p MP4 afterward.
+        r_settings.FormatWidth = nil
+        r_settings.FormatHeight = nil
+        pcall(function() proj:SetRenderSettings(r_settings) end)
+        job_id = proj:AddRenderJob()
+    end
+    if not job_id or job_id == "" then
+        pcall(function() res_app:OpenPage("edit") end)
+        return nil, "Failed to add video render job (format=" .. tostring(used_fmt) .. ", codec=" .. tostring(used_codec) .. ")"
+    end
+
+    local started = false
+    local ok_s, res_s = pcall(function() return proj:StartRendering(job_id) end)
+    if ok_s and (res_s == true or res_s == 1) then
+        started = true
+    else
+        local ok_s2, res_s2 = pcall(function() return proj:StartRendering() end)
+        if ok_s2 and (res_s2 == true or res_s2 == 1) then
+            started = true
+        end
+    end
+
+    if not started then
+        pcall(function() proj:DeleteRenderJob(job_id) end)
+        pcall(function() res_app:OpenPage("edit") end)
+        return nil, "Resolve refused to start video render (format=" .. tostring(used_fmt) .. ", codec=" .. tostring(used_codec) .. ")"
+    end
+
+    return {
+        job_id = job_id,
+        export_path = export_path,
+        unique_id = unique_id,
+        format = tostring(used_fmt or ""),
+        codec = tostring(used_codec or ""),
+        ext = tostring(used_ext or ""),
+    }, nil
+end
+
+handlers.StartVideoProxyRender = function(req)
+    if not res_app then return { error = "Resolve API object not available" } end
+    local pm = res_app:GetProjectManager()
+    local proj = pm and pm:GetCurrentProject()
+    if not proj then return { error = "No project open" } end
+
+    local info, err = queue_and_start_video_proxy_render(proj, req or {})
+    if not info then
+        return { error = err or "Failed to start video proxy render" }
+    end
+    info.ok = true
+    return info
+end
+
+handlers.PollVideoProxyRender = function(req)
+    if not res_app then return { error = "Resolve API object not available" } end
+    local pm = res_app:GetProjectManager()
+    local proj = pm and pm:GetCurrentProject()
+    if not proj then return { error = "No project open" } end
+
+    local job_id = req and req.job_id
+    local export_path = ((req and req.export_path) or ""):gsub("\\", "/")
+    local unique_id = (req and req.unique_id) or "BW_timeline_preview"
+
+    local status = nil
+    if job_id and job_id ~= "" then
+        pcall(function() status = proj:GetRenderJobStatus(job_id) end)
+    end
+    local in_prog = false
+    pcall(function() in_prog = (proj:IsRenderingInProgress() == true or proj:IsRenderingInProgress() == 1) end)
+
+    local s_job = ""
+    local pct = 0
+    if type(status) == "table" then
+        s_job = tostring(status.JobStatus or status.Status or "")
+        pct = tonumber(status.CompletionPercentage or 0) or 0
+    end
+
+    if s_job == "Complete" or s_job == "Completed" then
+        pcall(function() if job_id then proj:DeleteRenderJob(job_id) end end)
+        pcall(function() proj:SetRenderSettings({ SelectAllFrames = true }) end)
+        pcall(function() res_app:OpenPage("edit") end)
+        local fpath = find_rendered_proxy_file(export_path, unique_id)
+        if fpath then
+            return { ok = true, state = "complete", progress = 100, file_path = fpath }
+        end
+        return { ok = false, state = "failed", error = "Rendered proxy file not found after completion" }
+    elseif s_job == "Cancelled" or s_job == "Failed" then
+        pcall(function() if job_id then proj:DeleteRenderJob(job_id) end end)
+        pcall(function() proj:SetRenderSettings({ SelectAllFrames = true }) end)
+        pcall(function() res_app:OpenPage("edit") end)
+        return { ok = false, state = "failed", error = "Render job " .. s_job }
+    elseif not status and not in_prog then
+        local fpath = find_rendered_proxy_file(export_path, unique_id)
+        pcall(function() res_app:OpenPage("edit") end)
+        if fpath then
+            return { ok = true, state = "complete", progress = 100, file_path = fpath }
+        end
+        return { ok = false, state = "failed", error = "Render job disappeared before completing" }
+    end
+
+    return {
+        ok = true,
+        state = in_prog and "rendering" or (s_job ~= "" and s_job:lower() or "ready"),
+        job_status = s_job,
+        in_progress = in_prog,
+        progress = pct,
+    }
+end
+
+handlers.CancelVideoProxyRender = function(req)
+    if not res_app then return { ok = true } end
+    local pm = res_app:GetProjectManager()
+    local proj = pm and pm:GetCurrentProject()
+    if proj then
+        pcall(function() proj:StopRendering() end)
+        local job_id = req and req.job_id
+        if job_id and job_id ~= "" then
+            pcall(function() proj:DeleteRenderJob(job_id) end)
+        end
+        pcall(function() proj:SetRenderSettings({ SelectAllFrames = true }) end)
+    end
+    pcall(function() res_app:OpenPage("edit") end)
+    return { ok = true }
+end
+
 handlers.RenderVideoProxy = function(req)
     if not res_app then return { error = "Resolve API object not available" } end
     local pm = res_app:GetProjectManager()
     local proj = pm and pm:GetCurrentProject()
     if not proj then return { error = "No project open" } end
 
-    local export_path = req.export_path or ""
-    local unique_id = req.unique_id or "BW_timeline_preview"
-    local tl_name = req.timeline_name
-
-    local current_tl = resolve_and_activate_timeline(proj, tl_name)
-    if not current_tl then return { error = "Timeline not found" } end
-
-    pcall(function() res_app:OpenPage("edit") end)
-
-    proj:DeleteAllRenderJobs()
-    local r_settings = {
-        TargetDir = export_path,
-        CustomName = unique_id,
-        ExportAudio = false, -- Video-only from Resolve; ResolveTimelineProxyWorker muxes the exact selected-tracks WAV via FFmpeg
-        ExportVideo = true,
-        SelectAllFrames = 1,
-        CustomResolution = true,
-        ResolutionWidth = 640,
-        ResolutionHeight = 360
-    }
-
-    pcall(function()
-        local fmts = proj:GetRenderFormats() or {}
-        local fmt = "mp4"
-        if not fmts[fmt] and fmts["mov"] then fmt = "mov" elseif not fmts[fmt] and fmts["QuickTime"] then fmt = "QuickTime" end
-        local codecs = proj:GetRenderCodecs(fmt) or {}
-        local c = "H264"
-        if not codecs[c] and codecs["H.264"] then c = "H.264" end
-        proj:SetCurrentRenderFormatAndCodec(fmt, c)
-    end)
-
-    proj:SetRenderSettings(r_settings)
-
-    local job_id = proj:AddRenderJob()
-    if not job_id or job_id == "" then
-        -- Fallback: retry without CustomResolution
-        r_settings.CustomResolution = nil
-        r_settings.ResolutionWidth = nil
-        r_settings.ResolutionHeight = nil
-        proj:SetRenderSettings(r_settings)
-        job_id = proj:AddRenderJob()
-    end
-    if not job_id or job_id == "" then
-        return { error = "Failed to add video render job" }
+    local info, err = queue_and_start_video_proxy_render(proj, req or {})
+    if not info then
+        return { error = err or "Failed to start video proxy render" }
     end
 
-    proj:StartRendering(job_id)
-
+    local job_id = info.job_id
     local render_error = nil
-    while true do
+    local ready_idle_ticks = 0
+    local max_ticks = 2400 -- 600s hard cap
+    local ticks = 0
+
+    while ticks < max_ticks do
         bmd.wait(0.25)
+        ticks = ticks + 1
         local status = proj:GetRenderJobStatus(job_id)
+        local in_prog = false
+        pcall(function() in_prog = (proj:IsRenderingInProgress() == true or proj:IsRenderingInProgress() == 1) end)
+
         if status then
             local s_job = status.JobStatus or status.Status or ""
-            if s_job == "Complete" then
+            if s_job == "Complete" or s_job == "Completed" then
                 break
             elseif s_job == "Cancelled" or s_job == "Failed" then
                 render_error = "Render job " .. s_job
                 break
+            elseif (s_job == "Ready" or s_job == "") and not in_prog then
+                ready_idle_ticks = ready_idle_ticks + 1
+                if ready_idle_ticks >= 32 then -- 8 seconds stuck in Ready -> abort cleanly, never hang!
+                    render_error = "Render job stayed Ready without starting (format=" .. info.format .. ", codec=" .. info.codec .. ")"
+                    break
+                end
+            else
+                ready_idle_ticks = 0
             end
         else
             break
         end
     end
 
-    pcall(function() proj:SetRenderSettings({ SelectAllFrames = 1 }) end)
+    pcall(function() proj:DeleteRenderJob(job_id) end)
+    pcall(function() proj:SetRenderSettings({ SelectAllFrames = true }) end)
     pcall(function() res_app:OpenPage("edit") end)
 
     if render_error then
         return { error = render_error }
     end
 
-    local sep = "/"
-    local candidates = {
-        export_path .. sep .. unique_id .. ".mp4",
-        export_path .. sep .. unique_id .. ".mov",
-        export_path .. sep .. unique_id .. ".mkv",
-    }
-    for _, cand in ipairs(candidates) do
-        if bmd.fileexists(cand) then
-            return { ok = true, file_path = cand }
-        end
+    local fpath = find_rendered_proxy_file(info.export_path, info.unique_id)
+    if fpath then
+        return { ok = true, file_path = fpath }
     end
 
     return { error = "Rendered proxy file not found" }

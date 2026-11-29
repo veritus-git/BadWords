@@ -1494,8 +1494,10 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         ctrl_lay.setSpacing(config.S(8) if has_toggle else config.S(6))
         ctrl_lay.setAlignment(Qt.AlignVCenter | Qt.AlignRight)
 
+        info_btn = None
         if info_key:
-            ctrl_lay.addWidget(self._get_info_icon(info_key))
+            info_btn = self._get_info_icon(info_key)
+            ctrl_lay.addWidget(info_btn)
 
         if not has_toggle:
             if min_widget_w is None and max_widget_w is None:
@@ -1510,6 +1512,7 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             widget.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         ctrl_lay.addWidget(widget)
 
+        btn_rev = None
         if show_revert:
             btn_rev = ReloadButton(size=28, parent=container)
             btn_rev.setToolTip(self.txt("tt_revert_to_default"))
@@ -1546,6 +1549,8 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         row_frame._label_widget = lbl
         row_frame._ctrl_container = container
         row_frame._divider_widget = divider
+        row_frame._revert_btn = btn_rev
+        row_frame._info_btn = info_btn
         return row_frame
 
     def _build_page(self, idx):
@@ -2382,12 +2387,13 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         is_seg = prefs.get('view_mode', 'segmented') == 'segmented'
         self.combo_view.setProperty("view_mode_key", "segmented" if is_seg else "continuous")
         self.combo_view.setText(self.txt("opt_segmented_blocks") if is_seg else self.txt("opt_continuous_flow"))
-        self.combo_view.valueChanged.connect(
-            lambda v: self.combo_view.setProperty(
-                "view_mode_key",
-                "segmented" if _is_segmented_text(v) else ("continuous" if _is_continuous_text(v) else self.combo_view.property("view_mode_key"))
-            )
-        )
+        def _on_view_mode_changed(v):
+            mode_key = "segmented" if _is_segmented_text(v) else ("continuous" if _is_continuous_text(v) else self.combo_view.property("view_mode_key"))
+            self.combo_view.setProperty("view_mode_key", mode_key)
+            if hasattr(self, "_update_chunking_availability"):
+                self._update_chunking_availability(mode_key == "segmented", animated=True)
+
+        self.combo_view.valueChanged.connect(_on_view_mode_changed)
         self._add_card_row(
             card_canvas, "lbl_display_mode", self.combo_view,
             self.txt("opt_segmented_blocks"), lambda v: self.combo_view.setValue(self.txt("opt_segmented_blocks")),
@@ -2420,42 +2426,55 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         l_ed_adv.setContentsMargins(0, config.S(4), 0, 0)
         l_ed_adv.setSpacing(config.S(6))
 
-        l_ed_adv.addWidget(SettingsSectionLabel(self.txt("sec_ed_chunking"), w_ed_adv))
+        self._lbl_sec_chunking = SettingsSectionLabel(self.txt("sec_ed_chunking"), w_ed_adv)
+        l_ed_adv.addWidget(self._lbl_sec_chunking)
         card_chunk = SettingsCard(parent=w_ed_adv)
 
         self.spin_chunk_max = CustomNumberInput(int(prefs.get('chunk_max_words', 15)), 5, 200)
-        self._add_card_row(
+        self._row_chunk_max = self._add_card_row(
             card_chunk, "lbl_chunk_max_words", self.spin_chunk_max, 15, self.spin_chunk_max.setValue,
             info_key="tt_chunk_max_words", is_advanced=True, add_divider_above=False,
             section_key="sec_ed_chunking", tab_key="tab_editor",
             keywords_en="chunk max words transcript line",
         )
+        self.lbl_chunk_max = self._row_chunk_max._label_widget
 
         self.spin_chunk_look = CustomNumberInput(int(prefs.get('chunk_lookahead', 3)), 0, 20)
-        self._add_card_row(
+        self._row_chunk_look = self._add_card_row(
             card_chunk, "lbl_chunk_lookahead", self.spin_chunk_look, 3, self.spin_chunk_look.setValue,
             info_key="tt_chunk_lookahead", is_advanced=True,
             section_key="sec_ed_chunking", tab_key="tab_editor",
             keywords_en="chunk lookahead punctuation words",
         )
+        self.lbl_chunk_look = self._row_chunk_look._label_widget
 
         self.spin_chunk_min = CustomNumberInput(int(prefs.get('chunk_min_chars', 7)), 1, 50)
-        self._add_card_row(
+        self._row_chunk_min = self._add_card_row(
             card_chunk, "lbl_chunk_min_chars", self.spin_chunk_min, 7, self.spin_chunk_min.setValue,
             info_key="tt_chunk_min_chars", is_advanced=True,
             section_key="sec_ed_chunking", tab_key="tab_editor",
             keywords_en="chunk min chars line",
         )
+        self.lbl_chunk_min = self._row_chunk_min._label_widget
 
         self.tgl_timestamp_precise = ToggleSwitch()
         self.tgl_timestamp_precise.setChecked(bool(prefs.get("timestamp_precise", config.DEFAULT_SETTINGS["timestamp_precise"])), animated=False)
-        self._add_card_row(
+        self._row_timestamp_precise = self._add_card_row(
             card_chunk, "lbl_timestamp_precise", self.tgl_timestamp_precise, False,
             lambda v: self.tgl_timestamp_precise.setChecked(v, animated=True),
             info_key="tt_timestamp_precise", is_advanced=True,
             section_key="sec_ed_chunking", tab_key="tab_editor",
             keywords_en="timestamps milliseconds precise ms",
         )
+        self.lbl_timestamp_precise = self._row_timestamp_precise._label_widget
+
+        # Animated chunking/timestamps dimming when Display Mode is Continuous Flow
+        self._chunking_anim = QVariantAnimation(self)
+        self._chunking_anim.setDuration(220)
+        self._chunking_anim.setEasingCurve(QEasingCurve.InOutQuad)
+        self._chunking_anim.valueChanged.connect(self._apply_chunking_opacity)
+        self._curr_chunking_op = 1.0
+        self._update_chunking_availability(is_seg, animated=False)
 
         l_ed_adv.addWidget(card_chunk)
         self._advanced_widgets.append(w_ed_adv)
@@ -2465,6 +2484,78 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
 
         l_ed.addStretch(1)
         return page_ed
+
+    def _apply_chunking_opacity(self, val: float):
+        self._curr_chunking_op = float(val)
+        is_translucent = (val < 0.9)
+
+        sec_lbl = getattr(self, '_lbl_sec_chunking', None)
+        if sec_lbl is not None:
+            sec_lbl.setStyleSheet(
+                f"color: {_blend_hex('#b8b8b8', '#181818', val)}; "
+                f"font-family: '{config.UI_FONT_NAME}', sans-serif; "
+                f"font-size: {config.FS_PX(9.5)}px; font-weight: bold; "
+                f"background: transparent; border: none; padding-left: {config.S(2)}px;"
+            )
+
+        for row_attr, lbl_attr, ctrl_attr in (
+            ('_row_chunk_max', 'lbl_chunk_max', 'spin_chunk_max'),
+            ('_row_chunk_look', 'lbl_chunk_look', 'spin_chunk_look'),
+            ('_row_chunk_min', 'lbl_chunk_min', 'spin_chunk_min'),
+            ('_row_timestamp_precise', 'lbl_timestamp_precise', 'tgl_timestamp_precise'),
+        ):
+            row_w = getattr(self, row_attr, None)
+            if row_w is not None:
+                ctrl_c = getattr(row_w, '_ctrl_container', row_w)
+                ctrl_c.setAttribute(Qt.WA_TransparentForMouseEvents, is_translucent)
+                rev_btn = getattr(row_w, '_revert_btn', None)
+                if rev_btn is not None:
+                    rev_btn.setEnabled(not is_translucent)
+                    if hasattr(rev_btn, 'set_opacity'):
+                        rev_btn.set_opacity(val)
+                info_btn = getattr(row_w, '_info_btn', None)
+                if info_btn is not None:
+                    info_btn.setStyleSheet(
+                        f"color: {_blend_hex('#8a8a8a', SETTINGS_CARD_BG, val)}; background: transparent; border: none;"
+                    )
+            lbl_w = getattr(self, lbl_attr, None)
+            if lbl_w is not None:
+                lbl_w.setStyleSheet(
+                    f"font-size: {config.FS_PX(10)}px; color: {_blend_hex('#e4e4e4', SETTINGS_CARD_BG, val)}; background: transparent; border: none;"
+                )
+                lbl_w.setAttribute(Qt.WA_TransparentForMouseEvents, is_translucent)
+            ctrl_w = getattr(self, ctrl_attr, None)
+            if ctrl_w is not None and hasattr(ctrl_w, 'set_opacity'):
+                ctrl_w.set_opacity(val)
+
+    def _update_chunking_availability(self, is_segmented: bool, animated: bool = False):
+        enabled = bool(is_segmented)
+        for ctrl_attr in ('spin_chunk_max', 'spin_chunk_look', 'spin_chunk_min', 'tgl_timestamp_precise'):
+            ctrl = getattr(self, ctrl_attr, None)
+            if ctrl is not None and hasattr(ctrl, 'set_blocked'):
+                ctrl.set_blocked(not enabled)
+
+        tt = "" if enabled else self.txt(
+            "tt_chunking_requires_segmented",
+            "Only applies to Segmented Blocks display mode.",
+        )
+        for row_attr in ('_row_chunk_max', '_row_chunk_look', '_row_chunk_min', '_row_timestamp_precise'):
+            rw = getattr(self, row_attr, None)
+            if rw is not None:
+                rw.setToolTip(tt)
+
+        target_op = 1.0 if enabled else 0.35
+        if animated and self.isVisible():
+            if hasattr(self, '_chunking_anim'):
+                self._chunking_anim.stop()
+                self._chunking_anim.setStartValue(self._curr_chunking_op)
+                self._chunking_anim.setEndValue(target_op)
+                self._chunking_anim.start()
+        else:
+            if hasattr(self, '_chunking_anim'):
+                self._chunking_anim.stop()
+            self._curr_chunking_op = target_op
+            self._apply_chunking_opacity(target_op)
 
     # ── PAGE 3: DAVINCI RESOLVE & CUSTOM MARKERS ──────────────────────────
 
@@ -4756,6 +4847,8 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             self.combo_view.options_list = [self.txt("opt_continuous_flow"), self.txt("opt_segmented_blocks")]
             self.combo_view.setProperty("view_mode_key", view_mode)
         self._safe_set('combo_view', self.txt("opt_segmented_blocks") if view_mode == 'segmented' else self.txt("opt_continuous_flow"), 'setText')
+        if hasattr(self, '_update_chunking_availability'):
+            self._update_chunking_availability(view_mode == 'segmented', animated=False)
 
         lmb_mode = _g('mouse_lmb_mode', 'text')
         if hasattr(self, 'combo_mouse_lmb') and self.combo_mouse_lmb is not None:

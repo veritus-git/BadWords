@@ -685,5 +685,6 @@
     "ctx_unmark_silence": "Deze stilte niet markeren",
     "ctx_reset_silence_auto": "Herstellen naar automatische stilte",
     "ctx_restore_silence_auto": "Automatische stilte herstellen",
-    "ctx_add_silence_here": "Stilteblok hier toevoegen"
+    "ctx_add_silence_here": "Stilteblok hier toevoegen",
+    "tt_chunking_requires_segmented": "Geldt alleen voor de weergavemodus Gesegmenteerde blokken."
 }

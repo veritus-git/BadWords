@@ -8,9 +8,10 @@
 MODULE: video_preview.py
 ROLE: GUI Component
 DESCRIPTION:
-16:9 Video playback preview container utilizing QVideoWidget.
-Features rounded corners, aspect-ratio preservation, and sleek DaVinci Resolve styling.
-Supports background proxy generation status with a smooth vector spinner and instant playback.
+16:9 Video playback preview container rendered via pure-Qt QVideoSink + QPainter.
+Avoids QVideoWidget native child-window surfaces that punch transparent holes through
+frameless windows on Linux Wayland/X11, Windows, and macOS while providing crisp
+rounded corners, aspect-ratio preservation, and opaque #0c0c0c backing at all times.
 """
 
 from __future__ import annotations
@@ -18,10 +19,81 @@ from __future__ import annotations
 from typing import Optional
 from PySide6.QtCore import Qt, QSize, QTimer, QRectF, QPointF
 from PySide6.QtWidgets import QFrame, QVBoxLayout, QLabel, QSizePolicy, QWidget
-from PySide6.QtGui import QPainter, QColor, QFont, QFontMetrics, QPen
-from PySide6.QtMultimediaWidgets import QVideoWidget
+from PySide6.QtGui import QPainter, QPainterPath, QColor, QFont, QFontMetrics, QPen, QImage
+from PySide6.QtMultimedia import QVideoSink
 
 import config
+
+
+class _VideoCanvasWidget(QWidget):
+    """
+    Pure-Qt opaque video canvas backed by QVideoSink.
+    Never creates a native OS child window (WA_NativeWindow), eliminating
+    window punch-through / transparent hole glitches when toggled or loading.
+    """
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_OpaquePaintEvent, True)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self._frame_image: Optional[QImage] = None
+        self._sink: Optional[QVideoSink] = None
+        try:
+            self._sink = QVideoSink(self)
+            self._sink.videoFrameChanged.connect(self._on_frame_changed)
+        except Exception as e:
+            from osdoc import log_warn
+            log_warn(f"_VideoCanvasWidget could not initialize QVideoSink ({e}); continuing without video sink.")
+            self._sink = None
+
+    @property
+    def video_sink(self) -> Optional[QVideoSink]:
+        return self._sink
+
+    def clear_frame(self) -> None:
+        if self._frame_image is not None:
+            self._frame_image = None
+            self.update()
+
+    def _on_frame_changed(self, frame) -> None:
+        try:
+            if frame is None or not frame.isValid():
+                return
+            img = frame.toImage()
+            if not img.isNull():
+                self._frame_image = img
+                if self.isVisible():
+                    self.update()
+        except Exception:
+            pass
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+
+        rect = QRectF(0.0, 0.0, float(self.width()), float(self.height()))
+        radius = float(config.S(5))
+        clip_path = QPainterPath()
+        clip_path.addRoundedRect(rect, radius, radius)
+
+        # Always paint an opaque #0c0c0c backdrop so the area never shows through
+        p.fillRect(rect, QColor("#0c0c0c"))
+        p.setClipPath(clip_path)
+
+        img = self._frame_image
+        if img is not None and not img.isNull() and img.width() > 0 and img.height() > 0:
+            w = float(self.width())
+            h = float(self.height())
+            iw = float(img.width())
+            ih = float(img.height())
+            scale = min(w / iw, h / ih)
+            dw = iw * scale
+            dh = ih * scale
+            dx = (w - dw) * 0.5
+            dy = (h - dh) * 0.5
+            p.drawImage(QRectF(dx, dy, dw, dh), img)
+
+        p.end()
 
 
 class VideoLoadingWidget(QWidget):
@@ -132,16 +204,17 @@ class VideoPreviewWidget(QFrame):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        self.video_widget = None
+        self.video_widget: Optional[_VideoCanvasWidget] = None
+        self.video_sink: Optional[QVideoSink] = None
         try:
-            self.video_widget = QVideoWidget(self)
-            self.video_widget.setStyleSheet(f"background-color: #000000; border-radius: {config.S(6)}px;")
-            self.video_widget.setAspectRatioMode(Qt.KeepAspectRatio)
+            self.video_widget = _VideoCanvasWidget(self)
+            self.video_sink = self.video_widget.video_sink
             layout.addWidget(self.video_widget)
         except Exception as e:
             from osdoc import log_warn
-            log_warn(f"VideoPreviewWidget could not initialize QVideoWidget ({e}); continuing without video surface.")
+            log_warn(f"VideoPreviewWidget could not initialize video canvas ({e}); continuing without video surface.")
             self.video_widget = None
+            self.video_sink = None
 
         self.loading_widget = VideoLoadingWidget(self)
         self.loading_widget.hide()
@@ -149,10 +222,23 @@ class VideoPreviewWidget(QFrame):
 
         self.lbl_placeholder = QLabel(self)
         self.lbl_placeholder.setAlignment(Qt.AlignCenter)
-        self.lbl_placeholder.setStyleSheet(f"color: #4a4a4a; font-family: '{config.UI_FONT_NAME}'; font-size: {config.FS_PX(8.5)}px; font-style: italic;")
-        self.lbl_placeholder.setText(self.txt("lbl_video_preview", "Video Preview"))
-        self.lbl_placeholder.setVisible(self.video_widget is None)
+        self.lbl_placeholder.setStyleSheet(f"color: #4a4a4a; font-family: '{config.UI_FONT_NAME}'; font-size: {config.FS_PX(8.5)}px; font-style: italic; background: transparent; border: none;")
+        self.lbl_placeholder.setText(self._tr("lbl_video_preview", "Video Preview"))
+        self.lbl_placeholder.setVisible(self.video_sink is None)
         layout.addWidget(self.lbl_placeholder)
+
+    def _tr(self, key: str, default: str) -> str:
+        try:
+            from gui.i18n import _txt
+            w = self.window()
+            lang = getattr(w, "lang", "en") if w is not None else "en"
+            return _txt(lang, key, default=default)
+        except Exception:
+            return default
+
+    def clear_frame(self) -> None:
+        if self.video_widget is not None:
+            self.video_widget.clear_frame()
 
     def sizeHint(self) -> QSize:
         h = max(config.S(90), self.height() if self.height() > 0 else config.S(145))
@@ -160,13 +246,14 @@ class VideoPreviewWidget(QFrame):
         return QSize(w, h)
 
     def show_placeholder(self, show: bool = True, text: str = None) -> None:
-        if show or self.video_widget is None:
+        if show or self.video_widget is None or self.video_sink is None:
             self.loading_widget.stop()
-            self.lbl_placeholder.setStyleSheet(f"color: #4a4a4a; font-family: '{config.UI_FONT_NAME}'; font-size: {config.FS_PX(8.5)}px; font-style: italic;")
-            self.lbl_placeholder.setText(text if text else self.txt("lbl_video_preview", "Video Preview"))
-            self.lbl_placeholder.show()
             if self.video_widget is not None:
+                self.video_widget.clear_frame()
                 self.video_widget.hide()
+            self.lbl_placeholder.setStyleSheet(f"color: #4a4a4a; font-family: '{config.UI_FONT_NAME}'; font-size: {config.FS_PX(8.5)}px; font-style: italic; background: transparent; border: none;")
+            self.lbl_placeholder.setText(text if text else self._tr("lbl_video_preview", "Video Preview"))
+            self.lbl_placeholder.show()
         else:
             self.lbl_placeholder.hide()
             if not self.loading_widget.isVisible():
@@ -177,8 +264,8 @@ class VideoPreviewWidget(QFrame):
             self.lbl_placeholder.hide()
             if self.video_widget is not None:
                 self.video_widget.hide()
-            self.loading_widget.start(text if text else self.txt("lbl_generating_preview", "Generating preview..."))
+            self.loading_widget.start(text if text else self._tr("lbl_generating_preview", "Generating preview..."))
         else:
             self.loading_widget.stop()
-            if not self.lbl_placeholder.isVisible() and self.video_widget is not None:
+            if not self.lbl_placeholder.isVisible() and self.video_widget is not None and self.video_sink is not None:
                 self.video_widget.show()

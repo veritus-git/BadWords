@@ -2768,7 +2768,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         self._ref_worker.finished.connect(_on_done)
         self._ref_worker.start()
 
-    def _populate_timeline_track_combos(self):
+    def _populate_timeline_track_combos(self, *_args):
         """
         Queries the Resolve API for all timelines in the current project and
         populates both timeline dropdowns (combo_tl_0 / combo_tl_1) asynchronously.
@@ -2805,12 +2805,9 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                             self.data_ready.emit([], "", {})
                             return
 
-                    if not rh.is_connected():
-                        if os_doc and hasattr(os_doc, 'is_process_running'):
-                            if not os_doc.is_process_running(["Resolve", "resolve", "fuscript"]):
-                                self.data_ready.emit([], "", {})
-                                return
-                        rh.refresh_context(silent=True)
+                    # Always refresh Resolve context (re-scans Bridge mailbox & pings active Bridge)
+                    # so starting BadWords Bridge after BadWords connects immediately on Refresh.
+                    rh.refresh_context(silent=True)
 
                     if not rh.is_connected():
                         self.data_ready.emit([], "", {})
@@ -2884,6 +2881,10 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                     self.badge_resolve_0.update_status()
                 if hasattr(self, 'badge_resolve_1') and self.badge_resolve_1:
                     self.badge_resolve_1.update_status()
+                rh = getattr(self.engine, 'resolve_handler', None)
+                if rh and rh.is_connected() and getattr(self, 'current_source_type', 'file') == 'resolve':
+                    if hasattr(self, 'source_area_0'): self.source_area_0.set_mode("resolve")
+                    if hasattr(self, 'source_area_1'): self.source_area_1.set_mode("resolve")
 
             except Exception as e:
                 from osdoc import log_error
@@ -3884,6 +3885,15 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
         # UI PREP - infinite bar starts immediately so it animates during assembly
         self._panel_left.hide()
+        # Stop any background Resolve 360p timeline proxy render BEFORE starting assembly
+        # so Resolve is never busy on Deliver page or holding the Bridge lock during assembly!
+        if getattr(self, "_resolve_proxy_worker", None) and self._resolve_proxy_worker.isRunning():
+            try:
+                self._resolve_proxy_worker.cancel()
+                self._resolve_proxy_worker.wait(2500)
+            except Exception:
+                pass
+
         self._panel_right.hide()
         self.go_to_page(1)
         self.lbl_processing_status.setText(self.txt("txt_initializing_assembly"))
@@ -4071,10 +4081,15 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             return
         new_name = f"imported '{target_name}'"
         prefs = self.engine.load_preferences() or {}
-        force_xml = bool(prefs.get('force_xml_assembly', False) or prefs.get('timeline_assembly_method') == 'xml')
-        is_bridge = bool(getattr(self.resolve_handler, 'is_bridge_connected', lambda: False)())
+        asm_method = str(prefs.get('timeline_assembly_method', '')).strip().lower()
+        if asm_method == 'drt':
+            force_xml = False
+        elif asm_method == 'xml':
+            force_xml = True
+        else:
+            force_xml = bool(prefs.get('force_xml_assembly', False))
         is_free_21_1 = bool(getattr(self.resolve_handler, 'is_free_21_1_or_newer', lambda: False)())
-        prefer_xml = force_xml or is_bridge or is_free_21_1
+        prefer_xml = force_xml or is_free_21_1
 
         xml_p = getattr(self, '_extracted_xml_path', None)
         drt_p = getattr(self, '_extracted_drt_path', None)
@@ -6042,6 +6057,21 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                     self._bridge_watch_timer.stop()
                 except Exception:
                     pass
+
+            # Cleanly cancel and join background QThreads so Qt never aborts on teardown
+            for _th_attr in ('_resolve_proxy_worker', '_timeline_worker', '_ref_worker', '_assembly_thread'):
+                _th = getattr(self, _th_attr, None)
+                if _th is not None:
+                    try:
+                        if _th.isRunning():
+                            if hasattr(_th, 'cancel'):
+                                _th.cancel()
+                            _th.requestInterruption()
+                            if not _th.wait(1500):
+                                _th.terminate()
+                                _th.wait(300)
+                    except Exception:
+                        pass
 
             if getattr(self, '_settings_dialog', None) is not None:
                 try:

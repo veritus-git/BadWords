@@ -685,5 +685,6 @@
     "ctx_unmark_silence": "Ne pas marquer ce silence",
     "ctx_reset_silence_auto": "Réinitialiser au silence automatique",
     "ctx_restore_silence_auto": "Restaurer le silence automatique",
-    "ctx_add_silence_here": "Ajouter un bloc de silence ici"
+    "ctx_add_silence_here": "Ajouter un bloc de silence ici",
+    "tt_chunking_requires_segmented": "S'applique uniquement au mode d'affichage Blocs segmentés."
 }

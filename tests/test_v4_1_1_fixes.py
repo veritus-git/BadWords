@@ -295,10 +295,11 @@ class TestV411Fixes(unittest.TestCase):
         mw.txt = lambda k, default="": default or k
         mw.prefs = dict(config.DEFAULT_SETTINGS)
 
-        with patch("gui.components.video_preview.QVideoWidget", side_effect=RuntimeError("No video surface")), \
+        with patch("gui.components.video_preview.QVideoSink", side_effect=RuntimeError("No video surface")), \
              patch("gui.components.audio_preview.QMediaPlayer", side_effect=RuntimeError("No MF audio")):
             vp = VideoPreviewWidget()
-            self.assertIsNone(vp.video_widget)
+            self.assertIsNone(vp.video_sink)
+            self.assertFalse(vp.lbl_placeholder.isHidden())
             ap = AudioPreviewWidget(parent, mw)
             self.assertIsNone(ap.player)
             ap.toggle_play()

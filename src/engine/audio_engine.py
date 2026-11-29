@@ -395,48 +395,85 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             try: os.remove(concat_txt)
             except Exception: pass
 
-    def mux_audio_into_proxy(self, proxy_video_path: str, audio_wav_path: str) -> bool:
+    def mux_audio_into_proxy(self, proxy_video_path: str, audio_wav_path: str) -> str | None:
         """
-        Muxes an already-extracted timeline WAV into a video-only Resolve proxy MP4
-        using fast FFmpeg video stream-copy (-c:v copy) so preview playback has exact
-        audio matching the user-selected Resolve tracks and timeline duration.
+        Muxes an already-extracted timeline WAV into a video-only Resolve proxy clip.
+        Uses fast FFmpeg video stream-copy (-c:v copy) when Resolve already produced a
+        lightweight H.264 MP4, and automatically transcodes to a tiny 360p H.264 MP4
+        when Resolve produced a Linux-Free MOV/DNxHR/MJPEG clip (removing the raw clip).
+        Returns the final playable .mp4 path on success, or None on failure.
         """
         if not proxy_video_path or not os.path.isfile(proxy_video_path):
-            return False
+            return None
         if not audio_wav_path or not os.path.isfile(audio_wav_path):
-            return False
+            return None
 
         ffmpeg_cmd = getattr(self, "ffmpeg_cmd", None) or "ffmpeg"
         sp_kwargs = self.os_doc.get_subprocess_kwargs() if hasattr(self.os_doc, "get_subprocess_kwargs") else {}
-        tmp_muxed = f"{proxy_video_path}.muxing.mp4"
 
-        try:
-            cmd = [
-                ffmpeg_cmd, "-y",
-                "-i", proxy_video_path,
-                "-i", audio_wav_path,
-                "-map", "0:v:0", "-map", "1:a:0",
-                "-c:v", "copy",
-                "-c:a", "aac", "-b:a", "128k", "-ar", "48000",
-                "-shortest",
-                "-movflags", "+faststart",
-                tmp_muxed,
-            ]
-            res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, **sp_kwargs)
-            if res.returncode == 0 and os.path.isfile(tmp_muxed) and os.path.getsize(tmp_muxed) > 0:
-                os.replace(tmp_muxed, proxy_video_path)
-                return True
-            log_error(f"mux_audio_into_proxy failed: {res.stderr[-300:] if res.stderr else 'unknown'}")
-            return False
-        except Exception as e:
-            log_error(f"mux_audio_into_proxy exception: {e}")
-            return False
-        finally:
+        base_no_ext, ext = os.path.splitext(proxy_video_path)
+        final_mp4 = proxy_video_path if ext.lower() == ".mp4" else f"{base_no_ext}.mp4"
+        tmp_muxed = f"{base_no_ext}.muxing.mp4"
+
+        def _cleanup_tmp():
             if os.path.isfile(tmp_muxed):
                 try:
                     os.remove(tmp_muxed)
                 except Exception:
                     pass
+
+        try:
+            # Fast path: Resolve already rendered an MP4 (H.264 on Win/Mac/Studio)
+            if ext.lower() == ".mp4":
+                cmd_copy = [
+                    ffmpeg_cmd, "-y",
+                    "-i", proxy_video_path,
+                    "-i", audio_wav_path,
+                    "-map", "0:v:0", "-map", "1:a:0",
+                    "-c:v", "copy",
+                    "-c:a", "aac", "-b:a", "128k", "-ar", "48000",
+                    "-shortest",
+                    "-movflags", "+faststart",
+                    tmp_muxed,
+                ]
+                res = subprocess.run(cmd_copy, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, **sp_kwargs)
+                if res.returncode == 0 and os.path.isfile(tmp_muxed) and os.path.getsize(tmp_muxed) > 0:
+                    os.replace(tmp_muxed, final_mp4)
+                    return final_mp4
+                _cleanup_tmp()
+
+            # Universal fallback (Linux Free QuickTime DNxHR/MJPEG/MPEG4 or incompatible codec):
+            # Transcode swiftly to ultra-lightweight 360p H.264 MP4 so QtMultimedia plays smoothly everywhere.
+            cmd_transcode = [
+                ffmpeg_cmd, "-y",
+                "-i", proxy_video_path,
+                "-i", audio_wav_path,
+                "-map", "0:v:0", "-map", "1:a:0",
+                "-vf", "scale=-2:360:flags=fast_bilinear",
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
+                "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "128k", "-ar", "48000",
+                "-shortest",
+                "-movflags", "+faststart",
+                tmp_muxed,
+            ]
+            res2 = subprocess.run(cmd_transcode, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, **sp_kwargs)
+            if res2.returncode == 0 and os.path.isfile(tmp_muxed) and os.path.getsize(tmp_muxed) > 0:
+                os.replace(tmp_muxed, final_mp4)
+                if os.path.abspath(proxy_video_path) != os.path.abspath(final_mp4):
+                    try:
+                        os.remove(proxy_video_path)
+                    except Exception:
+                        pass
+                return final_mp4
+
+            log_error(f"mux_audio_into_proxy failed: {res2.stderr[-300:] if res2.stderr else 'unknown'}")
+            return None
+        except Exception as e:
+            log_error(f"mux_audio_into_proxy exception: {e}")
+            return None
+        finally:
+            _cleanup_tmp()
 
     # ==========================================
 
@@ -2578,28 +2615,30 @@ except Exception as e:
 
                 # In DaVinci Resolve Free 21.1+, DRT export is blocked by Blackmagic and causes a 30s hang.
                 # Skip DRT immediately and go straight to XML assembly.
-                # Also skip DRT if user explicitly enabled force_xml_assembly or BADWORDS_FORCE_XML=1.
+                # Also respect the user's explicit DRT vs XML selection in Settings:
+                # link_av_clips / link_all_cut_tracks are XML-only options (dimmed when DRT is selected)
+                # and must NEVER silently override an explicit DRT choice.
                 skip_drt = False
-                force_xml = bool(prefs.get("force_xml_assembly", False)) or (prefs.get("timeline_assembly_method") == "xml") or (os.environ.get("BADWORDS_FORCE_XML") == "1")
-                has_linking = bool(settings.get("link_av_clips", False)) or bool(settings.get("link_all_cut_tracks", False))
+                asm_method = str(prefs.get("timeline_assembly_method", "")).strip().lower()
+                if os.environ.get("BADWORDS_FORCE_XML") == "1":
+                    force_xml = True
+                elif asm_method == "drt":
+                    force_xml = False
+                elif asm_method == "xml":
+                    force_xml = True
+                else:
+                    force_xml = bool(prefs.get("force_xml_assembly", False))
 
-                # Rule: If user did NOT select any linking option in assemble drawer,
-                # check if native .drt is available via fast probe (<2s) and use it!
-                # If .drt fails or is blocked (Free 21.1+), fall back immediately to XML without hanging UI.
-                # If linking is requested, route directly to XML.
                 if force_xml:
-                    log_info("assemble_timeline: force_xml_assembly active — bypassing DRT path directly to XML.")
+                    log_info("assemble_timeline: XML assembly selected (force_xml_assembly / timeline_assembly_method=xml) - bypassing DRT path directly to XML.")
                     skip_drt = True
-                elif has_linking:
-                    log_info("assemble_timeline: Clip linking requested — routing to FCP7 XML to inject link relationships.")
+                elif hasattr(self.resolve_handler, 'is_free_21_1_or_newer') and self.resolve_handler.is_free_21_1_or_newer():
+                    log_info("assemble_timeline: Resolve Free 21.1+ detected - bypassing DRT path directly to TIER 2 XML.")
                     skip_drt = True
                 elif hasattr(self.resolve_handler, 'can_use_drt'):
                     if not self.resolve_handler.can_use_drt(original_tl_name):
-                        log_info("assemble_timeline: DRT probe unavailable/blocked — bypassing DRT directly to TIER 2 XML.")
+                        log_info("assemble_timeline: DRT probe unavailable/blocked - bypassing DRT directly to TIER 2 XML.")
                         skip_drt = True
-                elif hasattr(self.resolve_handler, 'is_free_21_1_or_newer') and self.resolve_handler.is_free_21_1_or_newer():
-                    log_info("assemble_timeline: Resolve Free 21.1+ detected — bypassing DRT path directly to TIER 2 XML.")
-                    skip_drt = True
 
                 if not skip_drt:
                     set_status(self.txt("status_assembly_drt_build"))

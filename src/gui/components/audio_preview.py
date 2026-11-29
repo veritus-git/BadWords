@@ -667,9 +667,13 @@ class AudioPreviewWidget(QFrame):
             self.audio_output = QAudioOutput(self)
             self.player.setAudioOutput(self.audio_output)
             self.audio_output.setVolume(1.0)
-            vw = getattr(self.video_preview_widget, "video_widget", None)
-            if vw is not None:
-                self.player.setVideoOutput(vw)
+            vsink = getattr(self.video_preview_widget, "video_sink", None)
+            if vsink is not None and hasattr(self.player, "setVideoSink"):
+                self.player.setVideoSink(vsink)
+            else:
+                vw = getattr(self.video_preview_widget, "video_widget", None)
+                if vw is not None:
+                    self.player.setVideoOutput(vw)
         except Exception as e:
             from osdoc import log_warn
             log_warn(f"AudioPreview could not initialize QMediaPlayer/QAudioOutput ({e}); playback preview disabled.")
@@ -938,6 +942,8 @@ class AudioPreviewWidget(QFrame):
                 player.pause()
                 player.stop()
                 player.setSource(QUrl())
+                if hasattr(player, "setVideoSink"):
+                    player.setVideoSink(None)
                 player.setVideoOutput(None)
                 player.setAudioOutput(None)
                 player.deleteLater()

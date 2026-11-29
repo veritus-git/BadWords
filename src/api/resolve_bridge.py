@@ -292,9 +292,28 @@ class ResolveBridgeClient:
 
         return "".join(chars)
 
-    def is_bridge_alive(self, timeout_secs: float = 0.25) -> bool:
+    def refresh_mailbox_dir(self) -> Path:
+        """
+        Re-scans candidate mailbox directories so a BadWords Bridge started AFTER
+        the desktop app is discovered immediately without restarting BadWords.
+        """
+        new_dir = self._get_mailbox_dir(self.install_dir)
+        with self._lock:
+            if new_dir != self.mailbox_dir:
+                try:
+                    new_dir.mkdir(parents=True, exist_ok=True)
+                    self.mailbox_dir = new_dir
+                    self.request_file = self.mailbox_dir / "request.lua"
+                    self.request_tmp = self.mailbox_dir / "request.tmp"
+                    log_info(f"Switched bridge mailbox dir to: {self.mailbox_dir}")
+                except Exception as e:
+                    log_warn(f"Failed to switch bridge mailbox dir to {new_dir}: {e}")
+            return self.mailbox_dir
+
+    def is_bridge_alive(self, timeout_secs: float = 0.75) -> bool:
         """Quick check if DaVinci Resolve BadWords Bridge is alive and responding."""
         try:
+            self.refresh_mailbox_dir()
             res = self.call("Ping", timeout_secs=timeout_secs)
             return bool(res and (res.get("message") == "Pong" or res.get("ok")))
         except Exception:

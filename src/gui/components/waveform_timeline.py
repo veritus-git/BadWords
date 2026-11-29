@@ -867,23 +867,23 @@ class WaveformTimelineWidget(QWidget):
         else:
             self.set_zoom(1.0, center_time=0.0)
 
-    def jump_to_start(self) -> None:
+    def jump_to_start(self, sync_resolve: bool = False) -> None:
         """Jumps playhead cleanly to 0.0s and always repaints immediately (Home key)."""
         if self._duration <= 0:
             return
         self._playhead_time = 0.0
         self.scroll_to_time(0.0)
         self.update()
-        self.seek_requested.emit(0.0, False)
+        self.seek_requested.emit(0.0, bool(sync_resolve))
 
-    def jump_to_end(self) -> None:
+    def jump_to_end(self, sync_resolve: bool = False) -> None:
         """Jumps playhead cleanly to end of timeline and always repaints immediately (End key)."""
         if self._duration <= 0:
             return
         self._playhead_time = self._duration
         self.scroll_to_time(max(0.0, self._duration - self.visible_duration()))
         self.update()
-        self.seek_requested.emit(self._duration, False)
+        self.seek_requested.emit(self._duration, bool(sync_resolve))
 
     def scroll_to_time(self, t: float) -> None:
         vis_dur = self.visible_duration()

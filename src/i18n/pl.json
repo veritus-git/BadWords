@@ -685,5 +685,6 @@
     "ctx_unmark_silence": "Nie zaznaczaj tej ciszy",
     "ctx_reset_silence_auto": "Przywróć automatyczną ciszę",
     "ctx_restore_silence_auto": "Przywróć automatyczną ciszę",
-    "ctx_add_silence_here": "Dodaj blok ciszy tutaj"
+    "ctx_add_silence_here": "Dodaj blok ciszy tutaj",
+    "tt_chunking_requires_segmented": "Dotyczy tylko trybu wyświetlania Bloków segmentowych."
 }

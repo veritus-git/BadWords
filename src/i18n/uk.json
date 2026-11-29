@@ -685,5 +685,6 @@
     "ctx_unmark_silence": "Не позначати цю тишу",
     "ctx_reset_silence_auto": "Скинути до автоматичної тиші",
     "ctx_restore_silence_auto": "Відновити автоматичну тишу",
-    "ctx_add_silence_here": "Додати блок тиші тут"
+    "ctx_add_silence_here": "Додати блок тиші тут",
+    "tt_chunking_requires_segmented": "Застосовується лише в режимі відображення Сегментовані блоки."
 }

@@ -1338,18 +1338,41 @@ def build_standalone_fcp7_xml(clips_info: list, ops: list, output_path: str,
             ET.SubElement(video_el, "track")
 
         # ── Audio Section ─────────────────────────────────────────────────────
+        # INVARIANT (FCP7 XML / DaVinci Resolve audio channel mapping):
+        # - preserve_audio_tracks=True: separate unlinked Mono tracks (A1..An), pan=0.
+        # - preserve_audio_tracks=False + mono source (max_ch==1): 1 Mono track (pan=0).
+        # - preserve_audio_tracks=False + stereo source (max_ch>=2): canonical FCP7 Stereo Pair
+        #   (2 linked <track>s with <outputchannelindex>1/2, <sourcetrack><trackindex>1/2,
+        #   stereo <outputs><group><numchannels>2</numchannels>, and mandatory <link><groupindex>1</groupindex>).
+        #   This guarantees audio-only stereo .wav imports as Stereo (L+R) in DaVinci Resolve
+        #   instead of collapsing to Left-channel-only Mono!
         audio_el = ET.SubElement(media_el, "audio")
-        max_ch = max((c["audio_channels"] for c in processed_clips), default=2) if preserve_audio_tracks else 2
-        num_audio_tracks = max(1, min(max_ch, 8)) if preserve_audio_tracks else 1
-
+        max_ch = max((c["audio_channels"] for c in processed_clips), default=2)
+        is_stereo_pair_mode = (not preserve_audio_tracks) and (max_ch >= 2)
         if preserve_audio_tracks:
-            ET.SubElement(audio_el, "numOutputChannels").text = str(num_audio_tracks)
-            fmt_a = ET.SubElement(audio_el, "format")
-            sc_a = ET.SubElement(fmt_a, "samplecharacteristics")
-            ET.SubElement(sc_a, "depth").text = "16"
-            ET.SubElement(sc_a, "samplerate").text = "48000"
+            num_audio_tracks = max(1, min(max_ch, 8))
+        elif is_stereo_pair_mode:
+            num_audio_tracks = 2
+        else:
+            num_audio_tracks = 1
 
-            outputs_el = ET.SubElement(audio_el, "outputs")
+        ET.SubElement(audio_el, "numOutputChannels").text = str(num_audio_tracks)
+        fmt_a = ET.SubElement(audio_el, "format")
+        sc_a = ET.SubElement(fmt_a, "samplecharacteristics")
+        ET.SubElement(sc_a, "depth").text = "16"
+        ET.SubElement(sc_a, "samplerate").text = "48000"
+
+        outputs_el = ET.SubElement(audio_el, "outputs")
+        if is_stereo_pair_mode:
+            grp = ET.SubElement(outputs_el, "group")
+            ET.SubElement(grp, "index").text = "1"
+            ET.SubElement(grp, "numchannels").text = "2"
+            ET.SubElement(grp, "downmix").text = "0"
+            ch1 = ET.SubElement(grp, "channel")
+            ET.SubElement(ch1, "index").text = "1"
+            ch2 = ET.SubElement(grp, "channel")
+            ET.SubElement(ch2, "index").text = "2"
+        else:
             for o_idx in range(1, num_audio_tracks + 1):
                 grp = ET.SubElement(outputs_el, "group")
                 ET.SubElement(grp, "index").text = str(o_idx)
@@ -1357,27 +1380,8 @@ def build_standalone_fcp7_xml(clips_info: list, ops: list, output_path: str,
                 ET.SubElement(grp, "downmix").text = "0"
                 ch_el = ET.SubElement(grp, "channel")
                 ET.SubElement(ch_el, "index").text = str(o_idx)
-        else:
-            ET.SubElement(audio_el, "numOutputChannels").text = "2"
-            fmt_a = ET.SubElement(audio_el, "format")
-            sc_a = ET.SubElement(fmt_a, "samplecharacteristics")
-            ET.SubElement(sc_a, "depth").text = "16"
-            ET.SubElement(sc_a, "samplerate").text = "48000"
 
-            outputs_el = ET.SubElement(audio_el, "outputs")
-            grp1 = ET.SubElement(outputs_el, "group")
-            ET.SubElement(grp1, "index").text = "1"
-            ET.SubElement(grp1, "numchannels").text = "1"
-            ET.SubElement(grp1, "downmix").text = "0"
-            ch1 = ET.SubElement(grp1, "channel")
-            ET.SubElement(ch1, "index").text = "1"
-
-            grp2 = ET.SubElement(outputs_el, "group")
-            ET.SubElement(grp2, "index").text = "2"
-            ET.SubElement(grp2, "numchannels").text = "1"
-            ET.SubElement(grp2, "downmix").text = "0"
-            ch2 = ET.SubElement(grp2, "channel")
-            ET.SubElement(ch2, "index").text = "2"
+        stereo_pair_by_key = defaultdict(list)
 
         for t_idx in range(1, num_audio_tracks + 1):
             track_ci_idx = 0
@@ -1388,9 +1392,16 @@ def build_standalone_fcp7_xml(clips_info: list, ops: list, output_path: str,
                     totalExplodedTrackCount=str(num_audio_tracks),
                     premiereTrackType="Mono"
                 )
-                ET.SubElement(a_track, "outputchannelindex").text = str(t_idx)
+            elif is_stereo_pair_mode:
+                a_track = ET.SubElement(
+                    audio_el, "track",
+                    currentExplodedTrackIndex=str(t_idx - 1),
+                    totalExplodedTrackCount="2",
+                    premiereTrackType="Stereo"
+                )
             else:
-                a_track = ET.SubElement(audio_el, "track", premiereTrackType="Stereo")
+                a_track = ET.SubElement(audio_el, "track", premiereTrackType="Mono")
+            ET.SubElement(a_track, "outputchannelindex").text = str(t_idx)
 
             dest_pos = 0
             for op_idx, op in enumerate(kept_ops):
@@ -1411,11 +1422,9 @@ def build_standalone_fcp7_xml(clips_info: list, ops: list, output_path: str,
                         ci_end = ci_start + seg_dur
 
                         track_ci_idx += 1
-                        ci_kwargs = {"id": f"clipitem-a{t_idx}-{track_ci_idx}"}
-                        if preserve_audio_tracks:
-                            ci_kwargs["premiereChannelType"] = "mono"
-                        else:
-                            ci_kwargs["premiereChannelType"] = "stereo"
+                        ci_id = f"clipitem-a{t_idx}-{track_ci_idx}"
+                        ci_kwargs = {"id": ci_id}
+                        ci_kwargs["premiereChannelType"] = "stereo" if is_stereo_pair_mode else "mono"
 
                         ci = ET.SubElement(a_track, "clipitem", **ci_kwargs)
                         ET.SubElement(ci, "name").text = clip["name"]
@@ -1429,12 +1438,13 @@ def build_standalone_fcp7_xml(clips_info: list, ops: list, output_path: str,
                         ET.SubElement(ci, "out").text = str(src_out)
                         make_file_elem(ci, clip["path"])
 
-                        if preserve_audio_tracks:
-                            # Audio source track mapping for separated mono tracks
-                            st = ET.SubElement(ci, "sourcetrack")
-                            ET.SubElement(st, "mediatype").text = "audio"
-                            ET.SubElement(st, "trackindex").text = str(src_ch)
+                        # Always emit explicit channel mapping so DaVinci Resolve binds Ch 1 -> Left & Ch 2 -> Right
+                        st = ET.SubElement(ci, "sourcetrack")
+                        ET.SubElement(st, "mediatype").text = "audio"
+                        ET.SubElement(st, "trackindex").text = str(src_ch)
 
+                        if preserve_audio_tracks or not is_stereo_pair_mode:
+                            # Discrete mono track(s): pan center so mono plays in both ears
                             flt = ET.SubElement(ci, "filter")
                             eff = ET.SubElement(flt, "effect")
                             ET.SubElement(eff, "name").text = "Audio Pan"
@@ -1446,51 +1456,62 @@ def build_standalone_fcp7_xml(clips_info: list, ops: list, output_path: str,
                             ET.SubElement(param, "parameterid").text = "pan"
                             ET.SubElement(param, "name").text = "Pan"
                             ET.SubElement(param, "value").text = "0"
-                        else:
-                            # Single stereo track mode:
-                            # If source has >= 2 channels, omit sourcetrack and pan filter so DaVinci Resolve
-                            # binds full native stereo (Ch 1 -> Left, Ch 2 -> Right) in Clip Attributes!
-                            # If source is genuinely mono (1 channel), map track 1 and pan center so audio plays in both ears.
-                            if clip_ch == 1:
-                                st = ET.SubElement(ci, "sourcetrack")
-                                ET.SubElement(st, "mediatype").text = "audio"
-                                ET.SubElement(st, "trackindex").text = "1"
 
-                                flt = ET.SubElement(ci, "filter")
-                                eff = ET.SubElement(flt, "effect")
-                                ET.SubElement(eff, "name").text = "Audio Pan"
-                                ET.SubElement(eff, "effectid").text = "audiopan"
-                                ET.SubElement(eff, "effectcategory").text = "audio"
-                                ET.SubElement(eff, "effecttype").text = "audio"
-                                ET.SubElement(eff, "mediatype").text = "audio"
-                                param = ET.SubElement(eff, "parameter")
-                                ET.SubElement(param, "parameterid").text = "pan"
-                                ET.SubElement(param, "name").text = "Pan"
-                                ET.SubElement(param, "value").text = "0"
+                        item_rec = {
+                            "id": ci_id,
+                            "mediatype": "audio",
+                            "trackindex": t_idx,
+                            "clipindex": track_ci_idx,
+                            "elem": ci,
+                            "groupindex": "1" if is_stereo_pair_mode else None,
+                        }
+                        if is_stereo_pair_mode:
+                            stereo_pair_by_key[(op_idx, clip_idx)].append(item_rec)
 
                         if link_all_tracks or link_av_clips:
                             l_key = op_idx if link_all_tracks else (op_idx, clip_idx)
-                            links_by_key[l_key].append({
-                                "id": f"clipitem-a{t_idx}-{track_ci_idx}",
-                                "mediatype": "audio",
-                                "trackindex": t_idx,
-                                "clipindex": track_ci_idx,
-                                "elem": ci
-                            })
+                            links_by_key[l_key].append(item_rec)
 
                 dest_pos += op_dur
 
-        # Build link elements across linked items (video-audio, audio-audio, etc.)
+        # Build link elements: ALWAYS emit stereo-pair links with <groupindex>1</groupindex>,
+        # plus optional video-audio / cross-track links when requested (deduplicated).
+        final_links_by_id = defaultdict(list)
+        final_seen_by_id = defaultdict(set)
+        item_by_id = {}
+
+        if is_stereo_pair_mode:
+            for _sp_key, sp_items in stereo_pair_by_key.items():
+                if len(sp_items) > 1:
+                    for item in sp_items:
+                        item_by_id[item["id"]] = item
+                        for target in sp_items:
+                            if target["id"] not in final_seen_by_id[item["id"]]:
+                                final_seen_by_id[item["id"]].add(target["id"])
+                                final_links_by_id[item["id"]].append((target, "1"))
+
         if link_all_tracks or link_av_clips:
-            for seg_key, items in links_by_key.items():
+            for _seg_key, items in links_by_key.items():
                 if len(items) > 1:
                     for item in items:
+                        item_by_id[item["id"]] = item
                         for target in items:
-                            link_el = ET.SubElement(item["elem"], "link")
-                            ET.SubElement(link_el, "linkclipref").text = target["id"]
-                            ET.SubElement(link_el, "mediatype").text = target["mediatype"]
-                            ET.SubElement(link_el, "trackindex").text = str(target["trackindex"])
-                            ET.SubElement(link_el, "clipindex").text = str(target["clipindex"])
+                            if target["id"] not in final_seen_by_id[item["id"]]:
+                                final_seen_by_id[item["id"]].add(target["id"])
+                                final_links_by_id[item["id"]].append((target, target.get("groupindex")))
+
+        for item_id, targets in final_links_by_id.items():
+            if len(targets) <= 1:
+                continue
+            src_elem = item_by_id[item_id]["elem"]
+            for target, gidx in targets:
+                link_el = ET.SubElement(src_elem, "link")
+                ET.SubElement(link_el, "linkclipref").text = target["id"]
+                ET.SubElement(link_el, "mediatype").text = target["mediatype"]
+                ET.SubElement(link_el, "trackindex").text = str(target["trackindex"])
+                ET.SubElement(link_el, "clipindex").text = str(target["clipindex"])
+                if gidx:
+                    ET.SubElement(link_el, "groupindex").text = str(gidx)
 
         # Save XML to output path
         raw_xml = ET.tostring(xmeml, encoding="unicode")

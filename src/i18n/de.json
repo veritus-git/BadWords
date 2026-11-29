@@ -685,5 +685,6 @@
     "ctx_unmark_silence": "Diese Stille nicht markieren",
     "ctx_reset_silence_auto": "Auf automatische Stille zurücksetzen",
     "ctx_restore_silence_auto": "Automatische Stille wiederherstellen",
-    "ctx_add_silence_here": "Stilleblock hier hinzufügen"
+    "ctx_add_silence_here": "Stilleblock hier hinzufügen",
+    "tt_chunking_requires_segmented": "Gilt nur für den Anzeigemodus Segmentierte Blöcke."
 }

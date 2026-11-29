@@ -328,10 +328,20 @@ class ReloadButton(QPushButton):
         
         self.setIcon(self._icon_normal)
         self.setIconSize(QSize(self._icon_size, self._icon_size))
+        self._opacity = 1.0
+        self._apply_reload_style(1.0)
+
+    def _apply_reload_style(self, opacity: float, bg_blend: str = "#222222") -> None:
+        op = max(0.0, min(1.0, float(opacity)))
+        fg, bg = "444444", bg_blend.lstrip("#")
+        r = int(round(int(fg[0:2], 16) * op + int(bg[0:2], 16) * (1.0 - op)))
+        g = int(round(int(fg[2:4], 16) * op + int(bg[2:4], 16) * (1.0 - op)))
+        b = int(round(int(fg[4:6], 16) * op + int(bg[4:6], 16) * (1.0 - op)))
+        bd = f"#{r:02x}{g:02x}{b:02x}"
         self.setStyleSheet(f"""
             QPushButton {{
                 background-color: transparent;
-                border: 1px solid #444444;
+                border: 1px solid {bd};
                 border-radius: {config.S(3)}px;
                 padding: 0px;
             }}
@@ -344,6 +354,24 @@ class ReloadButton(QPushButton):
                 border-color: #333333;
             }}
         """)
+
+    def set_opacity(self, val: float) -> None:
+        self._opacity = max(0.0, min(1.0, float(val)))
+        self._apply_reload_style(self._opacity)
+        self.update()
+
+    def paintEvent(self, event):
+        if getattr(self, "_opacity", 1.0) < 0.99:
+            from PySide6.QtGui import QPainter
+            from PySide6.QtWidgets import QStyleOptionButton, QStyle
+            p = QPainter(self)
+            p.setOpacity(self._opacity)
+            opt = QStyleOptionButton()
+            self.initStyleOption(opt)
+            self.style().drawControl(QStyle.CE_PushButton, opt, p, self)
+            p.end()
+            return
+        super().paintEvent(event)
 
     def enterEvent(self, event):
         self.setIcon(self._icon_hover)
@@ -419,10 +447,20 @@ class CloseIconButton(QPushButton):
         
         self.setIcon(self._icon_normal)
         self.setIconSize(QSize(self._icon_size, self._icon_size))
+        self._opacity = 1.0
+        self._apply_reload_style(1.0)
+
+    def _apply_reload_style(self, opacity: float, bg_blend: str = "#222222") -> None:
+        op = max(0.0, min(1.0, float(opacity)))
+        fg, bg = "444444", bg_blend.lstrip("#")
+        r = int(round(int(fg[0:2], 16) * op + int(bg[0:2], 16) * (1.0 - op)))
+        g = int(round(int(fg[2:4], 16) * op + int(bg[2:4], 16) * (1.0 - op)))
+        b = int(round(int(fg[4:6], 16) * op + int(bg[4:6], 16) * (1.0 - op)))
+        bd = f"#{r:02x}{g:02x}{b:02x}"
         self.setStyleSheet(f"""
             QPushButton {{
                 background-color: transparent;
-                border: 1px solid #444444;
+                border: 1px solid {bd};
                 border-radius: {config.S(3)}px;
                 padding: 0px;
             }}
@@ -435,6 +473,24 @@ class CloseIconButton(QPushButton):
                 border-color: #333333;
             }}
         """)
+
+    def set_opacity(self, val: float) -> None:
+        self._opacity = max(0.0, min(1.0, float(val)))
+        self._apply_reload_style(self._opacity)
+        self.update()
+
+    def paintEvent(self, event):
+        if getattr(self, "_opacity", 1.0) < 0.99:
+            from PySide6.QtGui import QPainter
+            from PySide6.QtWidgets import QStyleOptionButton, QStyle
+            p = QPainter(self)
+            p.setOpacity(self._opacity)
+            opt = QStyleOptionButton()
+            self.initStyleOption(opt)
+            self.style().drawControl(QStyle.CE_PushButton, opt, p, self)
+            p.end()
+            return
+        super().paintEvent(event)
 
     def enterEvent(self, event):
         self.setIcon(self._icon_hover)
@@ -532,11 +588,31 @@ class CustomNumberInput(QWidget):
         self._edit = QLineEdit(self._format_display(self._val), self)
         self._edit.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self._edit.setFixedHeight(config.INPUT_HEIGHT)
+        self._opacity = 1.0
+        self._blocked = False
+        self._apply_edit_style(1.0)
+        self._edit.editingFinished.connect(self._on_editing_finished)
+        layout.addWidget(self._edit)
+
+    def _apply_edit_style(self, opacity: float, bg_blend: str = "#222222") -> None:
+        op = max(0.0, min(1.0, float(opacity)))
+
+        def _blend(fg_hex: str, bg_hex: str, a: float) -> str:
+            fg = fg_hex.lstrip("#")
+            bg = bg_hex.lstrip("#")
+            r = int(round(int(fg[0:2], 16) * a + int(bg[0:2], 16) * (1.0 - a)))
+            g = int(round(int(fg[2:4], 16) * a + int(bg[2:4], 16) * (1.0 - a)))
+            b = int(round(int(fg[4:6], 16) * a + int(bg[4:6], 16) * (1.0 - a)))
+            return f"#{r:02x}{g:02x}{b:02x}"
+
+        bg_c = _blend("#1e1e1e", bg_blend, op)
+        fg_c = _blend("#d4d4d4", bg_blend, op)
+        bd_c = _blend("#3a3a3a", bg_blend, op)
         self._edit.setStyleSheet(f"""
             QLineEdit {{
-                background-color: #1e1e1e;
-                color: #d4d4d4;
-                border: 1px solid #3a3a3a;
+                background-color: {bg_c};
+                color: {fg_c};
+                border: 1px solid {bd_c};
                 border-radius: {config.S(3)}px;
                 padding: 0px {config.S(8)}px;
                 font-family: "{config.UI_FONT_NAME}", sans-serif;
@@ -546,8 +622,17 @@ class CustomNumberInput(QWidget):
                 border-color: {config.BTN_BG};
             }}
         """)
-        self._edit.editingFinished.connect(self._on_editing_finished)
-        layout.addWidget(self._edit)
+
+    def set_opacity(self, val: float) -> None:
+        self._opacity = max(0.0, min(1.0, float(val)))
+        self._apply_edit_style(self._opacity)
+
+    def set_blocked(self, blocked: bool) -> None:
+        self._blocked = bool(blocked)
+        self._edit.setEnabled(not self._blocked)
+        self._edit.setReadOnly(self._blocked)
+        if self._blocked and self._edit.hasFocus():
+            self._edit.clearFocus()
 
     def _format_display(self, v) -> str:
         if self._is_float:
@@ -610,6 +695,9 @@ class CustomNumberInput(QWidget):
         self._edit.setText(self._format_display(self._val))
 
     def wheelEvent(self, event):
+        if getattr(self, "_blocked", False):
+            event.ignore()
+            return
         delta = event.angleDelta().y()
         if delta > 0:
             self.setValue(self._val + self._step)
@@ -618,6 +706,9 @@ class CustomNumberInput(QWidget):
         event.accept()
 
     def keyPressEvent(self, event):
+        if getattr(self, "_blocked", False):
+            event.ignore()
+            return
         if event.key() == Qt.Key_Up:
             self.setValue(self._val + self._step)
             event.accept()

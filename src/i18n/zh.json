@@ -685,5 +685,6 @@
     "ctx_unmark_silence": "不标记此静音",
     "ctx_reset_silence_auto": "重置为自动静音",
     "ctx_restore_silence_auto": "恢复自动静音",
-    "ctx_add_silence_here": "在此处添加静音块"
+    "ctx_add_silence_here": "在此处添加静音块",
+    "tt_chunking_requires_segmented": "仅适用于分段块显示模式。"
 }
