@@ -2706,6 +2706,17 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
 
         MARKER_KEYS = ['mark_red', 'mark_blue', 'mark_green', 'mark_eraser']
         NAV_KEYS = ['play_stop', 'skip_backward', 'skip_forward', 'jump_to_word', 'search', 'open_settings']
+        TIMELINE_KEYS = [
+            'timeline_zoom_in',
+            'timeline_zoom_out',
+            'timeline_zoom_fit',
+            'timeline_playhead_to_cursor',
+            'timeline_toggle_snap',
+            'timeline_prev_word',
+            'timeline_next_word',
+            'timeline_go_start',
+            'timeline_go_end',
+        ]
 
         none_lbl = self.txt("shortcut_none")
 
@@ -2772,6 +2783,19 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             )
 
         l_shorts.addWidget(card_nav)
+
+        # Card 3: Timeline (DaVinci Resolve 1:1 Controls)
+        l_shorts.addWidget(SettingsSectionLabel(self.txt("sec_sc_timeline", "Timeline"), page_shorts))
+        card_tl = SettingsCard(parent=page_shorts)
+        for i, key in enumerate(TIMELINE_KEYS):
+            if key not in default_shortcuts:
+                continue
+            _make_shortcut_row(
+                card_tl, key, f"shortcut_{key}",
+                default_shortcuts.get(key, ""),
+                add_divider=(i > 0), sec_key="sec_sc_timeline",
+            )
+        l_shorts.addWidget(card_tl)
         l_shorts.addStretch(1)
 
         self._refresh_custom_marker_shortcuts()

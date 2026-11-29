@@ -26,7 +26,7 @@ import re
 import threading
 from typing import Optional, List, Dict, Any
 
-from PySide6.QtCore import Qt, QTimer, QUrl, QRectF, QPointF, Signal, QPropertyAnimation, QEasingCurve, QEvent
+from PySide6.QtCore import Qt, QTimer, QUrl, QRectF, QPointF, QSize, Signal, QPropertyAnimation, QEasingCurve, QEvent
 from PySide6.QtGui import (
     QPainter,
     QColor,
@@ -56,14 +56,97 @@ from gui.components.waveform_timeline import WaveformTimelineWidget
 from osdoc import log_info, log_error
 
 
+class _DockResizeHandle(QWidget):
+    """DaVinci Resolve style top vertical splitter bar to resize the bottom timeline/media dock."""
+    height_dragged = Signal(int)
+    drag_finished = Signal()
+    reset_requested = Signal()
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setObjectName("DockResizeHandle")
+        self.setFixedHeight(config.S(7))
+        self.setCursor(Qt.SplitVCursor)
+        self.setMouseTracking(True)
+        self._dragging = False
+        self._hovered = False
+        self._drag_start_y = 0
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            self._dragging = True
+            self._drag_start_y = int(event.globalPosition().y())
+            self.update()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._dragging:
+            cur_y = int(event.globalPosition().y())
+            dy = self._drag_start_y - cur_y  # Dragging UP increases dock height
+            if dy != 0:
+                self._drag_start_y = cur_y
+                self.height_dragged.emit(dy)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton and self._dragging:
+            self._dragging = False
+            self.update()
+            self.drag_finished.emit()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            self.reset_requested.emit()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        w = float(self.width())
+        h = float(self.height())
+        p.fillRect(QRectF(0, 0, w, h), QColor("#17191e"))
+        # Subtle top hairline divider
+        line_col = QColor("#2ecc71") if (self._dragging or self._hovered) else QColor("#252932")
+        p.setPen(QPen(line_col, 1.0))
+        p.drawLine(QPointF(0, 0.5), QPointF(w, 0.5))
+        # Centered minimalist grab pill
+        pill_w = float(config.S(38))
+        pill_h = float(config.S(2.5))
+        pill_x = (w - pill_w) / 2.0
+        pill_y = (h - pill_h) / 2.0
+        pill_col = QColor("#2ecc71") if self._dragging else (QColor("#788394") if self._hovered else QColor("#363c48"))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QBrush(pill_col))
+        p.drawRoundedRect(QRectF(pill_x, pill_y, pill_w, pill_h), pill_h / 2.0, pill_h / 2.0)
+
+
 class PreviewToggleBtn(QPushButton):
-    """Clean minimalist toggle icon button for Timeline and Video preview modes using SVG layout assets."""
+    """Clean minimalist toggle icon button for Timeline, Video, Skip Cuts, Word Cuts, and Snap Magnet."""
     def __init__(self, mode: str = "timeline", parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.mode = mode
         self.setCheckable(True)
         self.setChecked(True)
-        self.setFixedSize(config.S(26), config.S(26))
+        self.setFixedSize(config.S(26), config.S(24))
         self.setCursor(Qt.PointingHandCursor)
         self.setStyleSheet(f"""
             QPushButton {{
@@ -78,17 +161,21 @@ class PreviewToggleBtn(QPushButton):
         """)
 
         from gui.utils import get_layout_icon_path
+        self._vector_kind = None
         if mode == "timeline":
             svg_name = "timeline-preview.svg"
         elif mode == "skip_cuts":
             svg_name = "skip-cuts.svg"
         elif mode == "word_bounds":
             svg_name = "word-cuts.svg"
+        elif mode == "snap":
+            svg_name = ""
+            self._vector_kind = "magnet"
         else:
             svg_name = "video-preview.svg"
-        svg_path = get_layout_icon_path(svg_name)
+        svg_path = get_layout_icon_path(svg_name) if svg_name else ""
         self._renderer = None
-        if os.path.isfile(svg_path):
+        if svg_path and os.path.isfile(svg_path):
             try:
                 from PySide6.QtSvg import QSvgRenderer
                 self._renderer = QSvgRenderer(svg_path)
@@ -99,9 +186,18 @@ class PreviewToggleBtn(QPushButton):
         super().paintEvent(event)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
-        color = QColor("#2ecc71") if self.isChecked() else QColor("#707070")
+        color = QColor("#2ecc71") if self.isChecked() else QColor("#737c8a")
         w = float(self.width())
         h = float(self.height())
+
+        if self._vector_kind:
+            from gui.utils import get_vector_pixmap
+            dpr = max(2.0, float(self.devicePixelRatioF() if hasattr(self, "devicePixelRatioF") else 2.0))
+            sz = max(12, int(round(config.S(14))))
+            pm = get_vector_pixmap(self._vector_kind, size=sz, color=color.name(), dpr=dpr)
+            if not pm.isNull():
+                painter.drawPixmap(QPointF((w - sz) / 2.0, (h - sz) / 2.0), pm)
+                return
 
         if self._renderer and self._renderer.isValid():
             dpr = self.devicePixelRatioF() if hasattr(self, "devicePixelRatioF") else 1.0
@@ -173,6 +269,10 @@ class AudioPreviewWidget(QFrame):
             prefs = self.main_window.engine.load_preferences() or {}
         self.show_timeline = bool(prefs.get("show_timeline_preview", True))
         self.show_video = bool(prefs.get("show_video_preview", True))
+        try:
+            self._custom_media_height = int(prefs.get("timeline_dock_height", 0) or 0)
+        except Exception:
+            self._custom_media_height = 0
 
         if os.name == "posix":
             os.environ["PULSE_PROP_application.name"] = "BadWordsApp"
@@ -197,10 +297,33 @@ class AudioPreviewWidget(QFrame):
                 border: none;
             }}
             QWidget#AudioControls {{
-                background-color: #191919;
+                background-color: #17191e;
+                border-bottom: 1px solid #22262e;
             }}
             QWidget#MediaContainer {{
-                background-color: #191919;
+                background-color: #14161a;
+            }}
+            QFrame#DockPillGroup {{
+                background-color: #1e2128;
+                border: 1px solid rgba(255, 255, 255, 0.06);
+                border-radius: {config.S(6)}px;
+            }}
+            QFrame#TimecodePill {{
+                background-color: #111317;
+                border: 1px solid rgba(255, 255, 255, 0.07);
+                border-radius: {config.S(5)}px;
+            }}
+            QPushButton#DockZoomBtn {{
+                background: transparent;
+                border: none;
+                border-radius: {config.S(4)}px;
+                padding: 0px;
+            }}
+            QPushButton#DockZoomBtn:hover {{
+                background-color: rgba(255, 255, 255, 0.09);
+            }}
+            QPushButton#DockZoomBtn:pressed {{
+                background-color: rgba(46, 204, 113, 0.22);
             }}
             QWidget {{
                 background: transparent;
@@ -304,6 +427,17 @@ class AudioPreviewWidget(QFrame):
         if self.main_window and hasattr(self.main_window, "scroll_area") and self.main_window.scroll_area:
             self.main_window.scroll_area.installEventFilter(self)
 
+        # 2.5 DaVinci-style top vertical resize handle (drag up/down to resize timeline height)
+        self.resize_handle = _DockResizeHandle(self.content_widget)
+        self.resize_handle.setToolTip(
+            self.main_window.txt("tt_resize_timeline_dock", "Drag up/down to resize timeline (double-click to reset)")
+            if self.main_window else "Drag up/down to resize timeline (double-click to reset)"
+        )
+        self.resize_handle.height_dragged.connect(self._on_dock_height_dragged)
+        self.resize_handle.drag_finished.connect(self._save_dock_height)
+        self.resize_handle.reset_requested.connect(self._reset_dock_height)
+        self.content_layout.addWidget(self.resize_handle)
+
         # 3. Status Label (for fetching / missing audio)
         self.lbl_status = QLabel("")
         self.lbl_status.setObjectName("StatusLabel")
@@ -323,64 +457,73 @@ class AudioPreviewWidget(QFrame):
             self.slider_seek.sliderReleased.connect(self._on_seek_released)
             self.slider_seek.sliderMoved.connect(self._on_seek_moved)
 
-        # 5. Controls Row (Timecode | Buttons | Playback | Volume)
+        # 5. Controls Row (Timecode | Keep Centered | Tools Pill | Playback | Zoom Pill | Speed + Volume)
         self.controls_widget = QWidget()
         self.controls_widget.setObjectName("AudioControls")
-        self.controls_widget.setFixedHeight(config.S(48))
+        self.controls_widget.setFixedHeight(config.S(44))
         controls_layout = QHBoxLayout(self.controls_widget)
-        controls_layout.setContentsMargins(config.S(16), 0, config.S(16), 0)
-        controls_layout.setSpacing(config.S(16))
+        controls_layout.setContentsMargins(config.S(14), 0, config.S(14), 0)
+        controls_layout.setSpacing(config.S(12))
 
-        # --- Left Section: Timecode + Centered + Modularity Toggles ---
+        # --- Left Section: Timecode Pill + Centered + Unified Tools Pill ---
         left_widget = QWidget()
         left_layout = QHBoxLayout(left_widget)
         left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.setSpacing(config.S(10))
 
         from PySide6.QtGui import QFontMetrics
-        self.lbl_timecode = QLabel("01:00:00:00")
+        tc_pill = QFrame(left_widget)
+        tc_pill.setObjectName("TimecodePill")
+        tc_pill_lay = QHBoxLayout(tc_pill)
+        tc_pill_lay.setContentsMargins(config.S(8), config.S(3), config.S(8), config.S(3))
+        tc_pill_lay.setSpacing(0)
+
+        self.lbl_timecode = QLabel("01:00:00:00", tc_pill)
         self.lbl_timecode.setObjectName("TimecodeLabel")
-        self.lbl_timecode.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-        tc_font = config.make_font("JetBrains Mono", 9.5, bold=True)
-        tc_w = max(config.S(92), QFontMetrics(tc_font).horizontalAdvance("00:00:00:00") + config.S(12))
+        self.lbl_timecode.setAlignment(Qt.AlignCenter)
+        tc_font = config.make_font("JetBrains Mono", 9.2, bold=True)
+        tc_w = max(config.S(88), QFontMetrics(tc_font).horizontalAdvance("00:00:00:00") + config.S(8))
         self.lbl_timecode.setFixedWidth(tc_w)
-        left_layout.addWidget(self.lbl_timecode)
-        left_layout.addSpacing(config.S(4))
+        tc_pill_lay.addWidget(self.lbl_timecode)
+        left_layout.addWidget(tc_pill)
 
         self.tgl_centered = ToggleSwitch(parent=self)
         self.tgl_centered.toggled.connect(self._on_tgl_centered_changed)
         left_layout.addWidget(self.tgl_centered)
 
         self.lbl_centered = QLabel(self.main_window.txt("msg_keep_centered") if self.main_window else "Keep centered")
-        self.lbl_centered.setStyleSheet(f"color: #b0b0b0; font-size: {config.FS_PX(9)}px;")
+        self.lbl_centered.setStyleSheet(f"color: #b4bcc8; font-size: {config.FS_PX(8.8)}px;")
         left_layout.addWidget(self.lbl_centered)
-        left_layout.addSpacing(config.S(6))
 
-        # Modularity Buttons: Video Preview (Left) & Waveform Timeline (Right) Toggles
-        self.btn_toggle_video = PreviewToggleBtn("video", parent=self)
+        # Unified dark pill container for view & editing tools
+        tools_pill = QFrame(left_widget)
+        tools_pill.setObjectName("DockPillGroup")
+        tools_lay = QHBoxLayout(tools_pill)
+        tools_lay.setContentsMargins(config.S(3), config.S(2), config.S(3), config.S(2))
+        tools_lay.setSpacing(config.S(2))
+
+        self.btn_toggle_video = PreviewToggleBtn("video", parent=tools_pill)
         self.btn_toggle_video.setChecked(self.show_video)
         self.btn_toggle_video.setToolTip(self.main_window.txt("tt_toggle_video", "Toggle Video Preview") if self.main_window else "Toggle Video Preview")
         self.btn_toggle_video.clicked.connect(self.toggle_video_preview)
-        left_layout.addWidget(self.btn_toggle_video)
+        tools_lay.addWidget(self.btn_toggle_video)
 
-        self.btn_toggle_timeline = PreviewToggleBtn("timeline", parent=self)
+        self.btn_toggle_timeline = PreviewToggleBtn("timeline", parent=tools_pill)
         self.btn_toggle_timeline.setChecked(self.show_timeline)
         self.btn_toggle_timeline.setToolTip(self.main_window.txt("tt_toggle_timeline", "Toggle Timeline Preview") if self.main_window else "Toggle Timeline Preview")
         self.btn_toggle_timeline.clicked.connect(self.toggle_timeline_preview)
-        left_layout.addWidget(self.btn_toggle_timeline)
+        tools_lay.addWidget(self.btn_toggle_timeline)
 
-        # Skip cut sections during playback toggle
-        self.btn_skip_cuts = PreviewToggleBtn("skip_cuts", parent=self)
+        self.btn_skip_cuts = PreviewToggleBtn("skip_cuts", parent=tools_pill)
         prefs = getattr(self.main_window, "engine", None) and self.main_window.engine.load_preferences() or {}
         skip_cuts_pref = bool(prefs.get("preview_skip_cuts", False))
         self.skip_cuts = skip_cuts_pref
         self.btn_skip_cuts.setChecked(skip_cuts_pref)
         self.btn_skip_cuts.setToolTip(self.main_window.txt("tt_skip_cuts", "Skip cut sections during playback") if self.main_window else "Skip cut sections during playback")
         self.btn_skip_cuts.clicked.connect(self.toggle_skip_cuts)
-        left_layout.addWidget(self.btn_skip_cuts)
+        tools_lay.addWidget(self.btn_skip_cuts)
 
-        # Word boundary lines visibility toggle on zoomed waveform
-        self.btn_word_bounds = PreviewToggleBtn("word_bounds", parent=self)
+        self.btn_word_bounds = PreviewToggleBtn("word_bounds", parent=tools_pill)
         word_bounds_pref = bool(prefs.get("show_word_bounds", prefs.get("exp_show_word_bounds", True)))
         self.show_word_bounds = word_bounds_pref
         self.btn_word_bounds.setChecked(word_bounds_pref)
@@ -389,8 +532,21 @@ class AudioPreviewWidget(QFrame):
             if self.main_window else "Show word boundaries on zoomed waveform"
         )
         self.btn_word_bounds.clicked.connect(self.toggle_word_bounds)
-        left_layout.addWidget(self.btn_word_bounds)
+        tools_lay.addWidget(self.btn_word_bounds)
 
+        # DaVinci Resolve style Magnetic Snapping toggle (N shortcut)
+        self.btn_snap_magnet = PreviewToggleBtn("snap", parent=tools_pill)
+        snap_pref = bool(prefs.get("timeline_snap_enabled", True))
+        self.snap_enabled = snap_pref
+        self.btn_snap_magnet.setChecked(snap_pref)
+        self.btn_snap_magnet.setToolTip(
+            self.main_window.txt("tt_toggle_snap", "Toggle Magnetic Snapping (N)")
+            if self.main_window else "Toggle Magnetic Snapping (N)"
+        )
+        self.btn_snap_magnet.clicked.connect(self.toggle_snap)
+        tools_lay.addWidget(self.btn_snap_magnet)
+
+        left_layout.addWidget(tools_pill)
         left_layout.addStretch()
 
         # --- Center Section: Playback Controls ---
@@ -400,29 +556,64 @@ class AudioPreviewWidget(QFrame):
         center_layout.setSpacing(config.S(8))
         center_layout.setAlignment(Qt.AlignCenter)
 
-        self.btn_prev = AnimatedPlayerButton("player-backward.png", button_size=config.S(30), icon_size=config.S(14))
-        play_size = max(32, config.S(34))
-        play_icon = max(16, config.S(16))
+        self.btn_prev = AnimatedPlayerButton("player-backward.png", button_size=config.S(28), icon_size=config.S(13))
+        play_size = max(30, config.S(32))
+        play_icon = max(14, config.S(15))
         self.btn_play = AnimatedPlayerButton("player-play.png", button_size=play_size, icon_size=play_icon, is_circle=True)
         self.btn_play.setObjectName("PlayBtn")
         self.btn_play.setStyleSheet("QPushButton#PlayBtn { background: transparent; border: none; outline: none; }")
-        self.btn_next = AnimatedPlayerButton("player-forward.png", button_size=config.S(30), icon_size=config.S(14))
+        self.btn_next = AnimatedPlayerButton("player-forward.png", button_size=config.S(28), icon_size=config.S(13))
 
         center_layout.addWidget(self.btn_prev)
         center_layout.addWidget(self.btn_play)
         center_layout.addWidget(self.btn_next)
 
-        # --- Right Section: Speed + Volume ---
+        # --- Right Section: Universal Vector Zoom Pill + Speed + Volume ---
         right_widget = QWidget()
         right_layout = QHBoxLayout(right_widget)
         right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.setSpacing(config.S(8))
         right_layout.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
 
+        from gui.utils import get_vector_icon
+        zoom_pill = QFrame(right_widget)
+        zoom_pill.setObjectName("DockPillGroup")
+        zoom_lay = QHBoxLayout(zoom_pill)
+        zoom_lay.setContentsMargins(config.S(3), config.S(2), config.S(3), config.S(2))
+        zoom_lay.setSpacing(config.S(2))
+
+        self.btn_zoom_out = QPushButton("", zoom_pill)
+        self.btn_zoom_out.setObjectName("DockZoomBtn")
+        self.btn_zoom_out.setCursor(Qt.PointingHandCursor)
+        self.btn_zoom_out.setFixedSize(config.S(24), config.S(22))
+        self.btn_zoom_out.setIcon(get_vector_icon("minus", size=12, color="#b8c2d0"))
+        self.btn_zoom_out.setIconSize(QSize(config.S(12), config.S(12)))
+        self.btn_zoom_out.setToolTip(self.main_window.txt("tt_zoom_out", "Zoom Out (Ctrl + -)") if self.main_window else "Zoom Out (Ctrl + -)")
+        zoom_lay.addWidget(self.btn_zoom_out)
+
+        self.btn_zoom_fit = QPushButton("", zoom_pill)
+        self.btn_zoom_fit.setObjectName("DockZoomBtn")
+        self.btn_zoom_fit.setCursor(Qt.PointingHandCursor)
+        self.btn_zoom_fit.setFixedSize(config.S(26), config.S(22))
+        self.btn_zoom_fit.setIcon(get_vector_icon("fit_timeline", size=13, color="#b8c2d0"))
+        self.btn_zoom_fit.setIconSize(QSize(config.S(13), config.S(13)))
+        self.btn_zoom_fit.setToolTip(self.main_window.txt("tt_zoom_fit", "Fit Timeline (Shift + Z)") if self.main_window else "Fit Timeline (Shift + Z)")
+        zoom_lay.addWidget(self.btn_zoom_fit)
+
+        self.btn_zoom_in = QPushButton("", zoom_pill)
+        self.btn_zoom_in.setObjectName("DockZoomBtn")
+        self.btn_zoom_in.setCursor(Qt.PointingHandCursor)
+        self.btn_zoom_in.setFixedSize(config.S(24), config.S(22))
+        self.btn_zoom_in.setIcon(get_vector_icon("plus", size=12, color="#b8c2d0"))
+        self.btn_zoom_in.setIconSize(QSize(config.S(12), config.S(12)))
+        self.btn_zoom_in.setToolTip(self.main_window.txt("tt_zoom_in", "Zoom In (Alt + Wheel / Ctrl + =)") if self.main_window else "Zoom In (Alt + Wheel)")
+        zoom_lay.addWidget(self.btn_zoom_in)
+        right_layout.addWidget(zoom_pill)
+
         self.cb_speed = SpeedDropdown()
         self.cb_speed.addItems(["0.5x", "0.75x", "1.0x", "1.25x", "1.5x", "2.0x", "3.0x"])
         self.cb_speed.setCurrentText("1.0x")
-        self.cb_speed.setFixedWidth(config.S(58))
+        self.cb_speed.setFixedWidth(config.S(56))
         right_layout.addWidget(self.cb_speed)
 
         self.lbl_vol_icon = QLabel()
@@ -442,12 +633,12 @@ class AudioPreviewWidget(QFrame):
 
         self.content_layout.addWidget(self.controls_widget)
 
-        # 6. Bottom Media Container: Video Preview + Timeline Preview (matching Screenshot 1!)
+        # 6. Bottom Media Container: Video Preview + Timeline Preview
         self.media_container = QWidget()
         self.media_container.setObjectName("MediaContainer")
         self.media_layout = QHBoxLayout(self.media_container)
-        self.media_layout.setContentsMargins(config.S(16), 0, config.S(16), config.S(10))
-        self.media_layout.setSpacing(config.S(12))
+        self.media_layout.setContentsMargins(config.S(12), config.S(4), config.S(12), config.S(8))
+        self.media_layout.setSpacing(config.S(10))
 
         # Left: 16:9 Video Monitor
         self.video_preview_widget = VideoPreviewWidget(self.media_container)
@@ -456,6 +647,9 @@ class AudioPreviewWidget(QFrame):
         # Right: Waveform Timeline Preview Ribbon
         self.waveform_timeline = WaveformTimelineWidget(self.media_container, main_window)
         self.waveform_timeline.seek_requested.connect(self._on_waveform_seek_requested)
+        self.btn_zoom_out.clicked.connect(self.waveform_timeline.zoom_out)
+        self.btn_zoom_fit.clicked.connect(self.waveform_timeline.zoom_fit)
+        self.btn_zoom_in.clicked.connect(self.waveform_timeline.zoom_in)
         self.media_layout.addWidget(self.waveform_timeline, 1)
 
         self.content_layout.addWidget(self.media_container)
@@ -540,6 +734,53 @@ class AudioPreviewWidget(QFrame):
             except Exception:
                 pass
 
+    def toggle_snap(self) -> None:
+        """Toggles magnetic boundary snapping (DaVinci Resolve N shortcut)."""
+        self.snap_enabled = bool(self.btn_snap_magnet.isChecked())
+        if hasattr(self, "waveform_timeline") and self.waveform_timeline:
+            self.waveform_timeline.set_snap_enabled(self.snap_enabled)
+        if self.main_window and hasattr(self.main_window, "engine"):
+            try:
+                self.main_window.engine.save_preferences({"timeline_snap_enabled": self.snap_enabled})
+            except Exception:
+                pass
+
+    def _get_dock_height_bounds(self) -> tuple[int, int]:
+        min_h = config.S(138)
+        max_h = config.S(460)
+        if self.main_window is not None:
+            try:
+                win_h = int(self.main_window.height() or 0)
+                if win_h > 0:
+                    max_h = max(min_h, min(max_h, int(win_h * 0.56)))
+            except Exception:
+                pass
+        return min_h, max_h
+
+    def _on_dock_height_dragged(self, delta_px: int) -> None:
+        if not (self.show_timeline or self.show_video):
+            return
+        cur_h, _ = self._get_media_target_size()
+        min_h, max_h = self._get_dock_height_bounds()
+        self._custom_media_height = max(min_h, min(max_h, int(cur_h + delta_px)))
+        self._apply_modularity_state()
+
+    def _save_dock_height(self) -> None:
+        if self._custom_media_height > 0 and self.main_window and hasattr(self.main_window, "engine"):
+            try:
+                self.main_window.engine.save_preferences({"timeline_dock_height": int(self._custom_media_height)})
+            except Exception:
+                pass
+
+    def _reset_dock_height(self) -> None:
+        self._custom_media_height = 0
+        if self.main_window and hasattr(self.main_window, "engine"):
+            try:
+                self.main_window.engine.save_preferences({"timeline_dock_height": 0})
+            except Exception:
+                pass
+        self._apply_modularity_state()
+
     def _save_modularity_prefs(self) -> None:
         if self.main_window and hasattr(self.main_window, "engine"):
             prefs = self.main_window.engine.load_preferences() or {}
@@ -548,24 +789,26 @@ class AudioPreviewWidget(QFrame):
             self.main_window.engine.save_preferences(prefs)
 
     def _get_media_target_size(self) -> tuple[int, int]:
-        """Computes responsive media preview height & 16:9 video width respecting window bounds."""
-        base_h = config.S(235)
-        target_h = base_h
-        if self.main_window is not None:
-            try:
-                win_h = int(self.main_window.height() or 0)
-                if win_h > 0:
-                    target_h = min(target_h, max(config.S(110), int(win_h * 0.28)))
-            except Exception:
-                pass
+        """Computes responsive media preview height & 16:9 video width respecting user resize & window bounds."""
+        min_h, max_h = self._get_dock_height_bounds()
+        if getattr(self, "_custom_media_height", 0) > 0:
+            target_h = max(min_h, min(max_h, int(self._custom_media_height)))
+        else:
+            target_h = config.S(230)
+            if self.main_window is not None:
+                try:
+                    win_h = int(self.main_window.height() or 0)
+                    if win_h > 0:
+                        target_h = min(target_h, max(min_h, int(win_h * 0.28)))
+                except Exception:
+                    pass
         vid_w = int(target_h * 16.0 / 9.0)
         try:
             avail_w = int(self.width() or (self.main_window.width() if self.main_window else 0))
             if avail_w > 0 and self.show_timeline and self.show_video:
-                max_vid_w = max(config.S(140), int(avail_w * 0.45))
+                max_vid_w = max(config.S(140), int(avail_w * 0.42))
                 if vid_w > max_vid_w:
                     vid_w = max_vid_w
-                    target_h = max(config.S(100), int(vid_w * 9.0 / 16.0))
         except Exception:
             pass
         return target_h, vid_w

@@ -107,7 +107,18 @@ DEFAULT_SETTINGS = {
         "skip_forward":    "Right",
         "search":          "Ctrl+F",
         "open_settings":   "Escape",
+        "timeline_zoom_in":            "Ctrl+=",
+        "timeline_zoom_out":           "Ctrl+-",
+        "timeline_zoom_fit":           "Shift+Z",
+        "timeline_playhead_to_cursor": "Q",
+        "timeline_toggle_snap":        "N",
+        "timeline_prev_word":          ",",
+        "timeline_next_word":          ".",
+        "timeline_go_start":           "Home",
+        "timeline_go_end":             "End",
     },
+    "timeline_snap_enabled": True,
+    "timeline_dock_height":  0,
     # ── Custom markers ───────────────────────────────────────────────────────
     "custom_markers":       [],
     # ── Assembly / XML Pipeline ──────────────────────────────────────────────

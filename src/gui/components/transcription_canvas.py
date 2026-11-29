@@ -142,6 +142,7 @@ class TranscriptionCanvas(QWidget):
         self._text_selection_start_word_id = None
         self._text_selection_current_word_id = None
         self._current_undo_action = None
+        self._inline_container = None
         self._inline_editor = None
         self._inline_edit_word = None
         self._inline_committing = False
@@ -1745,8 +1746,9 @@ class TranscriptionCanvas(QWidget):
 
     def _close_inline_editor(self, commit: bool = True) -> None:
         ed = getattr(self, '_inline_editor', None)
+        container = getattr(self, '_inline_container', None)
         word_obj = getattr(self, '_inline_edit_word', None)
-        if ed is None:
+        if ed is None and container is None:
             return
         if self._inline_committing:
             return
@@ -1754,16 +1756,21 @@ class TranscriptionCanvas(QWidget):
         try:
             new_text = ed.text() if ed else ""
             self._inline_editor = None
+            self._inline_container = None
             self._inline_edit_word = None
-            ed.hide()
-            ed.deleteLater()
+            if container is not None:
+                container.hide()
+                container.deleteLater()
+            elif ed is not None:
+                ed.hide()
+                ed.deleteLater()
             if commit and word_obj is not None:
                 self.apply_word_edit_or_split(word_obj, new_text)
         finally:
             self._inline_committing = False
 
     def open_inline_word_editor(self, word_obj, split_mode: bool = False):
-        """Opens a dark inline QLineEdit over word_obj for renaming, splitting, or (...) expansion."""
+        """Opens a dark inline editor with a compact X cancel button over word_obj."""
         if not word_obj or word_obj.get('type') == 'silence':
             return None
         if word_obj.get('is_script_word') or word_obj.get('is_script_bg') or word_obj.get('is_script_placeholder'):
@@ -1774,7 +1781,25 @@ class TranscriptionCanvas(QWidget):
         is_inaud = bool(word_obj.get('is_inaudible') or word_obj.get('type') == 'inaudible')
         init_txt = "" if is_inaud else str(word_obj.get('text', '')).strip()
 
+        from PySide6.QtWidgets import QFrame, QHBoxLayout, QPushButton
+        from PySide6.QtCore import QSize
+        from gui.utils import get_vector_icon
+
+        box = QFrame(self)
+        box.setObjectName("InlineWordEditBox")
+        box.setStyleSheet(f"""
+            QFrame#InlineWordEditBox {{
+                background-color: #14171c;
+                border: 1.5px solid #2ecc71;
+                border-radius: {config.S(5)}px;
+            }}
+        """)
+        lay = QHBoxLayout(box)
+        lay.setContentsMargins(config.S(5), 0, config.S(3), 0)
+        lay.setSpacing(config.S(2))
+
         ed = _InlineWordEdit(self)
+        ed.setParent(box)
         ed.setObjectName("InlineWordEdit")
         _prefs, active_font, metrics, *_ = self._get_font_and_metrics()
         ed.setFont(active_font)
@@ -1785,34 +1810,61 @@ class TranscriptionCanvas(QWidget):
         )
         ed.setPlaceholderText(ph_txt)
         ed.setText(init_txt)
-        ed.setStyleSheet(f"""
-            QLineEdit {{
-                background-color: #14171c;
+        ed.setStyleSheet("""
+            QLineEdit#InlineWordEdit {
+                background: transparent;
                 color: #f0f6fa;
-                border: 1.5px solid #5ce192;
-                border-radius: {config.S(4)}px;
-                padding: 0px {config.S(5)}px;
+                border: none;
+                padding: 0px;
                 selection-background-color: #2f614d;
                 selection-color: #ffffff;
+            }
+        """)
+        lay.addWidget(ed, 1)
+
+        btn_cancel = QPushButton("", box)
+        btn_cancel.setObjectName("InlineWordCancelBtn")
+        btn_cancel.setFocusPolicy(Qt.NoFocus)
+        btn_cancel.setCursor(Qt.PointingHandCursor)
+        btn_cancel.setFixedSize(config.S(18), config.S(18))
+        btn_cancel.setIcon(get_vector_icon("close_x", size=11, color="#9aa4b2"))
+        btn_cancel.setIconSize(QSize(config.S(11), config.S(11)))
+        btn_cancel.setToolTip(
+            self.main_window.txt("tt_cancel_inline_edit", "Cancel (Esc)")
+            if (self.main_window and hasattr(self.main_window, "txt"))
+            else "Cancel (Esc)"
+        )
+        btn_cancel.setStyleSheet(f"""
+            QPushButton#InlineWordCancelBtn {{
+                background: transparent;
+                border: none;
+                border-radius: {config.S(3)}px;
+                padding: 0px;
+            }}
+            QPushButton#InlineWordCancelBtn:hover {{
+                background-color: rgba(255, 255, 255, 0.12);
             }}
         """)
+        btn_cancel.clicked.connect(lambda _=False: self._close_inline_editor(commit=False))
+        lay.addWidget(btn_cancel, 0, Qt.AlignVCenter)
 
         rect = word_obj.get('_rect') or QRect(config.S(20), config.S(20), config.S(90), config.S(24))
         text_w = metrics.horizontalAdvance(init_txt or ph_txt)
-        ed_w = max(rect.width() + config.S(44), text_w + config.S(36), config.S(120))
+        ed_w = max(rect.width() + config.S(64), text_w + config.S(56), config.S(142))
         max_w = max(ed_w, self.width() - config.S(12))
-        ed_h = max(rect.height() + config.S(6), config.S(24))
+        ed_h = max(rect.height() + config.S(6), config.S(26))
         ed_x = max(config.S(6), min(max_w - ed_w, rect.x() - config.S(4)))
         ed_y = max(config.S(4), rect.center().y() - ed_h // 2)
-        ed.setGeometry(ed_x, ed_y, ed_w, ed_h)
+        box.setGeometry(ed_x, ed_y, ed_w, ed_h)
 
+        self._inline_container = box
         self._inline_editor = ed
         self._inline_edit_word = word_obj
         ed.returnPressed.connect(lambda: self._close_inline_editor(commit=True))
         ed.editingFinished.connect(lambda: self._close_inline_editor(commit=True))
 
-        ed.show()
-        ed.raise_()
+        box.show()
+        box.raise_()
         ed.setFocus(Qt.MouseFocusReason)
         if split_mode and init_txt:
             ed.setCursorPosition(len(init_txt) // 2)

@@ -129,6 +129,7 @@ class _FakeMainWindow(QMainWindow):
             "tt_word_bound_locked": "Locked boundary (click padlock to unlock; RMB for options)",
             "tt_word_bound_grace": "Auto-locking in 3s (click padlock to lock now)",
             "tt_word_end_drag": "End of '{word}' ({time}) - Drag to adjust (hold Alt to disable snap)",
+            "msg_keep_centered": "Keep centered",
         }
         return mapping.get(key, default or key)
 
@@ -273,17 +274,26 @@ class TestWaveformAndWordEditing(unittest.TestCase):
         self.assertTrue(locked_h["is_locked"])
         self.assertFalse(locked_h["is_grace"])
 
-        # Trailing / pause end handle clamping (>= 20ms and <= next word start)
-        end_h = next(h for h in mw.waveform_timeline.get_word_boundary_handles() if h["id"] == "1:end")
-        mw.waveform_timeline.drag_boundary_to_time("1:end", 5.00)
-        self.assertLessEqual(words[1]["end"], words[2]["start"] + 1e-6)
+        # Hard-lock protection: locked boundary CANNOT be moved by user until unlocked!
+        self.assertFalse(mw.waveform_timeline.drag_boundary_to_time("1:start", 1.80))
+        self.assertAlmostEqual(words[1]["start"], 1.020, places=4)
+
+        # 1A WYSIWYG: Zero separate trailing/pause 'end' handles exist
+        all_handles = mw.waveform_timeline.get_word_boundary_handles()
+        self.assertFalse(any(h["kind"] == "end" for h in all_handles))
 
         # Click padlock on 1:start to unlock it
         self.assertTrue(mw.waveform_timeline.click_padlock("1:start"))
         self.assertFalse(words[1].get("manual_locked_start", False))
         self.assertFalse(words[0].get("manual_locked_end", False))
 
-        # Undo should restore pre-unlock locked state cleanly
+        # Now unlocked -> can drag freely again!
+        self.assertTrue(mw.waveform_timeline.drag_boundary_to_time("1:start", 1.350))
+        self.assertAlmostEqual(words[1]["start"], 1.350, places=4)
+        mw.undo_manager.undo()
+        self.assertAlmostEqual(words[1]["start"], 1.020, places=4)
+
+        # Undo unlock restores locked state cleanly
         mw.undo_manager.undo()
         self.assertTrue(words[1].get("manual_locked_start"))
 
@@ -386,10 +396,20 @@ class TestWaveformAndWordEditing(unittest.TestCase):
         mw.text_canvas.mouseDoubleClickEvent(dbl)
         self.assertIsNone(mw.text_canvas._inline_editor)
 
-        # Inline editor opened cleanly from RMB action & Escape cancels cleanly
+        # Inline editor opened cleanly with X cancel button; clicking X cancels without mutating text
         mw.text_canvas.open_inline_word_editor(target_w, split_mode=False)
         self.assertIsNotNone(mw.text_canvas._inline_editor)
+        self.assertIsNotNone(mw.text_canvas._inline_container)
         self.assertTrue(mw.text_canvas._inline_editor.isVisible())
+        mw.text_canvas._inline_editor.setText("SHOULD_NOT_SAVE")
+        btn_x = mw.text_canvas._inline_container.findChild(object, "InlineWordCancelBtn")
+        self.assertIsNotNone(btn_x)
+        btn_x.click()
+        self.assertIsNone(mw.text_canvas._inline_editor)
+        self.assertEqual(target_w["text"], "Hello")
+
+        # Escape also cancels inline edit cleanly
+        mw.text_canvas.open_inline_word_editor(target_w, split_mode=False)
         esc = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key_Escape, Qt.NoModifier)
         mw.text_canvas._inline_editor.keyPressEvent(esc)
         self.assertIsNone(mw.text_canvas._inline_editor)
@@ -469,15 +489,27 @@ class TestWaveformAndWordEditing(unittest.TestCase):
         mw.text_canvas.grab().save(str(out_png))
         self.assertTrue(out_png.exists())
 
-    def test_nle_timeline_above_padlocks_1a_hover_reset_snap_4a_and_show_in_transcript(self):
-        from PySide6.QtCore import QPointF
+    def test_nle_timeline_davinci_controls_2b_alignment_hard_lock_and_dock_redesign(self):
         from PySide6.QtGui import QWheelEvent
+        from gui.components.audio_preview import AudioPreviewWidget
 
         mw = _FakeMainWindow()
+        mw._prefs["auto_cut_colors"] = []  # Keep 'bad' visible as violet/red clip to verify 2B alignment
+        mw.color_cut_buttons = {}
         words = self._make_sample_words()
+        # Add real acoustic silence gap between words[1] and words[2] to confirm locking never wipes real silence
+        words[0]["meta_global_silence"] = [{"s": 2.20, "e": 2.80}]
+        words[1]["status"] = "bad"
+        words[1]["manual_status"] = "bad"
         peaks = self._make_peaks_with_valley(dur=6.0, pps=400, valley_s=1.72)
-        wt = mw.waveform_timeline
-        wt.resize(960, 148)
+
+        dock = AudioPreviewWidget(mw, mw)
+        dock.show_video = False
+        dock.show_timeline = True
+        dock.resize(980, 260)
+        dock._apply_modularity_state()
+        wt = dock.waveform_timeline
+        mw.waveform_timeline = wt
         wt.set_waveform_data(peaks, clip_name="NLE Timeline Demo")
         mw.text_canvas.resize(960, 220)
         mw.text_canvas.words_data = words
@@ -485,95 +517,107 @@ class TestWaveformAndWordEditing(unittest.TestCase):
         wt.set_zoom(2.4, center_time=2.2)
         wt.set_playhead_time(2.50)
 
-        # 4A: Playback tick must NOT hijack/auto-scroll viewport when Keep Centered is OFF
-        wt.scroll_to_time(0.2)
-        saved_view_start = wt._view_start_time
-        wt.set_playhead_time(5.2)
-        self.assertAlmostEqual(wt._view_start_time, saved_view_start, places=4)
+        try:
+            # 4A: Playback tick must NOT hijack/auto-scroll viewport when Keep Centered is OFF
+            wt.scroll_to_time(0.2)
+            saved_view_start = wt._view_start_time
+            wt.set_playhead_time(5.2)
+            self.assertAlmostEqual(wt._view_start_time, saved_view_start, places=4)
 
-        # 4A: Ctrl+Wheel zooms, Alt+Wheel pans horizontally
-        wt.scroll_to_time(0.5)
-        z0 = wt._zoom_level
-        clip_center = wt._get_clip_rect().center()
-        ev_zoom = QWheelEvent(
-            clip_center, clip_center, QPoint(0, 0), QPoint(0, 120),
-            Qt.NoButton, Qt.ControlModifier, Qt.NoScrollPhase, False,
-        )
-        wt.wheelEvent(ev_zoom)
-        self.assertGreater(wt._zoom_level, z0)
+            # DaVinci 1:1 Wheel: Alt+Wheel zooms, Ctrl+Wheel & plain Wheel pan horizontally
+            wt.scroll_to_time(0.5)
+            z0 = wt._zoom_level
+            clip_center = wt._get_clip_rect().center()
+            ev_zoom = QWheelEvent(
+                clip_center, clip_center, QPoint(0, 0), QPoint(0, 120),
+                Qt.NoButton, Qt.AltModifier, Qt.NoScrollPhase, False,
+            )
+            wt.wheelEvent(ev_zoom)
+            self.assertGreater(wt._zoom_level, z0)
 
-        v0 = wt._view_start_time
-        ev_pan = QWheelEvent(
-            clip_center, clip_center, QPoint(0, 0), QPoint(0, -120),
-            Qt.NoButton, Qt.AltModifier, Qt.NoScrollPhase, False,
-        )
-        wt.wheelEvent(ev_pan)
-        self.assertNotEqual(wt._view_start_time, v0)
+            v0 = wt._view_start_time
+            ev_pan = QWheelEvent(
+                clip_center, clip_center, QPoint(0, 0), QPoint(0, -120),
+                Qt.NoButton, Qt.ControlModifier, Qt.NoScrollPhase, False,
+            )
+            wt.wheelEvent(ev_pan)
+            self.assertNotEqual(wt._view_start_time, v0)
 
-        # Reset view to clean zoomed window showing Hello, badwords, (...), cut!
-        wt.set_zoom(1.8, center_time=2.2)
-        wt.scroll_to_time(0.7)
-        wt.set_playhead_time(2.45)
+            # DaVinci Q shortcut helper: jump_playhead_to_cursor jumps straight to hovered X
+            wt.set_zoom(1.8, center_time=2.2)
+            wt.scroll_to_time(0.7)
+            clip_r = wt._get_clip_rect()
+            wt._hover_x = clip_r.x() + clip_r.width() * 0.5
+            expected_t = wt._view_start_time + wt.visible_duration() * 0.5
+            self.assertTrue(wt.jump_playhead_to_cursor())
+            self.assertAlmostEqual(wt._playhead_time, expected_t, places=2)
 
-        # 1A: Trailing/pause end handle (1:end) is HIDDEN from hitboxes by default when unlocked & unhovered
-        wt.grab()
-        self.assertFalse(any(h["id"] == "1:end" for _, h in wt._line_hitboxes))
+            # 2B exact alignment: move word 1 ('bad', violet) to sub-frame 1.5317s -> violet segment starts at EXACT 1.5317s!
+            self.assertTrue(wt.drag_boundary_to_time("1:start", 1.5317))
+            self.assertAlmostEqual(words[1].get("orig_start"), 1.400, places=4)
+            wt.commit_pending_locks()
 
-        # Drag seam 1:start and commit lock -> padlock must sit ABOVE the waveform clip (inside ruler lane!)
-        wt.drag_boundary_to_time("1:start", 1.520)
-        self.assertAlmostEqual(words[1].get("orig_start"), 1.400, places=4)
-        self.assertAlmostEqual(words[0].get("orig_end"), 1.400, places=4)
-        wt.commit_pending_locks()
-        wt.grab()
-        self.assertTrue(len(wt._padlock_hitboxes) >= 1)
-        clip_top = wt._get_clip_rect().top()
-        padlock_rect, _ph = wt._padlock_hitboxes[0]
-        self.assertLessEqual(padlock_rect.bottom(), clip_top + 4.0)
+            # Locked word MUST NOT wipe out the real 2.20-2.80s silence cut!
+            sil_cuts = [s for s in wt._timeline_segments if s.get("is_cut") and s.get("type") == "silence_cut"]
+            self.assertTrue(len(sil_cuts) >= 1)
+            bad_segs = [s for s in wt._timeline_segments if s.get("type") == "bad" and not s.get("is_cut")]
+            self.assertTrue(len(bad_segs) >= 1)
+            self.assertAlmostEqual(bad_segs[0]["start_s"], 1.5317, places=4)
 
-        # Magnetic snapping: snapping near playhead snaps to playhead; Alt bypass disables snap
-        wt.set_playhead_time(1.600)
-        handles = wt.get_word_boundary_handles()
-        seam = next(h for h in handles if h["id"] == "1:start")
-        snapped_t, snap_info = wt._snap_boundary_time(seam, 1.608, wt.visible_duration(), wt._get_clip_rect().width(), bypass_snap=False)
-        self.assertAlmostEqual(snapped_t, 1.600, places=4)
-        self.assertIsNotNone(snap_info)
-        self.assertEqual(snap_info[1], "playhead")
-        raw_t, no_snap = wt._snap_boundary_time(seam, 1.608, wt.visible_duration(), wt._get_clip_rect().width(), bypass_snap=True)
-        self.assertAlmostEqual(raw_t, 1.608, places=4)
-        self.assertIsNone(no_snap)
+            # Hard lock blocks subsequent drags until unlocked
+            self.assertFalse(wt.drag_boundary_to_time("1:start", 1.75))
 
-        # Save PNG #1: Clean 1A view + Top Time Ruler + Large SVG Padlock ABOVE waveform
-        os.makedirs(ROOT / "tests" / "artifacts", exist_ok=True)
-        png_clean = ROOT / "tests" / "artifacts" / "nle_waveform_padlocks_above.png"
-        wt.grab().save(str(png_clean))
-        self.assertTrue(png_clean.exists())
+            # Snap toggle (N) disables magnetic snap when OFF
+            wt.set_playhead_time(1.600)
+            handles = wt.get_word_boundary_handles()
+            seam = next(h for h in handles if h["id"] == "1:start")
+            snapped_t, snap_info = wt._snap_boundary_time(seam, 1.608, wt.visible_duration(), wt._get_clip_rect().width(), bypass_snap=False)
+            self.assertAlmostEqual(snapped_t, 1.600, places=4)
+            self.assertEqual(snap_info[1], "playhead")
+            wt.set_snap_enabled(False)
+            unsnapped_t, no_snap = wt._snap_boundary_time(seam, 1.608, wt.visible_duration(), wt._get_clip_rect().width(), bypass_snap=False)
+            self.assertAlmostEqual(unsnapped_t, 1.608, places=4)
+            self.assertIsNone(no_snap)
+            wt.set_snap_enabled(True)
 
-        # Hover over word #1 ('badwords') -> reveals its trailing end line (1:end) + word-span tint!
-        wt._hover_word_idx = 1
-        wt.grab()
-        self.assertTrue(any(h["id"] == "1:end" for _, h in wt._line_hitboxes))
-        png_hover = ROOT / "tests" / "artifacts" / "nle_waveform_hover_end_reveal.png"
-        wt.grab().save(str(png_hover))
-        self.assertTrue(png_hover.exists())
+            # Vertical resize handle changes dock height cleanly
+            h_before = wt.height()
+            dock._on_dock_height_dragged(60)
+            self.assertGreater(wt.height(), h_before)
 
-        # Waveform RMB context menu includes "Show in transcript", Lock/Unlock, Reset to BadWords default, Zoom to fit
-        menu = wt.build_boundary_context_menu(handle=seam, word_obj=words[1])
-        act_data = [a.data() for a in menu.actions() if not a.isSeparator()]
-        self.assertEqual(act_data, ["show_in_transcript", "toggle_lock", "reset_timing", "zoom_fit"])
+            # Render redesigned bottom dock PNG for visual inspection (padlock above wave, exact 2B red/amber alignment, neutral hover pill)
+            dock.show()
+            QApplication.processEvents()
+            wt._hover_word_idx = 0
+            wt._hover_x = wt._get_clip_rect().x() + wt._get_clip_rect().width() * 0.44
+            wt.grab()
+            self.assertTrue(len(wt._padlock_hitboxes) >= 1)
+            padlock_rect, _ph = wt._padlock_hitboxes[0]
+            self.assertLessEqual(padlock_rect.bottom(), wt._get_clip_rect().top() + 4.0)
 
-        # Trigger "Show in transcript" -> sets located highlight on TranscriptionCanvas
-        show_act = next(a for a in menu.actions() if a.data() == "show_in_transcript")
-        show_act.trigger()
-        self.assertEqual(mw.text_canvas._located_word_id, words[1]["id"])
+            os.makedirs(ROOT / "tests" / "artifacts", exist_ok=True)
+            png_dock = ROOT / "tests" / "artifacts" / "nle_dock_redesign.png"
+            dock.grab().save(str(png_dock))
+            self.assertTrue(png_dock.exists())
 
-        # Trigger "Reset boundary to BadWords default" -> restores exact original 1.400s and unlocks; Ctrl+Z undoes reset
-        self.assertTrue(wt.reset_boundary_handle("1:start"))
-        self.assertAlmostEqual(words[1]["start"], 1.400, places=4)
-        self.assertAlmostEqual(words[0]["end"], 1.400, places=4)
-        self.assertFalse(words[1].get("manual_locked_start", False))
-        mw.undo_manager.undo()
-        self.assertAlmostEqual(words[1]["start"], 1.520, places=4)
-        self.assertTrue(words[1].get("manual_locked_start", False))
+            # Waveform RMB context menu includes "Show in transcript", Lock/Unlock, Reset to BadWords default, Zoom to fit
+            menu = wt.build_boundary_context_menu(handle=seam, word_obj=words[1])
+            act_data = [a.data() for a in menu.actions() if not a.isSeparator()]
+            self.assertEqual(act_data, ["show_in_transcript", "toggle_lock", "reset_timing", "zoom_fit"])
+            next(a for a in menu.actions() if a.data() == "show_in_transcript").trigger()
+            self.assertEqual(mw.text_canvas._located_word_id, words[1]["id"])
+
+            # Reset boundary restores exact original 1.400s and unlocks; Ctrl+Z undoes reset
+            self.assertTrue(wt.reset_boundary_handle("1:start"))
+            self.assertAlmostEqual(words[1]["start"], 1.400, places=4)
+            self.assertFalse(words[1].get("manual_locked_start", False))
+            mw.undo_manager.undo()
+            self.assertAlmostEqual(words[1]["start"], 1.5317, places=4)
+            self.assertTrue(words[1].get("manual_locked_start", False))
+        finally:
+            dock.close()
+            mw.close()
+            QApplication.processEvents()
 
 
 if __name__ == "__main__":

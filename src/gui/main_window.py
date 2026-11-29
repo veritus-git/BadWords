@@ -5444,19 +5444,40 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 wt.scroll_to_time(max(0.0, dur - wt.visible_duration()))
                 wt.seek_requested.emit(dur, False)
 
+        def safe_timeline_playhead_to_cursor():
+            wt = _active_waveform()
+            if wt is not None:
+                wt.jump_playhead_to_cursor(sync_resolve=False)
+
+        def safe_timeline_toggle_snap():
+            if self._is_input_widget():
+                return
+            ap = getattr(self, 'audio_preview', None)
+            if ap is not None and hasattr(ap, 'btn_snap_magnet'):
+                ap.btn_snap_magnet.setChecked(not ap.btn_snap_magnet.isChecked())
+                ap.toggle_snap()
+            else:
+                wt = _active_waveform()
+                if wt is not None:
+                    wt.set_snap_enabled(not getattr(wt, '_snap_enabled', True))
+
         _make(shortcuts.get('play_stop', 'Space'), safe_toggle_play)
         _make(shortcuts.get('skip_backward', 'Left'), safe_skip_backward)
         _make(shortcuts.get('skip_forward', 'Right'), safe_skip_forward)
 
-        # NLE Timeline navigation shortcuts (DaVinci Resolve style, disabled inside text inputs)
-        _make("Ctrl+=", safe_timeline_zoom_in)
-        _make("Ctrl++", safe_timeline_zoom_in)
-        _make("Ctrl+-", safe_timeline_zoom_out)
-        _make("Shift+Z", safe_timeline_zoom_fit)
-        _make(",", safe_timeline_prev_word)
-        _make(".", safe_timeline_next_word)
-        _make("Home", safe_timeline_home)
-        _make("End", safe_timeline_end)
+        # Configurable DaVinci Resolve 1:1 Timeline Shortcuts
+        sc_zoom_in = shortcuts.get('timeline_zoom_in', 'Ctrl+=')
+        _make(sc_zoom_in, safe_timeline_zoom_in)
+        if sc_zoom_in == 'Ctrl+=':
+            _make('Ctrl++', safe_timeline_zoom_in)
+        _make(shortcuts.get('timeline_zoom_out', 'Ctrl+-'), safe_timeline_zoom_out)
+        _make(shortcuts.get('timeline_zoom_fit', 'Shift+Z'), safe_timeline_zoom_fit)
+        _make(shortcuts.get('timeline_playhead_to_cursor', 'Q'), safe_timeline_playhead_to_cursor)
+        _make(shortcuts.get('timeline_toggle_snap', 'N'), safe_timeline_toggle_snap)
+        _make(shortcuts.get('timeline_prev_word', ','), safe_timeline_prev_word)
+        _make(shortcuts.get('timeline_next_word', '.'), safe_timeline_next_word)
+        _make(shortcuts.get('timeline_go_start', 'Home'), safe_timeline_home)
+        _make(shortcuts.get('timeline_go_end', 'End'), safe_timeline_end)
 
         # Marker shortcuts - click the corresponding radio button
         def _check_rb(rb):

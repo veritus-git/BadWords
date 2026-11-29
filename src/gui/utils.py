@@ -115,6 +115,23 @@ _VECTOR_SVGS = {
         '<path d="M5.5 12h13" stroke="{color}" stroke-width="2.4" stroke-linecap="round"/>'
         '</svg>'
     ),
+    "fit_timeline": (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
+        '<path d="M3.5 5.5v13M20.5 5.5v13M7 12h10M9.8 9.2L7 12l2.8 2.8M14.2 9.2L17 12l-2.8 2.8" '
+        'stroke="{color}" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"/>'
+        '</svg>'
+    ),
+    "magnet": (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
+        '<path d="M6.5 4.5v7.5a5.5 5.5 0 0 0 11 0V4.5" stroke="{color}" stroke-width="2.2" stroke-linecap="round"/>'
+        '<path d="M4.5 7.5h4M15.5 7.5h4" stroke="{color}" stroke-width="2.2" stroke-linecap="round"/>'
+        '</svg>'
+    ),
+    "close_x": (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
+        '<path d="M7 7l10 10M17 7L7 17" stroke="{color}" stroke-width="2.2" stroke-linecap="round"/>'
+        '</svg>'
+    ),
 }
 
 

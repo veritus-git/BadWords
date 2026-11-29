@@ -1598,30 +1598,38 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
 
         ops_raw = []
         current_time_f = 0
+        current_time_s = 0.0
         
         for i, chunk in enumerate(chunks):
             chunk_end_w = chunk['words'][-1]['end']
             block_start_f = current_time_f
+            block_start_s = current_time_s
             
             if i < len(chunks) - 1:
                 next_w0 = chunks[i+1]['words'][0]
-                next_chunk_start = next_w0['start']
+                next_chunk_start = float(next_w0['start'])
                 use_exact = bool(next_w0.get('manual_locked_start') or next_w0.get('manual_time_edited'))
                 cut_f = t2f(next_chunk_start) if use_exact else (t2f(next_chunk_start) + offset_f)
 
                 if cut_f < block_start_f:
                     cut_f = block_start_f + 1
                 block_end_f = cut_f
+                # 2B: Keep exact sub-frame boundary for visual timeline preview so colors align 1:1 with lines
+                block_end_s = max(block_start_s, next_chunk_start) if use_exact else (cut_f / eff_fps)
             else:
                 raw_block_end = max(audio_end_f, t2f(chunk_end_w)) + pad_f
                 block_end_f = min(raw_block_end, audio_end_f)
+                block_end_s = max(block_start_s, block_end_f / eff_fps)
             
             ops_raw.append({
                 's': block_start_f,
                 'e': block_end_f,
+                'start_s_exact': block_start_s,
+                'end_s_exact': block_end_s,
                 'type': chunk['status']
             })
             current_time_f = block_end_f
+            current_time_s = block_end_s
 
         cut_ops = []
 
@@ -1644,34 +1652,6 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     if (s['end'] - s['start']) < min_sil_s: continue
                     s_ranges.append((t2f(s['start']), t2f(s['end'])))
             s_ranges = self.tune_silence_ranges(s_ranges, settings, fps, audio_end_f)
-
-            # Lock Immunity: carve away any silence cut/mark overlapping manually locked word edges
-            protected_spans_f = []
-            for pw in processed_words:
-                if pw.get('manual_locked_start') or pw.get('manual_locked_end') or pw.get('manual_time_edited'):
-                    ps = t2f(pw.get('start', 0.0))
-                    pe = t2f(pw.get('end', pw.get('start', 0.0)))
-                    if pe > ps:
-                        protected_spans_f.append((ps, pe))
-            if protected_spans_f and s_ranges:
-                carved_ranges = []
-                for ss, se in s_ranges:
-                    parts = [(ss, se)]
-                    for ps, pe in protected_spans_f:
-                        nxt_parts = []
-                        for a, b in parts:
-                            if pe <= a or ps >= b:
-                                nxt_parts.append((a, b))
-                            else:
-                                if ps > a:
-                                    nxt_parts.append((a, ps))
-                                if pe < b:
-                                    nxt_parts.append((pe, b))
-                        parts = nxt_parts
-                    for a, b in parts:
-                        if b - a >= 2:
-                            carved_ranges.append((a, b))
-                s_ranges = carved_ranges
             
             ops_raw.sort(key=lambda x: x['s'])
             
@@ -1688,18 +1668,38 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                             new_sub.append(sub)
                         elif s_s <= sub['s'] and s_e >= sub['e']:
                             if do_silence_mark:
-                                new_sub.append({'s': sub['s'], 'e': sub['e'], 'type': 'silence_mark'})
+                                new_sub.append({
+                                    's': sub['s'], 'e': sub['e'],
+                                    'start_s_exact': sub.get('start_s_exact', sub['s'] / eff_fps),
+                                    'end_s_exact': sub.get('end_s_exact', sub['e'] / eff_fps),
+                                    'type': 'silence_mark',
+                                })
                         else:
                             if s_s > sub['s']:
-                                new_sub.append({'s': sub['s'], 'e': s_s, 'type': sub['type']})
+                                new_sub.append({
+                                    's': sub['s'], 'e': s_s,
+                                    'start_s_exact': sub.get('start_s_exact', sub['s'] / eff_fps),
+                                    'end_s_exact': s_s / eff_fps,
+                                    'type': sub['type'],
+                                })
                             
                             if do_silence_mark:
                                 overlap_s = max(sub['s'], s_s)
                                 overlap_e = min(sub['e'], s_e)
-                                new_sub.append({'s': overlap_s, 'e': overlap_e, 'type': 'silence_mark'})
+                                new_sub.append({
+                                    's': overlap_s, 'e': overlap_e,
+                                    'start_s_exact': overlap_s / eff_fps,
+                                    'end_s_exact': overlap_e / eff_fps,
+                                    'type': 'silence_mark',
+                                })
                             
                             if s_e < sub['e']:
-                                new_sub.append({'s': s_e, 'e': sub['e'], 'type': sub['type']})
+                                new_sub.append({
+                                    's': s_e, 'e': sub['e'],
+                                    'start_s_exact': s_e / eff_fps,
+                                    'end_s_exact': sub.get('end_s_exact', sub['e'] / eff_fps),
+                                    'type': sub['type'],
+                                })
                                 
                     sub_segments = new_sub
                 final_ops.extend(sub_segments)
@@ -1712,8 +1712,8 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                         cut_ops.append({
                             's': s_s,
                             'e': s_e,
-                            'start_s': s_s / fps,
-                            'end_s': s_e / fps,
+                            'start_s': s_s / eff_fps,
+                            'end_s': s_e / eff_fps,
                             'cut_type': 'silence_cut',
                             'source_type': 'silence'
                         })
@@ -1726,6 +1726,10 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             for next_op in ops_raw[1:]:
                 if next_op['type'] == curr['type'] and next_op['s'] <= curr['e'] + 1:
                     curr['e'] = max(curr['e'], next_op['e'])
+                    curr['end_s_exact'] = max(
+                        curr.get('end_s_exact', curr['e'] / eff_fps),
+                        next_op.get('end_s_exact', next_op['e'] / eff_fps),
+                    )
                 else:
                     merged_ops.append(curr)
                     curr = next_op
@@ -1739,7 +1743,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 w_start_f = t2f(w.get('start', 0.0)) + offset_f
                 if w_start_f < 0:
                     w_start_f = 0
-                w['anchor_start'] = w_start_f / fps
+                w['anchor_start'] = w_start_f / eff_fps
 
         def normalize_color_aliases(name: str) -> set:
             s = str(name).lower().strip()
@@ -1775,8 +1779,8 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 cut_ops.append({
                     's': op['s'],
                     'e': op['e'],
-                    'start_s': op['s'] / fps,
-                    'end_s': op['e'] / fps,
+                    'start_s': op.get('start_s_exact', op['s'] / eff_fps),
+                    'end_s': op.get('end_s_exact', op['e'] / eff_fps),
                     'cut_type': f"{primary_name}_cut",
                     'source_type': op['type']
                 })
@@ -1785,8 +1789,8 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             if op['e'] - op['s'] < 2:
                 continue
 
-            op['start_s'] = op['s'] / fps
-            op['end_s'] = op['e'] / fps
+            op['start_s'] = op.get('start_s_exact', op['s'] / eff_fps)
+            op['end_s'] = op.get('end_s_exact', op['e'] / eff_fps)
             final_result.append(op)
             
         cut_ops.sort(key=lambda x: x['s'])
