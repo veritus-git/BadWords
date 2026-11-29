@@ -2948,7 +2948,12 @@ def option_install_update(force_main=False, preset_path=None, title="── Stan
 
         # ── Comprehensive Package Verification & Auto-Recovery ──
         console.print()
-        log_step("Verifying installed packages (faster-whisper, PySide6, pypdf, certifi)...")
+        pkg_summary = (
+            "PySide6, ONNX Runtime, ASR v2 core, faster-whisper, pypdf, certifi"
+            if has_nvidia
+            else "PySide6, ONNX Runtime, ASR v2 core, pypdf, certifi"
+        )
+        log_step(f"Verifying installed packages ({pkg_summary})...")
         missing_pkgs = _check_missing_dependencies(venv_py, check_nvidia=has_nvidia, nvidia_pkgs=nvidia_pkgs)
         retry_count = 0
         MAX_RETRIES = 2
@@ -2969,7 +2974,7 @@ def option_install_update(force_main=False, preset_path=None, title="── Stan
                 pause()
             return False
 
-        log_ok("All required packages (faster-whisper, PySide6, pypdf, certifi) successfully verified.")
+        log_ok(f"All required packages ({pkg_summary}) successfully verified.")
 
         # ── Libs symlink ──────────────────────────────────────
         console.print()

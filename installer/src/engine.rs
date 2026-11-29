@@ -2717,10 +2717,15 @@ fn setup_python_environment(
             "Verifying packages...",
             "Checking installed AI and GUI modules",
         );
+        let pkg_summary = if has_nvidia {
+            "PySide6, ONNX Runtime, ASR v2 core, faster-whisper, pypdf, certifi"
+        } else {
+            "PySide6, ONNX Runtime, ASR v2 core, pypdf, certifi"
+        };
         emit_log(
             sender,
             "INFO",
-            "Verifying installed dependencies (PySide6, faster-whisper, pypdf, certifi)...",
+            &format!("Verifying installed dependencies ({})...", pkg_summary),
         );
 
         let mut missing = check_missing_dependencies(&v_py, has_nvidia);
@@ -2789,7 +2794,7 @@ fn setup_python_environment(
         emit_log(
             sender,
             "OK",
-            "All required packages (PySide6, faster-whisper, pypdf, certifi) successfully verified.",
+            &format!("All required packages ({}) successfully verified.", pkg_summary),
         );
 
         // Final linking
