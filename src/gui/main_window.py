@@ -4352,6 +4352,39 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 dlg.exec()
                 return
 
+        # 0. Stop any leftover background proxy / probe workers and reset session media state
+        for _w_attr in ('_resolve_proxy_worker', '_proxy_worker', '_clips_probe_worker'):
+            _w = getattr(self, _w_attr, None)
+            if _w is not None:
+                try:
+                    if hasattr(_w, 'cancel'):
+                        _w.cancel()
+                    if _w.isRunning():
+                        _w.wait(500)
+                except Exception:
+                    pass
+                setattr(self, _w_attr, None)
+
+        self.engine.current_proxy_video_path = None
+        self.engine.current_analysis_audio_path = None
+        if is_file_source:
+            self.engine.current_clips_info = None
+            selected_tl_name = ""
+            selected_track_names = []
+            self._transcription_source = {
+                "source_type":   "file",
+                "source_files":  list(source_files or []),
+                "timeline_name": os.path.basename(source_files[0]) if source_files else "File",
+                "track_names":   [],
+                "track_indices": [],
+                "all_tracks":    True,
+            }
+        else:
+            self._transcription_source = {
+                "source_type":   "resolve",
+                "timeline_name": selected_tl_name,
+            }
+
         # 1. Hide side panels (saving pre-analysis state)
         self._pre_analysis_panels_state = (
             getattr(self, '_panel_left', None) is not None and self._panel_left.isVisible(),
@@ -4682,6 +4715,9 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         self._proxy_worker.start()
 
     def _on_bg_proxy_ready(self, proxy_path: str):
+        snap = getattr(self, "_transcription_source", None) or {}
+        if snap.get("source_type") != "file":
+            return
         self.engine.current_proxy_video_path = proxy_path
         if hasattr(self.engine.os_doc, "register_active_temp_path"):
             self.engine.os_doc.register_active_temp_path(proxy_path)
@@ -4691,7 +4727,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
     def _maybe_start_resolve_timeline_proxy(self, selected_tl_name: str = None):
         """Starts background micro-proxy render in DaVinci Resolve if timeline has complex cuts/titles."""
-        is_file_source = (self.src_toggle.active_tab == 1) if hasattr(self, 'src_toggle') else False
+        snap_type = (getattr(self, "_transcription_source", None) or {}).get("source_type")
+        is_file_source = (snap_type == "file") if snap_type else (getattr(self, "current_source_type", "resolve") == "file")
         if is_file_source:
             return
         prefs = self.engine.load_preferences() if hasattr(self.engine, 'load_preferences') else {}
@@ -4741,6 +4778,9 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         self._resolve_proxy_worker.start()
 
     def _on_resolve_proxy_ready(self, proxy_path: str):
+        snap = getattr(self, "_transcription_source", None) or {}
+        if snap.get("source_type") == "file":
+            return
         self.engine.current_proxy_video_path = proxy_path
         if hasattr(self.engine.os_doc, "register_active_temp_path"):
             self.engine.os_doc.register_active_temp_path(proxy_path)
@@ -5115,7 +5155,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         if hasattr(self, 'w_track_options'):
             self.w_track_options.refresh_tracks()
 
-        if not (hasattr(self, 'src_toggle') and self.src_toggle.active_tab == 1):
+        if not is_file_source:
             if hasattr(self.engine, 'resolve_handler') and self.engine.resolve_handler:
                 snap = getattr(self, '_transcription_source', None)
                 if isinstance(snap, dict) and snap.get("is_complex_video") is None:

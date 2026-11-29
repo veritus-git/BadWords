@@ -620,7 +620,8 @@ class SourceActionsBox(QWidget):
         if not animated or not parent or not parent.isVisible():
             self.setFixedWidth(target_w)
             self._opacity_eff.setOpacity(1.0 if is_resolve else 0.0)
-            self.setVisible(is_resolve)
+            if parent is not None:
+                self.setVisible(is_resolve)
             if parent and parent.layout():
                 parent.layout().activate()
             return
@@ -1627,11 +1628,11 @@ def build_welcome_view(win) -> QWidget:
         win.btn_ref_source_0.setToolTip(win.txt("btn_reconnect_resolve") if hasattr(win, 'txt') else "Reconnect")
         win.btn_ref_source_0.clicked.connect(win._refresh_davinci_connection)
 
-        win.source_actions_0 = SourceActionsBox(win.btn_stop_bridge_0, win.btn_ref_source_0)
+        win.source_actions_0 = SourceActionsBox(win.btn_stop_bridge_0, win.btn_ref_source_0, parent=win)
         _hbox_source_0.addWidget(win.source_actions_0)
-        win.source_actions_0.set_state(win.current_source_type == "resolve", (rh.is_bridge_connected() if rh else False), animated=False)
 
         win.settings_layout.addLayout(_hbox_source_0)
+        win.source_actions_0.set_state(win.current_source_type == "resolve", (rh.is_bridge_connected() if rh else False), animated=False)
         update_source_combo_style(win.combo_source_0, win.current_source_type)
 
         win.drop_zone_0 = FileDropZone()
@@ -1912,11 +1913,11 @@ def build_welcome_view(win) -> QWidget:
         win.btn_ref_source_1.setToolTip(win.txt("btn_reconnect_resolve") if hasattr(win, 'txt') else "Reconnect")
         win.btn_ref_source_1.clicked.connect(win._refresh_davinci_connection)
 
-        win.source_actions_1 = SourceActionsBox(win.btn_stop_bridge_1, win.btn_ref_source_1)
+        win.source_actions_1 = SourceActionsBox(win.btn_stop_bridge_1, win.btn_ref_source_1, parent=win)
         _hbox_source_1.addWidget(win.source_actions_1)
-        win.source_actions_1.set_state(win.current_source_type == "resolve", (rh.is_bridge_connected() if rh else False), animated=False)
 
         l_fast.addLayout(_hbox_source_1)
+        win.source_actions_1.set_state(win.current_source_type == "resolve", (rh.is_bridge_connected() if rh else False), animated=False)
         update_source_combo_style(win.combo_source_1, win.current_source_type)
 
         win.drop_zone_1 = FileDropZone()

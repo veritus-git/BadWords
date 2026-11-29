@@ -686,5 +686,8 @@
     "ctx_reset_silence_auto": "Réinitialiser au silence automatique",
     "ctx_restore_silence_auto": "Restaurer le silence automatique",
     "ctx_add_silence_here": "Ajouter un bloc de silence ici",
-    "tt_chunking_requires_segmented": "S'applique uniquement au mode d'affichage Blocs segmentés."
+    "tt_chunking_requires_segmented": "S'applique uniquement au mode d'affichage Blocs segmentés.",
+    "lbl_export_nle_audio_notice": "Le fichier source ({exts}) n est pas pris en charge nativement par DaVinci Resolve ni par de nombreux logiciels de montage. Laissez la conversion automatique activée pour lier des copies .wav 48 kHz compatibles.",
+    "lbl_export_convert_nle_wav": "Convertir l audio non pris en charge en .wav pour NLE",
+    "tt_export_convert_nle_wav": "Des éditeurs comme DaVinci Resolve et Premiere Pro rejettent les fichiers .ogg, .opus et .wma ou les affichent hors ligne. Lorsque cette option est activée, BadWords enregistre des copies PCM .wav 48 kHz 24 bits près du fichier exporté et les relie automatiquement."
 }

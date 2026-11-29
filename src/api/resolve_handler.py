@@ -992,7 +992,8 @@ class ResolveHandler:
             except Exception:
                 pass
 
-            # Smart cross-platform format + codec selection (supports Win/Mac/Studio H.264 AND Linux Free DNxHR/MJPEG/MPEG4)
+            # Smart cross-platform format + codec selection across ALL formats so Linux Free
+            # picks QuickTime DNxHR/CineForm/MJPEG before exotic MP4 codecs like APVYUV422_10.
             rf_formats = self.project.GetRenderFormats() or {}
             preferred_exts = ("mp4", "mov", "avi", "mkv")
             ordered_fmts = []
@@ -1011,16 +1012,7 @@ class ResolveHandler:
                         seen_fmts.add((k, v))
                         ordered_fmts.append((k, v))
 
-            preferred_codec_tokens = (
-                "h264", "h.264", "avc",
-                "mpeg4", "mp4v",
-                "mjpeg", "photojpeg", "jpeg",
-                "prores422proxy", "proxy", "prores422lt",
-                "dnxhr_lb", "dnxhr lb", "dnxhr_sq", "dnxhr sq", "dnxhd",
-                "vp9", "av1", "h265", "hevc",
-            )
-
-            fmt_set_ok = False
+            fmt_codecs = []
             for f_name, f_ext in ordered_fmts:
                 codecs = {}
                 for f_arg in (f_ext, f_name):
@@ -1031,67 +1023,109 @@ class ResolveHandler:
                             break
                     except Exception:
                         pass
-                if not codecs:
+                if codecs:
+                    fmt_codecs.append((f_name, f_ext, codecs))
+
+            preferred_codec_tokens = (
+                "h264", "h.264", "avc",
+                "mpeg4", "mp4v",
+                "mjpeg", "photojpeg", "jpeg",
+                "prores422proxy", "proxy", "prores422lt",
+                "dnxhr_lb", "dnxhr lb", "dnxhr_sq", "dnxhr sq", "dnxhr", "dnxhd",
+                "cineform", "cfhd",
+                "vp9", "av1", "h265", "hevc",
+                "gv_hq", "grass",
+            )
+
+            def _is_excluded_proxy_codec(desc, cid):
+                dl, cl = str(desc).lower(), str(cid).lower()
+                return (
+                    "uncompressed" in dl or "uncompressed" in cl
+                    or "apvyuv" in dl or "apvyuv" in cl
+                    or cl.startswith("apv") or "apv " in dl
+                )
+
+            proxy_candidates = []
+            seen_cand = set()
+
+            def _push_cand(f_name, f_ext, desc, cid):
+                for f_arg in (f_ext, f_name):
+                    if not f_arg:
+                        continue
+                    for c_arg in (cid, desc):
+                        if not c_arg:
+                            continue
+                        key = (str(f_arg), str(c_arg))
+                        if key not in seen_cand:
+                            seen_cand.add(key)
+                            proxy_candidates.append((f_arg, c_arg))
+
+            for tok in preferred_codec_tokens:
+                for f_name, f_ext, codecs in fmt_codecs:
+                    for desc, cid in codecs.items():
+                        if not _is_excluded_proxy_codec(desc, cid):
+                            if tok in str(cid).lower() or tok in str(desc).lower():
+                                _push_cand(f_name, f_ext, desc, cid)
+            for f_name, f_ext, codecs in fmt_codecs:
+                for desc, cid in codecs.items():
+                    if not _is_excluded_proxy_codec(desc, cid):
+                        _push_cand(f_name, f_ext, desc, cid)
+            for f_name, f_ext, codecs in fmt_codecs:
+                for desc, cid in codecs.items():
+                    _push_cand(f_name, f_ext, desc, cid)
+
+            pid = None
+            started = False
+            for f_arg, c_arg in proxy_candidates:
+                try:
+                    if not self.project.SetCurrentRenderFormatAndCodec(f_arg, c_arg):
+                        continue
+                except Exception:
                     continue
 
-                def _try_pair(codec_id):
-                    for f_arg in (f_ext, f_name):
+                for use_scaled in (True, False):
+                    try:
+                        self.project.DeleteAllRenderJobs()
+                    except Exception:
+                        pass
+                    render_settings = {
+                        "SelectAllFrames": True,
+                        "TargetDir": export_path,
+                        "CustomName": unique_id,
+                        "ExportVideo": True,
+                        "ExportAudio": False,  # Video-only from Resolve; ResolveTimelineProxyWorker muxes the exact selected-tracks WAV via FFmpeg
+                        "ReplaceExistingFilesInPlace": True,
+                    }
+                    if use_scaled:
+                        render_settings["FormatWidth"] = 640
+                        render_settings["FormatHeight"] = 360
+                    self.project.SetRenderSettings(render_settings)
+                    cand_pid = self.project.AddRenderJob()
+                    if not cand_pid:
+                        continue
+                    cand_started = False
+                    try:
+                        cand_started = bool(self.project.StartRendering(cand_pid))
+                    except Exception:
+                        cand_started = False
+                    if not cand_started:
                         try:
-                            if self.project.SetCurrentRenderFormatAndCodec(f_arg, codec_id):
-                                return True
+                            cand_started = bool(self.project.StartRendering())
                         except Exception:
-                            pass
-                    return False
-
-                for tok in preferred_codec_tokens:
-                    for desc, cid in codecs.items():
-                        if tok in str(cid).lower() or tok in str(desc).lower():
-                            if _try_pair(cid) or _try_pair(desc):
-                                fmt_set_ok = True
-                                break
-                    if fmt_set_ok:
+                            cand_started = False
+                    if cand_started:
+                        pid = cand_pid
+                        started = True
                         break
-                if fmt_set_ok:
-                    break
-                for desc, cid in codecs.items():
-                    if "uncompressed" not in str(desc).lower() and "uncompressed" not in str(cid).lower():
-                        if _try_pair(cid):
-                            fmt_set_ok = True
-                            break
-                if fmt_set_ok:
+                    try:
+                        self.project.DeleteRenderJob(cand_pid)
+                    except Exception:
+                        pass
+                if started:
                     break
 
-            render_settings = {
-                "SelectAllFrames": True,
-                "TargetDir":       export_path,
-                "CustomName":      unique_id,
-                "ExportVideo":     True,
-                "ExportAudio":     False,  # Video-only from Resolve; ResolveTimelineProxyWorker muxes the exact selected-tracks WAV via FFmpeg
-                "FormatWidth":     640,
-                "FormatHeight":    360,
-                "ReplaceExistingFilesInPlace": True,
-            }
-            self.project.SetRenderSettings(render_settings)
-
-            pid = self.project.AddRenderJob()
-            if not pid:
-                # Retry without FormatWidth/FormatHeight in case codec restricts custom resolution
-                render_settings.pop("FormatWidth", None)
-                render_settings.pop("FormatHeight", None)
-                self.project.SetRenderSettings(render_settings)
-                pid = self.project.AddRenderJob()
-
-            if not pid:
-                log_error("render_timeline_video_proxy: AddRenderJob returned None")
-                return None
-
-            started = self.project.StartRendering(pid)
-            if not started:
-                started = self.project.StartRendering()
-            if not started:
-                try: self.project.DeleteRenderJob(pid)
-                except Exception: pass
-                log_error("render_timeline_video_proxy: StartRendering returned False")
+            if not started or not pid:
+                log_error("render_timeline_video_proxy: failed to start video render for any available format/codec")
                 return None
 
             deadline = time.time() + 600.0
@@ -1429,6 +1463,57 @@ class ResolveHandler:
             log_error(f"get_audio_tracks error: {e}")
             return []
 
+    def get_audio_track_subtypes(self, timeline_name=None):
+        """
+        Returns a mapping of 1-based audio track index -> lowercased Resolve track subtype
+        (e.g. {1: 'stereo', 2: 'mono'}), or {} if unavailable.
+        """
+        if self.backend == 'bridge':
+            if not hasattr(self, '_tracks_cache'):
+                self._tracks_cache = {}
+            base_key = str(timeline_name or getattr(self, 'bridge_timeline_name', '') or "")
+            cache_key = f"__subtypes__:{base_key}"
+            if base_key and cache_key in self._tracks_cache:
+                return dict(self._tracks_cache[cache_key])
+            try:
+                res = self.bridge_client.call("GetAudioTracks", {"timeline_name": timeline_name}, timeout_secs=6.0)
+                if res and res.get("ok"):
+                    subtypes = {}
+                    for i, t in enumerate(res.get("tracks", [])):
+                        idx = int(t.get("index", i + 1))
+                        st = str(t.get("subtype") or "").strip().lower()
+                        if st:
+                            subtypes[idx] = st
+                    if base_key and subtypes:
+                        self._tracks_cache[cache_key] = dict(subtypes)
+                    return subtypes
+            except Exception as e:
+                log_error(f"get_audio_track_subtypes (bridge) error: {e}")
+            return {}
+
+        if not self.project:
+            return {}
+        try:
+            target_tl = self._resolve_target_timeline(timeline_name)
+            if not target_tl:
+                return {}
+            _get_sub_fn = getattr(target_tl, "GetTrackSubType", None)
+            if not callable(_get_sub_fn):
+                return {}
+            a_count = target_tl.GetTrackCount("audio") or 0
+            subtypes = {}
+            for i in range(1, a_count + 1):
+                try:
+                    st = _get_sub_fn("audio", i)
+                    if st:
+                        subtypes[i] = str(st).strip().lower()
+                except Exception:
+                    pass
+            return subtypes
+        except Exception as e:
+            log_error(f"get_audio_track_subtypes error: {e}")
+            return {}
+
     def get_timeline_tracks(self, timeline_name=None):
         """
         Returns (audio_tracks, video_tracks) where each is a list of (index, name) tuples.
@@ -1699,6 +1784,9 @@ class ResolveHandler:
                     pass
                 self.timeline = tl
                 return tl
+
+        if timeline_name:
+            return None
 
         if curr_tl:
             self.timeline = curr_tl
@@ -2667,7 +2755,7 @@ class ResolveHandler:
             log_error(f"filter_xml_tracks error: {e}")
             return False
 
-    def apply_ops_cuts_to_timeline_xml(self, xml_path, ops, output_path, audio_only_mode=False, tl_start_frame=None, audio_track_filter=None, video_track_filter=None, preserve_track_order=False, link_av_clips=True, link_all_tracks=False):
+    def apply_ops_cuts_to_timeline_xml(self, xml_path, ops, output_path, audio_only_mode=False, tl_start_frame=None, audio_track_filter=None, video_track_filter=None, preserve_track_order=False, link_av_clips=True, link_all_tracks=False, audio_track_subtypes=None):
         """
         Takes Resolve's NATIVE FCP7 XML export of a timeline and applies the
         BadWords op-cuts to it, producing a new XML ready for import.
@@ -2738,7 +2826,7 @@ class ResolveHandler:
             # ── 1.5. Build Master File Registry ───────────────────────────────────────────
             # In FCP7 XML, clipitems reference master <file id="..."> elements.
             # We index all file IDs so shallow or cross-track references preserve full media info and pathurl.
-            file_registry = {}  # fid -> {'elem': copy.deepcopy(file_el), 'has_valid_file': bool, 'is_audio': bool}
+            file_registry = {}  # fid -> {'elem': copy.deepcopy(file_el), 'has_valid_file': bool, 'is_audio': bool, 'audio_channels': int}
             for file_el in root.iter('file'):
                 fid = file_el.get('id')
                 if not fid:
@@ -2750,12 +2838,22 @@ class ResolveHandler:
                     raw = path_el.text.strip()
                     ext = os.path.splitext(raw)[1].lower()
                     is_aud = (ext in _AUDIO_EXTS)
+                ch_count = 0
+                ch_txt = file_el.findtext('media/audio/channelcount')
+                if ch_txt:
+                    try:
+                        ch_count = int(ch_txt.strip())
+                    except (ValueError, TypeError):
+                        ch_count = 0
                 if fid not in file_registry or (has_file and not file_registry[fid]['has_valid_file']):
                     file_registry[fid] = {
                         'elem': copy.deepcopy(file_el),
                         'has_valid_file': has_file,
-                        'is_audio': is_aud
+                        'is_audio': is_aud,
+                        'audio_channels': ch_count or (file_registry.get(fid, {}).get('audio_channels', 0)),
                     }
+                elif ch_count > 0 and file_registry[fid].get('audio_channels', 0) <= 0:
+                    file_registry[fid]['audio_channels'] = ch_count
 
             # ── 1.55. Extract Original Audio Stereo/Multi-Channel Pair Groups ──────────────
             # In DaVinci Resolve FCP7 XML exports, a Stereo audio track (e.g. A1) is exported as
@@ -2852,40 +2950,41 @@ class ResolveHandler:
                             continue
                     idx += 1
 
-                # 3. Fallback: adjacent tracks with identical file_id + start + end and sequential sourcetrack 1 & 2
+                # 3. Fallback: pair adjacent track clipitems sharing file_id + start + end and sequential
+                # sourcetrack 1 & 2 (works even on mixed tracks where an earlier clip already unioned t0/t0+1).
                 for t0 in range(n_tracks - 1):
-                    if _find(t0) == _find(t0 + 1):
-                        continue
                     cis_a = [c for c in tracks[t0] if c.tag == 'clipitem']
                     cis_b = [c for c in tracks[t0 + 1] if c.tag == 'clipitem']
-                    if not cis_a or len(cis_a) != len(cis_b):
+                    if not cis_a or not cis_b:
                         continue
-                    paired_ok = True
-                    pair_list = []
-                    for ca, cb in zip(cis_a, cis_b):
-                        fa = ca.find('file')
+                    b_by_sig = {}
+                    for cb in cis_b:
+                        cid_b = cb.get('id')
+                        if not cid_b or cid_b in orig_audio_pair_map:
+                            continue
                         fb = cb.find('file')
-                        fid_a = fa.get('id') if fa is not None else None
                         fid_b = fb.get('id') if fb is not None else None
-                        sta = ca.findtext('sourcetrack/trackindex')
-                        stb = cb.findtext('sourcetrack/trackindex')
-                        if (
-                            fid_a and fid_a == fid_b
-                            and ca.findtext('start') == cb.findtext('start')
-                            and ca.findtext('end') == cb.findtext('end')
-                            and sta == '1' and stb == '2'
-                        ):
-                            pair_list.append((ca.get('id'), cb.get('id')))
-                        else:
-                            paired_ok = False
-                            break
-                    if paired_ok and pair_list:
+                        if fid_b and cb.findtext('sourcetrack/trackindex') == '2':
+                            sig = (fid_b, cb.findtext('start'), cb.findtext('end'))
+                            b_by_sig.setdefault(sig, []).append(cid_b)
+                    pair_list = []
+                    for ca in cis_a:
+                        cid_a = ca.get('id')
+                        if not cid_a or cid_a in orig_audio_pair_map:
+                            continue
+                        fa = ca.find('file')
+                        fid_a = fa.get('id') if fa is not None else None
+                        if fid_a and ca.findtext('sourcetrack/trackindex') == '1':
+                            sig = (fid_a, ca.findtext('start'), ca.findtext('end'))
+                            matches = b_by_sig.get(sig)
+                            if matches:
+                                pair_list.append((cid_a, matches.pop(0)))
+                    if pair_list:
                         _union(t0, t0 + 1)
                         for id_a, id_b in pair_list:
-                            if id_a and id_b and id_a not in orig_audio_pair_map and id_b not in orig_audio_pair_map:
-                                _pair_counter[0] += 1
-                                orig_audio_pair_map[id_a] = (_pair_counter[0], "1")
-                                orig_audio_pair_map[id_b] = (_pair_counter[0], "1")
+                            _pair_counter[0] += 1
+                            orig_audio_pair_map[id_a] = (_pair_counter[0], "1")
+                            orig_audio_pair_map[id_b] = (_pair_counter[0], "1")
 
                 # Build ordered logical groups (1-based logical track index -> list of XML track indices)
                 groups_by_root = {}
@@ -2927,8 +3026,35 @@ class ResolveHandler:
                 elif video_track_filter is not None:
                     _filter_section_tracks(video_sec, video_track_filter, preserve_track_order)
 
+            single_track_multich_tracks = {}  # id(track_el) -> subtype_str or "stereo"
+            _subtypes_map = {int(k): str(v).strip().lower() for k, v in (audio_track_subtypes or {}).items() if v}
             for audio_sec in root.iter('audio'):
                 logical_audio_groups = _analyze_audio_section_groups(audio_sec)
+                all_a_tracks = list(audio_sec.findall('track'))
+                is_explicit_mono_outputs = (audio_sec.findtext('outputs/group/numchannels') == '1')
+                for l_idx_0, xml_indices in enumerate(logical_audio_groups):
+                    if len(xml_indices) != 1:
+                        continue
+                    tr_el = all_a_tracks[xml_indices[0]]
+                    l_sub = _subtypes_map.get(l_idx_0 + 1, "")
+                    if l_sub == "mono" or is_explicit_mono_outputs or tr_el.get('premiereTrackType') == 'Mono':
+                        continue
+                    if l_sub in ("stereo", "5.1", "5.1film", "7.1", "7.1film", "quad", "adaptive") or any(
+                        tok in l_sub for tok in ("stereo", "5.1", "7.1")
+                    ):
+                        single_track_multich_tracks[id(tr_el)] = l_sub
+                    elif not l_sub:
+                        # Heuristic for Resolve FCP7 XML exports (1 <track> per Resolve track, no <outputs>):
+                        # if clips reference multi-channel media (>=2ch) with sourcetrack=1, strip single-ch pin.
+                        has_multich_clip = any(
+                            file_registry.get(
+                                (ci.find('file').get('id') if ci.find('file') is not None else None), {}
+                            ).get('audio_channels', 0) >= 2
+                            and ci.findtext('sourcetrack/trackindex') == '1'
+                            for ci in tr_el.findall('clipitem')
+                        )
+                        if has_multich_clip:
+                            single_track_multich_tracks[id(tr_el)] = "stereo"
                 if audio_track_filter is not None:
                     _filter_section_tracks(audio_sec, audio_track_filter, preserve_track_order, logical_groups=logical_audio_groups)
 
@@ -3066,6 +3192,17 @@ class ResolveHandler:
                                         else:
                                             shallow_el = ET.Element('file', {'id': fid})
                                             new_ci.insert(file_idx, shallow_el)
+                                        # INVARIANT (DaVinci Resolve FCP7 XML Stereo Preservation):
+                                        # Resolve exports a 2.0 Stereo track as 1 <track> whose clips carry
+                                        # <sourcetrack><trackindex>1</trackindex></sourcetrack>. On re-import,
+                                        # that <sourcetrack> forces Resolve to map ONLY Left channel (1.0 Mono).
+                                        # Omitting <sourcetrack> on multi-channel clips in single-track Stereo
+                                        # Resolve tracks restores true 2.0 Stereo (L+R) across WAV and video clips!
+                                        if not is_vid_sec and id(track) in single_track_multich_tracks:
+                                            f_ch = int(reg.get('audio_channels', 0) or 0)
+                                            if f_ch != 1:
+                                                for st in list(new_ci.findall('sourcetrack')):
+                                                    new_ci.remove(st)
                                     else:
                                         # Non-physical file (compound clip, generator, title, solid, adjustment clip)
                                         new_ci.tag = 'generatoritem'

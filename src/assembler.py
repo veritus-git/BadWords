@@ -42,6 +42,96 @@ _CLIP_TAGS = frozenset({
     "Sm2TiGenerator",
 })
 
+NLE_INCOMPATIBLE_AUDIO_EXTS = frozenset({".ogg", ".opus", ".wma"})
+
+
+def find_nle_incompatible_audio_clips(clips_info: list) -> list:
+    """Returns clip dicts from clips_info whose file extension NLEs like DaVinci Resolve reject."""
+    out = []
+    for c in (clips_info or []):
+        p = str(c.get("path") or "")
+        ext = os.path.splitext(p)[1].lower()
+        if ext in NLE_INCOMPATIBLE_AUDIO_EXTS:
+            out.append(c)
+    return out
+
+
+def convert_nle_incompatible_clips_to_wav(
+    clips_info: list,
+    dest_dir: str,
+    ffmpeg_bin: str = "ffmpeg",
+    media_folder_name: str = None,
+) -> tuple[bool, list, str]:
+    """
+    Transcodes NLE-incompatible audio clips (.ogg/.opus/.wma) to 48 kHz 24-bit PCM .wav
+    next to the exported timeline so DaVinci Resolve and other NLEs import them cleanly.
+    Returns (success, updated_clips_info, error_message).
+    """
+    if not clips_info:
+        return True, [], ""
+
+    incompat = find_nle_incompatible_audio_clips(clips_info)
+    if not incompat:
+        return True, [dict(c) for c in clips_info], ""
+
+    safe_folder = re.sub(r'[\\/:*?"<>|]+', "_", (media_folder_name or "BadWords_Media")).strip() or "BadWords_Media"
+    media_dir = os.path.join(dest_dir, f"{safe_folder}_media")
+    os.makedirs(media_dir, exist_ok=True)
+
+    converted_map = {}
+    used_names = set()
+    kw = get_subprocess_kwargs()
+
+    for c in incompat:
+        src_path = str(c.get("path") or "")
+        if src_path in converted_map:
+            continue
+        if not src_path or not os.path.isfile(src_path):
+            return False, clips_info, f"Source audio file not found: {src_path}"
+
+        stem = os.path.splitext(os.path.basename(src_path))[0] or "audio"
+        cand_name = f"{stem}.wav"
+        suffix_idx = 2
+        while cand_name.lower() in used_names:
+            cand_name = f"{stem}_{suffix_idx}.wav"
+            suffix_idx += 1
+        used_names.add(cand_name.lower())
+        wav_path = os.path.join(media_dir, cand_name)
+
+        cmd = [
+            ffmpeg_bin or "ffmpeg",
+            "-y",
+            "-hide_banner",
+            "-loglevel", "error",
+            "-i", src_path,
+            "-vn",
+            "-c:a", "pcm_s24le",
+            "-ar", "48000",
+            wav_path,
+        ]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300, **kw)
+            if proc.returncode != 0 or not os.path.isfile(wav_path) or os.path.getsize(wav_path) <= 0:
+                err_txt = (proc.stderr or proc.stdout or "").strip() or f"FFmpeg exit code {proc.returncode}"
+                log_error(f"convert_nle_incompatible_clips_to_wav failed for '{src_path}': {err_txt}")
+                return False, clips_info, err_txt
+        except Exception as e:
+            log_error(f"convert_nle_incompatible_clips_to_wav exception for '{src_path}': {e}")
+            return False, clips_info, str(e)
+
+        converted_map[src_path] = wav_path
+        log_info(f"convert_nle_incompatible_clips_to_wav: '{src_path}' -> '{wav_path}'")
+
+    updated = []
+    for c in clips_info:
+        nc = dict(c)
+        sp = str(nc.get("path") or "")
+        if sp in converted_map:
+            nc["path"] = converted_map[sp]
+            nc["name"] = os.path.basename(converted_map[sp])
+        updated.append(nc)
+    return True, updated, ""
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 # DRT ASSEMBLY PIPELINE
@@ -1341,22 +1431,19 @@ def build_standalone_fcp7_xml(clips_info: list, ops: list, output_path: str,
         # INVARIANT (FCP7 XML / DaVinci Resolve audio channel mapping):
         # - preserve_audio_tracks=True: separate unlinked Mono tracks (A1..An), pan=0.
         # - preserve_audio_tracks=False + mono source (max_ch==1): 1 Mono track (pan=0).
-        # - preserve_audio_tracks=False + stereo source (max_ch>=2): canonical FCP7 Stereo Pair
-        #   (2 linked <track>s with <outputchannelindex>1/2, <sourcetrack><trackindex>1/2,
-        #   stereo <outputs><group><numchannels>2</numchannels>, and mandatory <link><groupindex>1</groupindex>).
-        #   This guarantees audio-only stereo .wav imports as Stereo (L+R) in DaVinci Resolve
-        #   instead of collapsing to Left-channel-only Mono!
+        # - preserve_audio_tracks=False + stereo source (max_ch>=2): 1 true 2.0 Stereo track
+        #   (<numOutputChannels>2, <outputs><group><numchannels>2, premiereTrackType="Stereo",
+        #   and NO <sourcetrack> pin on multi-channel clips so Resolve maps L+R instead of
+        #   splitting into 2 mono tracks or collapsing to Left-only mono).
         audio_el = ET.SubElement(media_el, "audio")
         max_ch = max((c["audio_channels"] for c in processed_clips), default=2)
         is_stereo_pair_mode = (not preserve_audio_tracks) and (max_ch >= 2)
         if preserve_audio_tracks:
             num_audio_tracks = max(1, min(max_ch, 8))
-        elif is_stereo_pair_mode:
-            num_audio_tracks = 2
         else:
             num_audio_tracks = 1
 
-        ET.SubElement(audio_el, "numOutputChannels").text = str(num_audio_tracks)
+        ET.SubElement(audio_el, "numOutputChannels").text = "2" if is_stereo_pair_mode else str(num_audio_tracks)
         fmt_a = ET.SubElement(audio_el, "format")
         sc_a = ET.SubElement(fmt_a, "samplecharacteristics")
         ET.SubElement(sc_a, "depth").text = "16"
@@ -1395,8 +1482,6 @@ def build_standalone_fcp7_xml(clips_info: list, ops: list, output_path: str,
             elif is_stereo_pair_mode:
                 a_track = ET.SubElement(
                     audio_el, "track",
-                    currentExplodedTrackIndex=str(t_idx - 1),
-                    totalExplodedTrackCount="2",
                     premiereTrackType="Stereo"
                 )
             else:
@@ -1424,7 +1509,7 @@ def build_standalone_fcp7_xml(clips_info: list, ops: list, output_path: str,
                         track_ci_idx += 1
                         ci_id = f"clipitem-a{t_idx}-{track_ci_idx}"
                         ci_kwargs = {"id": ci_id}
-                        ci_kwargs["premiereChannelType"] = "stereo" if is_stereo_pair_mode else "mono"
+                        ci_kwargs["premiereChannelType"] = "stereo" if (is_stereo_pair_mode and clip_ch >= 2) else "mono"
 
                         ci = ET.SubElement(a_track, "clipitem", **ci_kwargs)
                         ET.SubElement(ci, "name").text = clip["name"]
@@ -1438,10 +1523,12 @@ def build_standalone_fcp7_xml(clips_info: list, ops: list, output_path: str,
                         ET.SubElement(ci, "out").text = str(src_out)
                         make_file_elem(ci, clip["path"])
 
-                        # Always emit explicit channel mapping so DaVinci Resolve binds Ch 1 -> Left & Ch 2 -> Right
-                        st = ET.SubElement(ci, "sourcetrack")
-                        ET.SubElement(st, "mediatype").text = "audio"
-                        ET.SubElement(st, "trackindex").text = str(src_ch)
+                        # Only pin a specific source channel for discrete mono tracks or 1-channel sources.
+                        # Multi-channel clips on a combined Stereo track omit <sourcetrack> so Resolve maps L+R (2.0).
+                        if not is_stereo_pair_mode or clip_ch == 1:
+                            st = ET.SubElement(ci, "sourcetrack")
+                            ET.SubElement(st, "mediatype").text = "audio"
+                            ET.SubElement(st, "trackindex").text = str(src_ch)
 
                         if preserve_audio_tracks or not is_stereo_pair_mode:
                             # Discrete mono track(s): pan center so mono plays in both ears
@@ -1463,7 +1550,7 @@ def build_standalone_fcp7_xml(clips_info: list, ops: list, output_path: str,
                             "trackindex": t_idx,
                             "clipindex": track_ci_idx,
                             "elem": ci,
-                            "groupindex": "1" if is_stereo_pair_mode else None,
+                            "groupindex": None,
                         }
                         if is_stereo_pair_mode:
                             stereo_pair_by_key[(op_idx, clip_idx)].append(item_rec)
@@ -1552,6 +1639,7 @@ def build_standalone_otio(clips_info: list, ops: list, output_path: str,
         for c in clips_info:
             start_f = int(round(float(c.get("offset", 0.0)) * eff_fps))
             dur_f = max(1, int(round(float(c.get("duration", 0.0)) * eff_fps)))
+            tc_frames, _, _ = get_media_start_timecode_info(c["path"], eff_fps)
 
             processed_clips.append({
                 "path": c["path"],
@@ -1561,6 +1649,7 @@ def build_standalone_otio(clips_info: list, ops: list, output_path: str,
                 "src_in": 0,
                 "src_out": dur_f,
                 "total_frames": dur_f,
+                "tc_frames": tc_frames,
                 "has_video": bool(c.get("has_video", False)),
                 "audio_channels": max(1, int(c.get("audio_channels", 2))),
             })
@@ -1570,7 +1659,7 @@ def build_standalone_otio(clips_info: list, ops: list, output_path: str,
             import opentimelineio as otio
             tl = otio.schema.Timeline(
                 name=timeline_name,
-                global_start_time=otio.opentime.RationalTime(0, fps)
+                global_start_time=otio.opentime.RationalTime(0, eff_fps)
             )
 
             # Video Track
@@ -1596,8 +1685,8 @@ def build_standalone_otio(clips_info: list, ops: list, output_path: str,
                                 gap_dur = ci_start - curr_v_track_head
                                 v_track.append(otio.schema.Gap(
                                     source_range=otio.opentime.TimeRange(
-                                        start_time=otio.opentime.RationalTime(0, fps),
-                                        duration=otio.opentime.RationalTime(gap_dur, fps)
+                                        start_time=otio.opentime.RationalTime(0, eff_fps),
+                                        duration=otio.opentime.RationalTime(gap_dur, eff_fps)
                                     )
                                 ))
                                 curr_v_track_head = ci_start
@@ -1605,14 +1694,15 @@ def build_standalone_otio(clips_info: list, ops: list, output_path: str,
                             clip_item = otio.schema.Clip(
                                 name=clip["name"],
                                 source_range=otio.opentime.TimeRange(
-                                    start_time=otio.opentime.RationalTime(src_in, fps),
-                                    duration=otio.opentime.RationalTime(seg_dur, fps)
+                                    start_time=otio.opentime.RationalTime(clip["tc_frames"] + src_in, eff_fps),
+                                    duration=otio.opentime.RationalTime(seg_dur, eff_fps)
                                 ),
                                 media_reference=otio.schema.ExternalReference(
+                                    name=clip["name"],
                                     target_url=clip["path"],
                                     available_range=otio.opentime.TimeRange(
-                                        start_time=otio.opentime.RationalTime(0, fps),
-                                        duration=otio.opentime.RationalTime(clip["total_frames"], fps)
+                                        start_time=otio.opentime.RationalTime(clip["tc_frames"], eff_fps),
+                                        duration=otio.opentime.RationalTime(clip["total_frames"], eff_fps)
                                     )
                                 )
                             )
@@ -1624,8 +1714,8 @@ def build_standalone_otio(clips_info: list, ops: list, output_path: str,
                 if curr_v_track_head < total_dest_frames:
                     v_track.append(otio.schema.Gap(
                         source_range=otio.opentime.TimeRange(
-                            start_time=otio.opentime.RationalTime(0, fps),
-                            duration=otio.opentime.RationalTime(total_dest_frames - curr_v_track_head, fps)
+                            start_time=otio.opentime.RationalTime(0, eff_fps),
+                            duration=otio.opentime.RationalTime(total_dest_frames - curr_v_track_head, eff_fps)
                         )
                     ))
 
@@ -1652,8 +1742,8 @@ def build_standalone_otio(clips_info: list, ops: list, output_path: str,
                             gap_dur = ci_start - curr_a_track_head
                             a_track.append(otio.schema.Gap(
                                 source_range=otio.opentime.TimeRange(
-                                    start_time=otio.opentime.RationalTime(0, fps),
-                                    duration=otio.opentime.RationalTime(gap_dur, fps)
+                                    start_time=otio.opentime.RationalTime(0, eff_fps),
+                                    duration=otio.opentime.RationalTime(gap_dur, eff_fps)
                                 )
                             ))
                             curr_a_track_head = ci_start
@@ -1661,14 +1751,15 @@ def build_standalone_otio(clips_info: list, ops: list, output_path: str,
                         clip_item = otio.schema.Clip(
                             name=clip["name"],
                             source_range=otio.opentime.TimeRange(
-                                start_time=otio.opentime.RationalTime(src_in, fps),
-                                duration=otio.opentime.RationalTime(seg_dur, fps)
+                                start_time=otio.opentime.RationalTime(clip["tc_frames"] + src_in, eff_fps),
+                                duration=otio.opentime.RationalTime(seg_dur, eff_fps)
                             ),
                             media_reference=otio.schema.ExternalReference(
+                                name=clip["name"],
                                 target_url=clip["path"],
                                 available_range=otio.opentime.TimeRange(
-                                    start_time=otio.opentime.RationalTime(0, fps),
-                                    duration=otio.opentime.RationalTime(clip["total_frames"], fps)
+                                    start_time=otio.opentime.RationalTime(clip["tc_frames"], eff_fps),
+                                    duration=otio.opentime.RationalTime(clip["total_frames"], eff_fps)
                                 )
                             )
                         )
@@ -1680,8 +1771,8 @@ def build_standalone_otio(clips_info: list, ops: list, output_path: str,
             if curr_a_track_head < total_dest_frames:
                 a_track.append(otio.schema.Gap(
                     source_range=otio.opentime.TimeRange(
-                        start_time=otio.opentime.RationalTime(0, fps),
-                        duration=otio.opentime.RationalTime(total_dest_frames - curr_a_track_head, fps)
+                        start_time=otio.opentime.RationalTime(0, eff_fps),
+                        duration=otio.opentime.RationalTime(total_dest_frames - curr_a_track_head, eff_fps)
                     )
                 ))
 
@@ -1724,8 +1815,8 @@ def build_standalone_otio(clips_info: list, ops: list, output_path: str,
                                     "name": "Gap",
                                     "source_range": {
                                         "OTIO_SCHEMA": "TimeRange.1",
-                                        "start_time": {"OTIO_SCHEMA": "RationalTime.1", "rate": fps, "value": 0.0},
-                                        "duration": {"OTIO_SCHEMA": "RationalTime.1", "rate": fps, "value": float(gap_dur)}
+                                        "start_time": {"OTIO_SCHEMA": "RationalTime.1", "rate": eff_fps, "value": 0.0},
+                                        "duration": {"OTIO_SCHEMA": "RationalTime.1", "rate": eff_fps, "value": float(gap_dur)}
                                     },
                                     "effects": [],
                                     "markers": [],
@@ -1739,8 +1830,8 @@ def build_standalone_otio(clips_info: list, ops: list, output_path: str,
                                 "name": clip["name"],
                                 "source_range": {
                                     "OTIO_SCHEMA": "TimeRange.1",
-                                    "start_time": {"OTIO_SCHEMA": "RationalTime.1", "rate": fps, "value": float(src_in)},
-                                    "duration": {"OTIO_SCHEMA": "RationalTime.1", "rate": fps, "value": float(seg_dur)}
+                                    "start_time": {"OTIO_SCHEMA": "RationalTime.1", "rate": eff_fps, "value": float(clip["tc_frames"] + src_in)},
+                                    "duration": {"OTIO_SCHEMA": "RationalTime.1", "rate": eff_fps, "value": float(seg_dur)}
                                 },
                                 "effects": [],
                                 "markers": [],
@@ -1752,8 +1843,8 @@ def build_standalone_otio(clips_info: list, ops: list, output_path: str,
                                     "target_url": clip["path"],
                                     "available_range": {
                                         "OTIO_SCHEMA": "TimeRange.1",
-                                        "start_time": {"OTIO_SCHEMA": "RationalTime.1", "rate": fps, "value": 0.0},
-                                        "duration": {"OTIO_SCHEMA": "RationalTime.1", "rate": fps, "value": float(clip["total_frames"])}
+                                        "start_time": {"OTIO_SCHEMA": "RationalTime.1", "rate": eff_fps, "value": float(clip["tc_frames"])},
+                                        "duration": {"OTIO_SCHEMA": "RationalTime.1", "rate": eff_fps, "value": float(clip["total_frames"])}
                                     }
                                 }
                             })
@@ -1768,8 +1859,8 @@ def build_standalone_otio(clips_info: list, ops: list, output_path: str,
                         "name": "Gap",
                         "source_range": {
                             "OTIO_SCHEMA": "TimeRange.1",
-                            "start_time": {"OTIO_SCHEMA": "RationalTime.1", "rate": fps, "value": 0.0},
-                            "duration": {"OTIO_SCHEMA": "RationalTime.1", "rate": fps, "value": float(total_dest_frames - curr_v_track_head)}
+                            "start_time": {"OTIO_SCHEMA": "RationalTime.1", "rate": eff_fps, "value": 0.0},
+                            "duration": {"OTIO_SCHEMA": "RationalTime.1", "rate": eff_fps, "value": float(total_dest_frames - curr_v_track_head)}
                         },
                         "effects": [],
                         "markers": [],
@@ -1813,8 +1904,8 @@ def build_standalone_otio(clips_info: list, ops: list, output_path: str,
                                 "name": "Gap",
                                 "source_range": {
                                     "OTIO_SCHEMA": "TimeRange.1",
-                                    "start_time": {"OTIO_SCHEMA": "RationalTime.1", "rate": fps, "value": 0.0},
-                                    "duration": {"OTIO_SCHEMA": "RationalTime.1", "rate": fps, "value": float(gap_dur)}
+                                    "start_time": {"OTIO_SCHEMA": "RationalTime.1", "rate": eff_fps, "value": 0.0},
+                                    "duration": {"OTIO_SCHEMA": "RationalTime.1", "rate": eff_fps, "value": float(gap_dur)}
                                 },
                                 "effects": [],
                                 "markers": [],
@@ -1828,8 +1919,8 @@ def build_standalone_otio(clips_info: list, ops: list, output_path: str,
                             "name": clip["name"],
                             "source_range": {
                                 "OTIO_SCHEMA": "TimeRange.1",
-                                "start_time": {"OTIO_SCHEMA": "RationalTime.1", "rate": fps, "value": float(src_in)},
-                                "duration": {"OTIO_SCHEMA": "RationalTime.1", "rate": fps, "value": float(seg_dur)}
+                                "start_time": {"OTIO_SCHEMA": "RationalTime.1", "rate": eff_fps, "value": float(clip["tc_frames"] + src_in)},
+                                "duration": {"OTIO_SCHEMA": "RationalTime.1", "rate": eff_fps, "value": float(seg_dur)}
                             },
                             "effects": [],
                             "markers": [],
@@ -1841,8 +1932,8 @@ def build_standalone_otio(clips_info: list, ops: list, output_path: str,
                                 "target_url": clip["path"],
                                 "available_range": {
                                     "OTIO_SCHEMA": "TimeRange.1",
-                                    "start_time": {"OTIO_SCHEMA": "RationalTime.1", "rate": fps, "value": 0.0},
-                                    "duration": {"OTIO_SCHEMA": "RationalTime.1", "rate": fps, "value": float(clip["total_frames"])}
+                                    "start_time": {"OTIO_SCHEMA": "RationalTime.1", "rate": eff_fps, "value": float(clip["tc_frames"])},
+                                    "duration": {"OTIO_SCHEMA": "RationalTime.1", "rate": eff_fps, "value": float(clip["total_frames"])}
                                 }
                             }
                         })
@@ -1857,8 +1948,8 @@ def build_standalone_otio(clips_info: list, ops: list, output_path: str,
                     "name": "Gap",
                     "source_range": {
                         "OTIO_SCHEMA": "TimeRange.1",
-                        "start_time": {"OTIO_SCHEMA": "RationalTime.1", "rate": fps, "value": 0.0},
-                        "duration": {"OTIO_SCHEMA": "RationalTime.1", "rate": fps, "value": float(total_dest_frames - curr_a_track_head)}
+                        "start_time": {"OTIO_SCHEMA": "RationalTime.1", "rate": eff_fps, "value": 0.0},
+                        "duration": {"OTIO_SCHEMA": "RationalTime.1", "rate": eff_fps, "value": float(total_dest_frames - curr_a_track_head)}
                     },
                     "effects": [],
                     "markers": [],
@@ -1883,7 +1974,7 @@ def build_standalone_otio(clips_info: list, ops: list, output_path: str,
                 "name": timeline_name,
                 "global_start_time": {
                     "OTIO_SCHEMA": "RationalTime.1",
-                    "rate": float(fps),
+                    "rate": float(eff_fps),
                     "value": 0.0
                 },
                 "tracks": {
@@ -1927,7 +2018,7 @@ def build_standalone_fcpxml(clips_info: list, ops: list, output_path: str,
         if not kept_ops:
             return False, "No cut operations to export."
 
-        fcpxml = ET.Element("fcpxml", version="1.9")
+        fcpxml = ET.Element("fcpxml", version="1.8")
         resources = ET.SubElement(fcpxml, "resources")
         fmt_name, frame_dur_str, to_time_str = _get_fcpxml_fps_params(fps, height)
 
@@ -1959,8 +2050,7 @@ def build_standalone_fcpxml(clips_info: list, ops: list, output_path: str,
             }
             if has_vid:
                 asset_attribs["format"] = "r1"
-            asset_el = ET.SubElement(resources, "asset", **asset_attribs)
-            ET.SubElement(asset_el, "media-rep", kind="original-media", src=_path_to_fileurl(c["path"]))
+            ET.SubElement(resources, "asset", **asset_attribs)
 
         total_dest_frames = sum(op["e"] - op["s"] for op in kept_ops)
         library = ET.SubElement(fcpxml, "library")
@@ -2072,6 +2162,7 @@ def build_standalone_edl(clips_info: list, ops: list, output_path: str,
                     if has_video:
                         lines.append(f"{event_idx:03d}  AX       {'B':<5} C        {src_in_tc} {src_out_tc} {dst_in_tc} {dst_out_tc}")
                         lines.append(f"* FROM CLIP NAME: {clip_name}")
+                        lines.append(f"* SOURCE FILE: {clip_name}")
                         lines.append("")
                         event_idx += 1
                     else:
@@ -2084,6 +2175,7 @@ def build_standalone_edl(clips_info: list, ops: list, output_path: str,
                         trk = "AA" if audio_ch >= 2 else "A"
                         lines.append(f"{event_idx:03d}  AX       {trk:<5} C        {src_in_tc} {src_out_tc} {dst_in_tc} {dst_out_tc}")
                         lines.append(f"* FROM CLIP NAME: {clip_name}")
+                        lines.append(f"* SOURCE FILE: {clip_name}")
                         lines.append("")
                         event_idx += 1
 

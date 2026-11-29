@@ -64,7 +64,8 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
 
         self._init_metadata()
         self._build_ui()
-        fit_dialog_to_screen(self, config.S(560), config.S(390), reference_window=parent_w)
+        dlg_h = config.S(486) if self._has_nle_incompat_audio else config.S(390)
+        fit_dialog_to_screen(self, config.S(560), dlg_h, reference_window=parent_w)
 
     def _t(self, key: str, default: str = "") -> str:
         if hasattr(self.parent_gui, "txt"):
@@ -101,6 +102,9 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
         else:
             self.default_width = 1920
             self.default_height = 1080
+
+        self._incompat_audio_clips = assembler.find_nle_incompatible_audio_clips(self.clips_info)
+        self._has_nle_incompat_audio = bool(self._incompat_audio_clips)
 
         first_path = self.clips_info[0]["path"] if self.clips_info else ""
         if first_path and os.path.isfile(first_path):
@@ -336,6 +340,62 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
 
         self._audio_pref = True
         self.tgl_audio.toggled.connect(self._on_audio_toggled)
+
+        # ── 5B. Unsupported NLE Audio (.ogg / .opus / .wma) Banner + WAV Auto-Convert ─
+        if self._has_nle_incompat_audio:
+            incompat_exts = ", ".join(sorted({
+                os.path.splitext(str(c.get("path") or ""))[1].lower()
+                for c in self._incompat_audio_clips
+                if c.get("path")
+            }))
+            self.nle_notice_banner = QFrame()
+            self.nle_notice_banner.setObjectName("nleNoticeBanner")
+            self.nle_notice_banner.setStyleSheet(f"""
+                QFrame#nleNoticeBanner {{
+                    background-color: rgba(255, 170, 0, 0.08);
+                    border: 1px solid rgba(255, 170, 0, 0.45);
+                    border-radius: {config.S(4)}px;
+                }}
+            """)
+            b_lay = QHBoxLayout(self.nle_notice_banner)
+            b_lay.setContentsMargins(config.S(10), config.S(7), config.S(10), config.S(7))
+            b_lay.setSpacing(config.S(8))
+
+            dpr = self.devicePixelRatioF() if hasattr(self, "devicePixelRatioF") else 2.0
+            b_icon = QLabel()
+            b_icon.setFixedSize(config.S(16), config.S(16))
+            b_icon.setAlignment(Qt.AlignTop | Qt.AlignHCenter)
+            b_icon.setPixmap(self._render_svg_icon("exclamation-icon.svg", config.S(14), "#ffaa00", dpr))
+            b_lay.addWidget(b_icon, 0, Qt.AlignTop)
+
+            notice_tmpl = self._t(
+                "lbl_export_nle_audio_notice",
+                "Source file ({exts}) is not natively supported by DaVinci Resolve and many video editors. Keep auto-conversion enabled so the exported timeline links to compatible 48 kHz .wav copies."
+            )
+            lbl_notice = QLabel(notice_tmpl.replace("{exts}", incompat_exts or ".ogg"))
+            lbl_notice.setWordWrap(True)
+            lbl_notice.setStyleSheet(f"color: #ffd580; font-size: {config.FS_PX(8)}px; font-family: '{config.UI_FONT_NAME}';")
+            b_lay.addWidget(lbl_notice, 1)
+            c_lay.addWidget(self.nle_notice_banner)
+
+            w_nle_conv = QWidget()
+            w_nle_conv.setStyleSheet("background: transparent;")
+            r_conv = QHBoxLayout(w_nle_conv)
+            r_conv.setContentsMargins(0, 0, 0, 0)
+            r_conv.setSpacing(config.S(6))
+
+            self.lbl_convert_nle = QLabel(self._t("lbl_export_convert_nle_wav", "Convert unsupported audio to .wav for NLE"))
+            self.lbl_convert_nle.setStyleSheet(f"color: #bbbbbb; font-size: {config.FS_PX(8.5)}px; font-family: '{config.UI_FONT_NAME}';")
+            r_conv.addWidget(self.lbl_convert_nle)
+
+            self.info_convert_nle = self._create_info_icon("tt_export_convert_nle_wav")
+            r_conv.addWidget(self.info_convert_nle)
+            r_conv.addStretch(1)
+
+            self.tgl_convert_nle_wav = ToggleSwitch()
+            self.tgl_convert_nle_wav.setChecked(True)
+            r_conv.addWidget(self.tgl_convert_nle_wav)
+            c_lay.addWidget(w_nle_conv)
 
         # ── 6. Destination Folder ─────────────────────────────────────────────
         r_dest = QHBoxLayout()
@@ -600,9 +660,33 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
         link_all = prefs.get("link_all_cut_tracks", False)
         link_av = prefs.get("link_av_clips", True)
 
+        export_clips_info = self.clips_info
+        if self._has_nle_incompat_audio and hasattr(self, "tgl_convert_nle_wav") and self.tgl_convert_nle_wav.isChecked():
+            QApplication.processEvents()
+            ffmpeg_bin = "ffmpeg"
+            os_doc = getattr(self.engine, "os_doc", None) if self.engine else None
+            if os_doc and hasattr(os_doc, "get_ffmpeg_cmd"):
+                ffmpeg_bin = os_doc.get_ffmpeg_cmd() or "ffmpeg"
+            conv_ok, conv_clips, conv_err = assembler.convert_nle_incompatible_clips_to_wav(
+                self.clips_info, dest_dir, ffmpeg_bin=ffmpeg_bin, media_folder_name=seq_name
+            )
+            if not conv_ok:
+                self.btn_export.setEnabled(True)
+                self.lbl_btn_export_text.setText(self._t("btn_export", "Export"))
+                self.lbl_btn_export_icon.show()
+                err_dlg = CustomMsgBox(
+                    self,
+                    self._t("dlg_export_error", "Export Error"),
+                    f"{self._t('msg_export_failed', 'Failed to export timeline:')}\n{conv_err}",
+                    self._t("btn_ok", "OK")
+                )
+                err_dlg.exec()
+                return
+            export_clips_info = conv_clips
+
         if fmt_id == "fcp7_xml":
             ok, msg = assembler.build_standalone_fcp7_xml(
-                self.clips_info, ops, out_path,
+                export_clips_info, ops, out_path,
                 fps=target_fps, width=width, height=height,
                 preserve_audio_tracks=preserve_audio, timeline_name=seq_name,
                 link_all_tracks=link_all,
@@ -610,19 +694,19 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
             )
         elif fmt_id == "otio":
             ok, msg = assembler.build_standalone_otio(
-                self.clips_info, ops, out_path,
+                export_clips_info, ops, out_path,
                 fps=target_fps, width=width, height=height,
                 preserve_audio_tracks=preserve_audio, timeline_name=seq_name
             )
         elif fmt_id == "fcpxml":
             ok, msg = assembler.build_standalone_fcpxml(
-                self.clips_info, ops, out_path,
+                export_clips_info, ops, out_path,
                 fps=target_fps, width=width, height=height,
                 preserve_audio_tracks=preserve_audio, timeline_name=seq_name
             )
         elif fmt_id == "edl":
             ok, msg = assembler.build_standalone_edl(
-                self.clips_info, ops, out_path,
+                export_clips_info, ops, out_path,
                 fps=target_fps, preserve_audio_tracks=preserve_audio, timeline_name=seq_name
             )
 

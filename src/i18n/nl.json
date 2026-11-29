@@ -686,5 +686,8 @@
     "ctx_reset_silence_auto": "Herstellen naar automatische stilte",
     "ctx_restore_silence_auto": "Automatische stilte herstellen",
     "ctx_add_silence_here": "Stilteblok hier toevoegen",
-    "tt_chunking_requires_segmented": "Geldt alleen voor de weergavemodus Gesegmenteerde blokken."
+    "tt_chunking_requires_segmented": "Geldt alleen voor de weergavemodus Gesegmenteerde blokken.",
+    "lbl_export_nle_audio_notice": "Het bronbestand ({exts}) wordt niet standaard ondersteund door DaVinci Resolve en veel videobewerkers. Laat automatische conversie ingeschakeld zodat de geëxporteerde tijdlijn naar compatibele 48 kHz .wav-kopieën verwijst.",
+    "lbl_export_convert_nle_wav": "Niet-ondersteunde audio omzetten naar .wav voor NLE",
+    "tt_export_convert_nle_wav": "NLE-editors zoals DaVinci Resolve en Premiere Pro weigeren .ogg-, .opus- en .wma-audio of tonen deze offline. Indien ingeschakeld slaat BadWords 48 kHz 24-bit PCM .wav-kopieën op naast de geëxporteerde tijdlijn en koppelt ze automatisch."
 }

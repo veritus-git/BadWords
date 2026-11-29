@@ -686,5 +686,8 @@
     "ctx_reset_silence_auto": "重置为自动静音",
     "ctx_restore_silence_auto": "恢复自动静音",
     "ctx_add_silence_here": "在此处添加静音块",
-    "tt_chunking_requires_segmented": "仅适用于分段块显示模式。"
+    "tt_chunking_requires_segmented": "仅适用于分段块显示模式。",
+    "lbl_export_nle_audio_notice": "源文件 ({exts}) 不受 DaVinci Resolve 及许多非编软件原生支持。请保持自动转换开启，以便导出的时间线自动关联兼容的 48 kHz .wav 副本。",
+    "lbl_export_convert_nle_wav": "将不兼容的音频转换为适用于非编的 .wav",
+    "tt_export_convert_nle_wav": "DaVinci Resolve 和 Premiere Pro 等非编软件会拒绝导入或将 .ogg、.opus 和 .wma 音频显示为离线媒体。开启后，BadWords 会在导出目录旁生成 48 kHz 24-bit PCM .wav 副本并自动重新链接时间线。"
 }

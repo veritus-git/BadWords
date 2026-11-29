@@ -271,7 +271,7 @@ class TestPre420ResolveAndUIFixes(unittest.TestCase):
 
         ops = [{"s": 0, "e": 48, "type": "keep"}]
         with tempfile.TemporaryDirectory() as td:
-            # Stereo WAV, preserve_audio_tracks=False -> canonical FCP7 Stereo Pair
+            # Stereo WAV, preserve_audio_tracks=False -> single true 2.0 Stereo track (no <sourcetrack> Left-only pin)
             stereo_xml = os.path.join(td, "stereo.xml")
             ok, _ = assembler.build_standalone_fcp7_xml(
                 [{"path": "/tmp/test_stereo.wav", "name": "test_stereo.wav", "duration": 5.0,
@@ -284,16 +284,12 @@ class TestPre420ResolveAndUIFixes(unittest.TestCase):
             self.assertEqual(root.findtext(".//media/audio/numOutputChannels"), "2")
             self.assertEqual(root.findtext(".//media/audio/outputs/group/numchannels"), "2")
             tracks = root.findall(".//media/audio/track")
-            self.assertEqual(len(tracks), 2)
+            self.assertEqual(len(tracks), 1)
+            self.assertEqual(tracks[0].get("premiereTrackType"), "Stereo")
             self.assertEqual(tracks[0].findtext("outputchannelindex"), "1")
-            self.assertEqual(tracks[1].findtext("outputchannelindex"), "2")
             ci1 = tracks[0].find("clipitem")
-            ci2 = tracks[1].find("clipitem")
-            self.assertEqual(ci1.findtext("sourcetrack/trackindex"), "1")
-            self.assertEqual(ci2.findtext("sourcetrack/trackindex"), "2")
-            links1 = ci1.findall("link")
-            self.assertEqual(len(links1), 2)
-            self.assertTrue(all(l.findtext("groupindex") == "1" for l in links1))
+            self.assertEqual(ci1.get("premiereChannelType"), "stereo")
+            self.assertIsNone(ci1.find("sourcetrack"))
 
             # Mono WAV, preserve_audio_tracks=False -> 1 centered mono track
             mono_xml = os.path.join(td, "mono.xml")
@@ -438,6 +434,256 @@ class TestPre420ResolveAndUIFixes(unittest.TestCase):
         pix_empty = w.grab()
         self.assertEqual(pix_empty.toImage().pixelColor(160, 90).alpha(), 255)
         w.deleteLater()
+
+    # ── 7. Single-track Resolve Stereo XML + APVYUV422_10 cross-format fallback ─
+    def test_7_resolve_single_track_stereo_and_apv_codec_fallback(self):
+        from api.resolve_handler import ResolveHandler
+
+        rh = ResolveHandler.__new__(ResolveHandler)
+        rh.os_doc = MagicMock()
+
+        src_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<xmeml version="5">
+  <sequence id="seq-1">
+    <name>Complex TL</name>
+    <duration>240</duration>
+    <rate><timebase>60</timebase><ntsc>FALSE</ntsc></rate>
+    <media>
+      <video>
+        <track>
+          <clipitem id="vid-1">
+            <name>clip.mov</name><duration>120</duration>
+            <rate><timebase>60</timebase><ntsc>FALSE</ntsc></rate>
+            <start>120</start><end>240</end><in>0</in><out>120</out>
+            <file id="file-mov">
+              <name>clip.mov</name>
+              <pathurl>file:///tmp/clip.mov</pathurl>
+              <media>
+                <video><samplecharacteristics><width>1920</width><height>1080</height></samplecharacteristics></video>
+                <audio><channelcount>2</channelcount></audio>
+              </media>
+            </file>
+          </clipitem>
+        </track>
+      </video>
+      <audio>
+        <track>
+          <clipitem id="aud-wav">
+            <name>eng.wav</name><duration>120</duration>
+            <rate><timebase>60</timebase><ntsc>FALSE</ntsc></rate>
+            <start>0</start><end>120</end><in>0</in><out>120</out>
+            <file id="file-wav">
+              <name>eng.wav</name>
+              <pathurl>file:///tmp/eng.wav</pathurl>
+              <media><audio><channelcount>2</channelcount></audio></media>
+            </file>
+            <sourcetrack><mediatype>audio</mediatype><trackindex>1</trackindex></sourcetrack>
+          </clipitem>
+          <clipitem id="aud-mov">
+            <name>clip.mov</name><duration>120</duration>
+            <rate><timebase>60</timebase><ntsc>FALSE</ntsc></rate>
+            <start>120</start><end>240</end><in>0</in><out>120</out>
+            <file id="file-mov"/>
+            <sourcetrack><mediatype>audio</mediatype><trackindex>1</trackindex></sourcetrack>
+          </clipitem>
+        </track>
+      </audio>
+    </media>
+  </sequence>
+</xmeml>"""
+        with tempfile.TemporaryDirectory() as td:
+            in_p = os.path.join(td, "in.xml")
+            out_stereo = os.path.join(td, "out_stereo.xml")
+            out_mono = os.path.join(td, "out_mono.xml")
+            with open(in_p, "w", encoding="utf-8") as f:
+                f.write(src_xml)
+
+            ops = [{"s": 0, "e": 240, "type": "keep"}]
+            ok_s, _ = rh.apply_ops_cuts_to_timeline_xml(
+                in_p, ops, out_stereo, tl_start_frame=0, audio_track_subtypes={1: "stereo"}
+            )
+            self.assertTrue(ok_s)
+            root_s = ET.parse(out_stereo).getroot()
+            for ci in root_s.findall(".//media/audio/track/clipitem"):
+                self.assertIsNone(ci.find("sourcetrack"), "Stereo Resolve track must strip Left-only sourcetrack pin")
+
+            ok_m, _ = rh.apply_ops_cuts_to_timeline_xml(
+                in_p, ops, out_mono, tl_start_frame=0, audio_track_subtypes={1: "mono"}
+            )
+            self.assertTrue(ok_m)
+            root_m = ET.parse(out_mono).getroot()
+            for ci in root_m.findall(".//media/audio/track/clipitem"):
+                self.assertEqual(ci.findtext("sourcetrack/trackindex"), "1")
+
+        # Cross-format codec selection skips mp4 APVYUV422_10 and falls through to QuickTime DNxHR_LB
+        rh_nat = ResolveHandler.__new__(ResolveHandler)
+        rh_nat.backend = "native"
+        rh_nat.resolve = MagicMock()
+        rh_nat.timeline = MagicMock()
+        rh_nat.timeline.GetName.return_value = "TL1"
+        proj = MagicMock()
+        proj.GetRenderFormats.return_value = {"MP4": "mp4", "QuickTime": "mov"}
+        proj.GetRenderCodecs.side_effect = lambda fmt: (
+            {"APV 422 10-bit": "APVYUV422_10"} if fmt in ("mp4", "MP4")
+            else {"DNxHR LB": "DNxHR_LB"}
+        )
+        chosen_fmt = [None]
+        def fake_set_fmt(fmt, cid):
+            chosen_fmt[0] = (fmt, cid)
+            return True
+        proj.SetCurrentRenderFormatAndCodec.side_effect = fake_set_fmt
+        proj.AddRenderJob.return_value = "job-ok"
+        proj.StartRendering.side_effect = lambda *args: chosen_fmt[0] == ("mov", "DNxHR_LB")
+        proj.IsRenderingInProgress.return_value = False
+        proj.GetRenderJobStatus.return_value = {"JobStatus": "Complete"}
+        rh_nat.project = proj
+        rh_nat._resolve_target_timeline = MagicMock(return_value=rh_nat.timeline)
+
+        with tempfile.TemporaryDirectory() as td:
+            out_mov = os.path.join(td, "uid_apv.mov")
+            with open(out_mov, "wb") as f:
+                f.write(b"\x00" * 512)
+            got = rh_nat.render_timeline_video_proxy("TL1", td, "uid_apv")
+            self.assertEqual(got, out_mov)
+            self.assertEqual(chosen_fmt[0], ("mov", "DNxHR_LB"))
+
+    # ── 8. Strict File Mode isolation & explicit timeline lookup ─────────────
+    def test_8_file_mode_isolation_and_strict_timeline_lookup(self):
+        from api.resolve_handler import ResolveHandler
+        from gui.components.audio_preview import AudioPreviewWidget
+
+        rh = ResolveHandler.__new__(ResolveHandler)
+        rh.project = MagicMock()
+        cur_tl = MagicMock()
+        cur_tl.GetName.return_value = "complex"
+        rh.project.GetCurrentTimeline.return_value = cur_tl
+        rh.project.GetTimelineCount.return_value = 1
+        rh.project.GetTimelineByIndex.return_value = cur_tl
+
+        # Requesting a non-existent timeline name must return None, never fall back onto 'complex'
+        self.assertIsNone(rh._resolve_target_timeline("eng.wav"))
+        self.assertIs(rh._resolve_target_timeline(None), cur_tl)
+        self.assertIs(rh._resolve_target_timeline("complex"), cur_tl)
+
+        # File Mode AudioPreviewPanel must NEVER query ResolveBridge/handler or pick stray temp mp4 files
+        with tempfile.TemporaryDirectory() as td:
+            wav_p = os.path.join(td, "sample.wav")
+            stray_mp4 = os.path.join(td, "unrelated_resolve_proxy.mp4")
+            with open(wav_p, "wb") as f:
+                f.write(b"RIFF" + b"\x00" * 64)
+            with open(stray_mp4, "wb") as f:
+                f.write(b"\x00" * (2 * 1024 * 1024))
+
+            mock_rh = MagicMock()
+            mock_mw = MagicMock()
+            mock_mw.resolve_handler = mock_rh
+            mock_mw.engine = MagicMock()
+            mock_mw.engine.current_proxy_video_path = None
+            mock_mw.engine.current_analysis_audio_path = wav_p
+            mock_mw._current_clips_layout = []
+            mock_mw._transcription_source = {
+                "source_type": "file",
+                "source_files": [wav_p],
+                "timeline_name": "sample.wav",
+            }
+            mock_mw.text_canvas = MagicMock()
+            mock_mw.text_canvas.words_data = [{"start": 0.0, "end": 1.0, "word": "hi", "meta_audio_path": wav_p}]
+
+            panel = AudioPreviewWidget.__new__(AudioPreviewWidget)
+            panel.main_window = mock_mw
+            panel.lbl_status = MagicMock()
+            panel.controls_widget = MagicMock()
+            panel.slider_seek = MagicMock()
+            panel.content_widget = MagicMock()
+            panel.is_collapsed = False
+            panel.hide = MagicMock()
+            panel.show = MagicMock()
+            panel._apply_modularity_state = MagicMock()
+            panel.video_preview_widget = MagicMock()
+            panel.waveform_timeline = MagicMock()
+            panel.player = MagicMock()
+            panel.clean_ops = None
+            panel.show_video = False
+            panel._source_audio_path = None
+            panel.original_audio_path = None
+            panel._refresh_seek_time_labels = MagicMock()
+
+            panel.check_audio_availability()
+            mock_rh.get_timeline_source_files.assert_not_called()
+            mock_rh.has_complex_timeline_video.assert_not_called()
+            self.assertEqual(panel._source_audio_path, wav_p)
+            panel.waveform_timeline.load_from_audio.assert_called_once()
+
+    # ── 9. Standalone FCPXML 1.8, OTIO BWF timecode & .ogg NLE export warning + WAV ─
+    def test_9_standalone_fcpxml_otio_and_ogg_export_dialog(self):
+        import json
+        import assembler
+        from gui.dialogs.export_dialog import ExportDialog
+
+        sample_ogg = ROOT / ".dev_workspace" / "asr_samples" / "test_pl.ogg"
+        sample_wav = ROOT / ".dev_workspace" / "asr_samples" / "eng.wav"
+        ops = [{"s": 0, "e": 60, "type": "keep"}, {"s": 120, "e": 240, "type": "keep"}]
+
+        with tempfile.TemporaryDirectory() as td:
+            # FCPXML 1.8 without duplicate <media-rep>
+            fcpxml_p = os.path.join(td, "out.fcpxml")
+            ok_fcpx, _ = assembler.build_standalone_fcpxml(
+                [{"path": "/tmp/voice.wav", "duration": 10.0, "has_video": False, "audio_channels": 2}],
+                ops, fcpxml_p, fps=60.0, timeline_name="CleanFCPXML"
+            )
+            self.assertTrue(ok_fcpx)
+            fcp_root = ET.parse(fcpxml_p).getroot()
+            self.assertEqual(fcp_root.get("version"), "1.8")
+            self.assertEqual(len(fcp_root.findall(".//resources/asset/media-rep")), 0)
+
+            # OTIO with BWF timecode if sample eng.wav exists locally
+            if sample_wav.is_file():
+                otio_p = os.path.join(td, "out_bwf.otio")
+                ok_otio, _ = assembler.build_standalone_otio(
+                    [{"path": str(sample_wav), "duration": 20.0, "has_video": False, "audio_channels": 2}],
+                    ops, otio_p, fps=60.0, timeline_name="OTIO_BWF"
+                )
+                self.assertTrue(ok_otio)
+                otio_doc = json.loads(Path(otio_p).read_text(encoding="utf-8"))
+                clip0 = otio_doc["tracks"]["children"][0]["children"][0]
+                self.assertEqual(clip0["source_range"]["start_time"]["value"], 216000.0)
+                self.assertEqual(clip0["media_reference"]["available_range"]["start_time"]["value"], 216000.0)
+
+            # Real .ogg conversion + ExportDialog warning banner visual screenshot inspection
+            if sample_ogg.is_file():
+                ffmpeg_bin = "ffmpeg"
+                bundled_ff = ROOT / "src" / "bin" / "ffmpeg"
+                if bundled_ff.is_file():
+                    ffmpeg_bin = str(bundled_ff)
+                conv_ok, conv_clips, conv_err = assembler.convert_nle_incompatible_clips_to_wav(
+                    [{"path": str(sample_ogg), "duration": 10.0, "has_video": False, "audio_channels": 2}],
+                    td, ffmpeg_bin=ffmpeg_bin, media_folder_name="OggSeq"
+                )
+                self.assertTrue(conv_ok, f"FFmpeg OGG->WAV failed: {conv_err}")
+                self.assertTrue(conv_clips[0]["path"].endswith(".wav"))
+                self.assertTrue(os.path.isfile(conv_clips[0]["path"]))
+
+                class _DummyEngine:
+                    def load_preferences(self):
+                        return {"export_fps": 24.0, "gui_lang": "en"}
+
+                dlg = ExportDialog(
+                    parent_gui=None,
+                    engine=_DummyEngine(),
+                    clips_info=[{"path": str(sample_ogg), "duration": 79.0, "has_video": False, "audio_channels": 2}],
+                    ops=ops,
+                    words_data=[],
+                )
+                dlg.show()
+                _APP.processEvents()
+                self.assertTrue(dlg._has_nle_incompat_audio)
+                self.assertTrue(hasattr(dlg, "nle_notice_banner"))
+                self.assertTrue(dlg.nle_notice_banner.isVisible())
+                self.assertTrue(dlg.tgl_convert_nle_wav.isChecked())
+                out_png = self.artifacts_dir / "export_dialog_ogg_warning.png"
+                dlg.grab().save(str(out_png))
+                self.assertTrue(out_png.is_file() and out_png.stat().st_size > 1000)
+                dlg.close()
 
 
 if __name__ == "__main__":

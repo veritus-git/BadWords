@@ -806,6 +806,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
 
             clips_info = None
             proxy_video_path = None
+            self.current_proxy_video_path = None
             if source_files:
                 clips_info = self.probe_media_files(source_files)
                 self.current_clips_info = clips_info
@@ -814,6 +815,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 else:
                     fps = 24.0
             else:
+                self.current_clips_info = None
                 fps = self.resolve_handler.fps or 24.0
 
             txt_inaudible = "inaudible"
@@ -2700,6 +2702,7 @@ except Exception as e:
                         # Get the authoritative timeline start frame from Resolve API
                         # (same as DRT path uses target_tl.GetStartFrame())
                         tl_start_frame = self.resolve_handler.get_timeline_start_frame()
+                        audio_track_subtypes = self.resolve_handler.get_audio_track_subtypes(original_tl_name)
                         link_av = settings.get("link_av_clips", True)
                         link_all = settings.get("link_all_cut_tracks", False)
                         ok_cut, color_schedule = self.resolve_handler.apply_ops_cuts_to_timeline_xml(
@@ -2710,7 +2713,8 @@ except Exception as e:
                             video_track_filter=video_track_filter,
                             preserve_track_order=preserve_track_order,
                             link_av_clips=link_av,
-                            link_all_tracks=link_all
+                            link_all_tracks=link_all,
+                            audio_track_subtypes=audio_track_subtypes
                         )
                         time.sleep(0.05)
 

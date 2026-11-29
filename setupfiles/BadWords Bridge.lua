@@ -412,7 +412,7 @@ local function find_timeline_by_name(proj, timeline_name)
             return t
         end
     end
-    return cur
+    return nil
 end
 
 local function resolve_and_activate_timeline(proj, timeline_name)
@@ -518,7 +518,9 @@ handlers.GetTimelineTracks = function(req)
     local a_tracks = {}
     for i = 1, a_count do
         local t_name = tl:GetTrackName("audio", i) or ("Audio " .. tostring(i))
-        a_tracks[#a_tracks + 1] = { index = i, name = t_name }
+        local st = ""
+        pcall(function() st = tl:GetTrackSubType("audio", i) or "" end)
+        a_tracks[#a_tracks + 1] = { index = i, name = t_name, subtype = tostring(st) }
     end
 
     local v_count = tl:GetTrackCount("video") or 0
@@ -802,7 +804,7 @@ handlers.CheckComplexVideo = function(req)
     return { ok = true, is_complex = false }
 end
 
-local function select_video_proxy_format_and_codec(proj)
+local function collect_video_proxy_candidates(proj)
     -- Clear any previous "Audio Only" preset left over from RenderAudio and switch to Single Clip mode
     pcall(function() proj:LoadRenderPreset("Custom") end)
     pcall(function() proj:SetCurrentRenderMode(1) end)
@@ -839,34 +841,8 @@ local function select_video_proxy_format_and_codec(proj)
         end
     end
 
-    -- Preferred codec IDs/names: H.264 first (Win/Mac/Studio), then fast lightweight Linux-Free codecs
-    -- (MPEG4, MJPEG, ProRes Proxy, DNxHR LB/SQ, Grass Valley) before falling back to any available video codec.
-    local preferred_codec_patterns = {
-        "h264", "h%.264", "avc",
-        "mpeg4", "mp4v",
-        "mjpeg", "photojpeg", "jpeg",
-        "prores422proxy", "prores.*proxy", "prores422lt",
-        "dnxhr_lb", "dnxhr lb", "dnxhr_sq", "dnxhr sq", "dnxhd",
-        "vp9", "av1", "h265", "hevc",
-        "gv_hq", "grass"
-    }
-
-    local function try_set_fmt_codec(fmt_entry, codec_id)
-        if not codec_id or codec_id == "" then return false end
-        local try_fmts = { fmt_entry.ext, fmt_entry.name }
-        for _, f_arg in ipairs(try_fmts) do
-            if f_arg and f_arg ~= "" then
-                local ok_call, ok_set = pcall(function()
-                    return proj:SetCurrentRenderFormatAndCodec(f_arg, codec_id)
-                end)
-                if ok_call and (ok_set == true or ok_set == 1) then
-                    return true, f_arg, codec_id
-                end
-            end
-        end
-        return false
-    end
-
+    -- Collect codecs per format once
+    local fmt_entries = {}
     for _, fe in ipairs(ordered_fmt_candidates) do
         local codecs = nil
         local ok_c, c_tbl = pcall(function() return proj:GetRenderCodecs(fe.ext) end)
@@ -878,39 +854,82 @@ local function select_video_proxy_format_and_codec(proj)
                 codecs = c_tbl
             end
         end
-
         if codecs then
-            -- First pass: match preferred lightweight codecs (inspecting both description key and codec value)
-            for _, pat in ipairs(preferred_codec_patterns) do
-                for desc, cid in pairs(codecs) do
-                    local d_low = tostring(desc):lower()
-                    local c_low = tostring(cid):lower()
-                    if c_low:find(pat) or d_low:find(pat) then
-                        local ok_s, used_f, used_c = try_set_fmt_codec(fe, cid)
-                        if ok_s then return true, used_f, used_c, fe.ext end
-                        ok_s, used_f, used_c = try_set_fmt_codec(fe, desc)
-                        if ok_s then return true, used_f, used_c, fe.ext end
+            table.insert(fmt_entries, { fe = fe, codecs = codecs })
+        end
+    end
+
+    -- Preferred codecs evaluated ACROSS ALL formats in priority order so Linux Free picks
+    -- QuickTime DNxHR/CineForm/MJPEG/ProRes instead of failing on exotic MP4 APV/raw codecs.
+    local preferred_codec_patterns = {
+        "h264", "h%.264", "avc",
+        "mpeg4", "mp4v",
+        "mjpeg", "photojpeg", "jpeg",
+        "prores422proxy", "prores.*proxy", "prores422lt",
+        "dnxhr_lb", "dnxhr lb", "dnxhr_sq", "dnxhr sq", "dnxhr", "dnxhd",
+        "cineform", "cfhd",
+        "vp9", "av1", "h265", "hevc",
+        "gv_hq", "grass"
+    }
+
+    local function is_excluded_proxy_codec(desc, cid)
+        local dl = tostring(desc):lower()
+        local cl = tostring(cid):lower()
+        return dl:find("uncompressed") or cl:find("uncompressed")
+            or dl:find("apvyuv") or cl:find("apvyuv")
+            or cl:match("^apv") or dl:find("apv ")
+    end
+
+    local candidates = {}
+    local seen_cand = {}
+    local function push_cand(fe, desc, cid)
+        for _, f_arg in ipairs({ fe.ext, fe.name }) do
+            if f_arg and f_arg ~= "" then
+                for _, c_arg in ipairs({ cid, desc }) do
+                    if c_arg and c_arg ~= "" then
+                        local k = tostring(f_arg) .. "::" .. tostring(c_arg)
+                        if not seen_cand[k] then
+                            seen_cand[k] = true
+                            table.insert(candidates, { fmt_arg = f_arg, codec_id = c_arg, ext = fe.ext, desc = desc })
+                        end
                     end
                 end
-            end
-            -- Second pass: any non-uncompressed codec supported by this format
-            for desc, cid in pairs(codecs) do
-                local d_low = tostring(desc):lower()
-                local c_low = tostring(cid):lower()
-                if not d_low:find("uncompressed") and not c_low:find("uncompressed") then
-                    local ok_s, used_f, used_c = try_set_fmt_codec(fe, cid)
-                    if ok_s then return true, used_f, used_c, fe.ext end
-                end
-            end
-            -- Third pass: literally any available codec
-            for desc, cid in pairs(codecs) do
-                local ok_s, used_f, used_c = try_set_fmt_codec(fe, cid)
-                if ok_s then return true, used_f, used_c, fe.ext end
             end
         end
     end
 
-    return false, nil, nil, nil
+    -- Pass 1: Preferred lightweight codecs across all formats (format preference breaks ties within pattern)
+    for _, pat in ipairs(preferred_codec_patterns) do
+        for _, entry in ipairs(fmt_entries) do
+            for desc, cid in pairs(entry.codecs) do
+                if not is_excluded_proxy_codec(desc, cid) then
+                    local d_low = tostring(desc):lower()
+                    local c_low = tostring(cid):lower()
+                    if c_low:find(pat) or d_low:find(pat) then
+                        push_cand(entry.fe, desc, cid)
+                    end
+                end
+            end
+        end
+    end
+
+    -- Pass 2: Any non-uncompressed / non-APV codec across all formats
+    for _, entry in ipairs(fmt_entries) do
+        for desc, cid in pairs(entry.codecs) do
+            if not is_excluded_proxy_codec(desc, cid) then
+                push_cand(entry.fe, desc, cid)
+            end
+        end
+    end
+
+    -- Pass 3: Last-resort fallback
+    for _, entry in ipairs(fmt_entries) do
+        for desc, cid in pairs(entry.codecs) do
+            push_cand(entry.fe, desc, cid)
+        end
+    end
+
+    return candidates
 end
 
 local function find_rendered_proxy_file(export_path, unique_id)
@@ -936,60 +955,67 @@ local function queue_and_start_video_proxy_render(proj, req)
     pcall(function() res_app:OpenPage("deliver") end)
     pcall(function() proj:DeleteAllRenderJobs() end)
 
-    local fmt_ok, used_fmt, used_codec, used_ext = select_video_proxy_format_and_codec(proj)
-    print("[BadWords Bridge] Video proxy format=" .. tostring(used_fmt) .. " codec=" .. tostring(used_codec) .. " ok=" .. tostring(fmt_ok))
-
-    local r_settings = {
-        TargetDir = export_path,
-        CustomName = unique_id,
-        ExportAudio = false, -- Video-only from Resolve; ResolveTimelineProxyWorker muxes the exact selected-tracks WAV via FFmpeg
-        ExportVideo = true,
-        SelectAllFrames = true,
-        FormatWidth = 640,
-        FormatHeight = 360,
-        ReplaceExistingFilesInPlace = true,
-    }
-
-    pcall(function() proj:SetRenderSettings(r_settings) end)
-    local job_id = proj:AddRenderJob()
-    if not job_id or job_id == "" then
-        -- Fallback: some codecs (e.g. DNxHD) require timeline native resolution instead of 640x360;
-        -- FFmpeg in ResolveTimelineProxyWorker will downscale cleanly to 360p MP4 afterward.
-        r_settings.FormatWidth = nil
-        r_settings.FormatHeight = nil
-        pcall(function() proj:SetRenderSettings(r_settings) end)
-        job_id = proj:AddRenderJob()
-    end
-    if not job_id or job_id == "" then
+    local candidates = collect_video_proxy_candidates(proj)
+    if #candidates == 0 then
         pcall(function() res_app:OpenPage("edit") end)
-        return nil, "Failed to add video render job (format=" .. tostring(used_fmt) .. ", codec=" .. tostring(used_codec) .. ")"
+        return nil, "No compatible video render format/codec found"
     end
 
-    local started = false
-    local ok_s, res_s = pcall(function() return proj:StartRendering(job_id) end)
-    if ok_s and (res_s == true or res_s == 1) then
-        started = true
-    else
-        local ok_s2, res_s2 = pcall(function() return proj:StartRendering() end)
-        if ok_s2 and (res_s2 == true or res_s2 == 1) then
-            started = true
+    local last_err = "Failed to start video render"
+    for _, cand in ipairs(candidates) do
+        local ok_call, ok_set = pcall(function()
+            return proj:SetCurrentRenderFormatAndCodec(cand.fmt_arg, cand.codec_id)
+        end)
+        if ok_call and (ok_set == true or ok_set == 1) then
+            for _, use_scaled in ipairs({ true, false }) do
+                pcall(function() proj:DeleteAllRenderJobs() end)
+                local r_settings = {
+                    TargetDir = export_path,
+                    CustomName = unique_id,
+                    ExportAudio = false, -- Video-only from Resolve; ResolveTimelineProxyWorker muxes the exact selected-tracks WAV via FFmpeg
+                    ExportVideo = true,
+                    SelectAllFrames = true,
+                    ReplaceExistingFilesInPlace = true,
+                }
+                if use_scaled then
+                    r_settings.FormatWidth = 640
+                    r_settings.FormatHeight = 360
+                end
+                pcall(function() proj:SetRenderSettings(r_settings) end)
+                local job_id = proj:AddRenderJob()
+                if job_id and job_id ~= "" then
+                    local started = false
+                    local ok_s, res_s = pcall(function() return proj:StartRendering(job_id) end)
+                    if ok_s and (res_s == true or res_s == 1) then
+                        started = true
+                    else
+                        local ok_s2, res_s2 = pcall(function() return proj:StartRendering() end)
+                        if ok_s2 and (res_s2 == true or res_s2 == 1) then
+                            started = true
+                        end
+                    end
+                    if started then
+                        print("[BadWords Bridge] Video proxy started: format=" .. tostring(cand.fmt_arg) .. " codec=" .. tostring(cand.codec_id) .. " scaled=" .. tostring(use_scaled))
+                        return {
+                            job_id = job_id,
+                            export_path = export_path,
+                            unique_id = unique_id,
+                            format = tostring(cand.fmt_arg or ""),
+                            codec = tostring(cand.codec_id or ""),
+                            ext = tostring(cand.ext or ""),
+                        }, nil
+                    end
+                    pcall(function() proj:DeleteRenderJob(job_id) end)
+                    last_err = "Resolve refused to start video render (format=" .. tostring(cand.fmt_arg) .. ", codec=" .. tostring(cand.codec_id) .. ")"
+                else
+                    last_err = "Failed to add video render job (format=" .. tostring(cand.fmt_arg) .. ", codec=" .. tostring(cand.codec_id) .. ")"
+                end
+            end
         end
     end
 
-    if not started then
-        pcall(function() proj:DeleteRenderJob(job_id) end)
-        pcall(function() res_app:OpenPage("edit") end)
-        return nil, "Resolve refused to start video render (format=" .. tostring(used_fmt) .. ", codec=" .. tostring(used_codec) .. ")"
-    end
-
-    return {
-        job_id = job_id,
-        export_path = export_path,
-        unique_id = unique_id,
-        format = tostring(used_fmt or ""),
-        codec = tostring(used_codec or ""),
-        ext = tostring(used_ext or ""),
-    }, nil
+    pcall(function() res_app:OpenPage("edit") end)
+    return nil, last_err
 end
 
 handlers.StartVideoProxyRender = function(req)

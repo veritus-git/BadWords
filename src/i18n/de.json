@@ -686,5 +686,8 @@
     "ctx_reset_silence_auto": "Auf automatische Stille zurücksetzen",
     "ctx_restore_silence_auto": "Automatische Stille wiederherstellen",
     "ctx_add_silence_here": "Stilleblock hier hinzufügen",
-    "tt_chunking_requires_segmented": "Gilt nur für den Anzeigemodus Segmentierte Blöcke."
+    "tt_chunking_requires_segmented": "Gilt nur für den Anzeigemodus Segmentierte Blöcke.",
+    "lbl_export_nle_audio_notice": "Die Quelldatei ({exts}) wird von DaVinci Resolve und vielen Schnittprogrammen nicht nativ unterstützt. Lassen Sie die automatische Konvertierung aktiv, damit die Timeline auf kompatible 48-kHz-.wav-Kopien verweist.",
+    "lbl_export_convert_nle_wav": "Nicht unterstütztes Audio in .wav für NLE umwandeln",
+    "tt_export_convert_nle_wav": "Schnittprogramme wie DaVinci Resolve und Premiere Pro lehnen .ogg-, .opus- und .wma-Dateien ab oder zeigen sie offline an. Wenn aktiviert, speichert BadWords 48-kHz-24-Bit-PCM-.wav-Kopien neben der exportierten Timeline und verknüpft sie automatisch."
 }

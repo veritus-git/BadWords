@@ -1273,10 +1273,11 @@ class AudioPreviewWidget(QFrame):
 
         # Discover source video file (e.g. from DaVinci timeline, project snapshot, or preview proxy)
         snap = getattr(self.main_window, "_transcription_source", None) or {}
+        snap_type = snap.get("source_type")
         source_files = list(snap.get("source_files") or [])
         video_file = None
 
-        # 0. Check for preview proxy generated for standalone / multi-clip mode
+        # 0. Check for preview proxy generated for standalone / current active session ONLY
         proxy_path = None
         if words and len(words) > 0:
             proxy_path = words[0].get("proxy_video_path")
@@ -1294,40 +1295,27 @@ class AudioPreviewWidget(QFrame):
                         video_file = sf
                         break
 
-        # Fallback 1: Query resolve_handler for timeline source files if snap was empty or missing video
-        if not video_file and self.main_window and getattr(self.main_window, "resolve_handler", None):
+        # Fallback 1: Query resolve_handler ONLY when this session's source is a DaVinci Resolve timeline
+        # (NEVER leak Resolve timeline video/audio into a File Mode session!)
+        if not video_file and snap_type == "resolve" and self.main_window and getattr(self.main_window, "resolve_handler", None):
             tl_name = snap.get("timeline_name")
-            try:
-                resolved_files = self.main_window.resolve_handler.get_timeline_source_files(tl_name)
-                for sf in (resolved_files or []):
-                    if sf and os.path.isfile(sf):
-                        ext = os.path.splitext(sf)[1].lower()
-                        if ext in (".mov", ".mp4", ".m4v", ".mkv", ".avi", ".webm"):
-                            video_file = sf
-                            source_files.append(sf)
-                            break
-                if source_files:
-                    snap["source_files"] = source_files
-                    self.main_window._transcription_source = snap
-            except Exception as _e:
-                pass
-
-        # Fallback 2: Check adjacent directory of audio_path for matching video footage
-        if not video_file and audio_path:
-            audio_dir = os.path.dirname(audio_path)
-            if os.path.isdir(audio_dir):
+            if tl_name:
                 try:
-                    for fname in os.listdir(audio_dir):
-                        ext = os.path.splitext(fname)[1].lower()
-                        if ext in (".mov", ".mp4", ".m4v", ".mkv", ".webm"):
-                            cand = os.path.join(audio_dir, fname)
-                            if os.path.isfile(cand) and os.path.getsize(cand) > 1024 * 1024:
-                                video_file = cand
+                    resolved_files = self.main_window.resolve_handler.get_timeline_source_files(tl_name)
+                    for sf in (resolved_files or []):
+                        if sf and os.path.isfile(sf):
+                            ext = os.path.splitext(sf)[1].lower()
+                            if ext in (".mov", ".mp4", ".m4v", ".mkv", ".avi", ".webm"):
+                                video_file = sf
+                                source_files.append(sf)
                                 break
-                except Exception:
+                    if source_files:
+                        snap["source_files"] = source_files
+                        self.main_window._transcription_source = snap
+                except Exception as _e:
                     pass
 
-        if snap.get("source_type") == "file" or proxy_path:
+        if snap_type == "file" or proxy_path:
             sf_list = list(snap.get("source_files") or [])
             if len(sf_list) == 1:
                 clip_name = os.path.basename(sf_list[0])

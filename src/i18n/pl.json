@@ -686,5 +686,8 @@
     "ctx_reset_silence_auto": "Przywróć automatyczną ciszę",
     "ctx_restore_silence_auto": "Przywróć automatyczną ciszę",
     "ctx_add_silence_here": "Dodaj blok ciszy tutaj",
-    "tt_chunking_requires_segmented": "Dotyczy tylko trybu wyświetlania Bloków segmentowych."
+    "tt_chunking_requires_segmented": "Dotyczy tylko trybu wyświetlania Bloków segmentowych.",
+    "lbl_export_nle_audio_notice": "Plik źródłowy ({exts}) nie jest obsługiwany natywnie przez DaVinci Resolve ani wiele programów NLE. Zostaw poniższą konwersję włączoną, aby wyeksportowana oś wskazywała na zgodne kopie .wav (48 kHz).",
+    "lbl_export_convert_nle_wav": "Konwertuj nieobsługiwane audio do .wav dla NLE",
+    "tt_export_convert_nle_wav": "Programy montażowe takie jak DaVinci Resolve i Premiere Pro odrzucają pliki .ogg, .opus i .wma albo pokazują je jako Offline. Gdy ta opcja jest włączona, BadWords zapisuje obok wyeksportowanej osi kopie .wav (48 kHz, 24-bit PCM) i automatycznie podpina je w pliku osi czasu."
 }
