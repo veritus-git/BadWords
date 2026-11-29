@@ -227,6 +227,16 @@ class WaveformTimelineWidget(QWidget):
         # Pre-rendered cache
         self._waveform_pixmap: Optional[QPixmap] = None
         self._needs_pixmap_rebuild: bool = True
+        self._bg_backdrop_pixmap: Optional[QPixmap] = None
+        self._bg_backdrop_key: Optional[tuple] = None
+        self._wf_unit_pixmap: Optional[QPixmap] = None
+        self._wf_unit_key: Optional[tuple] = None
+
+        self._track_clip_height_f: float = float(self._track_clip_height)
+        self._save_height_timer = QTimer(self)
+        self._save_height_timer.setSingleShot(True)
+        self._save_height_timer.setInterval(350)
+        self._save_height_timer.timeout.connect(self._flush_track_height_pref)
 
         # High-precision Horizontal ScrollBar for silky panning when zoomed in
         from PySide6.QtWidgets import QScrollBar, QPushButton, QHBoxLayout
@@ -370,6 +380,8 @@ class WaveformTimelineWidget(QWidget):
     ) -> None:
         """Sets pre-computed waveform peak data and refreshes the display."""
         self._peaks = peaks
+        self._wf_unit_pixmap = None
+        self._wf_unit_key = None
         if audio_path is not None:
             self._audio_path = audio_path
         if clip_name:
@@ -405,6 +417,10 @@ class WaveformTimelineWidget(QWidget):
         """Resets waveform data, zoom, and viewport cleanly when starting a brand-new analysis."""
         self._audio_path = None
         self._peaks = None
+        self._wf_unit_pixmap = None
+        self._wf_unit_key = None
+        self._bg_backdrop_pixmap = None
+        self._bg_backdrop_key = None
         self._words_data = []
         self._cut_ranges.clear()
         self._timeline_segments = []
@@ -746,22 +762,29 @@ class WaveformTimelineWidget(QWidget):
                     pass
             self.scroll_to_time(self._playhead_time - vis_dur * 0.15)
 
-    def adjust_track_height(self, delta_px: int) -> None:
+    def adjust_track_height(self, delta_px: float) -> None:
         """DaVinci Resolve Shift+Scroll vertical track height zoom inside the timeline workspace."""
         ruler = self._get_ruler_rect()
         sb_h = float(config.S(14)) if (hasattr(self, 'scrollbar') and self.scrollbar.isVisible()) else float(config.S(6))
-        avail_h = max(config.S(54), int(self.height() - (ruler.bottom() + config.S(4)) - sb_h))
-        min_h = config.S(54)
-        new_h = max(min_h, min(avail_h, int(self._track_clip_height + delta_px)))
+        avail_h = float(max(config.S(54), int(self.height() - (ruler.bottom() + config.S(4)) - sb_h)))
+        min_h = float(config.S(54))
+        cur_f = float(getattr(self, "_track_clip_height_f", float(self._track_clip_height)))
+        new_f = max(min_h, min(avail_h, cur_f + float(delta_px)))
+        self._track_clip_height_f = new_f
+        new_h = int(round(new_f))
         if new_h != self._track_clip_height:
             self._track_clip_height = new_h
             self._needs_pixmap_rebuild = True
             self.update()
-            if self.main_window and hasattr(self.main_window, "engine") and self.main_window.engine:
-                try:
-                    self.main_window.engine.save_preferences({"timeline_track_height": int(self._track_clip_height)})
-                except Exception:
-                    pass
+            self._save_height_timer.start()
+
+    def _flush_track_height_pref(self) -> None:
+        """Persists vertical track height lazily after Shift+Scroll gestures finish."""
+        if self.main_window and hasattr(self.main_window, "engine") and self.main_window.engine:
+            try:
+                self.main_window.engine.save_preferences({"timeline_track_height": int(self._track_clip_height)})
+            except Exception:
+                pass
 
     def set_clip_info(self, clip_name: str, duration: Optional[float] = None) -> None:
         """Updates clip label or duration badge."""
@@ -786,6 +809,10 @@ class WaveformTimelineWidget(QWidget):
         self._line_hitboxes.clear()
         self._word_span_hitboxes.clear()
         self._peaks = None
+        self._wf_unit_pixmap = None
+        self._wf_unit_key = None
+        self._bg_backdrop_pixmap = None
+        self._bg_backdrop_key = None
         self._audio_path = None
         self._duration = 0.0
         self._playhead_time = 0.0
@@ -982,6 +1009,8 @@ class WaveformTimelineWidget(QWidget):
                 and (prev_dur <= 0.0 or abs(peaks.duration - prev_dur) <= 1.5)
             )
             self._peaks = peaks
+            self._wf_unit_pixmap = None
+            self._wf_unit_key = None
             self._duration = peaks.duration
             self._recalculate_cut_ranges()
             if preserve_view and self._duration > 0:
@@ -1132,7 +1161,8 @@ class WaveformTimelineWidget(QWidget):
         """
         Pre-renders the Time Ruler, background grid, Fairlight clip background, vectorized NumPy waveform
         silhouette, cut hatching, and bottom clip badge into a QPixmap.
-        Fast vectorized NumPy executes in ~1ms, keeping zoom/pan silky smooth at 60-144 FPS.
+        Caches horizontal backdrop & unit-height waveform silhouette separately so vertical Shift+Scroll
+        executes in <1ms without re-running NumPy reduction or QPolygonF construction.
         """
         w = max(1, self.width())
         h = max(1, self.height())
@@ -1145,6 +1175,7 @@ class WaveformTimelineWidget(QWidget):
         painter = QPainter(pixmap)
         painter.setRenderHint(QPainter.Antialiasing, True)
         painter.setRenderHint(QPainter.TextAntialiasing, True)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
 
         ruler_rect = self._get_ruler_rect()
         work_rect = self._get_work_rect()
@@ -1159,9 +1190,29 @@ class WaveformTimelineWidget(QWidget):
         t_start = self._view_start_time
         t_end = t_start + vis_dur
 
-        # 1. Neutral dark charcoal timeline track well + Top Time Ruler + Background Grid
-        painter.fillRect(QRectF(0, 0, w, h), QColor("#181818"))
-        self._paint_time_ruler(painter, ruler_rect, vis_dur, t_start, work_rect=work_rect)
+        # 1. Neutral dark charcoal timeline track well + Top Time Ruler + Background Grid (cached horizontally)
+        bg_key = (
+            w,
+            h,
+            round(float(dpr), 3),
+            round(float(self._duration), 6),
+            round(float(t_start), 6),
+            round(float(vis_dur), 6),
+            int(hasattr(self, "scrollbar") and self.scrollbar.isVisible()),
+        )
+        if self._bg_backdrop_pixmap is None or self._bg_backdrop_key != bg_key:
+            bg_pm = QPixmap(int(w * dpr), int(h * dpr))
+            bg_pm.setDevicePixelRatio(dpr)
+            bg_pm.fill(Qt.transparent)
+            bg_p = QPainter(bg_pm)
+            bg_p.setRenderHint(QPainter.Antialiasing, True)
+            bg_p.setRenderHint(QPainter.TextAntialiasing, True)
+            bg_p.fillRect(QRectF(0, 0, w, h), QColor("#181818"))
+            self._paint_time_ruler(bg_p, ruler_rect, vis_dur, t_start, work_rect=work_rect)
+            bg_p.end()
+            self._bg_backdrop_pixmap = bg_pm
+            self._bg_backdrop_key = bg_key
+        painter.drawPixmap(0, 0, self._bg_backdrop_pixmap)
 
         # 2. Fairlight Audio Clip Ribbon
         clip_path = QPainterPath()
@@ -1199,77 +1250,100 @@ class WaveformTimelineWidget(QWidget):
 
         # 4. Subtle horizontal audio midline (0dB baseline)
         mid_y = ry + rh / 2.0
-        half_h = (rh / 2.0) * 0.64
-
         midline_pen = QPen(QColor(22, 54, 38, 140), 1.0, Qt.SolidLine)
         painter.setPen(midline_pen)
         painter.drawLine(QPointF(rx, mid_y), QPointF(rx + rw, mid_y))
 
-        # 5. Vectorized NumPy Waveform Silhouette (10-30x faster than Python per-pixel loop)
+        # 5. Cached Vectorized NumPy Waveform Silhouette (rebuilt ONLY on horizontal pan/zoom or width/peaks change)
         if self._peaks is not None and self._peaks.num_points > 0 and self._duration > 0:
-            num_cols = max(1, int(rw))
-            pts_per_sec = float(self._peaks.points_per_second)
-            total_pts = int(self._peaks.num_points)
-            peaks_max = np.asarray(self._peaks.peaks_max, dtype=np.float32)
-            peaks_min = np.asarray(self._peaks.peaks_min, dtype=np.float32)
+            wf_ref_h = max(256, int(work_rect.height()))
+            wf_key = (
+                id(self._peaks),
+                int(self._peaks.num_points),
+                int(round(rw)),
+                wf_ref_h,
+                round(float(dpr), 3),
+                round(float(t_start), 6),
+                round(float(vis_dur), 6),
+            )
+            if self._wf_unit_pixmap is None or self._wf_unit_key != wf_key:
+                num_cols = max(1, int(rw))
+                pts_per_sec = float(self._peaks.points_per_second)
+                total_pts = int(self._peaks.num_points)
+                peaks_max = np.asarray(self._peaks.peaks_max, dtype=np.float32)
+                peaks_min = np.asarray(self._peaks.peaks_min, dtype=np.float32)
 
-            dt_per_pixel = vis_dur / float(num_cols)
-            cols = np.arange(num_cols, dtype=np.float64)
-            x_vals = rx + cols + 0.5
+                dt_per_pixel = vis_dur / float(num_cols)
+                cols = np.arange(num_cols, dtype=np.float64)
+                x_vals = cols + 0.5
 
-            if (dt_per_pixel * pts_per_sec) < 1.5:
-                exact_idx = np.clip((t_start + (cols + 0.5) * dt_per_pixel) * pts_per_sec, 0.0, float(total_pts - 1))
-                idx0 = np.floor(exact_idx).astype(np.int64)
-                idx1 = np.minimum(total_pts - 1, idx0 + 1)
-                frac = (exact_idx - idx0).astype(np.float32)
-                v_max = (1.0 - frac) * peaks_max[idx0] + frac * peaks_max[idx1]
-                v_min = (1.0 - frac) * peaks_min[idx0] + frac * peaks_min[idx1]
-            else:
-                edges = np.linspace(t_start * pts_per_sec, t_end * pts_per_sec, num_cols + 1)
-                starts = np.clip(np.floor(edges[:-1]).astype(np.int64), 0, total_pts - 1)
-                ends = np.clip(np.ceil(edges[1:]).astype(np.int64), starts + 1, total_pts)
-                # Fast reduceat when monotonic; safe fallback if any duplicate start
-                if num_cols > 1 and np.all(starts[1:] > starts[:-1]):
-                    v_max = np.maximum.reduceat(peaks_max, starts)
-                    v_min = np.minimum.reduceat(peaks_min, starts)
-                    # Clamp last bin to ends[-1]
-                    if ends[-1] < total_pts and ends[-1] > starts[-1]:
-                        v_max[-1] = float(np.max(peaks_max[starts[-1]:ends[-1]]))
-                        v_min[-1] = float(np.min(peaks_min[starts[-1]:ends[-1]]))
+                if (dt_per_pixel * pts_per_sec) < 1.5:
+                    exact_idx = np.clip((t_start + (cols + 0.5) * dt_per_pixel) * pts_per_sec, 0.0, float(total_pts - 1))
+                    idx0 = np.floor(exact_idx).astype(np.int64)
+                    idx1 = np.minimum(total_pts - 1, idx0 + 1)
+                    frac = (exact_idx - idx0).astype(np.float32)
+                    v_max = (1.0 - frac) * peaks_max[idx0] + frac * peaks_max[idx1]
+                    v_min = (1.0 - frac) * peaks_min[idx0] + frac * peaks_min[idx1]
                 else:
-                    exact_idx = np.clip((t_start + (cols + 0.5) * dt_per_pixel) * pts_per_sec, 0.0, float(total_pts - 1)).astype(np.int64)
-                    v_max = peaks_max[exact_idx]
-                    v_min = peaks_min[exact_idx]
+                    edges = np.linspace(t_start * pts_per_sec, t_end * pts_per_sec, num_cols + 1)
+                    starts = np.clip(np.floor(edges[:-1]).astype(np.int64), 0, total_pts - 1)
+                    ends = np.clip(np.ceil(edges[1:]).astype(np.int64), starts + 1, total_pts)
+                    if num_cols > 1 and np.all(starts[1:] > starts[:-1]):
+                        v_max = np.maximum.reduceat(peaks_max, starts)
+                        v_min = np.minimum.reduceat(peaks_min, starts)
+                        if ends[-1] < total_pts and ends[-1] > starts[-1]:
+                            v_max[-1] = float(np.max(peaks_max[starts[-1]:ends[-1]]))
+                            v_min[-1] = float(np.min(peaks_min[starts[-1]:ends[-1]]))
+                    else:
+                        exact_idx = np.clip((t_start + (cols + 0.5) * dt_per_pixel) * pts_per_sec, 0.0, float(total_pts - 1)).astype(np.int64)
+                        v_max = peaks_max[exact_idx]
+                        v_min = peaks_min[exact_idx]
 
-            abs_max = np.abs(v_max)
-            abs_min = np.abs(v_min)
-            quiet = (abs_max < 0.002) & (abs_min < 0.002)
-            s_max = np.where(abs_max < 1e-4, 0.0, np.sign(v_max) * np.power(np.maximum(abs_max, 1e-8), 0.65))
-            s_min = np.where(abs_min < 1e-4, 0.0, np.sign(v_min) * np.power(np.maximum(abs_min, 1e-8), 0.65))
-            s_max = np.where(quiet, 0.003, s_max)
-            s_min = np.where(quiet, -0.003, s_min)
+                abs_max = np.abs(v_max)
+                abs_min = np.abs(v_min)
+                quiet = (abs_max < 0.002) & (abs_min < 0.002)
+                s_max = np.where(abs_max < 1e-4, 0.0, np.sign(v_max) * np.power(np.maximum(abs_max, 1e-8), 0.65))
+                s_min = np.where(abs_min < 1e-4, 0.0, np.sign(v_min) * np.power(np.maximum(abs_min, 1e-8), 0.65))
+                s_max = np.where(quiet, 0.003, s_max)
+                s_min = np.where(quiet, -0.003, s_min)
 
-            y_top = mid_y - (s_max * half_h)
-            y_bot = mid_y - (s_min * half_h)
-            thin = (y_bot - y_top) < 1.0
-            y_top = np.where(thin, mid_y - 0.5, y_top)
-            y_bot = np.where(thin, mid_y + 0.5, y_bot)
+                ref_mid_y = float(wf_ref_h) / 2.0
+                ref_half_h = (float(wf_ref_h) / 2.0) * 0.64
+                y_top = ref_mid_y - (s_max * ref_half_h)
+                y_bot = ref_mid_y - (s_min * ref_half_h)
+                thin = (y_bot - y_top) < 1.0
+                y_top = np.where(thin, ref_mid_y - 0.5, y_top)
+                y_bot = np.where(thin, ref_mid_y + 0.5, y_bot)
 
-            x_list = x_vals.tolist()
-            yt_list = y_top.tolist()
-            yb_list = y_bot.tolist()
+                x_list = x_vals.tolist()
+                yt_list = y_top.tolist()
+                yb_list = y_bot.tolist()
 
-            wf_poly = QPolygonF()
-            wf_poly.reserve(num_cols * 2)
-            for xv, ytv in zip(x_list, yt_list):
-                wf_poly.append(QPointF(xv, ytv))
-            for idx_r in range(num_cols - 1, -1, -1):
-                wf_poly.append(QPointF(x_list[idx_r], yb_list[idx_r]))
+                wf_poly = QPolygonF()
+                wf_poly.reserve(num_cols * 2)
+                for xv, ytv in zip(x_list, yt_list):
+                    wf_poly.append(QPointF(xv, ytv))
+                for idx_r in range(num_cols - 1, -1, -1):
+                    wf_poly.append(QPointF(x_list[idx_r], yb_list[idx_r]))
 
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(QBrush(QColor("#f0fcf6")))
-            painter.drawPolygon(wf_poly)
+                wf_pm = QPixmap(int(max(1.0, rw) * dpr), int(wf_ref_h * dpr))
+                wf_pm.setDevicePixelRatio(dpr)
+                wf_pm.fill(Qt.transparent)
+                wp = QPainter(wf_pm)
+                wp.setRenderHint(QPainter.Antialiasing, True)
+                wp.setPen(Qt.NoPen)
+                wp.setBrush(QBrush(QColor("#f0fcf6")))
+                wp.drawPolygon(wf_poly)
+                wp.end()
 
+                self._wf_unit_pixmap = wf_pm
+                self._wf_unit_key = wf_key
+
+            painter.drawPixmap(
+                QRectF(rx, ry, rw, rh),
+                self._wf_unit_pixmap,
+                QRectF(0.0, 0.0, max(1.0, rw) * dpr, float(wf_ref_h) * dpr),
+            )
             painter.setPen(QPen(QColor("#f0fcf6"), 1.0))
             painter.drawLine(QPointF(rx, mid_y), QPointF(rx + rw, mid_y))
 
@@ -1422,7 +1496,7 @@ class WaveformTimelineWidget(QWidget):
                         painter.setPen(QColor(245, 245, 245, 220))
                         painter.drawText(QPointF(cx0 + float(config.S(6)), ry + rh - float(config.S(6))), elided_name)
         else:
-            clip_label = self._clip_name
+            clip_label = str(self._clip_name) if self._clip_name else ""
             if clip_label:
                 painter.setPen(QColor(245, 245, 245, 230))
                 painter.drawText(QPointF(rx + float(config.S(8)), ry + rh - float(config.S(6))), clip_label)
@@ -1471,7 +1545,7 @@ class WaveformTimelineWidget(QWidget):
         # 1. Shift + Wheel -> Vertical Audio Track Height Zoom (DaVinci Resolve 1:1)
         if (mods & Qt.ShiftModifier) and not (mods & Qt.ControlModifier):
             steps = wheel_delta / 120.0
-            self.adjust_track_height(int(round(steps * config.S(16))))
+            self.adjust_track_height(steps * float(config.S(16)))
             event.accept()
             return
 

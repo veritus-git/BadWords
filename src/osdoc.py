@@ -1256,8 +1256,14 @@ class OSDoctor:
 
                                 should_write = force or not os.path.isfile(lua_file)
                                 if not should_write and os.path.isfile(lua_file):
-                                    if os.path.getmtime(lua_src) > os.path.getmtime(lua_file):
-                                        should_write = True
+                                    try:
+                                        with open(lua_file, "r", encoding="utf-8") as ef:
+                                            existing_lua = ef.read()
+                                        if "__BADWORDS_INSTALL_DIR__" in existing_lua or "__BADWORDS_SHORT_INSTALL_DIR__" in existing_lua or existing_lua != l_code:
+                                            should_write = True
+                                    except Exception:
+                                        if os.path.getmtime(lua_src) > os.path.getmtime(lua_file):
+                                            should_write = True
                                 if should_write:
                                     with open(lua_file, "w", encoding="utf-8") as lf:
                                         lf.write(l_code)

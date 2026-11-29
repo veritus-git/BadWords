@@ -685,6 +685,99 @@ class TestPre420ResolveAndUIFixes(unittest.TestCase):
                 self.assertTrue(out_png.is_file() and out_png.stat().st_size > 1000)
                 dlg.close()
 
+    # ── 10. Shift+Scroll 180Hz vertical track height perf + Bridge sync self-heal ─
+    def test_10_shift_scroll_perf_and_bridge_sync_self_heal(self):
+        import time
+        import numpy as np
+        from gui.components.waveform_timeline import WaveformTimelineWidget, WaveformPeaks
+        from api.resolve_bridge import ResolveBridgeClient
+        from osdoc import OSDoctor
+
+        # 10A. Shift+Scroll vertical zoom: zero synchronous save_preferences during scroll + <5ms per rebuild
+        save_calls = []
+        mock_engine = MagicMock()
+        mock_engine.load_preferences.return_value = {}
+        mock_engine.save_preferences.side_effect = lambda d: save_calls.append(dict(d))
+        mock_mw = MagicMock()
+        mock_mw.engine = mock_engine
+        mock_mw._is_live_transcribing = False
+        mock_mw.txt.side_effect = lambda k, d="": d or k
+
+        w = WaveformTimelineWidget(main_window=mock_mw)
+        w._clip_name = "eng.wav"
+        w.resize(1800, 260)
+        n = 48000
+        w._peaks = WaveformPeaks(
+            peaks_max=np.random.uniform(0.05, 0.9, n).astype(np.float32),
+            peaks_min=-np.random.uniform(0.05, 0.9, n).astype(np.float32),
+            peaks_rms=np.random.uniform(0.02, 0.5, n).astype(np.float32),
+            duration=480.0,
+            points_per_second=100.0,
+        )
+        w._duration = 480.0
+        w._rebuild_waveform_pixmap()
+
+        t0 = time.perf_counter()
+        for i in range(25):
+            w.adjust_track_height(10.0 if (i % 2 == 0) else -6.0)
+            w._rebuild_waveform_pixmap()
+        avg_ms = (time.perf_counter() - t0) / 25.0 * 1000.0
+        self.assertLess(avg_ms, 5.0, f"Shift+Scroll rebuild too slow ({avg_ms:.2f}ms/frame)")
+        self.assertEqual(save_calls, [], "Shift+Scroll must debounce save_preferences, never fsync per wheel tick!")
+        w._flush_track_height_pref()
+        self.assertEqual(len(save_calls), 1)
+        self.assertIn("timeline_track_height", save_calls[0])
+
+        w.show()
+        _APP.processEvents()
+        out_png = self.artifacts_dir / "waveform_vertical_stretch.png"
+        w.grab().save(str(out_png))
+        self.assertTrue(out_png.is_file() and out_png.stat().st_size > 1000)
+        w.deleteLater()
+
+        # 10B. sync_resolve_scripts repairs newer BadWords Bridge.lua if raw placeholder leaked into file
+        with tempfile.TemporaryDirectory() as td:
+            util_dir = Path(td) / "Utility"
+            util_dir.mkdir(parents=True, exist_ok=True)
+            lua_dest = util_dir / "BadWords Bridge.lua"
+            # Write raw unsubstituted template with a future mtime
+            raw_tmpl = (ROOT / "setupfiles" / "BadWords Bridge.lua").read_text(encoding="utf-8")
+            self.assertIn("__BADWORDS_INSTALL_DIR__", raw_tmpl)
+            lua_dest.write_text(raw_tmpl, encoding="utf-8")
+
+            doc = OSDoctor.__new__(OSDoctor)
+            doc.is_dev = False
+            doc.is_win = False
+            doc.is_linux = True
+            doc.is_mac = False
+            doc.install_dir = str(Path(td) / "app" / "src")
+            Path(doc.install_dir).mkdir(parents=True, exist_ok=True)
+            doc.get_resolve_edition_info = MagicMock(return_value={"edition": "Free", "version": "21.0"})
+            doc.get_resolve_script_utility_dirs = MagicMock(return_value=[str(util_dir)])
+            doc._find_setupfile = lambda name: str(ROOT / "setupfiles" / name)
+            doc.generate_davinci_wrapper_content = lambda: ""
+
+            doc.sync_resolve_scripts(force=False)
+            healed = lua_dest.read_text(encoding="utf-8")
+            self.assertNotIn("__BADWORDS_INSTALL_DIR__", healed)
+            self.assertIn(doc.install_dir, healed)
+
+            # 10C. ResolveBridgeClient discovers Fusion/Scripts/Utility/bridge on Linux/Windows too
+            util_bridge = util_dir / "bridge"
+            util_bridge.mkdir(parents=True, exist_ok=True)
+            (util_bridge / "bridge_status.json").write_text('{"status":"online"}', encoding="utf-8")
+            with patch.object(
+                ResolveBridgeClient,
+                "get_fusion_support_dirs",
+                return_value=[Path(td)],
+            ):
+                # Path(td)/Fusion/Scripts/Utility/bridge -> create matching subdir
+                fus_bridge = Path(td) / "Fusion" / "Scripts" / "Utility" / "bridge"
+                fus_bridge.mkdir(parents=True, exist_ok=True)
+                (fus_bridge / "bridge_status.json").write_text('{"status":"online"}', encoding="utf-8")
+                client = ResolveBridgeClient(install_dir=Path(td) / "empty_app")
+                self.assertEqual(client.mailbox_dir, fus_bridge)
+
 
 if __name__ == "__main__":
     unittest.main()

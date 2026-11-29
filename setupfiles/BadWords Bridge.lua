@@ -962,11 +962,14 @@ local function queue_and_start_video_proxy_render(proj, req)
     end
 
     local last_err = "Failed to start video render"
+    local max_attempts = 12
+    local attempts = 0
     for _, cand in ipairs(candidates) do
         local ok_call, ok_set = pcall(function()
             return proj:SetCurrentRenderFormatAndCodec(cand.fmt_arg, cand.codec_id)
         end)
         if ok_call and (ok_set == true or ok_set == 1) then
+            attempts = attempts + 1
             for _, use_scaled in ipairs({ true, false }) do
                 pcall(function() proj:DeleteAllRenderJobs() end)
                 local r_settings = {
@@ -1010,6 +1013,9 @@ local function queue_and_start_video_proxy_render(proj, req)
                 else
                     last_err = "Failed to add video render job (format=" .. tostring(cand.fmt_arg) .. ", codec=" .. tostring(cand.codec_id) .. ")"
                 end
+            end
+            if attempts >= max_attempts then
+                break
             end
         end
     end
@@ -1923,34 +1929,73 @@ print("[BadWords] Platform: " .. tostring(platform))
 print("[BadWords] Bridge ready. Waiting for BadWords desktop app...")
 print("=======================================================")
 
+-- Ensure single active Bridge instance so reloading Bridge replaces any previous loop cleanly
+local bridge_instance_id = "inst_1"
+pcall(function()
+    local c = (os and os.clock and os.clock()) or 0
+    local r = (math and math.random and math.random(100000, 999999)) or 123456
+    bridge_instance_id = tostring(math.floor(c * 1000)) .. "_" .. tostring(r)
+end)
+
+-- Combine startup status + instance token into a single Fusion SavePrefs call
+if fu then
+    for _ = 1, 5 do
+        local ok_s = pcall(function()
+            fu:SetPrefs("Global.BadWordsBridge.Instance", bridge_instance_id)
+            fu:SetPrefs("Global.BadWordsBridge.Status", "Online")
+            fu:SavePrefs()
+        end)
+        if ok_s then break end
+        bmd.wait(0.05)
+    end
+end
+
 -- Signal bridge status to trigger QFileSystemWatcher immediately on BadWords app
-bridge_write("Global.BadWordsBridge.Status", "Online")
 for _, d in ipairs(all_mailbox_dirs) do
-    pcall(function()
-        local f = io and io.open and io.open(d .. sep .. "bridge_status.json", "w")
-        if f then
-            f:write('{"status":"online"}')
-            f:close()
-        end
-    end)
+    if d and d ~= "" and not d:find("^__") then
+        pcall(function()
+            if bmd and bmd.createdir and not bmd.direxists(d) then
+                bmd.createdir(d)
+            end
+            local f = io and io.open and io.open(d .. sep .. "bridge_status.json", "w")
+            if f then
+                f:write('{"status":"online"}')
+                f:close()
+            end
+        end)
+    end
 end
 
 local quitServer = false
 local last_request_id = ""
+local instance_check_ticks = 0
 
 while not quitServer do
     bmd.wait(0.025)
-
-    local active_req_file = nil
-    for _, d in ipairs(all_mailbox_dirs) do
-        local cand = d .. sep .. "request.lua"
-        if bmd.fileexists(cand) then
-            active_req_file = cand
-            break
+    instance_check_ticks = instance_check_ticks + 1
+    if instance_check_ticks >= 40 then
+        instance_check_ticks = 0
+        if fu then
+            local ok_i, active_inst = pcall(function() return fu:GetPrefs("Global.BadWordsBridge.Instance") end)
+            if ok_i and type(active_inst) == "string" and active_inst ~= "" and active_inst ~= bridge_instance_id then
+                print("[BadWords] Superseded by newer Bridge instance, exiting cleanly.")
+                quitServer = true
+            end
         end
     end
-    if not active_req_file and fallback_request_file and bmd.fileexists(fallback_request_file) then
-        active_req_file = fallback_request_file
+
+    local active_req_file = nil
+    if not quitServer then
+        for _, d in ipairs(all_mailbox_dirs) do
+            local cand = d .. sep .. "request.lua"
+            if bmd.fileexists(cand) then
+                active_req_file = cand
+                break
+            end
+        end
+        if not active_req_file and fallback_request_file and bmd.fileexists(fallback_request_file) then
+            active_req_file = fallback_request_file
+        end
     end
 
     if active_req_file then

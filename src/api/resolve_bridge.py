@@ -108,6 +108,10 @@ class ResolveBridgeClient:
             candidates.append(sp / "src" / "bridge")
             candidates.append(sp / "bridge")
 
+        for support_dir in cls.get_fusion_support_dirs():
+            if support_dir:
+                candidates.append(support_dir / "Fusion" / "Scripts" / "Utility" / "bridge")
+
         if sys.platform == "darwin":
             for mas_resolve in get_macos_app_store_resolve_dirs():
                 mas_p = Path(mas_resolve)
