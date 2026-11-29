@@ -71,22 +71,47 @@ Reference implementation lives in `src/engine/experimental_asr.py`, `src/engine/
 8. **CompareEngine Phase G Technical Auto-Correction Preserved (`src/algorithms.py`)**:
    - Technical tokens (`is_tech`: paths, filenames, shortcuts, alphanumerics like `/etc/netplan`, `50-cloud-init.yaml`, `/usr/share/doc/netplan/examples/static.yaml`, `CTRL+K`) are allowed to merge across brief pauses and auto-correct to exact script spelling.
    - Regular non-technical words keep the silence/pause/ellipsis guard so aborted stutters (`ta...` + 1.5s pause + `Type`) stay separate and cuttable.
-9. **Apple Silicon `mlx-whisper` Full Parity (`src/engine/transcription.py`)**:
-   - Wire `use_mlx_for(device_mode)` into the SAME unified ASR v2 pipeline (Silero VAD + `LoopGuard` + `VADGuard` + phantom filter + `dedup_phantom_echo_words` + async `Wav2Vec2OnnxAligner` + adaptive waveform walker).
-   - Map parameters: `temperature=0.0`, `condition_on_previous_text=False`, `no_speech_threshold=0.70`, `logprob_threshold=-0.85`, `compression_ratio_threshold=2.6`, `word_timestamps=True`.
-   - Because `mlx_whisper.transcribe()` has no `hotwords=` kwarg, prepend `extract_hotwords_v2` before the verbatim prompt (`f"{hotwords}... {verbatim_prompt}"`), mirroring `faster-whisper`'s internal `get_prompt()` token layout.
+9. **Unified 4-Tier Transcription Backend Matrix (NVIDIA / AMD+Intel Vulkan / Apple Silicon MLX / CPU)**:
+   All 4 backends feed into the **exact same** Silero VAD (`8-22 s`) + `LoopGuard` + adaptive `VADGuard` + phantom filter + `dedup_phantom_echo_words` + `Wav2Vec2/MMS-FA ONNX` aligner + `Internal-Silence Guard` + adaptive waveform edge walker!
+   - **NVIDIA GPU (Windows & Linux)** -> **`faster-whisper` (CUDA `int8_float32` / `float16`)**:
+     - Proven `10.4x - 13.6x RT` on GTX 1080 Ti, best raw timestamps if ONNX ever falls back. If CUDA fails at runtime, fall back to `faster-whisper` CPU (reusing already-downloaded weights).
+   - **AMD & Intel GPU (Windows & Linux)** -> **`whisper.cpp` (`whisper-server` + Vulkan, `ggml-large-v3-q5_0.bin`, `1.08 GB` from `ggerganov/whisper.cpp`)**:
+     - Empirically verified `2026-11-29` head-to-head vs `faster-whisper CUDA` on GTX 1080 Ti (Pascal `fp16: 0`):
+       - **Load time**: **`0.60 s`** (10x faster than `faster-whisper`).
+       - **Verbatim match**: **`97.2%`** on `test_eng.ogg` (caught every stutter & all 4 retakes), **`86.5%`** on `test_pl.ogg` (all stutters & 4x retake), **`92.8%`** on `eng.wav` (nailed `/etc/netplan` & `01-netcfg.yaml` straight from prompt, zero `"Thank you"`).
+       - **Cut precision AFTER `wav2vec2 ONNX`**: median diff vs `faster-whisper + ONNX` = **`3.6 ms` (PL)** and **`5.3 ms` (EN)** (`91.6% - 95.3% <= 40 ms`)!
+       - **Speed**: `3.4x - 4.6x RT` even on old Pascal (`fp16: 0`) with `-dtw`; expected `8x - 15x RT` on modern AMD RX 6000/7000/9000 & Intel Arc (`fp16: 1`) and without `-dtw` when ONNX aligner is active!
+     - **CRITICAL `whisper.cpp` Implementation Rules**:
+       - **NEVER pass `-mc 0`** to `whisper-server` / `whisper-cli` (it zeroes out `--prompt` context and kills verbatim stutters!). Keep independent 8-22 s chunks with active `--prompt` (`f"{hotwords}... {verbatim_prompt}"`).
+       - **Glue BPE subword tokens**: `whisper-server` `verbose_json` returns raw BPE subwords (`" Da"`, `"V"`, `"inci"`). Concatenate tokens not starting with whitespace into whole words BEFORE passing to `wav2vec2/MMS-FA ONNX`.
+       - **Guard zero-width raw timestamps** (`end <= start`) before CTC grouping so `whisper.cpp` rough raw timestamps never trigger false `whisper_fallback`.
+       - **Skip `-dtw` when ONNX aligner is available** (only use segment/token spans + ONNX aligner for faster inference; enable `-dtw` only in offline no-ONNX fallback).
+       - Preload `whisper-server` ONCE on a free `127.0.0.1` ephemeral port, send 8-22 s WAV chunks over HTTP, and ALWAYS terminate the subprocess cleanly on completion/cancel/exit.
+   - **CPU-Only PCs (No supported GPU, Intel Macs, or AMD/Intel Vulkan runtime fallback)** -> **`whisper.cpp` (`whisper-server -ng`, `ggml-large-v3-q5_0.bin`, `1.08 GB`)**:
+     - Empirically verified `2026-11-29` on 6 CPU threads (`20 s` EN clip):
+       - **`whisper.cpp CPU (q5_0)`**: `0.50 s` load + `17.07 s` transcribe = **`17.57 s` (`1.17x RT`)**, `1.08 GB` model!
+       - **`faster-whisper CPU (int8)`**: `10.03 s` load + `20.92 s` transcribe = **`30.95 s` (`0.96x RT`)**, `3.1 GB` model!
+     - `whisper.cpp -ng` is **faster**, **20x quicker to start**, uses **3x less disk & RAM**, and **reuses the exact same `1.08 GB` file** on AMD/Intel Vulkan fallback (zero re-download!).
+   - **Apple Silicon Macs (M1-M5)** -> **`mlx-whisper` (Apple GPU)**:
+     - Map parameters: `temperature=0.0`, `condition_on_previous_text=False`, `no_speech_threshold=0.70`, `logprob_threshold=-0.85`, `compression_ratio_threshold=2.6`, `word_timestamps=True`, hotwords prepended to `initial_prompt` (`f"{hotwords}... {verbatim_prompt}"`).
 
 ---
 
 ## 3. Installer, Self-Heal & Model Distribution Upgrades
 
-1. **Zero Dev-File Reliance**: Installer (`installer/src/engine.rs` and `setupfiles/setup.py`) and startup self-heal (`src/startup/`) must actively verify and auto-install every required runtime package on Windows, Linux, and macOS (including Apple Silicon):
-   - Verify/install `onnxruntime` explicitly (not relying solely on transitive `faster-whisper` deps, especially on MLX Macs).
-   - Verify/install lightweight pure-Python romanization/number packages (`anyascii`, `num2words`) if used for MMS-FA.
-2. **In-App Automatic ONNX Aligner Download**:
-   - Reuse BadWords' existing `huggingface_hub` download + progress UI (`download_whisper_model_interactive` pattern, Windows symlink-safe `_HF_WIN_NO_SYMLINK_SNIPPET`, `models/aligners/` cache inside `self.models_dir`).
-   - Show clear localized status text (`status_downloading_aligner` across all 11 i18n JSONs).
-   - Update disk-space estimates in `installer/src/engine.rs` if needed (`+100 MB` EN / `+320 MB` multilingual).
+1. **Zero Dev-File Reliance & Hardware Tier Detection (`installer/src/engine.rs`, `setupfiles/setup.py`, `src/osdoc.py`, `src/startup/`)**:
+   - Add **`HardwareTier::VulkanGpu`** (AMD Radeon / Intel Arc / Vulkan-capable GPUs on Windows & Linux) alongside `NvidiaCuda`, `AppleSilicon`, and `StandardCpu`.
+   - Explicitly verify & auto-install `onnxruntime` (+ lightweight pure-Python romanizer/number packages like `anyascii`, `num2words` for MMS-FA) on Windows, Linux, and macOS (including Apple Silicon!).
+   - For `VulkanGpu` and `StandardCpu` (Windows & Linux), installer/self-heal downloads prebuilt **`whisper-server` + `libggml-vulkan`** binaries into `bin/whisper_cpp/` (hosted/mirrored as pinned MIT release assets on `veritus-git/BadWords` or `lemonade-sdk/whisper.cpp-rocm`, zero user-side C++ compilation!).
+   - Keep `faster-whisper` installed for `NvidiaCuda` (and for `Silero VAD` ONNX across platforms, or load Silero VAD ONNX directly via `onnxruntime` so non-NVIDIA installs stay even lighter!).
+2. **In-App Automatic Model & ONNX Aligner Downloads**:
+   - Reuse BadWords' existing `huggingface_hub` download + progress UI (`download_whisper_model_interactive` pattern, Windows symlink-safe `_HF_WIN_NO_SYMLINK_SNIPPET`):
+     - `faster-whisper` (NVIDIA): `large-v3` (`~3.1 GB`)
+     - `whisper.cpp` (AMD/Intel Vulkan & CPU): `ggerganov/whisper.cpp` -> `ggml-large-v3-q5_0.bin` (`1.08 GB`)
+     - `mlx-whisper` (Apple Silicon): `mlx-community/whisper-large-v3-mlx`
+     - ONNX Aligner: `onnx-community/wav2vec2-base-960h-ONNX` (`95.2 MB`, EN) + `onnx-community/mms-300m-1130-forced-aligner-ONNX` (`317.3 MB`, non-EN on demand) cached in `models/aligners/`.
+   - Show clear localized status text (`status_downloading_aligner` across all 11 i18n JSONs) and degrade gracefully offline (`+133 ms` Whisper fallback, never hard-crash!).
+   - Update disk-space estimates in `installer/src/engine.rs` (`~8.5-9 GB` NVIDIA CUDA, `~4-5 GB` AMD/Intel Vulkan & CPU with `q5_0`, `~6 GB` Apple Silicon MLX).
 
 ---
 
@@ -124,13 +149,13 @@ Reference implementation lives in `src/engine/experimental_asr.py`, `src/engine/
 - When Whisper/aligner merged multiple spoken words or a stutter under a single token (e.g., `"file"` spanning 2 seconds hiding `"file and it..."`), allow the user to **split that token** into 2+ words (entering the separated words, distributing initial boundaries proportionally or via local waveform energy, and immediately letting the user drag/fine-tune the split boundaries on the waveform).
 
 ### 4G. Website, GitHub README & Installer Hardware Requirements Update
-- Because **`Whisper large-v3`** (~3.1 GB) + **ONNX Aligner** (`95 MB` EN / `317 MB` non-EN MMS-FA) become the default out-of-the-box setup, update **Minimum & Recommended System Requirements** across:
+- Because **`Whisper large-v3`** + **ONNX Aligner** (`95 MB` EN / `317 MB` non-EN MMS-FA) become the default out-of-the-box setup (with **universal GPU support** via CUDA, Vulkan for AMD/Intel, and MLX for Apple Silicon, plus `whisper.cpp q5_0` for CPU-only PCs!), update **Minimum & Recommended System Requirements** across:
   - `website/` (landing page + `/download/{windows,mac,linux}`),
   - `README.md` on GitHub,
-  - Disk-space calculations in `installer/src/engine.rs` (`~6 GB` CPU/macOS, `~9 GB` NVIDIA CUDA).
+  - Disk-space calculations in `installer/src/engine.rs` (`~9 GB` NVIDIA CUDA, `~4.5-5 GB` AMD/Intel Vulkan & CPU `q5_0`, `~6 GB` Apple Silicon MLX).
 - Communicate transparently and clearly:
-  - **Recommended (Best Performance)**: Windows/Linux with **NVIDIA GPU (>= 6 GB VRAM, driver >= 525)** OR **macOS Apple Silicon (M1-M5, >= 16 GB Unified Memory)** + **16 GB RAM** + **~9 GB free SSD** (~6 GB on macOS).
-  - **Minimum (CPU Mode - incl. AMD / Intel GPUs)**: Works on CPU, but requires a **strong modern 6-8+ core CPU (AVX2)** + **16 GB RAM** (8 GB RAM is tight alongside DaVinci Resolve; users on weak machines can switch to a smaller model in Settings with the clear precision warning) + **~6 GB free SSD**.
+  - **Recommended (Best Performance)**: Windows/Linux with **NVIDIA GPU (`>= 6 GB VRAM`, driver `>= 525`, CUDA)**, **AMD Radeon / Intel Arc GPU (`>= 4 GB VRAM`, Vulkan)**, OR **macOS Apple Silicon (`M1-M5`, `>= 16 GB` Unified Memory, MLX)** + **16 GB RAM** + **~5-9 GB free SSD**.
+  - **Minimum (CPU-Only Mode - no Vulkan/CUDA GPU)**: Works via `whisper.cpp` (`q5_0`, `1.08 GB`, faster & 3x lighter than `faster-whisper` CPU!), requiring a **modern 6-8+ core CPU (AVX2)** + **8-16 GB RAM** (users on weaker machines can switch to a smaller model in Settings with the clear precision warning) + **~4.5 GB free SSD**.
 
 ### 4H. Parked for a Later Phase (Do NOT Build in This Milestone)
 - Acoustic **Breath / Lip-Smack / Click Classifier** as a dedicated cuttable/markable class alongside Silence (keep architecture open for it, implement after ASR v2 + manual editing are shipped and cemented).
@@ -166,10 +191,10 @@ Reference implementation lives in `src/engine/experimental_asr.py`, `src/engine/
 Przeczytaj dokładnie docs/ASR_V2_BLUEPRINT.md, docs/DEV_STATE.md oraz sprawdź aktualny stan brancha `exp/asr-engine-lab` (w szczególności `src/engine/experimental_asr.py`, `src/engine/audio_engine.py`, `src/engine/transcription.py`, `src/algorithms.py`, `src/gui/components/waveform_timeline.py`, `src/gui/views/welcome_view.py`, `src/gui/dialogs/settings_dialog.py`, `installer/src/engine.rs`, `setupfiles/setup.py`).
 
 Chcemy wdrożyć produkcyjnie na `main` i zacementować (NIEZALEŻNIE od ROADMAP_CEMENTING.md):
-1. Nowy silnik ASR v2 (ONNX aligner: EN wav2vec2-base-960h-ONNX + reszta języków na żądanie MMS-FA-ONNX, adaptacyjny VADGuard, analiza fali na krawędziach pauz, brak starego Silence snap, pełna parzystość z mlx-whisper, auto-pobieranie ONNX + instalator/self-heal sprawdzający i doinstalowujący wszystkie zależności).
+1. Nowy silnik ASR v2 (ONNX aligner: EN wav2vec2-base-960h-ONNX + reszta języków na żądanie MMS-FA-ONNX, adaptacyjny VADGuard, Internal-Silence Guard, analiza fali na krawędziach pauz, brak starego Silence snap, 4 backendy: NVIDIA = faster-whisper CUDA, AMD/Intel GPU = whisper.cpp Vulkan q5_0, CPU-only = whisper.cpp CPU q5_0, macOS = mlx-whisper, auto-pobieranie modeli/ONNX + instalator/self-heal sprawdzający i doinstalowujący wszystkie zależności).
 2. Ukrycie wyboru modelu z ekranu powitalnego i przeniesienie go do Ustawień z jasnym opisem (domyślnie large-v3).
 3. Dopracowanie żółtych linii granic słów na fali + ręczne przesuwanie granic z kłódką (ochrona przed przeliczeniami + 3s debounce auto-lock) + edycja tekstu słów / rozwijanie (...) + rozbijanie słów na kilka.
-4. Aktualizacja minimalnych i zalecanych wymagań sprzętowych oraz miejsca na dysku (domyślny `large-v3` + ONNX aligner, jasno: NVIDIA / Apple Silicon M1-M5 zalecane, AMD/Intel GPU = tryb CPU wymagający mocnego procesora) w `website/`, `README.md` i `installer/src/engine.rs`.
+4. Aktualizacja minimalnych i zalecanych wymagań sprzętowych oraz miejsca na dysku (uniwersalne GPU: NVIDIA CUDA / AMD & Intel Vulkan / Apple Silicon MLX, oraz lżejszy tryb CPU przez whisper.cpp q5_0) w `website/`, `README.md` i `installer/src/engine.rs`.
 
 Najpierw wykonaj krótki audyt tylko do odczytu i zaproponuj podział wdrożenia na bezpieczne etapy (najpierw zacementowanie silnika + instalatora, potem funkcje ręcznej edycji na fali/transkrypcie), potwierdzając ze mną ewentualne szczegóły UX przed edycją plików.
 ```
