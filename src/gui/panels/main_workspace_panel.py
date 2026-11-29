@@ -62,18 +62,24 @@ def build_main_workspace_panel(win) -> QFrame:
     row_marking_title.addWidget(win.btn_clear_transcript)
     l_main.addLayout(row_marking_title)
     
+    markers_group = QVBoxLayout()
+    markers_group.setContentsMargins(0, 0, 0, 0)
+    markers_group.setSpacing(config.S(2))
+
     win.markers_layout = QVBoxLayout()
+    win.markers_layout.setContentsMargins(0, 0, 0, 0)
     win.markers_layout.setSpacing(config.S(4))
-    l_main.addLayout(win.markers_layout)
+    markers_group.addLayout(win.markers_layout)
     
     win.btn_add_custom_marker = QPushButton(win.txt("lbl_add_custom_marker"))
     win.btn_add_custom_marker.setCursor(Qt.CursorShape.PointingHandCursor)
     win.btn_add_custom_marker.setStyleSheet(f"""
-        QPushButton {{ background: transparent; color: #808080; text-decoration: underline; border: none; text-align: left; padding: {config.S(5)}px; font-family: '{config.UI_FONT_NAME}'; font-size: {config.FS_PX(9.5)}px; }} 
+        QPushButton {{ background: transparent; color: #808080; text-decoration: none; border: none; text-align: left; padding: {config.S(2)}px {config.S(5)}px; font-family: '{config.UI_FONT_NAME}'; font-size: {config.FS_PX(9.5)}px; }} 
         QPushButton:hover {{ color: #ffffff; }}
     """)
     win.btn_add_custom_marker.clicked.connect(win._on_add_custom_marker)
-    l_main.addWidget(win.btn_add_custom_marker)
+    markers_group.addWidget(win.btn_add_custom_marker)
+    l_main.addLayout(markers_group)
     
     l_main.addStretch(1)
     

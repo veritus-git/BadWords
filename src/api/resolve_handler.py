@@ -863,99 +863,135 @@ class ResolveHandler:
         across long renders and Assembly/Exit can interrupt rendering instantly.
         """
         if self.backend == 'bridge':
-            job_id = None
-            try:
-                start_res = self.bridge_client.call("StartVideoProxyRender", {
-                    "unique_id": unique_id,
-                    "export_path": export_path,
-                    "timeline_name": timeline_name
-                }, timeout_secs=20.0)
-
-                # Backwards compatibility if an older BadWords Bridge.lua is still loaded in Resolve
-                if start_res and "Unknown function" in str(start_res.get("error", "")):
-                    log_warn("render_timeline_video_proxy: older Bridge detected, falling back to blocking RenderVideoProxy.")
-                    res = self.bridge_client.call("RenderVideoProxy", {
+            skip_pairs = []
+            skip_descs = []
+            max_codec_retries = 3
+            for attempt in range(max_codec_retries):
+                job_id = None
+                try:
+                    start_res = self.bridge_client.call("StartVideoProxyRender", {
                         "unique_id": unique_id,
                         "export_path": export_path,
-                        "timeline_name": timeline_name
-                    }, timeout_secs=600.0)
-                    if res and res.get("ok"):
-                        return res.get("file_path")
-                    log_error(f"render_timeline_video_proxy (bridge legacy) failed: {res.get('error') if res else 'unknown'}")
-                    return None
+                        "timeline_name": timeline_name,
+                        "skip_pairs": skip_pairs,
+                        "skip_descs": skip_descs,
+                    }, timeout_secs=20.0)
 
-                if not start_res or not start_res.get("ok"):
-                    log_error(f"render_timeline_video_proxy (bridge start) failed: {start_res.get('error') if start_res else 'unknown'}")
-                    return None
-
-                job_id = start_res.get("job_id")
-                deadline = time.time() + 600.0
-                ready_idle_since = None
-
-                while time.time() < deadline:
-                    if is_cancelled_cb and is_cancelled_cb():
-                        try:
-                            self.bridge_client.call("CancelVideoProxyRender", {"job_id": job_id}, timeout_secs=5.0)
-                        except Exception:
-                            pass
+                    # Backwards compatibility if an older BadWords Bridge.lua is still loaded in Resolve
+                    if start_res and "Unknown function" in str(start_res.get("error", "")):
+                        log_warn("render_timeline_video_proxy: older Bridge detected, falling back to blocking RenderVideoProxy.")
+                        res = self.bridge_client.call("RenderVideoProxy", {
+                            "unique_id": unique_id,
+                            "export_path": export_path,
+                            "timeline_name": timeline_name
+                        }, timeout_secs=600.0)
+                        if res and res.get("ok"):
+                            return res.get("file_path")
+                        log_error(f"render_timeline_video_proxy (bridge legacy) failed: {res.get('error') if res else 'unknown'}")
                         return None
 
-                    time.sleep(0.35)
-
-                    if is_cancelled_cb and is_cancelled_cb():
-                        try:
-                            self.bridge_client.call("CancelVideoProxyRender", {"job_id": job_id}, timeout_secs=5.0)
-                        except Exception:
-                            pass
+                    if not start_res or not start_res.get("ok"):
+                        log_error(f"render_timeline_video_proxy (bridge start) failed: {start_res.get('error') if start_res else 'unknown'}")
                         return None
 
-                    poll_res = self.bridge_client.call("PollVideoProxyRender", {
-                        "job_id": job_id,
-                        "export_path": export_path,
-                        "unique_id": unique_id,
-                    }, timeout_secs=10.0)
-                    if not poll_res:
-                        continue
+                    job_id = start_res.get("job_id")
+                    cur_fmt = str(start_res.get("format") or "")
+                    cur_codec = str(start_res.get("codec") or "")
+                    cur_desc = str(start_res.get("desc") or "")
+                    deadline = time.time() + 600.0
+                    ready_idle_since = None
+                    last_pct = -1
+                    last_progress_ts = time.time()
+                    should_retry_next_codec = False
 
-                    state = str(poll_res.get("state", "")).lower()
-                    if progress_callback and "progress" in poll_res:
-                        try:
-                            progress_callback(int(poll_res.get("progress") or 0))
-                        except Exception:
-                            pass
-
-                    if state == "complete" and poll_res.get("file_path"):
-                        return poll_res.get("file_path")
-                    if state == "failed" or (poll_res.get("ok") is False and poll_res.get("error")):
-                        log_error(f"render_timeline_video_proxy (bridge poll) failed: {poll_res.get('error')}")
-                        return None
-
-                    in_prog = bool(poll_res.get("in_progress"))
-                    if state in ("ready", "") and not in_prog:
-                        if ready_idle_since is None:
-                            ready_idle_since = time.time()
-                        elif time.time() - ready_idle_since >= 8.0:
-                            log_error("render_timeline_video_proxy (bridge): job stayed Ready for 8s without starting - aborting cleanly.")
+                    while time.time() < deadline:
+                        if is_cancelled_cb and is_cancelled_cb():
                             try:
                                 self.bridge_client.call("CancelVideoProxyRender", {"job_id": job_id}, timeout_secs=5.0)
                             except Exception:
                                 pass
                             return None
-                    else:
-                        ready_idle_since = None
 
-                log_error("render_timeline_video_proxy (bridge): timed out after 600s.")
-                try:
-                    self.bridge_client.call("CancelVideoProxyRender", {"job_id": job_id}, timeout_secs=5.0)
-                except Exception:
-                    pass
-            except Exception as e:
-                log_error(f"render_timeline_video_proxy (bridge) error: {e}")
-                if job_id:
-                    try:
-                        self.bridge_client.call("CancelVideoProxyRender", {"job_id": job_id}, timeout_secs=3.0)
-                    except Exception:
-                        pass
+                        time.sleep(0.35)
+
+                        if is_cancelled_cb and is_cancelled_cb():
+                            try:
+                                self.bridge_client.call("CancelVideoProxyRender", {"job_id": job_id}, timeout_secs=5.0)
+                            except Exception:
+                                pass
+                            return None
+
+                        poll_res = self.bridge_client.call("PollVideoProxyRender", {
+                            "job_id": job_id,
+                            "export_path": export_path,
+                            "unique_id": unique_id,
+                        }, timeout_secs=10.0)
+                        if not poll_res:
+                            continue
+
+                        state = str(poll_res.get("state", "")).lower()
+                        pct = int(poll_res.get("progress") or 0)
+                        if pct > last_pct:
+                            last_pct = pct
+                            last_progress_ts = time.time()
+                        if progress_callback and "progress" in poll_res:
+                            try:
+                                progress_callback(pct)
+                            except Exception:
+                                pass
+
+                        if state == "complete" and poll_res.get("file_path"):
+                            return poll_res.get("file_path")
+                        if state == "failed" or (poll_res.get("ok") is False and poll_res.get("error")):
+                            log_warn(f"render_timeline_video_proxy (bridge poll) failed (format={cur_fmt}, codec={cur_codec}): {poll_res.get('error')}")
+                            should_retry_next_codec = True
+                            break
+
+                        in_prog = bool(poll_res.get("in_progress"))
+                        if state in ("ready", "") and not in_prog:
+                            if ready_idle_since is None:
+                                ready_idle_since = time.time()
+                            elif time.time() - ready_idle_since >= 8.0:
+                                log_warn(f"render_timeline_video_proxy (bridge): job stayed Ready for 8s (format={cur_fmt}, codec={cur_codec}) - switching codec.")
+                                try:
+                                    self.bridge_client.call("CancelVideoProxyRender", {"job_id": job_id}, timeout_secs=5.0)
+                                except Exception:
+                                    pass
+                                should_retry_next_codec = True
+                                break
+                        else:
+                            ready_idle_since = None
+                            if in_prog and last_pct < 100 and (time.time() - last_progress_ts) >= 30.0:
+                                log_warn(f"render_timeline_video_proxy (bridge): stalled at {last_pct}% for 30s (format={cur_fmt}, codec={cur_codec}) - cancelling & trying next codec.")
+                                try:
+                                    self.bridge_client.call("CancelVideoProxyRender", {"job_id": job_id}, timeout_secs=5.0)
+                                except Exception:
+                                    pass
+                                should_retry_next_codec = True
+                                break
+
+                    if should_retry_next_codec and attempt + 1 < max_codec_retries:
+                        if cur_fmt or cur_codec:
+                            skip_pairs.append(f"{cur_fmt}::{cur_codec}")
+                        if cur_desc:
+                            skip_descs.append(cur_desc)
+                        continue
+
+                    if not should_retry_next_codec:
+                        log_error("render_timeline_video_proxy (bridge): timed out after 600s.")
+                        try:
+                            self.bridge_client.call("CancelVideoProxyRender", {"job_id": job_id}, timeout_secs=5.0)
+                        except Exception:
+                            pass
+                    return None
+                except Exception as e:
+                    log_error(f"render_timeline_video_proxy (bridge) error: {e}")
+                    if job_id:
+                        try:
+                            self.bridge_client.call("CancelVideoProxyRender", {"job_id": job_id}, timeout_secs=3.0)
+                        except Exception:
+                            pass
+                    return None
             return None
 
         if not self.project:
@@ -1028,13 +1064,14 @@ class ResolveHandler:
 
             preferred_codec_tokens = (
                 "h264", "h.264", "avc",
-                "mpeg4", "mp4v",
+                "dnxhr_lb", "dnxhr lb",
                 "mjpeg", "photojpeg", "jpeg",
                 "prores422proxy", "proxy", "prores422lt",
-                "dnxhr_lb", "dnxhr lb", "dnxhr_sq", "dnxhr sq", "dnxhr", "dnxhd",
                 "cineform", "cfhd",
-                "vp9", "av1", "h265", "hevc",
+                "dnxhr_sq", "dnxhr sq", "dnxhr", "dnxhd",
                 "gv_hq", "grass",
+                "vp9", "av1", "h265", "hevc",
+                "mpeg4", "mp4v",
             )
 
             def _is_excluded_proxy_codec(desc, cid):
@@ -1130,6 +1167,8 @@ class ResolveHandler:
 
             deadline = time.time() + 600.0
             ready_idle_since = None
+            last_pct = -1
+            last_progress_ts = time.time()
             while time.time() < deadline:
                 if is_cancelled_cb and is_cancelled_cb():
                     try: self.project.StopRendering()
@@ -1140,6 +1179,15 @@ class ResolveHandler:
                 status = self.project.GetRenderJobStatus(pid)
                 in_prog = bool(self.project.IsRenderingInProgress())
                 s_job = status.get("JobStatus", "") if isinstance(status, dict) else ""
+                pct = int(status.get("CompletionPercentage", 0) or 0) if isinstance(status, dict) else 0
+                if pct > last_pct:
+                    last_pct = pct
+                    last_progress_ts = time.time()
+                if progress_callback and isinstance(status, dict) and "CompletionPercentage" in status:
+                    try:
+                        progress_callback(pct)
+                    except Exception:
+                        pass
                 if s_job in ("Complete", "Completed", "Cancelled", "Failed"):
                     break
                 if not in_prog and s_job in ("Ready", ""):
@@ -1152,6 +1200,13 @@ class ResolveHandler:
                         return None
                 else:
                     ready_idle_since = None
+                    if in_prog and last_pct < 100 and (time.time() - last_progress_ts) >= 30.0:
+                        log_error(f"render_timeline_video_proxy: native job stalled at {last_pct}% for 30s - aborting cleanly.")
+                        try: self.project.StopRendering()
+                        except Exception: pass
+                        try: self.project.DeleteRenderJob(pid)
+                        except Exception: pass
+                        return None
                 time.sleep(0.25)
 
             status = self.project.GetRenderJobStatus(pid)

@@ -46,7 +46,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
 )
-from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
+from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QMediaDevices, QAudioDevice
 
 import config
 from gui.widgets.buttons import ToggleSwitch, AnimatedPlayerButton, AudioToggleTab, SpeedDropdown
@@ -192,6 +192,43 @@ class PreviewToggleBtn(QPushButton):
         pm = get_vector_pixmap(self._vector_kind, size=sz, color=color.name(), dpr=dpr)
         if not pm.isNull():
             painter.drawPixmap(QPointF((w - sz) / 2.0, (h - sz) / 2.0), pm)
+
+
+def get_available_audio_outputs() -> List[tuple[str, str, bool]]:
+    """Returns [(device_id, description, is_default), ...] for active system audio output devices."""
+    results: List[tuple[str, str, bool]] = []
+    try:
+        for dev in QMediaDevices.audioOutputs():
+            if dev is None or dev.isNull():
+                continue
+            dev_id = bytes(dev.id()).decode("utf-8", errors="ignore")
+            desc = str(dev.description() or dev_id or "Audio Output").strip()
+            results.append((dev_id, desc, bool(dev.isDefault())))
+    except Exception:
+        pass
+    return results
+
+
+def resolve_audio_output_device(device_id: Optional[str]) -> Optional[QAudioDevice]:
+    """Resolves a saved audio output device ID ('auto' -> system default, else exact match with default fallback)."""
+    wanted = str(device_id or "auto").strip()
+    try:
+        outs = QMediaDevices.audioOutputs()
+        if wanted and wanted.lower() != "auto":
+            for dev in outs:
+                if dev is not None and not dev.isNull():
+                    cur_id = bytes(dev.id()).decode("utf-8", errors="ignore")
+                    if cur_id == wanted or str(dev.description() or "").strip() == wanted:
+                        return dev
+        default_dev = QMediaDevices.defaultAudioOutput()
+        if default_dev is not None and not default_dev.isNull():
+            return default_dev
+        for dev in outs:
+            if dev is not None and not dev.isNull():
+                return dev
+    except Exception:
+        pass
+    return None
 
 
 class AudioPreviewWidget(QFrame):
@@ -662,9 +699,15 @@ class AudioPreviewWidget(QFrame):
         # 7. Media Player Engine (defensively guarded for systems without GPU/Media Feature Pack)
         self.player = None
         self.audio_output = None
+        self._media_devices = None
+        self._selected_audio_device_id = str(prefs.get("audio_output_device", "auto") or "auto").strip() or "auto"
         try:
             self.player = QMediaPlayer(self)
-            self.audio_output = QAudioOutput(self)
+            target_dev = resolve_audio_output_device(self._selected_audio_device_id)
+            if isinstance(target_dev, QAudioDevice) and not target_dev.isNull():
+                self.audio_output = QAudioOutput(target_dev, self)
+            else:
+                self.audio_output = QAudioOutput(self)
             self.player.setAudioOutput(self.audio_output)
             self.audio_output.setVolume(1.0)
             vsink = getattr(self.video_preview_widget, "video_sink", None)
@@ -674,6 +717,11 @@ class AudioPreviewWidget(QFrame):
                 vw = getattr(self.video_preview_widget, "video_widget", None)
                 if vw is not None:
                     self.player.setVideoOutput(vw)
+            try:
+                self._media_devices = QMediaDevices(self)
+                self._media_devices.audioOutputsChanged.connect(self._on_audio_outputs_changed)
+            except Exception:
+                self._media_devices = None
         except Exception as e:
             from osdoc import log_warn
             log_warn(f"AudioPreview could not initialize QMediaPlayer/QAudioOutput ({e}); playback preview disabled.")
@@ -1543,9 +1591,84 @@ class AudioPreviewWidget(QFrame):
             return getattr(self, "_start_pos_s", self.player.position() / 1000.0)
         return getattr(self, "_start_pos_s", 0.0) + (time.time() - getattr(self, "_real_start_time", 0.0)) * self.player.playbackRate()
 
+    def _on_audio_outputs_changed(self) -> None:
+        """Handles dynamic headphone/speaker plug-in or default-sink changes (especially on Linux Pulse/PipeWire)."""
+        self.apply_audio_output_device(self._selected_audio_device_id, force_rebind=True)
+
+    def apply_audio_output_device(self, device_id: Optional[str] = None, force_rebind: bool = False) -> bool:
+        """Binds QAudioOutput to device_id ('auto' -> current system default), re-opening stream safely if changed or hotplugged."""
+        if device_id is not None:
+            self._selected_audio_device_id = str(device_id or "auto").strip() or "auto"
+        if self.player is None:
+            return False
+
+        target_dev = resolve_audio_output_device(self._selected_audio_device_id)
+        if target_dev is None or target_dev.isNull():
+            return False
+
+        cur_out = getattr(self, "audio_output", None)
+        cur_id = ""
+        if cur_out is not None:
+            try:
+                cur_dev = cur_out.device()
+                if cur_dev is not None and not cur_dev.isNull():
+                    cur_id = bytes(cur_dev.id()).decode("utf-8", errors="ignore")
+            except Exception:
+                pass
+        target_id = bytes(target_dev.id()).decode("utf-8", errors="ignore")
+
+        if (not force_rebind) and cur_out is not None and cur_id == target_id:
+            return True
+
+        was_playing = (self.player.playbackState() == QMediaPlayer.PlayingState)
+        cur_pos_ms = int(self.player.position() or 0)
+        cur_vol = (self.slider_vol.value() / 100.0) if hasattr(self, "slider_vol") and self.slider_vol else 1.0
+        was_muted = bool(cur_out.isMuted()) if cur_out is not None else False
+
+        try:
+            new_out = QAudioOutput(target_dev, self)
+            new_out.setVolume(cur_vol)
+            new_out.setMuted(was_muted)
+            self.player.setAudioOutput(new_out)
+            if cur_out is not None and cur_out is not new_out:
+                try:
+                    cur_out.deleteLater()
+                except Exception:
+                    pass
+            self.audio_output = new_out
+            if was_playing:
+                if cur_pos_ms > 0:
+                    self.player.setPosition(cur_pos_ms)
+                self.player.play()
+            return True
+        except Exception as e:
+            from osdoc import log_warn
+            log_warn(f"apply_audio_output_device failed ({e}); keeping existing output.")
+            if cur_out is not None:
+                try:
+                    cur_out.setDevice(target_dev)
+                    return True
+                except Exception:
+                    pass
+            return False
+
     def _start_playback_now(self) -> None:
         if self.player is None:
             return
+        if self._selected_audio_device_id in ("", "auto"):
+            target_dev = resolve_audio_output_device("auto")
+            cur_out = getattr(self, "audio_output", None)
+            cur_id = ""
+            if cur_out is not None:
+                try:
+                    cdev = cur_out.device()
+                    if cdev is not None and not cdev.isNull():
+                        cur_id = bytes(cdev.id()).decode("utf-8", errors="ignore")
+                except Exception:
+                    pass
+            target_id = bytes(target_dev.id()).decode("utf-8", errors="ignore") if (target_dev is not None and not target_dev.isNull()) else ""
+            if target_id and target_id != cur_id:
+                self.apply_audio_output_device("auto", force_rebind=True)
         dur = self.get_total_duration()
         pos_s = self.player.position() / 1000.0
         eff_s = max(pos_s, getattr(self, "_start_pos_s", 0.0))
@@ -2176,7 +2299,12 @@ class AudioPreviewWidget(QFrame):
         for i, w_item in enumerate(words):
             if not isinstance(w_item, dict) or w_item.get("type") == "silence":
                 continue
-            if w_item.get("manual_time_edited") or w_item.get("manual_locked_start"):
+            start_moved = bool(
+                w_item.get("manual_locked_start")
+                or w_item.get("manual_edited_start")
+                or (w_item.get("manual_time_edited") and "manual_edited_start" not in w_item and "orig_end" not in w_item)
+            )
+            if start_moved:
                 eff_start = float(w_item.get("start", 0.0))
             elif "anchor_start" in w_item:
                 eff_start = float(w_item["anchor_start"])

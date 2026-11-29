@@ -1453,7 +1453,7 @@ class TranscriptionCanvas(QWidget):
         checked_btn = getattr(self.main_window, 'marker_btn_group', None) and self.main_window.marker_btn_group.checkedButton()
         status = checked_btn.property('status_id') if checked_btn else None
         if status == 'eraser':
-            status = None
+            status = 'normal'
 
         if self._current_undo_action is None:
             self._current_undo_action = {"type": "paint", "changes": {}}
@@ -1478,7 +1478,8 @@ class TranscriptionCanvas(QWidget):
                         'manual_status': old_w.get('manual_status'),
                         'algo_status': old_w.get('algo_status'),
                         'is_auto': old_w.get('is_auto'),
-                        'selected': old_w.get('selected')
+                        'selected': old_w.get('selected'),
+                        'overlay_suppressed': bool(old_w.get('overlay_suppressed', False)),
                     }
 
         import algorithms
@@ -1523,8 +1524,9 @@ class TranscriptionCanvas(QWidget):
                     self._last_dragged_id = w['id']
                     checked_btn = self.main_window.marker_btn_group.checkedButton()
                     status = checked_btn.property('status_id') if checked_btn else None
-                    if status == 'eraser': status = None
-                    # rb_eraser → status stays None → propagate_status_change clears
+                    if status == 'eraser':
+                        status = 'normal'
+                    # rb_eraser -> manual_status='normal' cleanly overrides algo/auto markings and clears word
 
                     # UNDO SUPPORT: Save old state before algorithms modifies words_data
                     if getattr(self, '_current_undo_action', None) is not None:
@@ -1545,7 +1547,8 @@ class TranscriptionCanvas(QWidget):
                                     'manual_status': old_w.get('manual_status'),
                                     'algo_status': old_w.get('algo_status'),
                                     'is_auto': old_w.get('is_auto'),
-                                    'selected': old_w.get('selected')
+                                    'selected': old_w.get('selected'),
+                                    'overlay_suppressed': bool(old_w.get('overlay_suppressed', False)),
                                 }
 
                     import algorithms

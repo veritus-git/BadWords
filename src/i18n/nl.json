@@ -25,7 +25,7 @@
     "dlg_custom_selection": "Aangepaste selectie",
     "sbs_skipped": "overgeslagen",
     "lbl_font_preview": "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
-    "lbl_add_custom_marker": "+ aangepaste markering toevoegen...",
+    "lbl_add_custom_marker": "+ aangepaste markering toevoegen",
     "lbl_cut_silence_directly": "Stilte direct knippen",
     "lbl_detect_and_cut_silence": "Stilte detecteren en knippen",
     "lbl_detect_and_mark_silence": "Stilte detecteren en markeren",
@@ -233,7 +233,7 @@
     "msg_compute_fail_title": "Hardware niet ondersteund",
     "msg_compute_fail_desc": "Uw CPU/GPU ondersteunt het geselecteerde berekeningstype niet. Selecteer een ander type of gebruik 'Auto'.",
     "lbl_app_icon": "App-pictogram",
-    "lbl_vad_filter": "VAD Filter",
+    "lbl_vad_filter": "VAD-filter",
     "lbl_beam_size": "Straalgrootte (Beam Size)",
     "lbl_temperature": "Temperatuur",
     "lbl_condition_prev": "Afhankelijk van vorige tekst",
@@ -689,5 +689,8 @@
     "tt_chunking_requires_segmented": "Geldt alleen voor de weergavemodus Gesegmenteerde blokken.",
     "lbl_export_nle_audio_notice": "Het bronbestand ({exts}) wordt niet standaard ondersteund door DaVinci Resolve en veel videobewerkers. Laat automatische conversie ingeschakeld zodat de geëxporteerde tijdlijn naar compatibele 48 kHz .wav-kopieën verwijst.",
     "lbl_export_convert_nle_wav": "Niet-ondersteunde audio omzetten naar .wav voor NLE",
-    "tt_export_convert_nle_wav": "NLE-editors zoals DaVinci Resolve en Premiere Pro weigeren .ogg-, .opus- en .wma-audio of tonen deze offline. Indien ingeschakeld slaat BadWords 48 kHz 24-bit PCM .wav-kopieën op naast de geëxporteerde tijdlijn en koppelt ze automatisch."
+    "tt_export_convert_nle_wav": "NLE-editors zoals DaVinci Resolve en Premiere Pro weigeren .ogg-, .opus- en .wma-audio of tonen deze offline. Indien ingeschakeld slaat BadWords 48 kHz 24-bit PCM .wav-kopieën op naast de geëxporteerde tijdlijn en koppelt ze automatisch.",
+    "lbl_audio_output_device": "Audio-uitvoerapparaat",
+    "opt_audio_device_auto": "Auto (Systeemstandaard)",
+    "tt_audio_output_device": "Kies welke luidsprekers of koptelefoon de audiovoorvertoning in BadWords afspeelt. Auto schakelt automatisch over bij het aansluiten van nieuwe apparaten."
 }

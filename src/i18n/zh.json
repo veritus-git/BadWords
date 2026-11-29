@@ -25,7 +25,7 @@
     "dlg_custom_selection": "自定义选择",
     "sbs_skipped": "已跳过",
     "lbl_font_preview": "字体预览示例：剪辑是一门取舍的艺术，时间线上的每一帧都算数。The quick brown fox 0123456789",
-    "lbl_add_custom_marker": "+ 添加自定义标记…",
+    "lbl_add_custom_marker": "+ 添加自定义标记",
     "lbl_cut_silence_directly": "直接切除静音",
     "lbl_detect_and_cut_silence": "检测并切除静音",
     "lbl_detect_and_mark_silence": "检测并标记静音",
@@ -361,7 +361,7 @@
     "lbl_repetition_penalty": "重复惩罚",
     "tt_clear_shortcut": "清除快捷键",
     "src_source": "媒体来源",
-    "src_local_file": "File",
+    "src_local_file": "本地文件",
     "src_davinci_resolve": "DaVinci Resolve",
     "lbl_drop_file_prompt": "将视频或音频文件拖放到此处",
     "lbl_drop_file_subprompt": "或点击浏览本地文件",
@@ -689,5 +689,8 @@
     "tt_chunking_requires_segmented": "仅适用于分段块显示模式。",
     "lbl_export_nle_audio_notice": "源文件 ({exts}) 不受 DaVinci Resolve 及许多非编软件原生支持。请保持自动转换开启，以便导出的时间线自动关联兼容的 48 kHz .wav 副本。",
     "lbl_export_convert_nle_wav": "将不兼容的音频转换为适用于非编的 .wav",
-    "tt_export_convert_nle_wav": "DaVinci Resolve 和 Premiere Pro 等非编软件会拒绝导入或将 .ogg、.opus 和 .wma 音频显示为离线媒体。开启后，BadWords 会在导出目录旁生成 48 kHz 24-bit PCM .wav 副本并自动重新链接时间线。"
+    "tt_export_convert_nle_wav": "DaVinci Resolve 和 Premiere Pro 等非编软件会拒绝导入或将 .ogg、.opus 和 .wma 音频显示为离线媒体。开启后，BadWords 会在导出目录旁生成 48 kHz 24-bit PCM .wav 副本并自动重新链接时间线。",
+    "lbl_audio_output_device": "音频输出设备",
+    "opt_audio_device_auto": "自动 (系统默认)",
+    "tt_audio_output_device": "选择用于在 BadWords 中播放音频预览的扬声器或耳机。选择自动将在插入新设备时自动切换。"
 }

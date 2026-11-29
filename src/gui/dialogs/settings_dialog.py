@@ -1965,6 +1965,16 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                 self.combo_mouse_lmb.setText(lmb_map.get(cur_lmb, target.get("opt_mouse_text", "Text selection")))
                 self.combo_mouse_lmb.blockSignals(False)
 
+            if hasattr(self, 'dropdown_audio_device') and self.dropdown_audio_device is not None:
+                auto_txt = target.get("opt_audio_device_auto", "Auto (System Default)")
+                cur_id = self.dropdown_audio_device.property("audio_device_id") or "auto"
+                if callable(getattr(self, '_refresh_audio_device_map', None)):
+                    self._refresh_audio_device_map()
+                if cur_id == "auto":
+                    self.dropdown_audio_device.blockSignals(True)
+                    self.dropdown_audio_device.setText(auto_txt)
+                    self.dropdown_audio_device.blockSignals(False)
+
             if hasattr(self, 'textedit_prompt') and self.textedit_prompt:
                 new_auto = config.get_whisper_prompt_for_lang(cur_prefs.get('lang', 'Auto'), gui_lang=code)
                 self.textedit_prompt.setPlaceholderText(new_auto)
@@ -1988,6 +1998,57 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             add_divider_above=False, tab_key="tab_general",
             options_static=list(config.SUPPORTED_LANGS.values()),
             keywords_en="language translation locale polish english",
+        )
+
+        # Audio Output Device selector (with live QMediaDevices hotplug enumeration)
+        self._audio_device_id_by_label = {}
+        self._audio_device_label_by_id = {}
+
+        def _refresh_audio_device_map():
+            from gui.components.audio_preview import get_available_audio_outputs
+            auto_lbl = self.txt("opt_audio_device_auto", "Auto (System Default)")
+            id_to_lbl = {"auto": auto_lbl}
+            lbl_to_id = {auto_lbl: "auto"}
+            labels = [auto_lbl]
+            used = {auto_lbl}
+            for dev_id, desc, _is_def in get_available_audio_outputs():
+                lbl = desc
+                if lbl in used:
+                    lbl = f"{desc} ({dev_id[:12]})"
+                used.add(lbl)
+                labels.append(lbl)
+                lbl_to_id[lbl] = dev_id
+                id_to_lbl[dev_id] = lbl
+            self._audio_device_id_by_label = lbl_to_id
+            self._audio_device_label_by_id = id_to_lbl
+            return labels
+
+        self._refresh_audio_device_map = _refresh_audio_device_map
+        self.dropdown_audio_device = CustomDropdown(
+            _refresh_audio_device_map(),
+            options_getter=_refresh_audio_device_map,
+        )
+        saved_audio_dev = str(prefs.get('audio_output_device', config.DEFAULT_SETTINGS.get('audio_output_device', 'auto')) or 'auto').strip() or 'auto'
+        self.dropdown_audio_device.setProperty("audio_device_id", saved_audio_dev)
+        self.dropdown_audio_device.setText(self._audio_device_label_by_id.get(saved_audio_dev, self.txt("opt_audio_device_auto", "Auto (System Default)")))
+
+        def _on_audio_dev_changed(val):
+            _refresh_audio_device_map()
+            dev_id = self._audio_device_id_by_label.get(val, "auto")
+            self.dropdown_audio_device.setProperty("audio_device_id", dev_id)
+
+        self.dropdown_audio_device.valueChanged.connect(_on_audio_dev_changed)
+
+        def _reset_audio_dev(val):
+            _refresh_audio_device_map()
+            self.dropdown_audio_device.setProperty("audio_device_id", "auto")
+            self.dropdown_audio_device.setText(self.txt("opt_audio_device_auto", "Auto (System Default)"))
+
+        self._add_card_row(
+            gen_card, "lbl_audio_output_device", self.dropdown_audio_device,
+            self.txt("opt_audio_device_auto", "Auto (System Default)"), _reset_audio_dev,
+            info_key="tt_audio_output_device", tab_key="tab_general",
+            keywords_en="audio output device headphones speakers sound playback sink",
         )
 
         # App Icon visual selector
@@ -4725,8 +4786,23 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         raw_crash = old_prefs.get('auto_crash_report')
         crash_fallback = True if raw_crash is None else bool(raw_crash)
 
+        try:
+            if hasattr(self, 'dropdown_audio_device') and self.dropdown_audio_device is not None:
+                if callable(getattr(self, '_refresh_audio_device_map', None)):
+                    self._refresh_audio_device_map()
+                cur_lbl = self.dropdown_audio_device.text()
+                audio_dev_id = getattr(self, '_audio_device_id_by_label', {}).get(
+                    cur_lbl,
+                    self.dropdown_audio_device.property("audio_device_id") or old_prefs.get('audio_output_device', 'auto')
+                )
+            else:
+                audio_dev_id = old_prefs.get('audio_output_device', 'auto')
+        except (RuntimeError, AttributeError):
+            audio_dev_id = old_prefs.get('audio_output_device', 'auto')
+
         state = {
             'gui_lang':           lang_code,
+            'audio_output_device': str(audio_dev_id or 'auto'),
             'settings_view_mode': 'basic' if is_basic else 'advanced',
             'app_icon':           icon_val,
             'shortcuts':          shortcuts_dict,
@@ -4839,6 +4915,20 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         try:
             lang_code = _g('gui_lang', 'en')
             self._safe_set('dropdown_lang', config.SUPPORTED_LANGS.get(lang_code, 'English'), 'setText')
+        except Exception:
+            pass
+
+        try:
+            audio_dev_id = str(_g('audio_output_device', config.DEFAULT_SETTINGS.get('audio_output_device', 'auto')) or 'auto').strip() or 'auto'
+            if hasattr(self, 'dropdown_audio_device') and self.dropdown_audio_device is not None:
+                if callable(getattr(self, '_refresh_audio_device_map', None)):
+                    self._refresh_audio_device_map()
+                self.dropdown_audio_device.setProperty("audio_device_id", audio_dev_id)
+                dev_lbl = getattr(self, '_audio_device_label_by_id', {}).get(
+                    audio_dev_id,
+                    self.txt("opt_audio_device_auto", "Auto (System Default)")
+                )
+                self.dropdown_audio_device.setText(dev_lbl)
         except Exception:
             pass
 
@@ -4990,6 +5080,13 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         self._initial_state = self._get_current_state_dict()
 
         main_win = self._get_main_window()
+
+        if main_win and hasattr(main_win, 'audio_preview') and main_win.audio_preview:
+            if new_prefs.get('audio_output_device', 'auto') != old_prefs.get('audio_output_device', 'auto'):
+                try:
+                    main_win.audio_preview.apply_audio_output_device(new_prefs.get('audio_output_device', 'auto'), force_rebind=True)
+                except Exception:
+                    pass
 
         if main_win and hasattr(main_win, 'text_canvas'):
             main_win.text_canvas.invalidate_font_cache()

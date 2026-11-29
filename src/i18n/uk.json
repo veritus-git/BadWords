@@ -25,7 +25,7 @@
     "dlg_custom_selection": "Власний вибір",
     "sbs_skipped": "пропущено",
     "lbl_font_preview": "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
-    "lbl_add_custom_marker": "+ додати власний маркер...",
+    "lbl_add_custom_marker": "+ додати власний маркер",
     "lbl_cut_silence_directly": "Вирізати тишу безпосередньо",
     "lbl_detect_and_cut_silence": "Виявити та вирізати тишу",
     "lbl_detect_and_mark_silence": "Виявити та позначити тишу",
@@ -689,5 +689,8 @@
     "tt_chunking_requires_segmented": "Застосовується лише в режимі відображення Сегментовані блоки.",
     "lbl_export_nle_audio_notice": "Вихідний файл ({exts}) не підтримується напряму в DaVinci Resolve та багатьох відеоредакторах. Залиште автоконвертацію увімкненою, щоб експортована шкала посилалася на сумісні копії .wav (48 кГц).",
     "lbl_export_convert_nle_wav": "Конвертувати непідтримуване аудіо в .wav для NLE",
-    "tt_export_convert_nle_wav": "Монтажні програми на кшталт DaVinci Resolve і Premiere Pro відхиляють або показують офлайн файли .ogg, .opus і .wma. Коли увімкнено, BadWords зберігає копії .wav (48 кГц, 24-біт PCM) поруч із файлом шкали та автоматично підключає їх."
+    "tt_export_convert_nle_wav": "Монтажні програми на кшталт DaVinci Resolve і Premiere Pro відхиляють або показують офлайн файли .ogg, .opus і .wma. Коли увімкнено, BadWords зберігає копії .wav (48 кГц, 24-біт PCM) поруч із файлом шкали та автоматично підключає їх.",
+    "lbl_audio_output_device": "Пристрій виведення аудіо",
+    "opt_audio_device_auto": "Авто (Системний пристрій)",
+    "tt_audio_output_device": "Виберіть динаміки або навушники для відтворення попереднього перегляду аудіо в BadWords. Автоматичний режим перемикається сам після підключення нового пристрою."
 }

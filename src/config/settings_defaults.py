@@ -86,6 +86,7 @@ DEFAULT_SETTINGS = {
     "ai_repetition_penalty":    1.0,
     # ── App / UI ────────────────────────────────────────────────────────────
     "gui_lang":             "en",
+    "audio_output_device":  "auto",
     "always_on_top":        False,
     "hidden_panels":        [],
     "accent_color":         "green",

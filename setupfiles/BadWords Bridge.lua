@@ -860,16 +860,18 @@ local function collect_video_proxy_candidates(proj)
     end
 
     -- Preferred codecs evaluated ACROSS ALL formats in priority order so Linux Free picks
-    -- QuickTime DNxHR/CineForm/MJPEG/ProRes instead of failing on exotic MP4 APV/raw codecs.
+    -- reliable intra-frame codecs (DNxHR LB / MJPEG / ProRes / CineForm) instead of deadlocking
+    -- on QuickTime MPEG4 Video or exotic MP4 APV codecs.
     local preferred_codec_patterns = {
         "h264", "h%.264", "avc",
-        "mpeg4", "mp4v",
+        "dnxhr_lb", "dnxhr lb",
         "mjpeg", "photojpeg", "jpeg",
         "prores422proxy", "prores.*proxy", "prores422lt",
-        "dnxhr_lb", "dnxhr lb", "dnxhr_sq", "dnxhr sq", "dnxhr", "dnxhd",
         "cineform", "cfhd",
+        "dnxhr_sq", "dnxhr sq", "dnxhr", "dnxhd",
+        "gv_hq", "grass",
         "vp9", "av1", "h265", "hevc",
-        "gv_hq", "grass"
+        "mpeg4", "mp4v"
     }
 
     local function is_excluded_proxy_codec(desc, cid)
@@ -961,61 +963,79 @@ local function queue_and_start_video_proxy_render(proj, req)
         return nil, "No compatible video render format/codec found"
     end
 
+    local skip_pairs = {}
+    local skip_descs = {}
+    if type(req.skip_pairs) == "table" then
+        for _, sp in ipairs(req.skip_pairs) do
+            skip_pairs[tostring(sp)] = true
+        end
+    end
+    if type(req.skip_descs) == "table" then
+        for _, sd in ipairs(req.skip_descs) do
+            skip_descs[tostring(sd)] = true
+        end
+    end
+
     local last_err = "Failed to start video render"
     local max_attempts = 12
     local attempts = 0
     for _, cand in ipairs(candidates) do
-        local ok_call, ok_set = pcall(function()
-            return proj:SetCurrentRenderFormatAndCodec(cand.fmt_arg, cand.codec_id)
-        end)
-        if ok_call and (ok_set == true or ok_set == 1) then
-            attempts = attempts + 1
-            for _, use_scaled in ipairs({ true, false }) do
-                pcall(function() proj:DeleteAllRenderJobs() end)
-                local r_settings = {
-                    TargetDir = export_path,
-                    CustomName = unique_id,
-                    ExportAudio = false, -- Video-only from Resolve; ResolveTimelineProxyWorker muxes the exact selected-tracks WAV via FFmpeg
-                    ExportVideo = true,
-                    SelectAllFrames = true,
-                    ReplaceExistingFilesInPlace = true,
-                }
-                if use_scaled then
-                    r_settings.FormatWidth = 640
-                    r_settings.FormatHeight = 360
-                end
-                pcall(function() proj:SetRenderSettings(r_settings) end)
-                local job_id = proj:AddRenderJob()
-                if job_id and job_id ~= "" then
-                    local started = false
-                    local ok_s, res_s = pcall(function() return proj:StartRendering(job_id) end)
-                    if ok_s and (res_s == true or res_s == 1) then
-                        started = true
-                    else
-                        local ok_s2, res_s2 = pcall(function() return proj:StartRendering() end)
-                        if ok_s2 and (res_s2 == true or res_s2 == 1) then
+        local pair_key = tostring(cand.fmt_arg or "") .. "::" .. tostring(cand.codec_id or "")
+        local desc_key = tostring(cand.desc or "")
+        if not skip_pairs[pair_key] and not skip_descs[desc_key] then
+            local ok_call, ok_set = pcall(function()
+                return proj:SetCurrentRenderFormatAndCodec(cand.fmt_arg, cand.codec_id)
+            end)
+            if ok_call and (ok_set == true or ok_set == 1) then
+                attempts = attempts + 1
+                for _, use_scaled in ipairs({ true, false }) do
+                    pcall(function() proj:DeleteAllRenderJobs() end)
+                    local r_settings = {
+                        TargetDir = export_path,
+                        CustomName = unique_id,
+                        ExportAudio = false, -- Video-only from Resolve; ResolveTimelineProxyWorker muxes the exact selected-tracks WAV via FFmpeg
+                        ExportVideo = true,
+                        SelectAllFrames = true,
+                        ReplaceExistingFilesInPlace = true,
+                    }
+                    if use_scaled then
+                        r_settings.FormatWidth = 640
+                        r_settings.FormatHeight = 360
+                    end
+                    pcall(function() proj:SetRenderSettings(r_settings) end)
+                    local job_id = proj:AddRenderJob()
+                    if job_id and job_id ~= "" then
+                        local started = false
+                        local ok_s, res_s = pcall(function() return proj:StartRendering(job_id) end)
+                        if ok_s and (res_s == true or res_s == 1) then
                             started = true
+                        else
+                            local ok_s2, res_s2 = pcall(function() return proj:StartRendering() end)
+                            if ok_s2 and (res_s2 == true or res_s2 == 1) then
+                                started = true
+                            end
                         end
+                        if started then
+                            print("[BadWords Bridge] Video proxy started: format=" .. tostring(cand.fmt_arg) .. " codec=" .. tostring(cand.codec_id) .. " desc=" .. desc_key .. " scaled=" .. tostring(use_scaled))
+                            return {
+                                job_id = job_id,
+                                export_path = export_path,
+                                unique_id = unique_id,
+                                format = tostring(cand.fmt_arg or ""),
+                                codec = tostring(cand.codec_id or ""),
+                                desc = desc_key,
+                                ext = tostring(cand.ext or ""),
+                            }, nil
+                        end
+                        pcall(function() proj:DeleteRenderJob(job_id) end)
+                        last_err = "Resolve refused to start video render (format=" .. tostring(cand.fmt_arg) .. ", codec=" .. tostring(cand.codec_id) .. ")"
+                    else
+                        last_err = "Failed to add video render job (format=" .. tostring(cand.fmt_arg) .. ", codec=" .. tostring(cand.codec_id) .. ")"
                     end
-                    if started then
-                        print("[BadWords Bridge] Video proxy started: format=" .. tostring(cand.fmt_arg) .. " codec=" .. tostring(cand.codec_id) .. " scaled=" .. tostring(use_scaled))
-                        return {
-                            job_id = job_id,
-                            export_path = export_path,
-                            unique_id = unique_id,
-                            format = tostring(cand.fmt_arg or ""),
-                            codec = tostring(cand.codec_id or ""),
-                            ext = tostring(cand.ext or ""),
-                        }, nil
-                    end
-                    pcall(function() proj:DeleteRenderJob(job_id) end)
-                    last_err = "Resolve refused to start video render (format=" .. tostring(cand.fmt_arg) .. ", codec=" .. tostring(cand.codec_id) .. ")"
-                else
-                    last_err = "Failed to add video render job (format=" .. tostring(cand.fmt_arg) .. ", codec=" .. tostring(cand.codec_id) .. ")"
                 end
-            end
-            if attempts >= max_attempts then
-                break
+                if attempts >= max_attempts then
+                    break
+                end
             end
         end
     end
@@ -1124,6 +1144,8 @@ handlers.RenderVideoProxy = function(req)
     local job_id = info.job_id
     local render_error = nil
     local ready_idle_ticks = 0
+    local last_pct = -1
+    local stall_ticks = 0
     local max_ticks = 2400 -- 600s hard cap
     local ticks = 0
 
@@ -1136,6 +1158,13 @@ handlers.RenderVideoProxy = function(req)
 
         if status then
             local s_job = status.JobStatus or status.Status or ""
+            local pct = tonumber(status.CompletionPercentage or 0) or 0
+            if pct > last_pct then
+                last_pct = pct
+                stall_ticks = 0
+            else
+                stall_ticks = stall_ticks + 1
+            end
             if s_job == "Complete" or s_job == "Completed" then
                 break
             elseif s_job == "Cancelled" or s_job == "Failed" then
@@ -1149,6 +1178,11 @@ handlers.RenderVideoProxy = function(req)
                 end
             else
                 ready_idle_ticks = 0
+                if in_prog and last_pct < 100 and stall_ticks >= 120 then -- 30s at identical percentage -> stalled
+                    pcall(function() proj:StopRendering() end)
+                    render_error = "Render job stalled at " .. tostring(last_pct) .. "% (format=" .. info.format .. ", codec=" .. info.codec .. ")"
+                    break
+                end
             end
         else
             break

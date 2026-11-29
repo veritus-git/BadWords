@@ -282,17 +282,17 @@ class CompareEngineBase:
         self.trans_indices = [] 
         
         for idx, w in enumerate(self.words_data):
+            if w.get('type') == 'silence' or w.get('is_inaudible') or w.get('type') == 'inaudible' or w.get('_is_hallucination'):
+                continue
+
             # v9.6 FULL CLEANUP: Reset all algorithm statuses before any processing.
             # This prevents unmatched gaps from retaining 'repeat' status from previous standalone runs,
             # which caused chain-reaction false positives in F.2b.
             w['status'] = w.get('manual_status')
-            w['selected'] = bool(w['status'])
+            w['selected'] = bool(w['status']) and w['status'] != 'normal'
             w['is_auto'] = False
             w['is_retake'] = False
             w['algo_status'] = None
-
-            if w.get('type') == 'silence' or w.get('is_inaudible') or w.get('_is_hallucination'):
-                continue
             
             # W transkrypcie Whisper daje czyste słowa, ale upewnijmy się
             clean = w['text'].strip(".,?!:;\"'()[]{}").lower()
@@ -1492,57 +1492,7 @@ def compare_script_to_transcript(script_text, words_data, algo_settings=None):
     return engine.run()
 
 def absorb_inaudible_into_repeats(words_data):
-    """
-    Scalanie luk 'inaudible' pomiędzy blokami 'repeat'.
-    """
-    n = len(words_data)
-    if n < 3: return words_data
-    
-    target_status = 'repeat'
-    
-    # Helpers
-    def get_prev_effective_index(start_i):
-        idx = start_i - 1
-        while idx >= 0:
-            if words_data[idx].get('type') != 'silence': return idx
-            idx -= 1
-        return -1
-
-    def get_next_effective_index(start_i):
-        idx = start_i
-        while idx < n:
-            if words_data[idx].get('type') != 'silence': return idx
-            idx += 1
-        return -1
-
-    i = 0
-    while i < n:
-        if words_data[i].get('type') == 'silence':
-            i += 1
-            continue
-
-        if words_data[i].get('is_inaudible'):
-            start_idx = i
-            curr = i
-            while curr < n:
-                w = words_data[curr]
-                if w.get('is_inaudible') or w.get('type') == 'silence': curr += 1
-                else: break
-            
-            end_idx = curr
-            left_idx = get_prev_effective_index(start_idx)
-            prev_ok = (left_idx >= 0 and words_data[left_idx].get('status') == target_status)
-            effective_right = get_next_effective_index(end_idx) if end_idx < n else -1
-            next_ok = (effective_right != -1 and words_data[effective_right].get('status') == target_status)
-            
-            if prev_ok and next_ok:
-                for k in range(start_idx, end_idx):
-                    if words_data[k].get('is_inaudible'):
-                        words_data[k]['status'] = 'repeat'
-                        words_data[k]['selected'] = False
-            i = end_idx
-        else:
-            i += 1
+    """Preserves inaudible fragments as-is (brown/manual markings remain intact across Compare/Standalone)."""
     return words_data
 
 def _fuzzy_word_eq(a, b):

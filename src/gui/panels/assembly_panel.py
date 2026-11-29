@@ -140,6 +140,10 @@ def build_assembly_panel(win) -> QFrame:
     l_assembly.addLayout(l_switches)
     
     win.color_cut_buttons = {}
+    win._assembly_scissors_buttons = []
+    win._assembly_reserved_rows = []
+    win._assembly_standard_rows = {}
+    win._assembly_reserved_divider = None
     
     l_colors_container = QVBoxLayout()
     l_colors_container.setSpacing(config.S(8))
@@ -167,7 +171,10 @@ def build_assembly_panel(win) -> QFrame:
                 break
 
     def _render_color_item(color_name: str, color_hex: str, is_scissors_only: bool):
-        row_color = QHBoxLayout()
+        row_widget = QWidget()
+        row_widget.setStyleSheet("background: transparent; border: none;")
+        row_color = QHBoxLayout(row_widget)
+        row_color.setContentsMargins(0, 0, 0, 0)
         row_color.setSpacing(config.S(8))
         
         localized_color_name = win.txt(f"resolve_color_{color_name.lower()}")
@@ -208,13 +215,18 @@ def build_assembly_panel(win) -> QFrame:
         btn_cut_now.setIconSize(QSize(config.S(20), config.S(20)))
         btn_cut_now.setToolTip(win.txt("tooltip_cut_now"))
         btn_cut_now.clicked.connect(lambda _, c=color_name: win._on_cut_now_clicked(c))
+        win._assembly_scissors_buttons.append(btn_cut_now)
         
         row_color.addWidget(btn_cut_now)
         if btn_auto:
             row_color.addWidget(btn_auto)
         row_color.addWidget(pin_c)
         
-        l_colors_container.addLayout(row_color)
+        l_colors_container.addWidget(row_widget)
+        if is_scissors_only:
+            win._assembly_reserved_rows.append(row_widget)
+        else:
+            win._assembly_standard_rows[color_name] = row_widget
         
         target_fav = btn_auto if btn_auto is not None else btn_cut_now
         clean_label = win.txt(f"resolve_color_{color_name.lower()}").replace("<br>", " ")
@@ -236,6 +248,7 @@ def build_assembly_panel(win) -> QFrame:
     div_reserved.setFixedHeight(config.S(1))
     div_reserved.setStyleSheet("background-color: #383838; margin-top: 4px; margin-bottom: 2px; border: none;")
     l_colors_container.addWidget(div_reserved)
+    win._assembly_reserved_divider = div_reserved
 
     # 3. Reserved colors at the very bottom (Chocolate, Tan, Green, Blue) — scissors only!
     for color_name, color_hex in reserved_colors:
@@ -245,5 +258,8 @@ def build_assembly_panel(win) -> QFrame:
     l_assembly.addStretch(1)
     
     p_assembly.adjust_spacings()
+    win._p_assembly = p_assembly
+    if hasattr(win, '_update_assembly_file_mode'):
+        win._update_assembly_file_mode()
 
     return wrap_activity_panel(p_assembly)

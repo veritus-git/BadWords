@@ -25,7 +25,7 @@
     "dlg_custom_selection": "Selezione personalizzata",
     "sbs_skipped": "saltato",
     "lbl_font_preview": "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
-    "lbl_add_custom_marker": "+ aggiungi marcatore personalizzato...",
+    "lbl_add_custom_marker": "+ aggiungi marcatore personalizzato",
     "lbl_cut_silence_directly": "Taglia il silenzio direttamente",
     "lbl_detect_and_cut_silence": "Rileva e taglia il silenzio",
     "lbl_detect_and_mark_silence": "Rileva e segna il silenzio",
@@ -361,7 +361,7 @@
     "lbl_repetition_penalty": "Penalità di ripetizione",
     "tt_clear_shortcut": "Cancella scorciatoia",
     "src_source": "Sorgente",
-    "src_local_file": "File",
+    "src_local_file": "File locale",
     "src_davinci_resolve": "DaVinci Resolve",
     "lbl_drop_file_prompt": "Trascina e rilascia un file video o audio qui",
     "lbl_drop_file_subprompt": "oppure fai clic per sfogliare il disco",
@@ -689,5 +689,8 @@
     "tt_chunking_requires_segmented": "Si applica solo alla modalità di visualizzazione Blocchi segmentati.",
     "lbl_export_nle_audio_notice": "Il file sorgente ({exts}) non è supportato nativamente da DaVinci Resolve e da molti editor NLE. Mantieni attiva la conversione automatica per collegare copie .wav compatibili a 48 kHz.",
     "lbl_export_convert_nle_wav": "Converti audio non supportato in .wav per NLE",
-    "tt_export_convert_nle_wav": "Editor come DaVinci Resolve e Premiere Pro rifiutano o mostrano offline i file .ogg, .opus e .wma. Se attivato, BadWords salva copie PCM .wav a 48 kHz 24-bit accanto alla timeline esportata e le ricollega automaticamente."
+    "tt_export_convert_nle_wav": "Editor come DaVinci Resolve e Premiere Pro rifiutano o mostrano offline i file .ogg, .opus e .wma. Se attivato, BadWords salva copie PCM .wav a 48 kHz 24-bit accanto alla timeline esportata e le ricollega automaticamente.",
+    "lbl_audio_output_device": "Dispositivo di uscita audio",
+    "opt_audio_device_auto": "Auto (Predefinito di sistema)",
+    "tt_audio_output_device": "Scegli quali altoparlanti o cuffie riproducono l'anteprima audio di BadWords. Auto passa automaticamente ai nuovi dispositivi collegati."
 }

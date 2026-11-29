@@ -1812,7 +1812,11 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             if i < len(chunks) - 1:
                 next_w0 = chunks[i+1]['words'][0]
                 next_chunk_start = float(next_w0['start'])
-                use_exact = bool(next_w0.get('manual_locked_start') or next_w0.get('manual_time_edited'))
+                use_exact = bool(
+                    next_w0.get('manual_locked_start')
+                    or next_w0.get('manual_edited_start')
+                    or (next_w0.get('manual_time_edited') and 'manual_edited_start' not in next_w0 and 'orig_end' not in next_w0)
+                )
                 cut_f = t2f(next_chunk_start) if use_exact else (t2f(next_chunk_start) + offset_f)
 
                 if cut_f < block_start_f:
@@ -1974,9 +1978,14 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     curr = next_op
             merged_ops.append(curr)
             
-        # Write exact anchor positions back into EVERY source word, preserving locked edits.
+        # Write exact anchor positions back into EVERY source word, preserving locked/moved start edits.
         for w in processed_words:
-            if w.get('manual_locked_start') or w.get('manual_time_edited'):
+            start_moved = bool(
+                w.get('manual_locked_start')
+                or w.get('manual_edited_start')
+                or (w.get('manual_time_edited') and 'manual_edited_start' not in w and 'orig_end' not in w)
+            )
+            if start_moved:
                 w['anchor_start'] = round(max(0.0, float(w.get('start', 0.0))), 4)
             else:
                 w_start_f = t2f(w.get('start', 0.0)) + offset_f

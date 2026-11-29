@@ -103,7 +103,15 @@ class UndoManager:
         if atype == "timing":
             time_keys = (
                 "start", "end", "anchor_start", "seg_start", "seg_end",
-                "manual_locked_start", "manual_locked_end", "manual_time_edited",
+                "orig_start", "orig_end", "orig_anchor_start",
+                "manual_locked_start", "manual_locked_end",
+                "manual_edited_start", "manual_edited_end",
+                "manual_time_edited",
+            )
+            pop_if_absent = (
+                "manual_locked_start", "manual_locked_end",
+                "manual_edited_start", "manual_edited_end",
+                "manual_time_edited",
             )
             for wid, state in action["changes"].items():
                 word_obj = id_map.get(wid)
@@ -116,12 +124,9 @@ class UndoManager:
                             word_obj.pop(k, None)
                         else:
                             word_obj[k] = state[k]
-                if "manual_locked_start" not in state:
-                    word_obj.pop("manual_locked_start", None)
-                if "manual_locked_end" not in state:
-                    word_obj.pop("manual_locked_end", None)
-                if "manual_time_edited" not in state:
-                    word_obj.pop("manual_time_edited", None)
+                for pk in pop_if_absent:
+                    if pk not in state:
+                        word_obj.pop(pk, None)
             if hasattr(self.canvas, "recalculate_layout"):
                 self.canvas.recalculate_layout()
             return {"type": "timing", "changes": reverse_changes}
@@ -136,7 +141,8 @@ class UndoManager:
                 'manual_status': word_obj.get('manual_status'),
                 'algo_status': word_obj.get('algo_status'),
                 'is_auto': word_obj.get('is_auto'),
-                'selected': word_obj.get('selected')
+                'selected': word_obj.get('selected'),
+                'overlay_suppressed': bool(word_obj.get('overlay_suppressed', False)),
             }
 
             # Apply restored state
@@ -146,7 +152,7 @@ class UndoManager:
                 word_obj['algo_status'] = state.get('algo_status')
             word_obj['is_auto'] = state.get('is_auto')
             word_obj['selected'] = state.get('selected')
-            word_obj['overlay_suppressed'] = True
+            word_obj['overlay_suppressed'] = bool(state['overlay_suppressed']) if 'overlay_suppressed' in state else True
 
             if layer_engine:
                 layer_engine(word_obj)

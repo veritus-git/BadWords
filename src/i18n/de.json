@@ -25,7 +25,7 @@
     "dlg_custom_selection": "Benutzerdefinierte Auswahl",
     "sbs_skipped": "übersprungen",
     "lbl_font_preview": "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
-    "lbl_add_custom_marker": "+ Benutzerdefinierten Marker hinzufügen...",
+    "lbl_add_custom_marker": "+ Benutzerdefinierten Marker hinzufügen",
     "lbl_cut_silence_directly": "Stille direkt schneiden",
     "lbl_detect_and_cut_silence": "Stille erkennen und schneiden",
     "lbl_detect_and_mark_silence": "Stille erkennen und markieren",
@@ -571,7 +571,7 @@
     "lbl_support_email_field": "Deine E-Mail (Optional)",
     "lbl_support_title_field": "Betreff",
     "lbl_support_body_field": "Beschreibung",
-    "lbl_support_screenshots": "Screenshots (Optional)",
+    "lbl_support_screenshots": "Bildschirmfotos (Optional)",
     "btn_add_screenshots": "Bilder hinzufügen",
     "hint_support_drop_paste": "Bilder hierher ziehen, aus Zwischenablage einfügen (Strg+V) oder klicken (max. 5 Bilder)",
     "msg_support_logs_mandatory": "Bereinigte Diagnoseprotokolle und Konfiguration werden automatisch angehängt - Benutzernamen, Pfade und Videonamen werden vorher entfernt.",
@@ -610,7 +610,7 @@
     "lbl_video_preview": "Videovorschau",
     "lbl_generating_preview": "Vorschau wird erstellt...",
     "lbl_audio_only": "Nur Audio",
-    "lbl_davinci_timeline": "DaVinci Resolve Timeline",
+    "lbl_davinci_timeline": "DaVinci Resolve-Zeitleiste",
     "status_error_prefix": "Fehler: {err}",
     "lbl_a1_timeline_audio": "A1: Timeline-Audio",
     "lbl_unknown_size": "Unbekannte Größe",
@@ -689,5 +689,8 @@
     "tt_chunking_requires_segmented": "Gilt nur für den Anzeigemodus Segmentierte Blöcke.",
     "lbl_export_nle_audio_notice": "Die Quelldatei ({exts}) wird von DaVinci Resolve und vielen Schnittprogrammen nicht nativ unterstützt. Lassen Sie die automatische Konvertierung aktiv, damit die Timeline auf kompatible 48-kHz-.wav-Kopien verweist.",
     "lbl_export_convert_nle_wav": "Nicht unterstütztes Audio in .wav für NLE umwandeln",
-    "tt_export_convert_nle_wav": "Schnittprogramme wie DaVinci Resolve und Premiere Pro lehnen .ogg-, .opus- und .wma-Dateien ab oder zeigen sie offline an. Wenn aktiviert, speichert BadWords 48-kHz-24-Bit-PCM-.wav-Kopien neben der exportierten Timeline und verknüpft sie automatisch."
+    "tt_export_convert_nle_wav": "Schnittprogramme wie DaVinci Resolve und Premiere Pro lehnen .ogg-, .opus- und .wma-Dateien ab oder zeigen sie offline an. Wenn aktiviert, speichert BadWords 48-kHz-24-Bit-PCM-.wav-Kopien neben der exportierten Timeline und verknüpft sie automatisch.",
+    "lbl_audio_output_device": "Audio-Ausgabegerät",
+    "opt_audio_device_auto": "Auto (Systemstandard)",
+    "tt_audio_output_device": "Wählen Sie die Lautsprecher oder Kopfhörer für die BadWords-Audiovorschau. Auto wechselt automatisch beim Anschließen neuer Geräte."
 }

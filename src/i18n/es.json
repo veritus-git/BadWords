@@ -25,7 +25,7 @@
     "dlg_custom_selection": "Selección personalizada",
     "sbs_skipped": "omitido",
     "lbl_font_preview": "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
-    "lbl_add_custom_marker": "+ añadir marcador personalizado...",
+    "lbl_add_custom_marker": "+ añadir marcador personalizado",
     "lbl_cut_silence_directly": "Cortar silencio directamente",
     "lbl_detect_and_cut_silence": "Detectar y cortar silencio",
     "lbl_detect_and_mark_silence": "Detectar y marcar silencio",
@@ -656,7 +656,7 @@
     "ctx_unlock_boundary": "Desbloquear limite",
     "ctx_reset_word_timing": "Restablecer al valor de BadWords",
     "ctx_zoom_fit": "Ajustar linea de tiempo (Shift+Z)",
-    "sec_sc_timeline": "Linea de tiempo (DaVinci Resolve)",
+    "sec_sc_timeline": "Línea de tiempo (DaVinci Resolve)",
     "shortcut_timeline_zoom_in": "Acercar linea de tiempo",
     "shortcut_timeline_zoom_out": "Alejar linea de tiempo",
     "shortcut_timeline_zoom_fit": "Ajustar linea de tiempo",
@@ -689,5 +689,8 @@
     "tt_chunking_requires_segmented": "Solo se aplica al modo de visualización Bloques segmentados.",
     "lbl_export_nle_audio_notice": "El archivo de origen ({exts}) no es compatible de forma nativa con DaVinci Resolve ni con muchos editores NLE. Mantén activada la conversión automática para enlazar copias .wav compatibles de 48 kHz.",
     "lbl_export_convert_nle_wav": "Convertir audio no compatible a .wav para NLE",
-    "tt_export_convert_nle_wav": "Editores como DaVinci Resolve y Premiere Pro rechazan o muestran sin conexión los archivos .ogg, .opus y .wma. Al activarlo, BadWords guarda copias PCM .wav de 48 kHz y 24 bits junto a la línea de tiempo exportada y las reenlaza automáticamente."
+    "tt_export_convert_nle_wav": "Editores como DaVinci Resolve y Premiere Pro rechazan o muestran sin conexión los archivos .ogg, .opus y .wma. Al activarlo, BadWords guarda copias PCM .wav de 48 kHz y 24 bits junto a la línea de tiempo exportada y las reenlaza automáticamente.",
+    "lbl_audio_output_device": "Dispositivo de salida de audio",
+    "opt_audio_device_auto": "Auto (Predeterminado del sistema)",
+    "tt_audio_output_device": "Elige qué altavoces o auriculares reproducen la vista previa de audio de BadWords. Auto cambia automáticamente al conectar nuevos dispositivos."
 }

@@ -25,7 +25,7 @@
     "dlg_custom_selection": "Пользовательский выбор",
     "sbs_skipped": "пропущено",
     "lbl_font_preview": "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
-    "lbl_add_custom_marker": "+ добавить пользовательский маркер...",
+    "lbl_add_custom_marker": "+ добавить пользовательский маркер",
     "lbl_cut_silence_directly": "Вырезать тишину напрямую",
     "lbl_detect_and_cut_silence": "Обнаружить и вырезать тишину",
     "lbl_detect_and_mark_silence": "Обнаружить и отметить тишину",
@@ -689,5 +689,8 @@
     "tt_chunking_requires_segmented": "Применяется только в режиме отображения Сегментированные блоки.",
     "lbl_export_nle_audio_notice": "Исходный файл ({exts}) не поддерживается напрямую в DaVinci Resolve и многих видеоредакторах. Оставьте автоконвертацию включённой, чтобы экспортированная дорожка ссылалась на совместимые копии .wav (48 кГц).",
     "lbl_export_convert_nle_wav": "Конвертировать неподдерживаемое аудио в .wav для NLE",
-    "tt_export_convert_nle_wav": "Редакторы, такие как DaVinci Resolve и Premiere Pro, отклоняют или показывают оффлайн файлы .ogg, .opus и .wma. При включении BadWords сохраняет копии .wav (48 кГц, 24-бит PCM) рядом с таймлайном и автоматически переподключает их."
+    "tt_export_convert_nle_wav": "Редакторы, такие как DaVinci Resolve и Premiere Pro, отклоняют или показывают оффлайн файлы .ogg, .opus и .wma. При включении BadWords сохраняет копии .wav (48 кГц, 24-бит PCM) рядом с таймлайном и автоматически переподключает их.",
+    "lbl_audio_output_device": "Устройство вывода аудио",
+    "opt_audio_device_auto": "Авто (По умолчанию системы)",
+    "tt_audio_output_device": "Выберите динамики или наушники для воспроизведения предпросмотра аудио в BadWords. Режим Авто автоматически переключается при подключении новых устройств."
 }

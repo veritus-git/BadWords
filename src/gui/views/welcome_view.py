@@ -1395,6 +1395,8 @@ class WelcomePageView(QWidget):
             win._sync_script_edit_height(animated=False)
         if hasattr(win, 'btn_assemble'):
             win.btn_assemble.set_export_mode(mode == "file")
+        if hasattr(win, '_update_assembly_file_mode'):
+            win._update_assembly_file_mode(mode == "file")
         if mode == "resolve" and hasattr(win, '_populate_timeline_track_combos') and not getattr(win, '_rebuilding_scale', False):
             win._populate_timeline_track_combos()
 

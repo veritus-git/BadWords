@@ -1665,6 +1665,24 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
     def _on_clear_script(self):
         self.text_script.clear()
 
+    def _finalize_analysis_words(self, updated_words, pre_words=None, pre_manual=None):
+        """Updates visual layers while leaving inaudible tokens untouched, pushes Undo snapshot, and refreshes UI."""
+        for w in (updated_words or []):
+            if isinstance(w, dict) and not (w.get('is_inaudible') or w.get('type') == 'inaudible'):
+                self._calculate_visual_layer(w)
+        if pre_words and hasattr(self, 'undo_manager') and self.undo_manager:
+            self.undo_manager.push({
+                "type": "snapshot",
+                "changes": True,
+                "words_data": pre_words,
+                "manual_edits": pre_manual or {},
+            })
+        self.text_canvas.load_data(updated_words)
+        if hasattr(self, '_rebuild_segments_and_refresh_editor'):
+            self._rebuild_segments_and_refresh_editor()
+        elif hasattr(self, '_refresh_cut_preview'):
+            self._refresh_cut_preview()
+
     def _on_analyze_compare(self):
         script_text = self.text_script.toPlainText().strip()
         if not script_text:
@@ -1680,13 +1698,16 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         self.editor_view_stack.setCurrentIndex(1)
         if hasattr(self, 'sbs_loading_bar'):
             self.sbs_loading_bar.set_value(-1)
+
+        import copy
+        pre_words = copy.deepcopy(self.text_canvas.words_data)
+        pre_manual = copy.deepcopy(getattr(self.text_canvas, 'manual_edits', {}))
+        work_words = copy.deepcopy(self.text_canvas.words_data)
             
         def _finish_analyze(updated_words):
-            self.text_canvas.load_data(updated_words)
+            self._finalize_analysis_words(updated_words, pre_words=pre_words, pre_manual=pre_manual)
             self._show_transcript_view()
             self._analyze_thread = None
-            if hasattr(self, '_refresh_cut_preview'):
-                self._refresh_cut_preview()
             QTimer.singleShot(150, lambda: self.editor_view_stack.setCurrentIndex(0))
             
         from PySide6.QtCore import QThread, Signal as _Signal
@@ -1704,7 +1725,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 updated_words = self.engine.run_comparison_analysis(self.script_text, self.current_words)
                 self.finished_ok.emit(updated_words)
                 
-        self._analyze_thread = _AnalyzeThread(self.engine, script_text, self.text_canvas.words_data)
+        self._analyze_thread = _AnalyzeThread(self.engine, script_text, work_words)
         self._analyze_thread.finished_ok.connect(_finish_analyze)
         self._analyze_thread.start()
 
@@ -1749,7 +1770,21 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         import algorithms
         curr_script_hash = " ".join(algorithms.super_clean(w) for w in script_text.split() if algorithms.super_clean(w))
 
+        import copy
+        pre_words = copy.deepcopy(self.text_canvas.words_data)
+        pre_manual = copy.deepcopy(getattr(self.text_canvas, 'manual_edits', {}))
+
         def _finish_sbs(rows, updated_words):
+            for w in (updated_words or []):
+                if isinstance(w, dict) and not (w.get('is_inaudible') or w.get('type') == 'inaudible'):
+                    self._calculate_visual_layer(w)
+            if pre_words and hasattr(self, 'undo_manager') and self.undo_manager:
+                self.undo_manager.push({
+                    "type": "snapshot",
+                    "changes": True,
+                    "words_data": pre_words,
+                    "manual_edits": pre_manual or {},
+                })
             self.text_canvas.words_data = updated_words
             self._sbs_last_script_hash = curr_script_hash
             
@@ -1792,7 +1827,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                     rows = algorithms.build_side_by_side_alignment(self.script_text, updated_words)
                     self.finished_ok.emit(rows, updated_words)
 
-            self._sbs_thread = _SBSThread(self.engine, script_text, self.text_canvas.words_data)
+            self._sbs_thread = _SBSThread(self.engine, script_text, copy.deepcopy(self.text_canvas.words_data))
             self._sbs_thread.finished_ok.connect(_finish_sbs)
             self._sbs_thread.start()
 
@@ -1905,12 +1940,15 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             
         prefs = self.engine.load_preferences() or {}
         show_inaudible = prefs.get('show_inaudible', True)
+
+        import copy
+        pre_words = copy.deepcopy(self.text_canvas.words_data)
+        pre_manual = copy.deepcopy(getattr(self.text_canvas, 'manual_edits', {}))
+        work_words = copy.deepcopy(self.text_canvas.words_data)
         
         # Standalone analysis returns a tuple: (processed_words, count)
-        updated_words, _ = self.engine.run_standalone_analysis(self.text_canvas.words_data, show_inaudible)
-        self.text_canvas.load_data(updated_words)
-        if hasattr(self, '_refresh_cut_preview'):
-            self._refresh_cut_preview()
+        updated_words, _ = self.engine.run_standalone_analysis(work_words, show_inaudible)
+        self._finalize_analysis_words(updated_words, pre_words=pre_words, pre_manual=pre_manual)
 
     def _switch_chapter(self, chapter_name):
         if not self._chapters: return
@@ -3222,12 +3260,15 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             
             prx_conn, src_conn = None, None
             proxy_toggle = None
+            btn_cut_now_proxy = None
+            is_reserved_fav = False
 
             if target_id.startswith('cut_'):
                 from PySide6.QtGui import QIcon
                 from PySide6.QtCore import QSize, Qt
                 
                 color_name_lower = target_id[4:]
+                is_reserved_fav = color_name_lower in ('chocolate', 'tan', 'green', 'blue')
                 color_name_title = color_name_lower.capitalize()
                 color_hex = "#FFFFFF"
                 for c_n, c_h in config.RESOLVE_COLORS_HEX.items():
@@ -3311,6 +3352,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 'proxy': proxy_toggle,
                 'prx_conn': prx_conn,
                 'src_conn': src_conn,
+                'scissors_btn': btn_cut_now_proxy,
+                'is_reserved': is_reserved_fav,
             }
             # Persist addition
             prefs = self.engine.load_preferences() or {}
@@ -3318,12 +3361,72 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             if target_id not in favs: favs.append(target_id)
             prefs['favorites'] = favs
             self.engine.save_preferences(prefs)
-            # Show label when first favorite is added
-            if hasattr(self, 'lbl_pinned_favorites'):
-                self.lbl_pinned_favorites.setVisible(True)
+            self._update_assembly_file_mode()
             # Update layer2 size
             if hasattr(self, 'p_main'):
                 self.p_main.resizeEvent(None)
+
+    def _update_assembly_file_mode(self, is_file_mode=None):
+        """Hides Resolve-only Scissors buttons and reserved Resolve colors in File Mode."""
+        if is_file_mode is None:
+            src = getattr(self, '_transcription_source', None) or {}
+            if src.get('source_type') in ('file', 'resolve'):
+                is_file = (src.get('source_type') == 'file')
+            else:
+                is_file = (getattr(self, 'current_source_type', 'resolve') == 'file')
+        else:
+            is_file = bool(is_file_mode)
+
+        for btn in getattr(self, '_assembly_scissors_buttons', []):
+            if btn is not None:
+                try:
+                    btn.setVisible(not is_file)
+                except RuntimeError:
+                    pass
+
+        div_res = getattr(self, '_assembly_reserved_divider', None)
+        if div_res is not None:
+            try:
+                div_res.setVisible(not is_file)
+            except RuntimeError:
+                pass
+
+        for rw in getattr(self, '_assembly_reserved_rows', []):
+            if rw is not None:
+                try:
+                    rw.setVisible(not is_file)
+                except RuntimeError:
+                    pass
+
+        any_visible_fav = False
+        for entry in (getattr(self, '_favorite_proxies', {}) or {}).values():
+            sc_btn = entry.get('scissors_btn')
+            if sc_btn is not None:
+                try:
+                    sc_btn.setVisible(not is_file)
+                except RuntimeError:
+                    pass
+            row_w = entry.get('row_widget')
+            vis = not (is_file and entry.get('is_reserved'))
+            if row_w is not None:
+                try:
+                    row_w.setVisible(vis)
+                except RuntimeError:
+                    pass
+            if vis:
+                any_visible_fav = True
+
+        if hasattr(self, 'lbl_pinned_favorites') and self.lbl_pinned_favorites is not None:
+            try:
+                self.lbl_pinned_favorites.setVisible(any_visible_fav)
+            except RuntimeError:
+                pass
+
+        if hasattr(self, '_p_assembly') and self._p_assembly is not None:
+            try:
+                self._p_assembly.adjust_spacings()
+            except Exception:
+                pass
 
 
     def _save_auto_cut_prefs(self):
@@ -5777,8 +5880,10 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                     self._title_bar.activate_transcription_mode()
             if hasattr(self, 'btn_assemble'):
                 src = getattr(self, '_transcription_source', {}) or {}
-                is_file = (src.get('source_type') == 'file') or (getattr(self, 'current_source_type', 'resolve') == 'file')
+                is_file = (src.get('source_type') == 'file') if src.get('source_type') else (getattr(self, 'current_source_type', 'resolve') == 'file')
                 self.btn_assemble.set_export_mode(is_file)
+                if hasattr(self, '_update_assembly_file_mode'):
+                    self._update_assembly_file_mode(is_file)
             if getattr(self, '_is_mac', False):
                 if hasattr(self, '_mac_menu_project'):
                     self._mac_menu_project.menuAction().setVisible(True)

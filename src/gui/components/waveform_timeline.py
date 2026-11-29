@@ -1112,8 +1112,7 @@ class WaveformTimelineWidget(QWidget):
 
         minor_pen = QPen(QColor("#2e2e2e"), 1.0)
         major_pen = QPen(QColor("#4e4e4e"), 1.0)
-        bg_minor_pen = QPen(QColor(255, 255, 255, 7), 1.0)
-        bg_major_pen = QPen(QColor(255, 255, 255, 16), 1.0)
+        bg_major_pen = QPen(QColor(255, 255, 255, 14), 1.0)
         grid_top = ruler_rect.bottom() + 2.0
         grid_bot = work_rect.bottom() if work_rect is not None else float(self.height()) - float(config.S(6))
         label_col = QColor("#8e8e8e")
@@ -1130,7 +1129,7 @@ class WaveformTimelineWidget(QWidget):
             is_major = abs(ratio_major - round(ratio_major)) < 1e-3
 
             if is_major:
-                # Subtle background grid line spanning the timeline workspace (drawn behind clip)
+                # Subtle background grid line spanning the timeline workspace on major ticks only (clean, uncrowded)
                 if grid_bot > grid_top:
                     painter.setPen(bg_major_pen)
                     painter.drawLine(QPointF(tx, grid_top), QPointF(tx, grid_bot))
@@ -1151,9 +1150,6 @@ class WaveformTimelineWidget(QWidget):
                     painter.drawText(QPointF(tx + float(config.S(3)), ry + float(config.S(10))), lbl)
                     last_lbl_right = tx + float(config.S(3)) + tw
             else:
-                if grid_bot > grid_top:
-                    painter.setPen(bg_minor_pen)
-                    painter.drawLine(QPointF(tx, grid_top), QPointF(tx, grid_bot))
                 painter.setPen(minor_pen)
                 painter.drawLine(QPointF(tx, ry + rh - float(config.S(4))), QPointF(tx, ry + rh))
 
@@ -1758,8 +1754,29 @@ class WaveformTimelineWidget(QWidget):
     _TIMING_UNDO_KEYS = (
         "start", "end", "anchor_start", "seg_start", "seg_end",
         "orig_start", "orig_end", "orig_anchor_start",
-        "manual_locked_start", "manual_locked_end", "manual_time_edited",
+        "manual_locked_start", "manual_locked_end",
+        "manual_edited_start", "manual_edited_end",
+        "manual_time_edited",
     )
+
+    @staticmethod
+    def _is_word_edge_edited(w: Dict[str, Any], edge: str) -> bool:
+        """Checks whether a specific boundary edge ('start' or 'end') was manually moved or locked."""
+        if edge == "start":
+            if w.get("manual_locked_start"):
+                return True
+            if "manual_edited_start" in w:
+                return bool(w.get("manual_edited_start"))
+            if "orig_start" in w:
+                return abs(float(w.get("start", 0.0)) - float(w["orig_start"])) > 1e-4
+            return bool(w.get("manual_time_edited")) and ("orig_end" not in w)
+        if w.get("manual_locked_end"):
+            return True
+        if "manual_edited_end" in w:
+            return bool(w.get("manual_edited_end"))
+        if "orig_end" in w:
+            return abs(float(w.get("end", 0.0)) - float(w["orig_end"])) > 1e-4
+        return bool(w.get("manual_time_edited")) and ("orig_start" not in w)
 
     def clear_pending_locks(self) -> None:
         """Cancels any pending 3.0s auto-lock grace entries without locking them."""
@@ -2233,8 +2250,8 @@ class WaveformTimelineWidget(QWidget):
 
             raw_s = float(w.get("start", 0.0))
             raw_e = float(w.get("end", raw_s + 0.05))
-            is_exact_s = bool(w.get("manual_locked_start") or w.get("manual_time_edited"))
-            disp_s = raw_s if is_exact_s else float(w.get("anchor_start", raw_s + default_off))
+            start_edited = self._is_word_edge_edited(w, "start")
+            disp_s = raw_s if start_edited else float(w.get("anchor_start", raw_s + default_off))
 
             handle_id = f"{idx}:start"
             if cut_edges_only:
@@ -2250,7 +2267,7 @@ class WaveformTimelineWidget(QWidget):
                 is_cut_edge = bool(prev_w is not None and w_status != prev_status)
 
             if next_w is not None:
-                nxt_exact = bool(next_w.get("manual_locked_start") or next_w.get("manual_time_edited"))
+                nxt_exact = self._is_word_edge_edited(next_w, "start")
                 next_start_s = float(next_w.get("start", raw_e)) if nxt_exact else float(
                     next_w.get("anchor_start", float(next_w.get("start", raw_e)) + default_off)
                 )
@@ -2258,7 +2275,7 @@ class WaveformTimelineWidget(QWidget):
                 next_start_s = self._duration if self._duration > 0 else max(raw_e, disp_s + 0.1)
 
             if prev_w is not None:
-                prev_exact = bool(prev_w.get("manual_locked_start") or prev_w.get("manual_time_edited"))
+                prev_exact = self._is_word_edge_edited(prev_w, "start")
                 prev_start_s = float(prev_w.get("start", 0.0)) if prev_exact else float(
                     prev_w.get("anchor_start", float(prev_w.get("start", 0.0)) + default_off)
                 )
@@ -2280,9 +2297,8 @@ class WaveformTimelineWidget(QWidget):
             )
             is_locked = bool(w.get("manual_locked_start") or (is_coupled and prev_w is not None and prev_w.get("manual_locked_end")))
             is_edited = bool(
-                w.get("manual_time_edited")
-                or ("orig_start" in w and abs(raw_s - float(w["orig_start"])) > 1e-4)
-                or (is_coupled and prev_w is not None and prev_w.get("manual_time_edited"))
+                start_edited
+                or (is_coupled and prev_w is not None and self._is_word_edge_edited(prev_w, "end"))
             )
             kind = "seam" if is_coupled else "start"
 
@@ -2360,12 +2376,15 @@ class WaveformTimelineWidget(QWidget):
             if edge == "start":
                 target_w["start"] = clamped
                 target_w["anchor_start"] = clamped
+                target_w["manual_edited_start"] = True
                 # Keep own end cleanly >= new start + min_dur so dragging right never jams
                 if float(target_w.get("end", clamped)) < clamped + self._MIN_WORD_DUR_S:
                     self._ensure_original_timestamps(target_w, "end")
                     target_w["end"] = round(min(float(handle["max_t"]) + self._MIN_WORD_DUR_S, clamped + self._MIN_WORD_DUR_S), 4)
+                    target_w["manual_edited_end"] = True
             else:
                 target_w["end"] = clamped
+                target_w["manual_edited_end"] = True
             target_w["manual_time_edited"] = True
 
         # Ensure previous word's end never exceeds this word's moved start
@@ -2373,6 +2392,8 @@ class WaveformTimelineWidget(QWidget):
         if prev_w is not None and float(prev_w.get("end", 0.0)) > clamped:
             self._ensure_original_timestamps(prev_w, "end")
             prev_w["end"] = clamped
+            prev_w["manual_edited_end"] = True
+            prev_w["manual_time_edited"] = True
 
         handle["time"] = clamped
         handle["is_edited"] = True
@@ -2418,12 +2439,15 @@ class WaveformTimelineWidget(QWidget):
             for target_w, edge in handle["targets"]:
                 if edge == "start":
                     target_w["manual_locked_start"] = False
+                    s_shifted = "orig_start" in target_w and abs(float(target_w.get("start", 0.0)) - float(target_w["orig_start"])) > 1e-4
+                    target_w["manual_edited_start"] = bool(s_shifted)
                 else:
                     target_w["manual_locked_end"] = False
-                s_shifted = "orig_start" in target_w and abs(float(target_w.get("start", 0.0)) - float(target_w["orig_start"])) > 1e-4
-                e_shifted = "orig_end" in target_w and abs(float(target_w.get("end", 0.0)) - float(target_w["orig_end"])) > 1e-4
-                if not target_w.get("manual_locked_start") and not target_w.get("manual_locked_end") and not s_shifted and not e_shifted:
-                    target_w["manual_time_edited"] = False
+                    e_shifted = "orig_end" in target_w and abs(float(target_w.get("end", 0.0)) - float(target_w["orig_end"])) > 1e-4
+                    target_w["manual_edited_end"] = bool(e_shifted)
+                target_w["manual_time_edited"] = bool(
+                    self._is_word_edge_edited(target_w, "start") or self._is_word_edge_edited(target_w, "end")
+                )
 
         self._push_timing_undo(pre_snap)
         self._recalculate_cut_ranges()
@@ -2454,6 +2478,9 @@ class WaveformTimelineWidget(QWidget):
                     target_w["start"] = restored
                     orig_anc = float(target_w.get("orig_anchor_start", restored))
                     target_w["anchor_start"] = round(max(min_t, min(max_t, orig_anc)), 4)
+                if target_w.get("manual_edited_start"):
+                    changed = True
+                target_w.pop("manual_edited_start", None)
                 if target_w.get("manual_locked_start"):
                     target_w["manual_locked_start"] = False
                     changed = True
@@ -2463,15 +2490,17 @@ class WaveformTimelineWidget(QWidget):
                     if abs(float(target_w.get("end", 0.0)) - restored) > 1e-5:
                         changed = True
                     target_w["end"] = restored
+                if target_w.get("manual_edited_end"):
+                    changed = True
+                target_w.pop("manual_edited_end", None)
                 if target_w.get("manual_locked_end"):
                     target_w["manual_locked_end"] = False
                     changed = True
 
             # Clear manual_time_edited if neither edge remains locked or shifted from original
-            s_shifted = "orig_start" in target_w and abs(float(target_w.get("start", 0.0)) - float(target_w["orig_start"])) > 1e-4
-            e_shifted = "orig_end" in target_w and abs(float(target_w.get("end", 0.0)) - float(target_w["orig_end"])) > 1e-4
-            if not target_w.get("manual_locked_start") and not target_w.get("manual_locked_end") and not s_shifted and not e_shifted:
-                target_w["manual_time_edited"] = False
+            target_w["manual_time_edited"] = bool(
+                self._is_word_edge_edited(target_w, "start") or self._is_word_edge_edited(target_w, "end")
+            )
 
         if not self._pending_lock_edges:
             self._auto_lock_timer.stop()
