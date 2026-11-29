@@ -161,89 +161,9 @@ class AudioExtractionMixin:
             log_error(f"[DirectAudio] Exception: {e}")
             return False
 
-    def measure_silence_norm_gain_db(self, audio_path, target_lufs=-23.0):
-        """
-        Measures active speech loudness (ITU-R BS.1770 gated EBU R128 integrated LUFS)
-        and peak headroom (volumedetect max_volume) in a single FFmpeg pass after
-        highpass=80Hz, returning a peak-safe static boost (dB) strictly for silence detection.
-
-        INVARIANT: Never boost above -1.0 dBFS peak headroom and never over-boost normal
-        raw microphone recordings (which naturally sit at -22 to -26 LUFS with -1 dB peaks);
-        otherwise room noise (-46 dB) gets pushed above the default -42 dB threshold and
-        wipes out silence detection while inflating inaudible (...) spans.
-        Only genuinely quiet recordings (peak < -3.0 dB AND speech < target_lufs) receive
-        a headroom-capped static lift up to target_lufs (-23.0 LUFS).
-        Cached per (abspath, mtime, size) so slider drags are instant.
-        """
-        if not audio_path or not os.path.isfile(audio_path):
-            return 0.0
-        cache = getattr(self, "_silence_gain_cache", None)
-        if cache is None:
-            cache = {}
-            self._silence_gain_cache = cache
-        try:
-            st = os.stat(audio_path)
-            cache_key = (os.path.abspath(audio_path), float(st.st_mtime), int(st.st_size), round(float(target_lufs), 2))
-        except OSError:
-            cache_key = None
-        if cache_key is not None and cache_key in cache:
-            return cache[cache_key]
-
-        gain_db = 0.0
-        try:
-            cmd = [
-                self.ffmpeg_cmd, "-i", audio_path,
-                "-af", "highpass=f=80,ebur128=framelog=quiet,volumedetect",
-                "-f", "null", "-"
-            ]
-            res = subprocess.run(
-                cmd, stderr=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                text=True, encoding='utf-8', errors='replace',
-                **self.os_doc.get_subprocess_kwargs()
-            )
-            stderr_txt = res.stderr or ""
-            lufs_matches = re.findall(r'\bI:\s*(-?\d+(?:\.\d+)?)\s*LUFS', stderr_txt)
-            measured_lufs = float(lufs_matches[-1]) if lufs_matches else None
-            peak_match = re.search(r'max_volume:\s*(-?\d+(?:\.\d+)?)\s*dB', stderr_txt)
-            max_vol = float(peak_match.group(1)) if peak_match else None
-
-            if max_vol is not None and max_vol > -60.0:
-                headroom_db = max(0.0, -1.0 - max_vol)
-                if max_vol < -3.0 and headroom_db > 0.0:
-                    if measured_lufs is not None and measured_lufs > -60.0:
-                        desired = max(0.0, float(target_lufs) - measured_lufs)
-                    else:
-                        # Short-clip fallback (<0.4s where EBU R128 integrated loudness stays -70 LUFS)
-                        desired = max(0.0, -3.0 - max_vol)
-                    gain_db = min(headroom_db, desired, 20.0)
-            gain_db = round(max(0.0, min(20.0, float(gain_db))), 2)
-        except Exception as e:
-            log_error(f"measure_silence_norm_gain_db error: {e}")
-            gain_db = 0.0
-
-        if cache_key is not None:
-            cache[cache_key] = gain_db
-        log_info(f"[SilenceNorm] Measured peak-safe silence-detect gain: {gain_db:+.2f} dB (target {target_lufs:.1f} LUFS)")
-        return gain_db
-
-    def build_silence_detect_af(self, threshold_db, min_dur, gain_db=0.0):
-        """Builds the FFmpeg audio filter chain used strictly for silence detection."""
-        parts = ["highpass=f=80"]
-        try:
-            g = float(gain_db)
-        except (TypeError, ValueError):
-            g = 0.0
-        if abs(g) >= 0.05:
-            parts.append(f"volume={g:.2f}dB")
-        parts.append(f"silencedetect=noise={threshold_db}dB:d={min_dur}")
-        return ",".join(parts)
-
-    def detect_silence(self, audio_path, threshold_db, min_dur, normalize_for_silence=True):
-        gain_db = self.measure_silence_norm_gain_db(audio_path) if normalize_for_silence else 0.0
-        af_chain = self.build_silence_detect_af(threshold_db, min_dur, gain_db) if normalize_for_silence else (
-            f"silencedetect=noise={threshold_db}dB:d={min_dur}"
-        )
-        cmd = [self.ffmpeg_cmd, "-i", audio_path, "-af", af_chain, "-f", "null", "-"]
+    def detect_silence(self, audio_path, threshold_db, min_dur):
+        cmd = [self.ffmpeg_cmd, "-i", audio_path, "-af", 
+               f"silencedetect=noise={threshold_db}dB:d={min_dur}", "-f", "null", "-"]
         try:
             res = subprocess.run(cmd, stderr=subprocess.PIPE, text=True, 
                                  encoding='utf-8', errors='replace',

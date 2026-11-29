@@ -3423,18 +3423,9 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 try:
                     if self._is_cancelled:
                         return
-                    gain_db = 0.0
-                    if hasattr(self.engine, "measure_silence_norm_gain_db"):
-                        gain_db = self.engine.measure_silence_norm_gain_db(self.wav)
-                    if self._is_cancelled:
-                        return
-                    if hasattr(self.engine, "build_silence_detect_af"):
-                        af_chain = self.engine.build_silence_detect_af(self.thresh, self.min_dur, gain_db)
-                    else:
-                        af_chain = f"highpass=f=80,silencedetect=noise={self.thresh}dB:d={self.min_dur}"
                     cmd = [
                         self.engine.ffmpeg_cmd, "-i", self.wav,
-                        "-af", af_chain,
+                        "-af", f"silencedetect=noise={self.thresh}dB:d={self.min_dur}",
                         "-f", "null", "-"
                     ]
                     self._proc = subprocess.Popen(
