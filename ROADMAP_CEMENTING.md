@@ -846,6 +846,13 @@ ZASADY PRACY:
    (B) Co obecnie może się psuć u użytkownika (konkretne scenariusze z raportu testera: np. użytkownik klika Aktualizuj na wersji v3 zamiast świeżej instalacji i po restarcie ma mieszankę starych plików z nowymi oraz nieuruchamiającą się aplikację; zamyka okno a aktualizacja w tle przerywa pliki w połowie; albo klika Sprawdź aktualizacje w Ustawieniach i zachowuje się to inaczej niż okienko przy starcie)?
    (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji wskaż wprost, jak ma wyglądać aktualizacja dla użytkownika (automatyczna vs ręczna, usuwanie starych folderów aktualizacji, okno powitalne po przejściu z v3).
 
+DODATKOWO - obsługa wersji BETA / PRERELEASE (pomysł po wydaniu 4.2.0 BETA; dziś GitHub `/releases/latest` pomija prerelease, więc aplikacja i Python CLI w ogóle nie widzą bety, a instalator Rust pokazuje betę jako zielone LATEST):
+   (a) W aplikacji (src/gui/dialogs/update_dialog.py) i w fallbacku Python CLI (setupfiles/updater.py) dodaj wykrywanie bety (np. osobne zapytanie do `/releases` z flagą `prerelease`), ale tylko dla użytkowników, którzy sami to włączą w Ustawieniach (opcja typu "Powiadamiaj też o wersjach beta"); domyślnie nadal tylko stabilne wydania.
+   (b) Okno aktualizacji dla bety ma wyglądać inaczej (wyraźna plakietka BETA, ostrzeżenie że wersja nie jest stabilna) i mieć link do release notes na GitHubie.
+   (c) Instalator Rust (installer/src/engine.rs, fetch_git_versions): oznaczaj prerelease etykietą PRERELEASE/BETA, a zielone LATEST i domyślne zaznaczenie ma dostawać zawsze najnowsze STABILNE wydanie, nawet jeśli beta jest nowsza.
+   (d) Test: wersje `4.1.2 < 4.2.0-beta < 4.2.0` (sortowanie już działa w update_dialog._parse_version; sprawdź też setupfiles/updater.py i Rust).
+   (e) Workflow GitHub: jedno wydanie powinno dawać jeden build i jedną synchronizację strony (usunąć `created` z typów release, dodać `concurrency` w build-installer.yml i sync-website.yml); sprawdzić, czy sync-website nie ustawia wersji bety na stronie pobierania.
+
 Po mojej akceptacji i wdrożeniu: napisz testy sprawdzania wersji i aktualizacji (tests/ + run_tests.py), przetestuj na żywo ścieżkę sprawdzania nowej wersji i dialogów aktualizacji/migracji, wygeneruj i obejrzyj zrzuty ekranu okien aktualizacji i migracji v4, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 21 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 ```
 
