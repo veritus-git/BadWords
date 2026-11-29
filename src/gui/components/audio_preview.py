@@ -248,9 +248,10 @@ class AudioPreviewWidget(QFrame):
                 background-color: #151515;
             }}
             QLabel#TimeLabel {{
-                font-family: 'JetBrains Mono', 'Consolas', 'Courier New', monospace;
-                font-size: {config.FS_PX(8.2)}px;
-                color: #8a8a8a;
+                font-family: "{config.UI_FONT_NAME}";
+                font-size: {config.FS_PX(9.6)}px;
+                font-weight: 500;
+                color: #9c9c9c;
             }}
             QFrame#DockPillGroup {{
                 background-color: #212121;
@@ -345,9 +346,9 @@ class AudioPreviewWidget(QFrame):
                 background: #ffffff;
             }}
             QLabel#TimecodeLabel {{
-                font-family: 'JetBrains Mono', 'Consolas', 'Courier New', monospace;
-                font-size: {config.FS_PX(9.5)}px;
-                font-weight: bold;
+                font-family: "{config.UI_FONT_NAME}";
+                font-size: {config.FS_PX(10.0)}px;
+                font-weight: 600;
                 color: #ffffff;
             }}
             QLabel#StatusLabel {{
@@ -409,12 +410,12 @@ class AudioPreviewWidget(QFrame):
             self.slider_seek.sliderReleased.connect(self._on_seek_released)
             self.slider_seek.sliderMoved.connect(self._on_seek_moved)
 
-        # 5. Controls Row (Left: Timecode + Centered + Tools | Center: Play/Skip + Spotify Seekbar | Right: Zoom + Speed + Volume)
+        # 5. Controls Row (Left: Timecode + Centered + Tools | Center: Play/Skip + Wide Spotify Seekbar | Right: Zoom + Speed + Volume)
         self.controls_widget = QWidget()
         self.controls_widget.setObjectName("AudioControls")
-        self.controls_widget.setFixedHeight(config.S(54))
+        self.controls_widget.setFixedHeight(config.S(58))
         controls_layout = QHBoxLayout(self.controls_widget)
-        controls_layout.setContentsMargins(config.S(14), config.S(3), config.S(14), config.S(3))
+        controls_layout.setContentsMargins(config.S(14), config.S(2), config.S(14), config.S(6))
         controls_layout.setSpacing(config.S(12))
 
         # --- Left Section: Timecode Pill + Centered + Unified Tools Pill ---
@@ -434,8 +435,8 @@ class AudioPreviewWidget(QFrame):
         self.lbl_timecode = QLabel("01:00:00:00", tc_pill)
         self.lbl_timecode.setObjectName("TimecodeLabel")
         self.lbl_timecode.setAlignment(Qt.AlignCenter)
-        tc_font = config.make_font("JetBrains Mono", 9.2, bold=True)
-        tc_w = max(config.S(88), QFontMetrics(tc_font).horizontalAdvance("00:00:00:00") + config.S(8))
+        tc_font = config.make_font(config.UI_FONT_NAME, 10.0, bold=True)
+        tc_w = max(config.S(88), QFontMetrics(tc_font).horizontalAdvance("00:00:00:00") + config.S(10))
         self.lbl_timecode.setFixedWidth(tc_w)
         tc_pill_lay.addWidget(self.lbl_timecode)
         left_layout.addWidget(tc_pill, 0, Qt.AlignVCenter)
@@ -503,14 +504,14 @@ class AudioPreviewWidget(QFrame):
         left_layout.addWidget(tools_pill, 0, Qt.AlignVCenter)
         left_layout.addStretch()
 
-        # --- Center Section: Compact Transport + Spotify Seekbar with Final Duration Clock ---
+        # --- Center Section: Compact Transport + Wide Spotify Seekbar with Final Duration Clock ---
         center_widget = QWidget()
-        center_widget.setMinimumWidth(config.S(230))
-        center_widget.setMaximumWidth(config.S(560))
+        center_widget.setMinimumWidth(config.S(260))
+        center_widget.setMaximumWidth(config.S(780))
         center_widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         center_layout = QVBoxLayout(center_widget)
-        center_layout.setContentsMargins(0, config.S(2), 0, config.S(1))
-        center_layout.setSpacing(config.S(2))
+        center_layout.setContentsMargins(0, 0, 0, config.S(3))
+        center_layout.setSpacing(config.S(3))
 
         play_layout = QHBoxLayout()
         play_layout.setContentsMargins(0, 0, 0, 0)
@@ -536,8 +537,8 @@ class AudioPreviewWidget(QFrame):
         seek_layout.setSpacing(config.S(8))
         seek_layout.setAlignment(Qt.AlignVCenter)
 
-        time_font = config.make_font("JetBrains Mono", 8.2)
-        time_w = max(config.S(36), QFontMetrics(time_font).horizontalAdvance("00:00") + config.S(4))
+        time_font = config.make_font(config.UI_FONT_NAME, 9.6)
+        time_w = max(config.S(38), QFontMetrics(time_font).horizontalAdvance("00:00") + config.S(6))
 
         self.lbl_time_curr = QLabel("0:00", center_widget)
         self.lbl_time_curr.setObjectName("TimeLabel")
@@ -629,9 +630,9 @@ class AudioPreviewWidget(QFrame):
         self.slider_vol.setFixedWidth(config.S(64))
         right_layout.addWidget(self.slider_vol, 0, Qt.AlignVCenter)
 
-        controls_layout.addWidget(left_widget, 2)
-        controls_layout.addWidget(center_widget, 3)
-        controls_layout.addWidget(right_widget, 2)
+        controls_layout.addWidget(left_widget, 1)
+        controls_layout.addWidget(center_widget, 4)
+        controls_layout.addWidget(right_widget, 1)
 
         self.content_layout.addWidget(self.controls_widget)
 
@@ -1743,7 +1744,17 @@ class AudioPreviewWidget(QFrame):
     def _on_seek_moved(self, value: int, sync_resolve: bool = False) -> None:
         dur = self.get_total_duration()
         if dur > 0:
-            t = (value / 1000.0) * dur
+            pct = max(0.0, min(1.0, float(value) / 1000.0))
+            final_dur = self.get_final_duration()
+            if final_dur > 0.001:
+                if value <= 0:
+                    t = 0.0
+                elif value >= 1000:
+                    t = dur
+                else:
+                    t = self._final_to_raw_time(pct * final_dur)
+            else:
+                t = pct * dur
             audio_pos_s = t
             if self.clean_ops:
                 audio_pos_s = self._original_to_audio_time(t)
@@ -1861,8 +1872,54 @@ class AudioPreviewWidget(QFrame):
         final_dur = self.get_final_duration()
         return max(0.0, min(final_dur if final_dur > 0.0 else t, t - cut_before))
 
+    def _final_to_raw_time(self, final_t: float) -> float:
+        """Maps a target timestamp in final (post-cut) time back onto the corresponding raw timeline timestamp."""
+        raw_dur = max(0.0, float(self.get_total_duration()))
+        if raw_dur <= 0.0:
+            return 0.0
+        target = max(0.0, float(final_t))
+        cuts = self.get_cut_intervals()
+        if not cuts:
+            return min(raw_dur, target)
+        # Walk kept (non-cut) spans in [0, raw_dur]
+        cursor = 0.0
+        acc_kept = 0.0
+        for c_start, c_end in cuts:
+            s = max(cursor, min(raw_dur, float(c_start)))
+            e = max(s, min(raw_dur, float(c_end)))
+            kept_len = s - cursor
+            if kept_len > 0.0:
+                if acc_kept + kept_len >= target - 1e-6:
+                    return max(0.0, min(raw_dur, cursor + (target - acc_kept)))
+                acc_kept += kept_len
+            cursor = max(cursor, e)
+        # Trailing kept span after last cut
+        if cursor < raw_dur:
+            rem_len = raw_dur - cursor
+            if acc_kept + rem_len >= target - 1e-6:
+                return max(0.0, min(raw_dur, cursor + (target - acc_kept)))
+        return raw_dur
+
+    def _compute_seek_slider_value(self, raw_t: float) -> int:
+        """
+        Computes slider_seek position (0..1000) in FINAL (post-cut) timeline coordinates:
+        - When skip_cuts is ON: dot advances smoothly at constant speed with zero jumps.
+        - When skip_cuts is OFF and playhead travels through a cut section: dot pauses cleanly
+          at the exact cut point in the final video until playback enters the next kept clip.
+        """
+        raw_dur = max(0.0, float(self.get_total_duration()))
+        final_dur = self.get_final_duration()
+        if final_dur > 0.001:
+            final_cur = self._raw_to_final_time(raw_t)
+            ratio = max(0.0, min(1.0, final_cur / final_dur))
+        elif raw_dur > 0.001:
+            ratio = max(0.0, min(1.0, max(0.0, float(raw_t)) / raw_dur))
+        else:
+            ratio = 0.0
+        return int(round(ratio * 1000.0))
+
     def _refresh_seek_time_labels(self, raw_t: Optional[float] = None) -> None:
-        """Updates Spotify-style seek clocks (left = final elapsed time, right = final total duration without cuts)."""
+        """Updates Spotify-style seek clocks & slider position in final (post-cut) timeline space."""
         lbl_curr = getattr(self, "lbl_time_curr", None)
         lbl_tot = getattr(self, "lbl_time_total", None)
         if lbl_curr is None and lbl_tot is None:
@@ -1879,9 +1936,9 @@ class AudioPreviewWidget(QFrame):
         tot_txt = self._format_mmss(final_dur)
         cur_txt = self._format_mmss(final_cur)
         min_w = max(
-            config.S(36),
-            lbl_tot.fontMetrics().horizontalAdvance(tot_txt) + config.S(4) if lbl_tot else config.S(36),
-            lbl_curr.fontMetrics().horizontalAdvance(cur_txt) + config.S(4) if lbl_curr else config.S(36),
+            config.S(38),
+            lbl_tot.fontMetrics().horizontalAdvance(tot_txt) + config.S(6) if lbl_tot else config.S(38),
+            lbl_curr.fontMetrics().horizontalAdvance(cur_txt) + config.S(6) if lbl_curr else config.S(38),
         )
         if lbl_curr is not None:
             if lbl_curr.width() != min_w:
@@ -1905,6 +1962,8 @@ class AudioPreviewWidget(QFrame):
                 .replace("{orig}", self._format_mmss(raw_dur))
                 .replace("{cut}", self._format_mmss(cut_total))
             )
+        if not getattr(self, "_seek_dragging", False) and self.slider_seek and raw_dur > 0:
+            self.slider_seek.setValue(self._compute_seek_slider_value(raw_t))
 
     def get_cut_intervals(self) -> List[Tuple[float, float]]:
         """Returns sorted, merged (start_s, end_s) intervals of active cut sections."""
@@ -2002,9 +2061,9 @@ class AudioPreviewWidget(QFrame):
         self.lbl_timecode.setText(self._format_timecode(orig_t))
         self._refresh_seek_time_labels(audio_t)
 
-        # Update seek slider position
+        # Update seek slider position in final (post-cut) timeline coordinates
         if not self._seek_dragging and dur > 0 and self.slider_seek:
-            self.slider_seek.setValue(int(min(1.0, max(0.0, audio_t / dur)) * 1000))
+            self.slider_seek.setValue(self._compute_seek_slider_value(audio_t))
 
         # Synchronize Waveform Timeline playhead
         if hasattr(self, "waveform_timeline") and self.waveform_timeline:

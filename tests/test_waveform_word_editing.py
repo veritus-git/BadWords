@@ -396,17 +396,36 @@ class TestWaveformAndWordEditing(unittest.TestCase):
         mw.text_canvas.mouseDoubleClickEvent(dbl)
         self.assertIsNone(mw.text_canvas._inline_editor)
 
-        # Inline editor opened cleanly with X cancel button; clicking X cancels without mutating text
+        # Inline editor opened cleanly with X cancel button; scales with transcript font size AND never leaks clicks underneath
+        mw._prefs["editor_font_size"] = 20
+        mw.text_canvas.invalidate_font_cache()
+        mw.text_canvas._calculate_layout()
+        # Ensure neighboring words behind the X button have no manual status
+        for w in mw.text_canvas.words_data[1:]:
+            w["manual_status"] = None
         mw.text_canvas.open_inline_word_editor(target_w, split_mode=False)
         self.assertIsNotNone(mw.text_canvas._inline_editor)
         self.assertIsNotNone(mw.text_canvas._inline_container)
         self.assertTrue(mw.text_canvas._inline_editor.isVisible())
+        box_h_large = mw.text_canvas._inline_container.height()
+        self.assertIn("font-size:", mw.text_canvas._inline_editor.styleSheet())
+        self.assertGreaterEqual(box_h_large, target_w["_rect"].height())
         mw.text_canvas._inline_editor.setText("SHOULD_NOT_SAVE")
         btn_x = mw.text_canvas._inline_container.findChild(object, "InlineWordCancelBtn")
         self.assertIsNotNone(btn_x)
-        btn_x.click()
+        # Simulate real mouse press + release on X (and verify word behind X is NOT painted!)
+        x_center = btn_x.rect().center()
+        QTest.mousePress(btn_x, Qt.LeftButton, Qt.NoModifier, x_center)
+        QTest.mouseRelease(btn_x, Qt.LeftButton, Qt.NoModifier, x_center)
+        QApplication.processEvents()
         self.assertIsNone(mw.text_canvas._inline_editor)
         self.assertEqual(target_w["text"], "Hello")
+        for w in mw.text_canvas.words_data[1:]:
+            self.assertIsNone(w.get("manual_status"))
+        # Restore default transcript font size
+        mw._prefs["editor_font_size"] = 12
+        mw.text_canvas.invalidate_font_cache()
+        mw.text_canvas._calculate_layout()
 
         # Escape also cancels inline edit cleanly
         mw.text_canvas.open_inline_word_editor(target_w, split_mode=False)
@@ -475,7 +494,9 @@ class TestWaveformAndWordEditing(unittest.TestCase):
         self.assertEqual(mw.text_canvas.words_data[1]["text"], "badwords")
         self.assertAlmostEqual(mw.text_canvas.words_data[0]["end"], 1.400, places=4)
 
-        # Render Stage 4 visual artifact (inline word editor over (...) right after split words)
+        # Render Stage 4 visual artifact at larger transcript font (18pt) to verify proportional inline editor sizing
+        mw._prefs["editor_font_size"] = 18
+        mw.text_canvas.invalidate_font_cache()
         mw.text_canvas.apply_word_edit_or_split(mw.text_canvas.words_data[1], "bad words")
         mw.setCentralWidget(mw.text_canvas)
         mw.show()
@@ -646,6 +667,12 @@ class TestWaveformAndWordEditing(unittest.TestCase):
             QApplication.processEvents()
             self.assertAlmostEqual(dock.get_final_duration(), 4.5, places=1)
             self.assertEqual(dock.lbl_time_total.text(), dock._format_mmss(dock.get_final_duration()))
+            # Final-time seekbar mapping: while traversing a cut section (1.60s -> 2.60s), dot holds steady at the cut point!
+            v_cut_a = dock._compute_seek_slider_value(1.60)
+            v_cut_b = dock._compute_seek_slider_value(2.60)
+            self.assertEqual(v_cut_a, v_cut_b)
+            # Round-trip kept time after cut (4.0s raw -> final -> raw == 4.0s)
+            self.assertAlmostEqual(dock._final_to_raw_time(dock._raw_to_final_time(4.0)), 4.0, places=3)
             mw._prefs["auto_cut_colors"] = []
             wt._recalculate_cut_ranges()
 

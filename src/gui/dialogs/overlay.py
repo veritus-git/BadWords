@@ -39,7 +39,13 @@ class GlobalAppFilter(QObject):
                 if focused:
                     global_pos = QCursor.pos()
                     try:
-                        focused_global_rect = QRect(focused.mapToGlobal(QPoint(0, 0)), focused.size())
+                        # If focus is inside InlineWordEditBox, treat the entire box (including the X cancel button)
+                        # as the active focus region so clicking X cancels cleanly instead of committing on focus-loss.
+                        focus_region = focused
+                        p_w = focused.parentWidget()
+                        if p_w is not None and p_w.objectName() == "InlineWordEditBox":
+                            focus_region = p_w
+                        focused_global_rect = QRect(focus_region.mapToGlobal(QPoint(0, 0)), focus_region.size())
                         if not focused_global_rect.contains(global_pos):
                             focused.clearFocus()
                             if hasattr(focused, 'setDown'):

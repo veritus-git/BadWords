@@ -1744,6 +1744,17 @@ class TranscriptionCanvas(QWidget):
             mw.autosave_manager.schedule(mw._build_autosave_payload)
         return True
 
+    def _on_inline_editing_finished(self) -> None:
+        """Commits inline edits on focus loss, unless focus moved to the X cancel button."""
+        btn_cancel = getattr(self, '_inline_cancel_btn', None)
+        if btn_cancel is not None:
+            try:
+                if QApplication.focusWidget() is btn_cancel or btn_cancel.underMouse():
+                    return
+            except RuntimeError:
+                pass
+        self._close_inline_editor(commit=True)
+
     def _close_inline_editor(self, commit: bool = True) -> None:
         ed = getattr(self, '_inline_editor', None)
         container = getattr(self, '_inline_container', None)
@@ -1754,9 +1765,14 @@ class TranscriptionCanvas(QWidget):
             return
         self._inline_committing = True
         try:
+            self._suppress_canvas_mouse_until = time.monotonic() + 0.22
+            self._is_painting = False
+            self._is_text_selecting = False
+            self._is_box_selecting = False
             new_text = ed.text() if ed else ""
             self._inline_editor = None
             self._inline_container = None
+            self._inline_cancel_btn = None
             self._inline_edit_word = None
             if container is not None:
                 container.hide()
@@ -1768,9 +1784,11 @@ class TranscriptionCanvas(QWidget):
                 self.apply_word_edit_or_split(word_obj, new_text)
         finally:
             self._inline_committing = False
+            if hasattr(self.main_window, '_update_shortcut_enabled_states'):
+                self.main_window._update_shortcut_enabled_states()
 
     def open_inline_word_editor(self, word_obj, split_mode: bool = False):
-        """Opens a dark inline editor with a compact X cancel button over word_obj."""
+        """Opens a dark inline editor scaled to BOTH UI scale and transcript text size, blocking click-through."""
         if not word_obj or word_obj.get('type') == 'silence':
             return None
         if word_obj.get('is_script_word') or word_obj.get('is_script_bg') or word_obj.get('is_script_placeholder'):
@@ -1785,23 +1803,65 @@ class TranscriptionCanvas(QWidget):
         from PySide6.QtCore import QSize
         from gui.utils import get_vector_icon
 
-        box = QFrame(self)
+        class _InlineEditBox(QFrame):
+            def mousePressEvent(self, ev):
+                ev.accept()
+            def mouseMoveEvent(self, ev):
+                ev.accept()
+            def mouseReleaseEvent(self, ev):
+                ev.accept()
+            def mouseDoubleClickEvent(self, ev):
+                ev.accept()
+
+        class _InlineCancelBtn(QPushButton):
+            def __init__(self, on_cancel, parent=None):
+                super().__init__("", parent)
+                self._on_cancel = on_cancel
+            def mousePressEvent(self, ev):
+                if ev.button() == Qt.LeftButton:
+                    ev.accept()
+                    self._on_cancel()
+                    return
+                ev.accept()
+            def mouseReleaseEvent(self, ev):
+                ev.accept()
+
+        _prefs, active_font, metrics, *_ = self._get_font_and_metrics()
+        rect = word_obj.get('_rect') or QRect(config.S(20), config.S(20), config.S(90), max(metrics.height(), config.S(24)))
+
+        # Compute exact pixel font size matching the live transcript canvas (prevents parent QSS from shrinking text!)
+        font_px = active_font.pixelSize()
+        if font_px <= 0:
+            try:
+                pref_pt = float(_prefs.get('editor_font_size', 12))
+            except Exception:
+                pref_pt = 12.0
+            font_px = max(10, int(round(config.FS_PX(pref_pt))))
+        font_family = active_font.family() or config.UI_FONT_NAME
+
+        line_h = max(metrics.height(), rect.height(), font_px + config.S(4))
+        pad_x = max(config.S(6), int(round(line_h * 0.28)))
+        pad_y = max(config.S(3), int(round(line_h * 0.16)))
+        btn_sz = max(config.S(18), int(round(line_h * 0.85)))
+        ico_sz = max(config.S(10), int(round(btn_sz * 0.52)))
+        radius = max(config.S(5), int(round(line_h * 0.22)))
+
+        box = _InlineEditBox(self)
         box.setObjectName("InlineWordEditBox")
         box.setStyleSheet(f"""
             QFrame#InlineWordEditBox {{
                 background-color: #181818;
                 border: 1.5px solid #2ecc71;
-                border-radius: {config.S(5)}px;
+                border-radius: {radius}px;
             }}
         """)
         lay = QHBoxLayout(box)
-        lay.setContentsMargins(config.S(5), 0, config.S(3), 0)
-        lay.setSpacing(config.S(2))
+        lay.setContentsMargins(pad_x, pad_y, max(config.S(3), pad_x // 2), pad_y)
+        lay.setSpacing(max(config.S(3), pad_x // 2))
 
         ed = _InlineWordEdit(self)
         ed.setParent(box)
         ed.setObjectName("InlineWordEdit")
-        _prefs, active_font, metrics, *_ = self._get_font_and_metrics()
         ed.setFont(active_font)
         ph_txt = (
             self.main_window.txt("ph_inline_word_edit", "Type word(s)...")
@@ -1810,25 +1870,27 @@ class TranscriptionCanvas(QWidget):
         )
         ed.setPlaceholderText(ph_txt)
         ed.setText(init_txt)
-        ed.setStyleSheet("""
-            QLineEdit#InlineWordEdit {
+        ed.setStyleSheet(f"""
+            QLineEdit#InlineWordEdit {{
                 background: transparent;
                 color: #f0f6fa;
                 border: none;
                 padding: 0px;
+                font-family: "{font_family}";
+                font-size: {font_px}px;
                 selection-background-color: #2f614d;
                 selection-color: #ffffff;
-            }
+            }}
         """)
         lay.addWidget(ed, 1)
 
-        btn_cancel = QPushButton("", box)
+        btn_cancel = _InlineCancelBtn(lambda: self._close_inline_editor(commit=False), box)
         btn_cancel.setObjectName("InlineWordCancelBtn")
-        btn_cancel.setFocusPolicy(Qt.NoFocus)
+        btn_cancel.setFocusPolicy(Qt.ClickFocus)
         btn_cancel.setCursor(Qt.PointingHandCursor)
-        btn_cancel.setFixedSize(config.S(18), config.S(18))
-        btn_cancel.setIcon(get_vector_icon("close_x", size=11, color="#9aa4b2"))
-        btn_cancel.setIconSize(QSize(config.S(11), config.S(11)))
+        btn_cancel.setFixedSize(btn_sz, btn_sz)
+        btn_cancel.setIcon(get_vector_icon("close_x", size=ico_sz, color="#9aa4b2"))
+        btn_cancel.setIconSize(QSize(ico_sz, ico_sz))
         btn_cancel.setToolTip(
             self.main_window.txt("tt_cancel_inline_edit", "Cancel (Esc)")
             if (self.main_window and hasattr(self.main_window, "txt"))
@@ -1838,7 +1900,7 @@ class TranscriptionCanvas(QWidget):
             QPushButton#InlineWordCancelBtn {{
                 background: transparent;
                 border: none;
-                border-radius: {config.S(3)}px;
+                border-radius: {max(config.S(3), radius // 2)}px;
                 padding: 0px;
             }}
             QPushButton#InlineWordCancelBtn:hover {{
@@ -1848,20 +1910,22 @@ class TranscriptionCanvas(QWidget):
         btn_cancel.clicked.connect(lambda _=False: self._close_inline_editor(commit=False))
         lay.addWidget(btn_cancel, 0, Qt.AlignVCenter)
 
-        rect = word_obj.get('_rect') or QRect(config.S(20), config.S(20), config.S(90), config.S(24))
         text_w = metrics.horizontalAdvance(init_txt or ph_txt)
-        ed_w = max(rect.width() + config.S(64), text_w + config.S(56), config.S(142))
-        max_w = max(ed_w, self.width() - config.S(12))
-        ed_h = max(rect.height() + config.S(6), config.S(26))
-        ed_x = max(config.S(6), min(max_w - ed_w, rect.x() - config.S(4)))
+        extra_w = btn_sz + pad_x * 3 + max(config.S(24), int(round(line_h * 1.1)))
+        ed_w = max(rect.width() + extra_w, text_w + extra_w, max(config.S(142), int(round(line_h * 6.0))))
+        max_avail_w = max(config.S(120), self.width() - config.S(12))
+        ed_w = min(ed_w, max_avail_w)
+        ed_h = max(rect.height() + pad_y * 2 + config.S(2), line_h + pad_y * 2 + config.S(4))
+        ed_x = max(config.S(6), min(max(config.S(6), self.width() - config.S(6) - ed_w), rect.x() - pad_x))
         ed_y = max(config.S(4), rect.center().y() - ed_h // 2)
         box.setGeometry(ed_x, ed_y, ed_w, ed_h)
 
         self._inline_container = box
         self._inline_editor = ed
+        self._inline_cancel_btn = btn_cancel
         self._inline_edit_word = word_obj
         ed.returnPressed.connect(lambda: self._close_inline_editor(commit=True))
-        ed.editingFinished.connect(lambda: self._close_inline_editor(commit=True))
+        ed.editingFinished.connect(self._on_inline_editing_finished)
 
         box.show()
         box.raise_()
@@ -2159,8 +2223,17 @@ class TranscriptionCanvas(QWidget):
         super().mouseDoubleClickEvent(event)
 
     def mousePressEvent(self, event):
+        if time.monotonic() < getattr(self, '_suppress_canvas_mouse_until', 0.0):
+            event.accept()
+            return
         if getattr(self, '_inline_editor', None) and self._inline_editor.isVisible():
+            box = getattr(self, '_inline_container', None)
+            if box is not None and box.isVisible() and box.geometry().contains(event.pos()):
+                event.accept()
+                return
             self._close_inline_editor(commit=True)
+            event.accept()
+            return
 
         from PySide6.QtGui import QGuiApplication
         prefs = getattr(self.main_window.engine, 'load_preferences', lambda: {})() or {}
