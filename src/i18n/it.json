@@ -671,5 +671,6 @@
     "tt_cancel_inline_edit": "Annulla (Esc)",
     "shortcut_shuttle_reverse": "Indietro / Rallenta riproduzione (J)",
     "shortcut_shuttle_stop": "Stop / Ripristina 1x (K)",
-    "shortcut_shuttle_forward": "Riproduci / Accelera (L)"
+    "shortcut_shuttle_forward": "Riproduci / Accelera (L)",
+    "tt_final_duration_clock": "Durata finale dopo i tagli: {final} (Originale: {orig}, Rimosso: -{cut})"
 }

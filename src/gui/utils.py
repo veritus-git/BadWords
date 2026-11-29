@@ -157,6 +157,18 @@ _VECTOR_SVGS = {
         'stroke="{color}" stroke-width="2.0" stroke-linecap="round"/>'
         '</svg>'
     ),
+    "player_play": (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
+        '<path d="M7.5 5.4c0-.95 1.05-1.52 1.85-1.01l9.8 6.6c.72.48.72 1.54 0 2.02l-9.8 6.6c-.8.51-1.85-.06-1.85-1.01V5.4z" '
+        'fill="{color}"/>'
+        '</svg>'
+    ),
+    "player_pause": (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
+        '<rect x="6.5" y="4.5" width="4" height="15" rx="1.4" fill="{color}"/>'
+        '<rect x="13.5" y="4.5" width="4" height="15" rx="1.4" fill="{color}"/>'
+        '</svg>'
+    ),
     "close_x": (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
         '<path d="M7 7l10 10M17 7L7 17" stroke="{color}" stroke-width="2.1" stroke-linecap="round"/>'

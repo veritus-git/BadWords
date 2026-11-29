@@ -1035,12 +1035,22 @@ class AnimatedPlayerButton(QPushButton):
         super().paintEvent(event)
 
     def update_icon(self, icon_name):
-        from PySide6.QtGui import QIcon
-        from ..utils import get_layout_icon_path
-        path = get_layout_icon_path(icon_name)
-        
-        from PySide6.QtGui import QPixmap
+        from PySide6.QtGui import QIcon, QPixmap
         from PySide6.QtCore import Qt
+        from ..utils import get_layout_icon_path, get_vector_pixmap, _VECTOR_SVGS
+
+        if icon_name in _VECTOR_SVGS:
+            pm_norm = get_vector_pixmap(icon_name, size=self.base_icon_size, color="#e6e6e6", dpr=2.0)
+            pm_hover = get_vector_pixmap(icon_name, size=self.base_icon_size, color="#ffffff", dpr=2.0)
+            ic = QIcon()
+            if not pm_norm.isNull():
+                ic.addPixmap(pm_norm, QIcon.Normal)
+            if not pm_hover.isNull():
+                ic.addPixmap(pm_hover, QIcon.Active)
+            self.setIcon(ic)
+            return
+
+        path = get_layout_icon_path(icon_name)
         pix = QPixmap(path)
         if not pix.isNull():
             pix = pix.scaled(self.base_icon_size * 2, self.base_icon_size * 2, Qt.KeepAspectRatio, Qt.SmoothTransformation)

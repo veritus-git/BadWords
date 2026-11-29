@@ -551,14 +551,29 @@ class TestWaveformAndWordEditing(unittest.TestCase):
             wt.wheelEvent(ev_pan)
             self.assertNotEqual(wt._view_start_time, v0)
 
-            # Shift+Scroll zooms clip vertical height independently of dock workspace height
-            clip_h0 = wt._get_clip_rect().height()
+            # Shift+Scroll zooms clip vertical height symmetrically around the workspace center
+            import config
+            from PySide6.QtCore import QPointF
+            dock._on_dock_height_dragged(70)
+            dock.resize(1040, dock.sizeHint().height())
+            QApplication.processEvents()
+            work_r = wt._get_work_rect()
+            clip_before = wt._get_clip_rect()
+            self.assertAlmostEqual(clip_before.center().y(), work_r.center().y(), places=1)
             ev_vzoom = QWheelEvent(
                 clip_center, clip_center, QPoint(0, 0), QPoint(0, 120),
                 Qt.NoButton, Qt.ShiftModifier, Qt.NoScrollPhase, False,
             )
             wt.wheelEvent(ev_vzoom)
-            self.assertGreater(wt._track_clip_height, clip_h0)
+            clip_after = wt._get_clip_rect()
+            self.assertGreater(clip_after.height(), clip_before.height())
+            self.assertAlmostEqual(clip_after.center().y(), work_r.center().y(), places=1)
+            self.assertLess(clip_after.top(), clip_before.top())
+            self.assertGreater(clip_after.bottom(), clip_before.bottom())
+            wt._track_clip_height = config.S(112)
+            dock._reset_dock_height()
+            dock.resize(1040, 310)
+            QApplication.processEvents()
 
             # DaVinci Page Scroll + Auto-enable Keep Centered when starting playback with playhead off-screen
             mw.audio_preview = dock
@@ -591,9 +606,48 @@ class TestWaveformAndWordEditing(unittest.TestCase):
             self.assertAlmostEqual(wt._playhead_time, 0.0, places=3)
             self.assertAlmostEqual(seeks[-1], 0.0, places=3)
 
-            # 1A: slider_seek is embedded inside dock.seek_row (between controls and timeline, never overlapping resize_handle)
-            self.assertIs(dock.slider_seek.parentWidget(), dock.seek_row)
-            self.assertGreaterEqual(dock.seek_row.geometry().top(), dock.controls_widget.geometry().bottom())
+            # Spotify-style 3.2.4 center layout: icon-only Play (no circle) + seekbar & final-duration clocks underneath in controls_widget
+            self.assertFalse(dock.btn_play.is_circle)
+            self.assertTrue(dock.controls_widget.isAncestorOf(dock.slider_seek))
+            self.assertTrue(dock.controls_widget.isAncestorOf(dock.lbl_time_curr))
+            self.assertTrue(dock.controls_widget.isAncestorOf(dock.lbl_time_total))
+            self.assertFalse(hasattr(dock, "seek_row"))
+
+            # Resize handle matches GripHandle: hovering never turns green, pressing/dragging triggers animation
+            from PySide6.QtGui import QEnterEvent
+            dock.show()
+            QApplication.processEvents()
+            ev_enter = QEnterEvent(QPointF(50, 3), QPointF(50, 3), QPointF(50, 3))
+            dock.resize_handle.enterEvent(ev_enter)
+            self.assertEqual(dock.resize_handle._anim_val, 0.0)
+            ev_press = QMouseEvent(
+                QMouseEvent.Type.MouseButtonPress, QPointF(50, 3), QPointF(50, 3),
+                Qt.LeftButton, Qt.LeftButton, Qt.NoModifier,
+            )
+            dock.resize_handle.mousePressEvent(ev_press)
+            self.assertEqual(dock.resize_handle._anim.endValue(), 1.0)
+            ev_rel = QMouseEvent(
+                QMouseEvent.Type.MouseButtonRelease, QPointF(50, 3), QPointF(50, 3),
+                Qt.LeftButton, Qt.NoButton, Qt.NoModifier,
+            )
+            dock.resize_handle.mouseReleaseEvent(ev_rel)
+
+            # Final duration clock reflects total MINUS actual cut fragments (6.0s - 0.5s kept-padded silence = 5.5s)
+            dock._refresh_seek_time_labels(0.0)
+            self.assertAlmostEqual(dock.get_final_duration(), 5.5, places=1)
+            self.assertEqual(dock.lbl_time_total.text(), dock._format_mmss(dock.get_final_duration()))
+            self.assertEqual(dock.lbl_time_curr.text(), "0:00")
+            # At end of raw timeline (6.0s), SMPTE shows 6.0s offset while final curr matches final total
+            dock._refresh_seek_time_labels(6.0)
+            self.assertEqual(dock.lbl_time_curr.text(), dock.lbl_time_total.text())
+            # Adding another cut (mark words[1] bad in auto_cut_colors) shrinks final duration live!
+            mw._prefs["auto_cut_colors"] = ["bad"]
+            wt._recalculate_cut_ranges()
+            QApplication.processEvents()
+            self.assertAlmostEqual(dock.get_final_duration(), 4.5, places=1)
+            self.assertEqual(dock.lbl_time_total.text(), dock._format_mmss(dock.get_final_duration()))
+            mw._prefs["auto_cut_colors"] = []
+            wt._recalculate_cut_ranges()
 
             # DaVinci Playhead-to-Cursor helper jumps straight to hovered X (unassigned by default in Settings)
             from config.settings_defaults import DEFAULT_SETTINGS
@@ -685,15 +739,17 @@ class TestWaveformAndWordEditing(unittest.TestCase):
             self.assertIsNone(no_snap)
             wt.set_snap_enabled(True)
 
-            # Vertical resize handle grows dock workspace height WITHOUT blindly stretching clip height
+            # Vertical resize handle grows dock workspace height WITHOUT stretching clip, keeping clip centered
             h_before = wt.height()
             clip_h_fixed = wt._track_clip_height
             dock._on_dock_height_dragged(70)
             self.assertGreater(wt.height(), h_before)
             self.assertEqual(wt._track_clip_height, clip_h_fixed)
             self.assertLessEqual(wt._get_clip_rect().height(), clip_h_fixed + 1.0)
+            self.assertAlmostEqual(wt._get_clip_rect().center().y(), wt._get_work_rect().center().y(), places=1)
 
-            # Render redesigned bottom dock PNG for visual inspection (padlock above wave, exact 2B red/amber alignment, neutral hover pill)
+            # Render tall expanded dock PNG first so we can inspect vertical centering & subtle background grid lines
+            dock.resize(1040, dock.sizeHint().height())
             dock.show()
             QApplication.processEvents()
             wt._hover_word_idx = 0
@@ -704,6 +760,14 @@ class TestWaveformAndWordEditing(unittest.TestCase):
             self.assertLessEqual(padlock_rect.bottom(), wt._get_clip_rect().top() + 4.0)
 
             os.makedirs(ROOT / "tests" / "artifacts", exist_ok=True)
+            png_tall = ROOT / "tests" / "artifacts" / "nle_dock_tall_centered.png"
+            dock.grab().save(str(png_tall))
+            self.assertTrue(png_tall.exists())
+
+            # Reset dock back to standard height and capture standard dock PNG
+            dock._reset_dock_height()
+            dock.resize(1040, dock.sizeHint().height())
+            QApplication.processEvents()
             png_dock = ROOT / "tests" / "artifacts" / "nle_dock_redesign.png"
             dock.grab().save(str(png_dock))
             self.assertTrue(png_dock.exists())

@@ -671,5 +671,6 @@
     "tt_cancel_inline_edit": "Annuleren (Esc)",
     "shortcut_shuttle_reverse": "Terugspoelen / Vertragen (J)",
     "shortcut_shuttle_stop": "Stoppen / Reset naar 1x (K)",
-    "shortcut_shuttle_forward": "Afspelen / Versnellen (L)"
+    "shortcut_shuttle_forward": "Afspelen / Versnellen (L)",
+    "tt_final_duration_clock": "Uiteindelijke duur na knippen: {final} (Origineel: {orig}, Verwijderd: -{cut})"
 }

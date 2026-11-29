@@ -132,6 +132,7 @@ class WaveformTimelineWidget(QWidget):
     scrub_started = Signal()
     scrub_finished = Signal()
     word_timing_changed = Signal()
+    segments_changed = Signal()
     show_in_transcript_requested = Signal(object)  # Emits target word dict
 
     _MIN_WORD_DUR_S = 0.020
@@ -353,6 +354,7 @@ class WaveformTimelineWidget(QWidget):
         self._view_start_time = 0.0
         self._sync_scrollbar()
         self._needs_pixmap_rebuild = True
+        self.segments_changed.emit()
         self.update()
 
     def set_transcription_progress(self, seconds: Optional[float]) -> None:
@@ -504,6 +506,7 @@ class WaveformTimelineWidget(QWidget):
                     "is_cut": False,
                     "color": RESOLVE_CLIP_COLORS["normal"],
                 }]
+            self.segments_changed.emit()
             return
 
         prefs = self.main_window.engine.load_preferences() or {}
@@ -608,6 +611,7 @@ class WaveformTimelineWidget(QWidget):
             })
 
         self._timeline_segments = filled
+        self.segments_changed.emit()
 
     def set_playhead_time(self, seconds: float) -> None:
         """
@@ -719,6 +723,7 @@ class WaveformTimelineWidget(QWidget):
         self._view_start_time = 0.0
         self._sync_scrollbar()
         self._needs_pixmap_rebuild = True
+        self.segments_changed.emit()
         self.update()
 
     # -------------------------------------------------------------------------
@@ -915,31 +920,43 @@ class WaveformTimelineWidget(QWidget):
     # -------------------------------------------------------------------------
 
     def _get_ruler_rect(self) -> QRectF:
-        """Top Time Ruler + dedicated Padlock Lane sitting cleanly above the waveform clip."""
+        """Top Time Ruler + dedicated Padlock Lane sitting cleanly above the waveform workspace."""
         m_x = float(config.S(8))
         ruler_h = float(config.S(36))
         available_w = max(10.0, float(self.width()) - 2.0 * m_x)
         return QRectF(m_x, float(config.S(2)), available_w, ruler_h)
 
-    def _get_clip_rect(self) -> QRectF:
-        """
-        Calculates the Fairlight audio clip ribbon rectangle below the top ruler.
-        Height is governed independently by self._track_clip_height (Shift+Scroll in DaVinci),
-        clamped to available workspace height so expanding the dock adds room without forcing giant clips.
-        """
+    def _get_work_rect(self) -> QRectF:
+        """Full timeline workspace area between the bottom of the time ruler and the horizontal scrollbar."""
         m_x = float(config.S(8))
         h = float(self.height())
         ruler = self._get_ruler_rect()
-        top_y = ruler.bottom() + float(config.S(4))
-        sb_h = float(config.S(14)) if (hasattr(self, 'scrollbar') and self.scrollbar.isVisible()) else float(config.S(6))
-        avail_h = max(44.0, h - top_y - sb_h)
-        desired_h = float(max(config.S(54), getattr(self, "_track_clip_height", config.S(112))))
-        clip_h = min(avail_h, desired_h)
+        work_top = ruler.bottom() + float(config.S(4))
+        sb_h = float(config.S(14)) if (hasattr(self, "scrollbar") and self.scrollbar.isVisible()) else float(config.S(6))
+        avail_h = max(44.0, h - work_top - sb_h)
         available_w = max(10.0, float(self.width()) - 2.0 * m_x)
-        return QRectF(m_x, top_y, available_w, clip_h)
+        return QRectF(m_x, work_top, available_w, avail_h)
 
-    def _paint_time_ruler(self, painter: QPainter, ruler_rect: QRectF, vis_dur: float, t_start: float) -> None:
-        """Renders crisp NLE time ruler ticks and labels above the waveform in BadWords neutral charcoal."""
+    def _get_clip_rect(self) -> QRectF:
+        """
+        Calculates the vertically centered Fairlight audio clip ribbon inside the workspace.
+        Expanded/shrunk symmetrically around the vertical center via Shift+Scroll.
+        """
+        work_rect = self._get_work_rect()
+        desired_h = float(max(config.S(54), getattr(self, "_track_clip_height", config.S(112))))
+        clip_h = min(work_rect.height(), desired_h)
+        clip_y = work_rect.top() + (work_rect.height() - clip_h) / 2.0
+        return QRectF(work_rect.x(), clip_y, work_rect.width(), clip_h)
+
+    def _paint_time_ruler(
+        self,
+        painter: QPainter,
+        ruler_rect: QRectF,
+        vis_dur: float,
+        t_start: float,
+        work_rect: Optional[QRectF] = None,
+    ) -> None:
+        """Renders crisp NLE time ruler ticks/labels AND subtle vertical background grid lines across the timeline."""
         rx = ruler_rect.x()
         ry = ruler_rect.y()
         rw = ruler_rect.width()
@@ -981,6 +998,10 @@ class WaveformTimelineWidget(QWidget):
 
         minor_pen = QPen(QColor("#2e2e2e"), 1.0)
         major_pen = QPen(QColor("#4e4e4e"), 1.0)
+        bg_minor_pen = QPen(QColor(255, 255, 255, 7), 1.0)
+        bg_major_pen = QPen(QColor(255, 255, 255, 16), 1.0)
+        grid_top = ruler_rect.bottom() + 2.0
+        grid_bot = work_rect.bottom() if work_rect is not None else float(self.height()) - float(config.S(6))
         label_col = QColor("#8e8e8e")
         last_lbl_right = -1e9
 
@@ -995,6 +1016,10 @@ class WaveformTimelineWidget(QWidget):
             is_major = abs(ratio_major - round(ratio_major)) < 1e-3
 
             if is_major:
+                # Subtle background grid line spanning the timeline workspace (drawn behind clip)
+                if grid_bot > grid_top:
+                    painter.setPen(bg_major_pen)
+                    painter.drawLine(QPointF(tx, grid_top), QPointF(tx, grid_bot))
                 painter.setPen(major_pen)
                 painter.drawLine(QPointF(tx, ry + rh - float(config.S(8))), QPointF(tx, ry + rh))
                 if tx + float(config.S(34)) < ctrl_right_guard and tx >= last_lbl_right + float(config.S(6)):
@@ -1012,12 +1037,15 @@ class WaveformTimelineWidget(QWidget):
                     painter.drawText(QPointF(tx + float(config.S(3)), ry + float(config.S(10))), lbl)
                     last_lbl_right = tx + float(config.S(3)) + tw
             else:
+                if grid_bot > grid_top:
+                    painter.setPen(bg_minor_pen)
+                    painter.drawLine(QPointF(tx, grid_top), QPointF(tx, grid_bot))
                 painter.setPen(minor_pen)
                 painter.drawLine(QPointF(tx, ry + rh - float(config.S(4))), QPointF(tx, ry + rh))
 
     def _rebuild_waveform_pixmap(self) -> None:
         """
-        Pre-renders the Time Ruler, Fairlight clip background, vectorized NumPy waveform
+        Pre-renders the Time Ruler, background grid, Fairlight clip background, vectorized NumPy waveform
         silhouette, cut hatching, and bottom clip badge into a QPixmap.
         Fast vectorized NumPy executes in ~1ms, keeping zoom/pan silky smooth at 60-144 FPS.
         """
@@ -1034,6 +1062,7 @@ class WaveformTimelineWidget(QWidget):
         painter.setRenderHint(QPainter.TextAntialiasing, True)
 
         ruler_rect = self._get_ruler_rect()
+        work_rect = self._get_work_rect()
         clip_rect = self._get_clip_rect()
         rx = clip_rect.x()
         ry = clip_rect.y()
@@ -1045,9 +1074,9 @@ class WaveformTimelineWidget(QWidget):
         t_start = self._view_start_time
         t_end = t_start + vis_dur
 
-        # 1. Neutral dark charcoal timeline track well + Top Time Ruler
+        # 1. Neutral dark charcoal timeline track well + Top Time Ruler + Background Grid
         painter.fillRect(QRectF(0, 0, w, h), QColor("#181818"))
-        self._paint_time_ruler(painter, ruler_rect, vis_dur, t_start)
+        self._paint_time_ruler(painter, ruler_rect, vis_dur, t_start, work_rect=work_rect)
 
         # 2. Fairlight Audio Clip Ribbon
         clip_path = QPainterPath()
@@ -1439,11 +1468,13 @@ class WaveformTimelineWidget(QWidget):
             painter.drawPixmap(0, 0, self._waveform_pixmap)
 
         ruler_rect = self._get_ruler_rect()
+        work_rect = self._get_work_rect()
         clip_rect = self._get_clip_rect()
         rx = clip_rect.x()
         ry = clip_rect.y()
         rw = clip_rect.width()
         rh = clip_rect.height()
+        work_bot = work_rect.bottom()
 
         # 1.5 Live Transcription Greyout Overlay (active ONLY while transcription is in progress)
         is_transcribing = bool(self.main_window and getattr(self.main_window, '_is_live_transcribing', False))
@@ -1476,7 +1507,7 @@ class WaveformTimelineWidget(QWidget):
             if t_start <= snap_t <= t_start + vis_dur:
                 sx = rx + ((snap_t - t_start) / vis_dur) * rw
                 painter.setPen(QPen(QColor(82, 230, 255, 210), float(config.S(1.4)), Qt.DotLine))
-                painter.drawLine(QPointF(sx, ruler_rect.bottom()), QPointF(sx, ry + rh))
+                painter.drawLine(QPointF(sx, ruler_rect.bottom()), QPointF(sx, work_bot))
 
         # 2. Draw DaVinci Resolve Style Playhead (head anchored cleanly in Top Ruler above clip)
         if self._duration > 0:
@@ -1501,10 +1532,10 @@ class WaveformTimelineWidget(QWidget):
                     QPointF(playhead_x - hw, head_top + stem_h),
                 ])
 
-                # Vertical hairline extending from ruler chevron down across clip
+                # Vertical hairline extending from ruler chevron down across workspace & centered clip
                 line_pen = QPen(QColor("#ff3824"), config.S(1.5))
                 painter.setPen(line_pen)
-                painter.drawLine(QPointF(playhead_x, head_top + head_h), QPointF(playhead_x, ry + rh))
+                painter.drawLine(QPointF(playhead_x, head_top + head_h), QPointF(playhead_x, work_bot))
 
                 painter.setPen(QPen(QColor("#a82315"), config.S(0.8)))
                 painter.setBrush(QBrush(QColor("#ff3824")))
@@ -2233,8 +2264,10 @@ class WaveformTimelineWidget(QWidget):
                 badge_rect = QRectF(bx, by, badge_sz, badge_sz)
                 b_col = QColor("#5ce192") if is_hovered_lock else QColor("#f5b041")
 
-                # Connecting stem from padlock down to the exact boundary line top
-                painter.setPen(QPen(b_col, max(1.2, float(config.S(1.2)))))
+                # Connecting stem from padlock down to the exact boundary line top (subtle alpha so taller docks stay clean)
+                stem_col = QColor(b_col)
+                stem_col.setAlpha(235 if is_hovered_lock else 145)
+                painter.setPen(QPen(stem_col, max(1.1, float(config.S(1.1)))))
                 painter.drawLine(QPointF(hx, badge_rect.bottom()), QPointF(hx, clip_rect.top()))
 
                 badge_path = QPainterPath()
@@ -2436,8 +2469,9 @@ class WaveformTimelineWidget(QWidget):
                         event.accept()
                         return
 
-            # 2. Clicking anywhere in Top Ruler OR empty clip ribbon scrubs/jumps playhead smoothly
-            if ruler_rect.contains(pos) or clip_rect.contains(pos):
+            # 2. Clicking anywhere in Top Ruler OR workspace/clip ribbon scrubs/jumps playhead smoothly
+            work_rect = self._get_work_rect()
+            if ruler_rect.contains(pos) or work_rect.contains(pos) or clip_rect.contains(pos):
                 self._is_scrubbing = True
                 self.scrub_started.emit()
                 is_jump = bool(event.modifiers() & (Qt.ControlModifier | Qt.AltModifier))
@@ -2450,6 +2484,7 @@ class WaveformTimelineWidget(QWidget):
         pos_x = pos.x()
         self._hover_pos = pos
         ruler_rect = self._get_ruler_rect()
+        work_rect = self._get_work_rect()
         clip_rect = self._get_clip_rect()
 
         # 1. Active MMB smooth 1:1 pan
@@ -2489,10 +2524,10 @@ class WaveformTimelineWidget(QWidget):
             self._update_from_mouse_x(pos_x, sync_resolve=False)
             return
 
-        # 4. Hover inspection (padlocks in ruler, boundary lines & 1A word spans in clip)
-        in_interactive = ruler_rect.contains(pos) or clip_rect.contains(pos)
+        # 4. Hover inspection (padlocks in ruler, boundary lines & 1A word spans in clip, background scrub line)
+        in_interactive = ruler_rect.contains(pos) or work_rect.contains(pos) or clip_rect.contains(pos)
         if in_interactive:
-            self._hover_x = pos_x if clip_rect.contains(pos) or ruler_rect.contains(pos) else None
+            self._hover_x = pos_x if (clip_rect.contains(pos) or work_rect.contains(pos) or ruler_rect.contains(pos)) else None
             is_transcribing = bool(self.main_window and getattr(self.main_window, '_is_live_transcribing', False))
             old_word_idx = self._hover_word_idx
             span = None if is_transcribing else self._hit_word_span_at(pos)

@@ -671,5 +671,6 @@
     "tt_cancel_inline_edit": "Anuluj (Esc)",
     "shortcut_shuttle_reverse": "Zwolnij / Cofnij odtwarzanie (J)",
     "shortcut_shuttle_stop": "Zatrzymaj i resetuj 1x (K)",
-    "shortcut_shuttle_forward": "Odtwórz / Przyspiesz (L)"
+    "shortcut_shuttle_forward": "Odtwórz / Przyspiesz (L)",
+    "tt_final_duration_clock": "Finalna długość po cięciach: {final} (Oryginał: {orig}, Wycięto: -{cut})"
 }

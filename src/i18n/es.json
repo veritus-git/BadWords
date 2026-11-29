@@ -671,5 +671,6 @@
     "tt_cancel_inline_edit": "Cancelar (Esc)",
     "shortcut_shuttle_reverse": "Retroceder / Reducir velocidad (J)",
     "shortcut_shuttle_stop": "Detener / Restablecer 1x (K)",
-    "shortcut_shuttle_forward": "Reproducir / Acelerar (L)"
+    "shortcut_shuttle_forward": "Reproducir / Acelerar (L)",
+    "tt_final_duration_clock": "Duración final tras cortes: {final} (Original: {orig}, Eliminado: -{cut})"
 }

@@ -671,5 +671,6 @@
     "tt_cancel_inline_edit": "Отмена (Esc)",
     "shortcut_shuttle_reverse": "Назад / Замедлить (J)",
     "shortcut_shuttle_stop": "Стоп / Сброс скорости 1x (K)",
-    "shortcut_shuttle_forward": "Вперёд / Ускорить (L)"
+    "shortcut_shuttle_forward": "Вперёд / Ускорить (L)",
+    "tt_final_duration_clock": "Итоговая длительность после вырезки: {final} (Оригинал: {orig}, Удалено: -{cut})"
 }

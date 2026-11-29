@@ -671,5 +671,6 @@
     "tt_cancel_inline_edit": "Annuler (Esc)",
     "shortcut_shuttle_reverse": "Reculer / Ralentir la lecture (J)",
     "shortcut_shuttle_stop": "Arrêter / Réinitialiser 1x (K)",
-    "shortcut_shuttle_forward": "Lire / Accélérer (L)"
+    "shortcut_shuttle_forward": "Lire / Accélérer (L)",
+    "tt_final_duration_clock": "Durée finale après coupes: {final} (Original: {orig}, Supprimé: -{cut})"
 }
