@@ -1,9 +1,10 @@
 {
   "changes": [
-    "Fixed macOS window and popup behavior: the main window now opens cleanly maximized to the desktop on first launch and remembers fullscreen, maximized, or custom size across restarts; popups and consent dialogs stay cleanly draggable in custom frames with sharp Retina icons without stretching; closing Settings cleanly closes the window from fullscreen or desktop without leaving a blank frame or black screen; and changing UI scaling inside fullscreen Settings keeps focus without switching to the desktop.",
-    "Stabilized DaVinci Resolve Bridge and .bws project import: read-only timeline queries no longer switch the active timeline in Resolve, requests acknowledge immediately before execution, connection timeouts and watcher loops are smoothed out, Native and Bridge timeline fingerprints now match identically, and .bws exports bundle an FCPXML fallback preferred automatically under Bridge and Resolve Free 21.1+.",
-    "Preserved manual word markings made during chunked live transcription so edits applied while words stream in are never wiped when transcription finishes.",
-    "Restored and sped up debounced search across transcript Ctrl+F (precompiled matching + word cache), Settings search (cached folded entries + icons), and searchable dropdowns (fonts, languages).",
-    "Fixed the broken in-app Update button in Settings, fixed updater version detection on v4.x installs, fixed a display DPI font crash (QFont), and expanded opt-in automatic error reporting to cover updater and active Resolve Bridge failures with per-version deduplication."
+    "BETA (not stable): 4.2.0 Beta brings a brand new transcription engine (ASR v2) and a rebuilt timeline editor, and it needs a one-time reinstall of components. Please read the known issues below before you update, and keep a backup of important projects.",
+    "New: faster and more accurate transcription (CUDA, Vulkan, CPU and Apple MLX backends), a full DaVinci Resolve style waveform timeline with draggable word cuts, silence blocks and padlocks, live headphone/speaker switching plus an Audio Output Device setting, a lighter timeline grid, and a working Eraser for Standalone retakes.",
+    "Known issue: exporting with 'Preserve original audio tracks' can produce two STEREO tracks in your NLE instead of two single-channel tracks (assembling inside DaVinci Resolve itself is not affected).",
+    "Known issue: 360p video proxy rendering from DaVinci Resolve can still fail or render audio only on some systems.",
+    "Known issue: the app can feel slower to start and less responsive than 4.1.x; a short piece at the very end of the timeline can be impossible to cut; Analyze (Standalone) works only once until you Undo; Analyze (Compare) can clear the transcript colors, leaving only auto fillers and inaudible fragments.",
+    "This beta is published as a pre-release, so stable 4.1.x users are not offered it automatically. When the final 4.2.0 is released it will be detected and offered normally."
   ]
 }

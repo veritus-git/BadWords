@@ -95,11 +95,17 @@ class UpdateCheckThread(QThread):
 
     @staticmethod
     def _parse_version(tag: str):
+        # INVARIANT: pre-release suffixes (e.g. "4.2.0-beta") sort BELOW the final release
+        # ("4.2.0") so the stable build is always offered to beta users.
+        import re
         tag = tag.strip().lstrip('v').lstrip('V')
-        try:
-            return tuple(int(x) for x in tag.split('.'))
-        except ValueError:
+        m = re.match(r'^(\d+(?:\.\d+)*)(?:[-_.+]?([A-Za-z].*))?$', tag)
+        if not m:
             return (0,)
+        nums = [int(x) for x in m.group(1).split('.')]
+        while len(nums) < 3:
+            nums.append(0)
+        return tuple(nums) + ((-1,) if m.group(2) else (0,))
 
     @staticmethod
     def _fetch_json(url: str, timeout: int = 8):
