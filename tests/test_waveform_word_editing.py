@@ -869,42 +869,50 @@ class TestWaveformAndWordEditing(unittest.TestCase):
         from handlers.undo_manager import UndoManager
         from PySide6.QtWidgets import QMainWindow
 
-        # --- Part 1: Real FFmpeg static LUFS normalization for silence detection ---
+        # --- Part 1: Real FFmpeg peak-safe static normalization for silence detection ---
         engine = AudioEngine(OSDoctor(), None)
         sr = 48000
         t = np.linspace(0.0, 3.0, sr * 3, endpoint=False)
-        # 1.0s speech tone (440 Hz) + 1.0s pause with subtle 50 Hz mains hum + 1.0s speech tone
+        # 1.0s speech tone (440 Hz) + 1.0s pause with realistic -46 dB room noise & 50 Hz mains hum + 1.0s speech
+        rng = np.random.default_rng(42)
         speech_env = ((t < 1.0) | (t >= 2.0)).astype(np.float64)
-        tone = np.sin(2.0 * np.pi * 440.0 * t) * speech_env
-        hum50 = 0.015 * np.sin(2.0 * np.pi * 50.0 * t)  # low-frequency rumble below 80 Hz
+        # Full-scale raw speech profile: ~-0.8 dB peak bursts + realistic -46 dB room floor (like test_pl.ogg!)
+        burst_mod = 0.22 + 0.70 * (np.sin(2.0 * np.pi * 2.5 * t) ** 8)
+        tone = np.sin(2.0 * np.pi * 440.0 * t) * speech_env * burst_mod
+        room_noise = 0.0012 * np.clip(rng.standard_normal(len(t)), -3.0, 3.0)  # ~-49 dB peak mic floor (below -42 dB, fails if over-boosted!)
+        hum35 = 0.015 * np.sin(2.0 * np.pi * 35.0 * t)     # low-frequency AC/desk rumble below 80 Hz
 
-        loud_sig = np.clip((0.50 * tone + hum50) * 32767.0, -32768, 32767).astype(np.int16)
-        quiet_sig = np.clip((0.06 * tone + hum50 * 0.12) * 32767.0, -32768, 32767).astype(np.int16)
+        # Recording A: normal full-scale mic (-0.8 dB peak, ~-24 LUFS, -49 dB room floor)
+        normal_sig = np.clip((tone + room_noise + hum35) * 32767.0, -32768, 32767).astype(np.int16)
+        # Recording B: genuinely quiet mic (-18 dB lower -> peak ~-19 dB, ~-42 LUFS)
+        quiet_sig = np.clip((0.12 * tone + 0.12 * room_noise + 0.12 * hum35) * 32767.0, -32768, 32767).astype(np.int16)
 
         with tempfile.TemporaryDirectory() as tmpd:
-            loud_wav = os.path.join(tmpd, "loud.wav")
+            normal_wav = os.path.join(tmpd, "normal.wav")
             quiet_wav = os.path.join(tmpd, "quiet.wav")
-            for p, arr in ((loud_wav, loud_sig), (quiet_wav, quiet_sig)):
+            for p, arr in ((normal_wav, normal_sig), (quiet_wav, quiet_sig)):
                 with wave.open(p, "wb") as wf:
                     wf.setnchannels(1)
                     wf.setsampwidth(2)
                     wf.setframerate(sr)
                     wf.writeframes(arr.tobytes())
 
-            gain_loud = engine.measure_silence_norm_gain_db(loud_wav)
+            gain_normal = engine.measure_silence_norm_gain_db(normal_wav)
             gain_quiet = engine.measure_silence_norm_gain_db(quiet_wav)
-            # Quiet recording receives significantly higher static gain than loud recording
-            self.assertGreater(gain_quiet, gain_loud + 10.0)
+            # Normal full-scale recording MUST stay at 0.0 dB so its -47 dB room floor is NEVER pushed above -42 dB!
+            self.assertEqual(gain_normal, 0.0)
+            # Genuinely quiet recording receives headroom-capped positive lift toward -23.0 LUFS!
+            self.assertGreater(gain_quiet, 4.0)
             # Cache hit returns identical value immediately
             self.assertEqual(engine.measure_silence_norm_gain_db(quiet_wav), gain_quiet)
 
-            sil_loud = engine.detect_silence(loud_wav, -42.0, 0.2, normalize_for_silence=True)
+            sil_normal = engine.detect_silence(normal_wav, -42.0, 0.2, normalize_for_silence=True)
             sil_quiet = engine.detect_silence(quiet_wav, -42.0, 0.2, normalize_for_silence=True)
-            self.assertEqual(len(sil_loud), 1)
+            self.assertEqual(len(sil_normal), 1)
             self.assertEqual(len(sil_quiet), 1)
-            # Both loud and quiet WAVs detect the exact 1.0s - 2.0s pause despite 50Hz hum and 18 dB level gap!
-            self.assertAlmostEqual(sil_loud[0]["s"], 1.0, delta=0.08)
-            self.assertAlmostEqual(sil_loud[0]["e"], 2.0, delta=0.08)
+            # Both normal full-scale and quiet WAVs detect the exact 1.0s - 2.0s pause!
+            self.assertAlmostEqual(sil_normal[0]["s"], 1.0, delta=0.08)
+            self.assertAlmostEqual(sil_normal[0]["e"], 2.0, delta=0.08)
             self.assertAlmostEqual(sil_quiet[0]["s"], 1.0, delta=0.08)
             self.assertAlmostEqual(sil_quiet[0]["e"], 2.0, delta=0.08)
 
