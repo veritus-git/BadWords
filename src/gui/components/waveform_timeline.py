@@ -322,15 +322,34 @@ class WaveformTimelineWidget(QWidget):
             tip.hide()
 
     def _on_user_manual_viewport_nav(self, *_args) -> None:
-        """Yields playback viewport auto-follow immediately whenever the user manually pans or zooms."""
+        """
+        2A Resilient Catch-Playhead:
+        - NEVER turns off the Keep centered switch automatically.
+        - Zooming or scrolling while paused leaves follow completely intact.
+        - Panning the timeline away during active playback temporarily pauses Page Scroll
+          ONLY once the playhead leaves the visible viewport (never hijacking your view),
+          and panning back over the playhead resumes follow automatically.
+        """
         mw = self.main_window
         ap = getattr(mw, "audio_preview", None) if mw is not None else None
-        tgl = getattr(ap, "tgl_centered", None) if ap is not None else None
-        if tgl is not None and getattr(tgl, "isChecked", lambda: False)():
-            try:
-                tgl.setChecked(False)
-            except Exception:
-                pass
+        if ap is None:
+            return
+        tgl = getattr(ap, "tgl_centered", None)
+        if tgl is None or not getattr(tgl, "isChecked", lambda: False)():
+            return
+        is_playing = bool(getattr(ap, "is_playing", lambda: False)())
+        if not is_playing:
+            return
+        vis_dur = self.visible_duration()
+        t0 = self._view_start_time
+        t1 = t0 + vis_dur
+        if self._playhead_time < t0 or self._playhead_time > t1:
+            if hasattr(ap, "pause_timeline_follow"):
+                ap.pause_timeline_follow()
+            else:
+                ap._timeline_follow_paused = True
+        else:
+            ap._timeline_follow_paused = False
 
     # -------------------------------------------------------------------------
     # Public API
@@ -638,10 +657,13 @@ class WaveformTimelineWidget(QWidget):
                 and self._active_drag is None
             ):
                 keep_centered = False
+                follow_paused = False
                 if self.main_window and hasattr(self.main_window, 'audio_preview') and self.main_window.audio_preview:
-                    keep_centered = bool(getattr(self.main_window.audio_preview.tgl_centered, 'isChecked', lambda: False)())
+                    ap = self.main_window.audio_preview
+                    keep_centered = bool(getattr(ap.tgl_centered, 'isChecked', lambda: False)())
+                    follow_paused = bool(getattr(ap, '_timeline_follow_paused', False))
 
-                if keep_centered:
+                if keep_centered and not follow_paused:
                     # DaVinci Resolve "Page Scroll": waveform stays rock-steady while playhead travels
                     # left-to-right, then flips cleanly so playhead resumes at ~15% from left edge.
                     vis_dur = self.visible_duration()
@@ -664,6 +686,8 @@ class WaveformTimelineWidget(QWidget):
         if self._playhead_time < t0 or self._playhead_time > t1:
             mw = self.main_window
             ap = getattr(mw, "audio_preview", None) if mw is not None else None
+            if ap is not None and hasattr(ap, "resume_follow"):
+                ap.resume_follow()
             tgl = getattr(ap, "tgl_centered", None) if ap is not None else None
             if tgl is not None and not getattr(tgl, "isChecked", lambda: False)():
                 try:
@@ -892,6 +916,7 @@ class WaveformTimelineWidget(QWidget):
         if max_start > 0 and max_scroll > 0:
             pct = max(0.0, min(1.0, value / float(max_scroll)))
             self._view_start_time = pct * max_start
+            self._on_user_manual_viewport_nav()
             self._needs_pixmap_rebuild = True
             self.update()
 
@@ -1390,9 +1415,7 @@ class WaveformTimelineWidget(QWidget):
             event.accept()
             return
 
-        self._on_user_manual_viewport_nav()
-
-        # 2. Alt + Wheel -> Horizontal Zoom centered at cursor (DaVinci Resolve 1:1)
+        # 2. Alt + Wheel -> Horizontal Zoom centered at cursor (DaVinci Resolve 1:1; NEVER breaks Keep centered!)
         if mods & Qt.AltModifier:
             clip_rect = self._get_clip_rect()
             pos_x = event.position().x()
@@ -1417,23 +1440,21 @@ class WaveformTimelineWidget(QWidget):
             steps = pan_delta / 120.0
             pan_s = -(steps * vis_dur * 0.14)
             self.scroll_to_time(self._view_start_time + pan_s)
+            self._on_user_manual_viewport_nav()
         event.accept()
 
     def keyPressEvent(self, event) -> None:
         key = event.key()
         mods = event.modifiers()
         if key in (Qt.Key_Plus, Qt.Key_Equal):
-            self._on_user_manual_viewport_nav()
             self.zoom_in()
             event.accept()
             return
         if key == Qt.Key_Minus:
-            self._on_user_manual_viewport_nav()
             self.zoom_out()
             event.accept()
             return
         if key == Qt.Key_Z and (mods & Qt.ShiftModifier) and not (mods & Qt.ControlModifier):
-            self._on_user_manual_viewport_nav()
             self.zoom_fit()
             event.accept()
             return
@@ -1686,7 +1707,7 @@ class WaveformTimelineWidget(QWidget):
                     return True
                 if tw.get("manual_locked_end"):
                     return True
-        return bool(handle.get("is_locked") or handle.get("is_grace"))
+        return bool(handle.get("is_locked") or handle.get("is_edited"))
 
     def _snap_boundary_time(
         self,
@@ -1824,9 +1845,10 @@ class WaveformTimelineWidget(QWidget):
                 [(prev_w, "end"), (w, "start")] if (is_coupled and prev_w is not None) else [(w, "start")]
             )
             is_locked = bool(w.get("manual_locked_start") or (is_coupled and prev_w is not None and prev_w.get("manual_locked_end")))
-            is_grace = (
-                (id(w), "start") in self._pending_lock_edges
-                or (is_coupled and prev_w is not None and (id(prev_w), "end") in self._pending_lock_edges)
+            is_edited = bool(
+                w.get("manual_time_edited")
+                or ("orig_start" in w and abs(raw_s - float(w["orig_start"])) > 1e-4)
+                or (is_coupled and prev_w is not None and prev_w.get("manual_time_edited"))
             )
             kind = "seam" if is_coupled else "start"
 
@@ -1849,7 +1871,8 @@ class WaveformTimelineWidget(QWidget):
                 "prev_word": prev_w,
                 "primary_word": w,
                 "is_locked": is_locked,
-                "is_grace": is_grace,
+                "is_edited": is_edited,
+                "is_grace": False,
                 "label": lbl,
                 "next_anchor_s": next_start_s if next_w is not None else None,
             })
@@ -1860,10 +1883,14 @@ class WaveformTimelineWidget(QWidget):
         self,
         handle: Dict[str, Any],
         target_time_s: float,
-        arm_grace: bool = True,
+        arm_grace: bool = False,
         defer_recalc: bool = False,
     ) -> float:
-        """Applies clamped boundary edit. Keeps word end >= start + 20ms and prev_word end <= start."""
+        """
+        Applies clamped boundary edit (1A: NO automatic 3s lock).
+        Marks manual_time_edited=True so CompareEngine preserves it and keeps word freely adjustable
+        unless the user explicitly locks it via RMB -> Lock boundary.
+        """
         clamped = round(max(float(handle["min_t"]), min(float(handle["max_t"]), float(target_time_s))), 4)
         for target_w, edge in handle["targets"]:
             self._ensure_original_timestamps(target_w, edge)
@@ -1874,12 +1901,8 @@ class WaveformTimelineWidget(QWidget):
                 if float(target_w.get("end", clamped)) < clamped + self._MIN_WORD_DUR_S:
                     self._ensure_original_timestamps(target_w, "end")
                     target_w["end"] = round(min(float(handle["max_t"]) + self._MIN_WORD_DUR_S, clamped + self._MIN_WORD_DUR_S), 4)
-                if arm_grace and not target_w.get("manual_locked_start"):
-                    self._pending_lock_edges[(id(target_w), "start")] = (target_w, "start")
             else:
                 target_w["end"] = clamped
-                if arm_grace and not target_w.get("manual_locked_end"):
-                    self._pending_lock_edges[(id(target_w), "end")] = (target_w, "end")
             target_w["manual_time_edited"] = True
 
         # Ensure previous word's end never exceeds this word's moved start
@@ -1889,8 +1912,7 @@ class WaveformTimelineWidget(QWidget):
             prev_w["end"] = clamped
 
         handle["time"] = clamped
-        if arm_grace and self._pending_lock_edges and not defer_recalc:
-            self._auto_lock_timer.start()
+        handle["is_edited"] = True
 
         if not defer_recalc:
             self._recalculate_cut_ranges()
@@ -1904,8 +1926,6 @@ class WaveformTimelineWidget(QWidget):
 
     def _finalize_drag_timing(self) -> None:
         """Commits heavy cut recalculation + pixmap rebuild once on mouse release after smooth drag."""
-        if self._pending_lock_edges:
-            self._auto_lock_timer.start()
         self._recalculate_cut_ranges()
         self._needs_pixmap_rebuild = True
         if self.main_window and hasattr(self.main_window, "text_canvas") and self.main_window.text_canvas:
@@ -1915,33 +1935,28 @@ class WaveformTimelineWidget(QWidget):
         self.update()
 
     def _toggle_padlock_handle(self, handle: Dict[str, Any]) -> None:
-        """Locks an unlocked/grace boundary or unlocks a locked boundary."""
+        """Explicitly locks (RMB -> Lock boundary) or unlocks (padlock click / RMB -> Unlock) a word boundary."""
         pre_snap = self._capture_timing_undo(handle["targets"])
-        is_grace = bool(handle.get("is_grace"))
         is_locked = bool(handle.get("is_locked"))
 
         if not is_locked:
             for target_w, edge in handle["targets"]:
                 self._ensure_original_timestamps(target_w, edge)
-                self._pending_lock_edges.pop((id(target_w), edge), None)
                 if edge == "start":
                     target_w["manual_locked_start"] = True
                 else:
                     target_w["manual_locked_end"] = True
                 target_w["manual_time_edited"] = True
-            if not self._pending_lock_edges:
-                self._auto_lock_timer.stop()
         else:
             for target_w, edge in handle["targets"]:
-                self._pending_lock_edges.pop((id(target_w), edge), None)
                 if edge == "start":
                     target_w["manual_locked_start"] = False
                 else:
                     target_w["manual_locked_end"] = False
-                if not target_w.get("manual_locked_start") and not target_w.get("manual_locked_end"):
+                s_shifted = "orig_start" in target_w and abs(float(target_w.get("start", 0.0)) - float(target_w["orig_start"])) > 1e-4
+                e_shifted = "orig_end" in target_w and abs(float(target_w.get("end", 0.0)) - float(target_w["orig_end"])) > 1e-4
+                if not target_w.get("manual_locked_start") and not target_w.get("manual_locked_end") and not s_shifted and not e_shifted:
                     target_w["manual_time_edited"] = False
-            if not self._pending_lock_edges:
-                self._auto_lock_timer.stop()
 
         self._push_timing_undo(pre_snap)
         self._recalculate_cut_ranges()
@@ -2025,23 +2040,32 @@ class WaveformTimelineWidget(QWidget):
         return self._collect_word_handles(vis_dur, t_start, t_end, clip_rect.x(), rw)
 
     def drag_boundary_to_time(self, handle_id: str, target_time_s: float) -> bool:
-        """Moves an UNLOCKED word boundary handle to target_time_s (clamped >= 20ms) and arms 3s auto-lock. Refuses locked handles."""
+        """Moves an UNLOCKED word boundary handle to target_time_s (clamped >= 20ms). Refuses manually locked handles."""
         handles = self.get_word_boundary_handles()
         match = next((h for h in handles if h["id"] == handle_id), None)
         if match is None or match.get("is_locked"):
             return False
         pre_snap = self._capture_timing_undo(match["targets"])
-        new_t = self._apply_handle_time(match, target_time_s, arm_grace=True, defer_recalc=False)
+        new_t = self._apply_handle_time(match, target_time_s, arm_grace=False, defer_recalc=False)
         if pre_snap:
             self._push_timing_undo(pre_snap)
         self._schedule_autosave()
         return abs(new_t - float(match["min_t"])) >= -1e-6
 
-    def click_padlock(self, handle_id: str) -> bool:
-        """Toggles lock state on a boundary handle's padlock."""
+    def toggle_lock_handle(self, handle_id: str) -> bool:
+        """Explicitly locks or unlocks a word boundary (1A optional manual lock via RMB)."""
         handles = self.get_word_boundary_handles()
         match = next((h for h in handles if h["id"] == handle_id), None)
-        if match is None or (not match.get("is_locked") and not match.get("is_grace")):
+        if match is None:
+            return False
+        self._toggle_padlock_handle(match)
+        return True
+
+    def click_padlock(self, handle_id: str) -> bool:
+        """Unlocks a manually locked boundary by clicking its padlock above the waveform."""
+        handles = self.get_word_boundary_handles()
+        match = next((h for h in handles if h["id"] == handle_id), None)
+        if match is None or not match.get("is_locked"):
             return False
         self._toggle_padlock_handle(match)
         return True
@@ -2056,19 +2080,18 @@ class WaveformTimelineWidget(QWidget):
         ms3 = int(round((t_val - int(t_val)) * 1000.0)) % 1000
         t_str = f"{mm:02d}:{ss:02d}.{ms3:03d}"
 
-        if is_padlock:
-            if handle.get("is_locked"):
-                return txt_fn("tt_word_bound_locked", "Locked boundary (click padlock to unlock; RMB for options)")
-            return txt_fn("tt_word_bound_grace", "Auto-locking in 3s (click padlock to lock now)")
+        if is_padlock or handle.get("is_locked"):
+            return txt_fn("tt_word_bound_locked", "Locked boundary (click padlock to unlock; RMB for options)")
 
         if is_end and owner:
             base = txt_fn("tt_word_end_drag", "End of '{word}' ({time}) - Drag to adjust (hold Alt to disable snap)")
             return base.replace("{word}", owner).replace("{time}", t_str)
 
-        if handle.get("is_locked"):
-            return txt_fn("tt_word_bound_locked", "Locked boundary (click padlock to unlock; RMB for options)")
-        if handle.get("is_grace"):
-            return txt_fn("tt_word_bound_grace", "Auto-locking in 3s (click padlock to lock now)")
+        if handle.get("is_edited"):
+            return txt_fn(
+                "tt_word_bound_edited",
+                "Manually adjusted boundary - Drag to adjust (hold Alt to disable snap, RMB to lock or reset)",
+            )
         return txt_fn("tt_word_bound_drag", "Drag horizontally to adjust word boundary (hold Alt to disable snap, RMB for options)")
 
     def _paint_word_boundaries(self, painter: QPainter, clip_rect: QRectF, ruler_rect: QRectF) -> None:
@@ -2151,15 +2174,15 @@ class WaveformTimelineWidget(QWidget):
             is_hovered_line = (hover_id == h["id"] and hover_kind == "line")
             is_hovered_lock = (hover_id == h["id"] and hover_kind == "padlock")
             is_locked = bool(h["is_locked"])
-            is_grace = bool(h["is_grace"])
+            is_edited = bool(h.get("is_edited"))
             is_end = (h["kind"] == "end")
 
-            # 1A Rule: Pause/trailing end lines stay hidden unless locked/grace, dragged,
+            # 1A Rule: Pause/trailing end lines stay hidden unless locked/edited, dragged,
             # or user hovers this word's span / end handle.
             is_end_revealed = (
                 (not is_end)
                 or is_locked
-                or is_grace
+                or is_edited
                 or is_dragging
                 or is_hovered_line
                 or is_hovered_lock
@@ -2179,12 +2202,12 @@ class WaveformTimelineWidget(QWidget):
                 line_style = Qt.SolidLine
                 pill_text_col = QColor("#e9fff2")
                 pill_border_col = QColor("#5ce192")
-            elif is_locked or is_grace:
-                line_col = QColor(245, 176, 65, 245 if is_hovered_line else 230)      # Warm Amber #f5b041
-                line_w = max(1.4, float(config.S(1.45)))
+            elif is_locked or is_edited:
+                line_col = QColor(245, 176, 65, 245 if is_locked else 205)      # Warm Amber #f5b041 (locked or manually adjusted)
+                line_w = max(1.4, float(config.S(1.45 if is_locked else 1.3)))
                 line_style = Qt.DashLine if is_end else Qt.SolidLine
                 pill_text_col = QColor("#ffe3a8")
-                pill_border_col = QColor(245, 176, 65, 175)
+                pill_border_col = QColor(245, 176, 65, 175 if is_locked else 130)
             elif is_end:
                 line_col = QColor(148, 232, 186, 195)     # Revealed End Bracket Mint-Silver
                 line_w = max(1.3, float(config.S(1.3)))
@@ -2238,8 +2261,8 @@ class WaveformTimelineWidget(QWidget):
                     painter.drawText(pill_rect, Qt.AlignCenter, elided)
                     last_label_right_x = hx + 2.0 + tw
 
-            if is_locked or is_grace:
-                padlock_queue.append((hx, h, is_locked, is_grace, is_hovered_lock))
+            if is_locked:
+                padlock_queue.append((hx, h, is_locked, False, is_hovered_lock))
 
         painter.restore()
 
@@ -2493,6 +2516,7 @@ class WaveformTimelineWidget(QWidget):
             vis_dur = self.visible_duration()
             dt = -((pos_x - self._pan_start_x) / rw) * vis_dur
             self.scroll_to_time(self._pan_start_view_t + dt)
+            self._on_user_manual_viewport_nav()
             self.setCursor(Qt.ClosedHandCursor)
             return
 

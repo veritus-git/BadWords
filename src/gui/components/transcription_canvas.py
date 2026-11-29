@@ -2300,10 +2300,14 @@ class TranscriptionCanvas(QWidget):
                         if is_assembled and hasattr(self.main_window, 'audio_preview'):
                             # When on an assembled timeline, map the padded anchor point to the assembled coordinate space.
                             # This ensures we hit the exact frame boundary DaVinci cut at.
+                            if hasattr(self.main_window.audio_preview, 'resume_follow'):
+                                self.main_window.audio_preview.resume_follow()
                             audio_ts = self.main_window.audio_preview._original_to_audio_time(audio_ts)
                             self.main_window.audio_preview.set_position_ms(int(audio_ts * 1000), force_word_idx=idx)
                         elif hasattr(self.main_window, 'audio_preview') and self.main_window.audio_preview.is_preview_active():
                             # When on marking mode but audio preview is running
+                            if hasattr(self.main_window.audio_preview, 'resume_follow'):
+                                self.main_window.audio_preview.resume_follow()
                             self.main_window.audio_preview.set_position_ms(int(audio_ts * 1000), force_word_idx=idx)
 
                         if hasattr(self.main_window, '_jump_playhead'):

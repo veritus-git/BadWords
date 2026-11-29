@@ -672,5 +672,6 @@
     "shortcut_shuttle_reverse": "Voltar / Reduzir velocidade (J)",
     "shortcut_shuttle_stop": "Parar / Redefinir 1x (K)",
     "shortcut_shuttle_forward": "Reproduzir / Acelerar (L)",
-    "tt_final_duration_clock": "Duração final após cortes: {final} (Original: {orig}, Removido: -{cut})"
+    "tt_final_duration_clock": "Duração final após cortes: {final} (Original: {orig}, Removido: -{cut})",
+    "tt_word_bound_edited": "Limite ajustado manualmente - Arraste para ajustar (Alt desativa imã, botão direito para bloquear ou redefinir)"
 }

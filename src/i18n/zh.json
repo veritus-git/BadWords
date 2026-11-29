@@ -672,5 +672,6 @@
     "shortcut_shuttle_reverse": "后退 / 减速播放 (J)",
     "shortcut_shuttle_stop": "停止 / 重置 1x 速度 (K)",
     "shortcut_shuttle_forward": "播放 / 加速 (L)",
-    "tt_final_duration_clock": "剪辑后最终时长: {final} (原始: {orig}, 已剪去: -{cut})"
+    "tt_final_duration_clock": "剪辑后最终时长: {final} (原始: {orig}, 已剪去: -{cut})",
+    "tt_word_bound_edited": "手动调整的边界 - 拖动以调整 (按住 Alt 禁用吸附，右键锁定或重置)"
 }

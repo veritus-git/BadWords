@@ -672,5 +672,6 @@
     "shortcut_shuttle_reverse": "Zwolnij / Cofnij odtwarzanie (J)",
     "shortcut_shuttle_stop": "Zatrzymaj i resetuj 1x (K)",
     "shortcut_shuttle_forward": "Odtwórz / Przyspiesz (L)",
-    "tt_final_duration_clock": "Finalna długość po cięciach: {final} (Oryginał: {orig}, Wycięto: -{cut})"
+    "tt_final_duration_clock": "Finalna długość po cięciach: {final} (Oryginał: {orig}, Wycięto: -{cut})",
+    "tt_word_bound_edited": "Granica poprawiona ręcznie - Przeciągnij, aby poprawić (Alt wyłącza przyciąganie, PPM: zablokuj lub resetuj)"
 }

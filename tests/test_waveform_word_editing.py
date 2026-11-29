@@ -259,22 +259,23 @@ class TestWaveformAndWordEditing(unittest.TestCase):
         self.assertAlmostEqual(words[1]["start"], 1.020, places=4)
         self.assertAlmostEqual(words[1]["anchor_start"], 1.020, places=4)
 
-        # Should be in 3s grace period now (pending lock active, manual_locked_* not yet True)
+        # 1A: NO automatic 3s lock - boundary is marked manually edited and stays freely draggable!
         self.assertTrue(words[1].get("manual_time_edited"))
         self.assertFalse(words[1].get("manual_locked_start", False))
-        self.assertTrue(mw.waveform_timeline._auto_lock_timer.isActive())
-        grace_h = next(h for h in mw.waveform_timeline.get_word_boundary_handles() if h["id"] == "1:start")
-        self.assertTrue(grace_h["is_grace"])
+        self.assertFalse(mw.waveform_timeline._auto_lock_timer.isActive())
+        edited_h = next(h for h in mw.waveform_timeline.get_word_boundary_handles() if h["id"] == "1:start")
+        self.assertTrue(edited_h["is_edited"])
+        self.assertFalse(edited_h["is_locked"])
+        self.assertFalse(edited_h["is_grace"])
 
-        # Simulate 3s auto-lock commit
-        mw.waveform_timeline.commit_pending_locks()
+        # Explicit optional lock via RMB -> Lock boundary
+        self.assertTrue(mw.waveform_timeline.toggle_lock_handle("1:start"))
         self.assertTrue(words[1].get("manual_locked_start"))
         self.assertTrue(words[0].get("manual_locked_end"))
         locked_h = next(h for h in mw.waveform_timeline.get_word_boundary_handles() if h["id"] == "1:start")
         self.assertTrue(locked_h["is_locked"])
-        self.assertFalse(locked_h["is_grace"])
 
-        # Hard-lock protection: locked boundary CANNOT be moved by user until unlocked!
+        # Hard-lock protection: manually locked boundary CANNOT be moved by user until unlocked!
         self.assertFalse(mw.waveform_timeline.drag_boundary_to_time("1:start", 1.80))
         self.assertAlmostEqual(words[1]["start"], 1.020, places=4)
 
@@ -282,10 +283,11 @@ class TestWaveformAndWordEditing(unittest.TestCase):
         all_handles = mw.waveform_timeline.get_word_boundary_handles()
         self.assertFalse(any(h["kind"] == "end" for h in all_handles))
 
-        # Click padlock on 1:start to unlock it
+        # Click padlock on 1:start to unlock it (keeps manual_time_edited=True since timestamp was shifted!)
         self.assertTrue(mw.waveform_timeline.click_padlock("1:start"))
         self.assertFalse(words[1].get("manual_locked_start", False))
         self.assertFalse(words[0].get("manual_locked_end", False))
+        self.assertTrue(words[1].get("manual_time_edited"))
 
         # Now unlocked -> can drag freely again!
         self.assertTrue(mw.waveform_timeline.drag_boundary_to_time("1:start", 1.350))
@@ -615,6 +617,30 @@ class TestWaveformAndWordEditing(unittest.TestCase):
             # Crossing > 92% flips page cleanly so playhead is back near ~15% from left
             wt.set_playhead_time(page_start + vis_d * 0.95)
             self.assertGreater(wt._view_start_time, page_start + vis_d * 0.5)
+            # 2A Resilient Keep Centered: zooming & paused panning NEVER turn off the Keep centered switch!
+            wt.zoom_in()
+            self.assertTrue(dock.tgl_centered.isChecked())
+            self.assertFalse(dock._timeline_follow_paused)
+            # Simulate active playback + panning away so playhead leaves viewport -> pauses follow WITHOUT unchecking switch
+            orig_is_playing = dock.is_playing
+            dock.is_playing = lambda: True
+            try:
+                wt.set_zoom(4.0, center_time=1.0)
+                wt.set_playhead_time(1.0)
+                wt.scroll_to_time(4.0)
+                wt._on_user_manual_viewport_nav()
+                self.assertTrue(dock.tgl_centered.isChecked())
+                self.assertTrue(dock._timeline_follow_paused)
+                # While follow is paused, playback ticks do NOT hijack the viewport!
+                saved_v = wt._view_start_time
+                wt.set_playhead_time(1.1)
+                self.assertAlmostEqual(wt._view_start_time, saved_v, places=3)
+                # Panning back over playhead OR resuming follow restores auto-follow seamlessly
+                wt.scroll_to_time(0.5)
+                wt._on_user_manual_viewport_nav()
+                self.assertFalse(dock._timeline_follow_paused)
+            finally:
+                dock.is_playing = orig_is_playing
             dock.tgl_centered.setChecked(False, animated=False)
 
             # Home / End jump helpers update playhead & emit seek immediately
@@ -738,10 +764,16 @@ class TestWaveformAndWordEditing(unittest.TestCase):
                 wt.set_zoom(2.2, center_time=2.0)
                 wt.set_playhead_time(2.50)
 
-            # 2B exact alignment: move word 1 ('bad', violet) to sub-frame 1.5317s -> violet segment starts at EXACT 1.5317s!
+            # 2B exact alignment + Karaoke Sync: move word 1 ('bad', violet) to sub-frame 1.5317s ->
+            # BOTH violet segment AND karaoke active word switch at EXACT 1.5317s (zero legacy -133ms lag)!
             self.assertTrue(wt.drag_boundary_to_time("1:start", 1.5317))
             self.assertAlmostEqual(words[1].get("orig_start"), 1.400, places=4)
-            wt.commit_pending_locks()
+            dock._update_highlight_at_time(1.48)
+            self.assertEqual(dock.current_word_idx, 0)
+            dock._update_highlight_at_time(1.54)
+            self.assertEqual(dock.current_word_idx, 1)
+            # Explicitly lock 1:start (1A manual RMB lock) to verify padlock & hard-lock protection
+            self.assertTrue(wt.toggle_lock_handle("1:start"))
 
             # Locked word MUST NOT wipe out the real 2.20-2.80s silence cut!
             sil_cuts = [s for s in wt._timeline_segments if s.get("is_cut") and s.get("type") == "silence_cut"]

@@ -672,5 +672,6 @@
     "shortcut_shuttle_reverse": "Shuttle Reverse / Slow Down (J)",
     "shortcut_shuttle_stop": "Shuttle Stop / Reset 1x (K)",
     "shortcut_shuttle_forward": "Shuttle Forward / Speed Up (L)",
-    "tt_final_duration_clock": "Final duration after cuts: {final} (Original: {orig}, Removed: -{cut})"
+    "tt_final_duration_clock": "Final duration after cuts: {final} (Original: {orig}, Removed: -{cut})",
+    "tt_word_bound_edited": "Manually adjusted boundary - Drag to adjust (hold Alt to disable snap, RMB to lock or reset)"
 }

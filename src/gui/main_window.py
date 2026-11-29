@@ -5422,19 +5422,16 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         def safe_timeline_zoom_in():
             wt = _active_waveform()
             if wt is not None:
-                wt._on_user_manual_viewport_nav()
                 wt.zoom_in()
 
         def safe_timeline_zoom_out():
             wt = _active_waveform()
             if wt is not None:
-                wt._on_user_manual_viewport_nav()
                 wt.zoom_out()
 
         def safe_timeline_zoom_fit():
             wt = _active_waveform()
             if wt is not None:
-                wt._on_user_manual_viewport_nav()
                 wt.zoom_fit()
 
         def safe_timeline_prev_word():

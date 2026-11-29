@@ -651,6 +651,7 @@ class AudioPreviewWidget(QFrame):
         self.waveform_timeline = WaveformTimelineWidget(self.media_container, main_window)
         self.waveform_timeline.seek_requested.connect(self._on_waveform_seek_requested)
         self.waveform_timeline.segments_changed.connect(self._refresh_seek_time_labels)
+        self.waveform_timeline.word_timing_changed.connect(self._on_word_timing_changed)
         self.btn_zoom_out.clicked.connect(self.waveform_timeline.zoom_out)
         self.btn_zoom_fit.clicked.connect(self.waveform_timeline.zoom_fit)
         self.btn_zoom_in.clicked.connect(self.waveform_timeline.zoom_in)
@@ -699,6 +700,12 @@ class AudioPreviewWidget(QFrame):
         self._source_video_path = None
         self._at_timeline_end = False
         self.clean_ops = None
+        self._transcript_follow_paused = False
+        self._timeline_follow_paused = False
+        try:
+            self._cached_legacy_offset = float(prefs.get("offset", 0.133))
+        except Exception:
+            self._cached_legacy_offset = 0.133
 
         self.hide()
 
@@ -1413,6 +1420,12 @@ class AudioPreviewWidget(QFrame):
         if self.main_window and hasattr(self.main_window, '_current_clips_layout') and self.main_window._current_clips_layout:
             self.waveform_timeline.set_clips_layout(self.main_window._current_clips_layout)
         self.waveform_timeline.set_words_data(words)
+        if self.main_window and hasattr(self.main_window, "engine") and self.main_window.engine:
+            try:
+                _p = self.main_window.engine.load_preferences() or {}
+                self._cached_legacy_offset = float(_p.get("offset", 0.133))
+            except Exception:
+                pass
         self._refresh_seek_time_labels()
 
     def set_background_proxy_video(self, proxy_path: str):
@@ -1479,6 +1492,12 @@ class AudioPreviewWidget(QFrame):
             words = getattr(self.waveform_timeline, "_words_data", []) or []
         if words and hasattr(self, "waveform_timeline"):
             self.waveform_timeline.set_words_data(words)
+        if self.main_window and hasattr(self.main_window, "engine") and self.main_window.engine:
+            try:
+                _p = self.main_window.engine.load_preferences() or {}
+                self._cached_legacy_offset = float(_p.get("offset", 0.133))
+            except Exception:
+                pass
         self._refresh_seek_time_labels()
 
     # -------------------------------------------------------------------------
@@ -1548,7 +1567,9 @@ class AudioPreviewWidget(QFrame):
             self._refresh_seek_time_labels(0.0)
         else:
             self._start_pos_s = eff_s
-        # If playhead is outside the zoomed waveform viewport, auto-enable Keep centered and jump to Page Scroll view
+        # 2A: Pressing Play resumes Keep centered follow cleanly (without ever needing to re-toggle the switch)
+        self.resume_follow()
+        # If playhead is outside the zoomed waveform viewport, ensure Page Scroll jumps cleanly to it
         if hasattr(self, "waveform_timeline") and self.waveform_timeline:
             self.waveform_timeline.ensure_playhead_visible_on_play()
         self._real_start_time = time.time()
@@ -1650,6 +1671,7 @@ class AudioPreviewWidget(QFrame):
                 self._refresh_seek_time_labels(0.0)
 
     def skip_forward(self) -> None:
+        self.resume_follow()
         curr_t = self._get_audio_t()
         dur = self.get_total_duration()
         target_t = curr_t + 3.0
@@ -1658,6 +1680,7 @@ class AudioPreviewWidget(QFrame):
         self.set_position_ms(int(round(target_t * 1000)))
 
     def skip_backward(self) -> None:
+        self.resume_follow()
         curr_t = self._get_audio_t()
         self.set_position_ms(int(max(0.0, curr_t - 3.0) * 1000))
 
@@ -1694,11 +1717,53 @@ class AudioPreviewWidget(QFrame):
             self._real_start_time = time.time()
         self.player.setPlaybackRate(new_rate)
 
+    def is_playing(self) -> bool:
+        return bool(self.player is not None and self.player.playbackState() == QMediaPlayer.PlayingState)
+
+    def resume_follow(self) -> None:
+        """2A: Resumes temporarily paused Keep centered follow without toggling the switch."""
+        self._transcript_follow_paused = False
+        self._timeline_follow_paused = False
+
+    def pause_timeline_follow(self) -> None:
+        """2A: Temporarily yields waveform Page Scroll during active playback without turning off Keep centered."""
+        self._timeline_follow_paused = True
+
+    def _is_current_word_visible_in_transcript(self) -> bool:
+        idx = getattr(self, "current_word_idx", -1)
+        canvas = getattr(self.main_window, "text_canvas", None)
+        scroll_area = getattr(self.main_window, "scroll_area", None)
+        if idx < 0 or not canvas or not scroll_area or not getattr(canvas, "words_data", None):
+            return False
+        if idx >= len(canvas.words_data):
+            return False
+        rect = canvas.words_data[idx].get("_rect")
+        if rect is None:
+            return False
+        vbar = scroll_area.verticalScrollBar()
+        vp_top = vbar.value()
+        vp_bot = vp_top + scroll_area.viewport().height()
+        return (rect.bottom() >= vp_top) and (rect.top() <= vp_bot)
+
     def _on_user_scroll(self, action: int) -> None:
-        if getattr(self, "tgl_centered", None) and self.tgl_centered.isChecked():
-            self.tgl_centered.setChecked(False)
+        """
+        2A Resilient Catch-Playhead:
+        - NEVER flips the Keep centered switch OFF automatically.
+        - Scrolling while paused leaves follow completely intact.
+        - Scrolling away during active playback temporarily pauses transcript auto-scroll
+          (never hijacking your eyes), and scrolling back over the playing word resumes it.
+        """
+        if not (getattr(self, "tgl_centered", None) and self.tgl_centered.isChecked()):
+            return
+        if not self.is_playing():
+            return
+        if self._is_current_word_visible_in_transcript():
+            self._transcript_follow_paused = False
+        else:
+            self._transcript_follow_paused = True
 
     def _on_tgl_centered_changed(self, state: bool) -> None:
+        self.resume_follow()
         if state:
             self._center_current_word()
             wt = getattr(self, "waveform_timeline", None)
@@ -1708,6 +1773,8 @@ class AudioPreviewWidget(QFrame):
                 wt.scroll_to_time(max(0.0, getattr(wt, "_playhead_time", 0.0) - vis_dur * 0.15))
 
     def _center_current_word(self) -> None:
+        if getattr(self, "_transcript_follow_paused", False):
+            return
         if getattr(self, "current_word_idx", -1) == -1:
             return
         canvas = getattr(self.main_window, "text_canvas", None)
@@ -1730,6 +1797,7 @@ class AudioPreviewWidget(QFrame):
 
     def _on_seek_pressed(self) -> None:
         self._seek_dragging = True
+        self.resume_follow()
         if self.slider_seek:
             self._on_seek_moved(self.slider_seek.value(), sync_resolve=False)
 
@@ -1769,6 +1837,7 @@ class AudioPreviewWidget(QFrame):
 
     def _on_waveform_seek_requested(self, timestamp_s: float, sync_resolve: bool = False) -> None:
         """Receives playhead click/scrub from WaveformTimelineWidget for 60 FPS local playback and video sync."""
+        self.resume_follow()
         dur = self.get_total_duration()
         if dur > 0:
             timestamp_s = max(0.0, min(dur, timestamp_s))
@@ -1778,6 +1847,15 @@ class AudioPreviewWidget(QFrame):
         self.set_position_ms(int(round(audio_pos_s * 1000)))
         if sync_resolve and self.main_window and hasattr(self.main_window, "_jump_playhead"):
             self.main_window._jump_playhead(timestamp_s)
+
+    def _on_word_timing_changed(self) -> None:
+        """Immediately re-syncs karaoke highlight after user drags or resets a word boundary on the waveform."""
+        cur_t = max(0.0, float(getattr(self, "_start_pos_s", 0.0)))
+        wt = getattr(self, "waveform_timeline", None)
+        if wt is not None and getattr(wt, "_duration", 0.0) > 0:
+            cur_t = float(getattr(wt, "_playhead_time", cur_t))
+        orig_t = self._audio_to_original_time(cur_t) if self.clean_ops else cur_t
+        self._update_highlight_at_time(orig_t)
 
     def _format_timecode(self, seconds: float) -> str:
         """Formats seconds to SMPTE timecode (HH:MM:SS:FF) matching DaVinci Resolve."""
@@ -2083,33 +2161,43 @@ class AudioPreviewWidget(QFrame):
             self._update_highlight_at_time(orig_t)
 
     def _update_highlight_at_time(self, orig_t: float) -> None:
-        """Dynamically highlights the word currently at timestamp orig_t across the transcript canvas."""
+        """
+        Dynamically highlights the word currently at timestamp orig_t across the transcript canvas.
+        Uses each word's EXACT effective timeline start (1:1 with the boundary line on the waveform):
+        - User-moved/edited words (`manual_time_edited` / `manual_locked_start`): exact `start`
+        - ASR v2 (`meta_asr_version == 2`): `anchor_start` or `start` (0.0s offset, never legacy -133ms)
+        - Legacy ASR v1: `anchor_start` or `start + cached_legacy_offset`
+        Zero disk I/O inside this 60 FPS tick!
+        """
         canvas = getattr(self.main_window, "text_canvas", None)
-        if not canvas or not getattr(canvas, "words_data", None):
+        words = getattr(canvas, "words_data", None) if canvas else None
+        if not words:
             return
-        offset_s = 0.0
-        if hasattr(self.main_window, "engine") and self.main_window.engine:
-            prefs = self.main_window.engine.load_preferences() or {}
-            offset_s = float(prefs.get("offset", 0.133))
 
-        match_t = orig_t + 0.06 - offset_s
+        is_asr_v2 = bool(isinstance(words[0], dict) and words[0].get("meta_asr_version") == 2)
+        default_off = 0.0 if is_asr_v2 else float(getattr(self, "_cached_legacy_offset", 0.133))
+        match_t = float(orig_t) + 0.015
+
         found_idx = -1
-        for i, w_item in enumerate(canvas.words_data):
-            start_t = w_item.get("start", 0)
-            if start_t > match_t:
-                found_idx = i - 1
+        for i, w_item in enumerate(words):
+            if not isinstance(w_item, dict) or w_item.get("type") == "silence":
+                continue
+            if w_item.get("manual_time_edited") or w_item.get("manual_locked_start"):
+                eff_start = float(w_item.get("start", 0.0))
+            elif "anchor_start" in w_item:
+                eff_start = float(w_item["anchor_start"])
+            else:
+                eff_start = float(w_item.get("start", 0.0)) + default_off
+            if eff_start <= match_t:
+                found_idx = i
+            else:
                 break
-        else:
-            if canvas.words_data:
-                found_idx = len(canvas.words_data) - 1
 
-        if found_idx >= 0 and canvas.words_data[found_idx].get("type") == "silence":
-            pass
-        elif found_idx != getattr(self, "current_word_idx", -1):
+        if found_idx != getattr(self, "current_word_idx", -1):
             self._clear_highlights()
             self.current_word_idx = found_idx
             if found_idx >= 0:
-                w = canvas.words_data[found_idx]
+                w = words[found_idx]
                 w["_audio_active"] = True
                 canvas.update()
 

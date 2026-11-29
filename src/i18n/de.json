@@ -672,5 +672,6 @@
     "shortcut_shuttle_reverse": "Zurückspulen / Langsamer (J)",
     "shortcut_shuttle_stop": "Stopp / Tempo 1x zurücksetzen (K)",
     "shortcut_shuttle_forward": "Vorwärts / Schneller abspielen (L)",
-    "tt_final_duration_clock": "Endgültige Länge nach Schnitten: {final} (Original: {orig}, Entfernt: -{cut})"
+    "tt_final_duration_clock": "Endgültige Länge nach Schnitten: {final} (Original: {orig}, Entfernt: -{cut})",
+    "tt_word_bound_edited": "Manuell angepasste Grenze - Ziehen zum Anpassen (Alt deaktiviert Einrasten, Rechtsklick: Sperren/Zurücksetzen)"
 }
