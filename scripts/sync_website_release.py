@@ -148,7 +148,19 @@ def sync_all(version: str, iso_date: str, fetch_sizes: bool, bump_cache: str):
     sizes = extract_asset_sizes_mb(rel_json)
 
     # 1. Update HTML version strings, dates, binary sizes, and cache-busters
-    old_ver_re = re.compile(r"\b4\.\d+\.\d+\b")
+    _ver_core_re = re.compile(r"\b4\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?(?![\w.])")
+    _svg_path_re = re.compile(r'(\sd="[^"]*")')
+
+    class _VerRe:
+        """INVARIANT: version rewrite skips SVG path data (d="...") and consumes pre-release suffixes."""
+        @staticmethod
+        def sub(repl, text):
+            parts = _svg_path_re.split(text)
+            for i in range(0, len(parts), 2):
+                parts[i] = _ver_core_re.sub(repl, parts[i])
+            return "".join(parts)
+
+    old_ver_re = _VerRe
     for path in sorted(glob.glob(os.path.join(WEBSITE_DIR, "**", "*.html"), recursive=True)):
         rel = os.path.relpath(path, WEBSITE_DIR)
         html = open(path, "r", encoding="utf-8").read()
