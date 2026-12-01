@@ -865,7 +865,7 @@ class ShortcutCaptureButton(QPushButton):
             min-height: {h}px;
             max-height: {h}px;
             text-align: center;
-            font-family: monospace;
+            font-family: "{mono_font}", sans-serif;
             font-size: {font_size}px;
         }}
         QPushButton:hover {{
@@ -924,6 +924,7 @@ class ShortcutCaptureButton(QPushButton):
             radius=config.S(3),
             pad_x=pad_x,
             h=h - 2,
+            mono_font=config.get_mono_font_name(),
             font_size=config.FS_PX(8.8 if self._compact else 9.5)
         ))
         if self._compact:
@@ -948,13 +949,14 @@ class ShortcutCaptureButton(QPushButton):
         return "(none)"
 
     def _update_label(self):
+        from ..utils import localize_shortcut_text
         if self.display_only:
-            self.setText(self.current_seq if self.current_seq else "-")
+            self.setText(localize_shortcut_text(self.current_seq) if self.current_seq else "-")
         else:
             if self.capturing:
                 self.setText("...")
             else:
-                self.setText(self.current_seq if self.current_seq else self._resolved_none_label())
+                self.setText(localize_shortcut_text(self.current_seq) if self.current_seq else self._resolved_none_label())
 
     def start_capture(self):
         if self.display_only:
@@ -1014,13 +1016,16 @@ class MouseShortcutCaptureButton(ShortcutCaptureButton):
         super().__init__(current_sequence, display_only, parent, none_label=none_label, compact=compact)
 
     def _update_label(self):
+        from ..utils import localize_shortcut_text
         if self.display_only:
-            self.setText(self.key_map.get(self.current_seq, self.current_seq) if self.current_seq else "-")
+            raw = self.key_map.get(self.current_seq, self.current_seq) if self.current_seq else "-"
+            self.setText(localize_shortcut_text(raw) if self.current_seq else "-")
         else:
             if self.capturing:
                 self.setText("...")
             else:
-                self.setText(self.key_map.get(self.current_seq, self.current_seq) if self.current_seq else self._resolved_none_label())
+                raw = self.key_map.get(self.current_seq, self.current_seq) if self.current_seq else ""
+                self.setText(localize_shortcut_text(raw) if self.current_seq else self._resolved_none_label())
 
     def mousePressEvent(self, event):
         from PySide6.QtCore import Qt

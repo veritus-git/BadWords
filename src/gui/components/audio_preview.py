@@ -18,13 +18,14 @@ Integrates:
 
 from __future__ import annotations
 
+import bisect
 import os
 import time
 import subprocess
 import sys
 import re
 import threading
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 
 from PySide6.QtCore import Qt, QTimer, QUrl, QRectF, QPointF, QSize, Signal, QPropertyAnimation, QVariantAnimation, QEasingCurve, QEvent
 from PySide6.QtGui import (
@@ -194,13 +195,34 @@ class PreviewToggleBtn(QPushButton):
             painter.drawPixmap(QPointF((w - sz) / 2.0, (h - sz) / 2.0), pm)
 
 
-def get_available_audio_outputs() -> List[tuple[str, str, bool]]:
+_AUDIO_OUTPUTS_CACHE: Optional[List[QAudioDevice]] = None
+
+
+def invalidate_audio_outputs_cache() -> None:
+    """Clears the cached QMediaDevices audio output list (called on audioOutputsChanged)."""
+    global _AUDIO_OUTPUTS_CACHE
+    _AUDIO_OUTPUTS_CACHE = None
+
+
+def _get_cached_audio_output_devices(force_refresh: bool = False) -> List[QAudioDevice]:
+    """Returns cached QAudioDevice list, enumerating QMediaDevices.audioOutputs() only once or on change."""
+    global _AUDIO_OUTPUTS_CACHE
+    if _AUDIO_OUTPUTS_CACHE is None or force_refresh:
+        try:
+            _AUDIO_OUTPUTS_CACHE = [
+                dev for dev in QMediaDevices.audioOutputs()
+                if dev is not None and not dev.isNull()
+            ]
+        except Exception:
+            _AUDIO_OUTPUTS_CACHE = []
+    return _AUDIO_OUTPUTS_CACHE
+
+
+def get_available_audio_outputs(force_refresh: bool = False) -> List[tuple[str, str, bool]]:
     """Returns [(device_id, description, is_default), ...] for active system audio output devices."""
     results: List[tuple[str, str, bool]] = []
     try:
-        for dev in QMediaDevices.audioOutputs():
-            if dev is None or dev.isNull():
-                continue
+        for dev in _get_cached_audio_output_devices(force_refresh=force_refresh):
             dev_id = bytes(dev.id()).decode("utf-8", errors="ignore")
             desc = str(dev.description() or dev_id or "Audio Output").strip()
             results.append((dev_id, desc, bool(dev.isDefault())))
@@ -210,22 +232,27 @@ def get_available_audio_outputs() -> List[tuple[str, str, bool]]:
 
 
 def resolve_audio_output_device(device_id: Optional[str]) -> Optional[QAudioDevice]:
-    """Resolves a saved audio output device ID ('auto' -> system default, else exact match with default fallback)."""
+    """Resolves a saved audio output device ID ('auto' -> defaultAudioOutput without scanning all devices)."""
     wanted = str(device_id or "auto").strip()
     try:
-        outs = QMediaDevices.audioOutputs()
-        if wanted and wanted.lower() != "auto":
-            for dev in outs:
-                if dev is not None and not dev.isNull():
-                    cur_id = bytes(dev.id()).decode("utf-8", errors="ignore")
-                    if cur_id == wanted or str(dev.description() or "").strip() == wanted:
-                        return dev
+        if not wanted or wanted.lower() == "auto":
+            default_dev = QMediaDevices.defaultAudioOutput()
+            if default_dev is not None and not default_dev.isNull():
+                return default_dev
+            for dev in _get_cached_audio_output_devices():
+                return dev
+            return None
+
+        for dev in _get_cached_audio_output_devices():
+            cur_id = bytes(dev.id()).decode("utf-8", errors="ignore")
+            if cur_id == wanted or str(dev.description() or "").strip() == wanted:
+                return dev
+
         default_dev = QMediaDevices.defaultAudioOutput()
         if default_dev is not None and not default_dev.isNull():
             return default_dev
-        for dev in outs:
-            if dev is not None and not dev.isNull():
-                return dev
+        for dev in _get_cached_audio_output_devices():
+            return dev
     except Exception:
         pass
     return None
@@ -251,7 +278,8 @@ class AudioPreviewWidget(QFrame):
         self.show_video = self._pref_show_video
         self._is_audio_only_source = False
         try:
-            self._custom_media_height = int(prefs.get("timeline_dock_height", 0) or 0)
+            saved_dh = int(prefs.get("timeline_dock_height", 0) or 0)
+            self._custom_media_height = config.S(saved_dh) if saved_dh > 0 else 0
         except Exception:
             self._custom_media_height = 0
 
@@ -259,9 +287,14 @@ class AudioPreviewWidget(QFrame):
             os.environ["PULSE_PROP_application.name"] = "BadWordsApp"
             os.environ["PULSE_PROP_media.role"] = "production"
 
-        if self.main_window and hasattr(self.main_window, "scroll_area"):
-            vbar = self.main_window.scroll_area.verticalScrollBar()
-            vbar.actionTriggered.connect(self._on_user_scroll)
+        if self.main_window and hasattr(self.main_window, "scroll_area") and self.main_window.scroll_area:
+            sa = self.main_window.scroll_area
+            vbar = sa.verticalScrollBar()
+            vbar.actionTriggered.connect(self._on_manual_transcript_scroll)
+            vbar.sliderPressed.connect(self._on_manual_transcript_scroll)
+            if sa.viewport() is not None:
+                sa.viewport().installEventFilter(self)
+            vbar.installEventFilter(self)
 
         self.setObjectName("AudioPreview")
         self.setStyleSheet(f"""
@@ -447,19 +480,24 @@ class AudioPreviewWidget(QFrame):
             self.slider_seek.sliderReleased.connect(self._on_seek_released)
             self.slider_seek.sliderMoved.connect(self._on_seek_moved)
 
-        # 5. Controls Row (Left: Timecode + Centered + Tools | Center: Play/Skip + Wide Spotify Seekbar | Right: Zoom + Speed + Volume)
+        # 5. Controls Row (Left: Timecode + Centered + Editing Tools | Center: Play/Skip + Seekbar | Right: Zoom + Speed + Volume + View Toggles)
+        from gui.utils import get_vector_icon, localize_shortcut_text
         self.controls_widget = QWidget()
         self.controls_widget.setObjectName("AudioControls")
         self.controls_widget.setFixedHeight(config.S(58))
         controls_layout = QHBoxLayout(self.controls_widget)
-        controls_layout.setContentsMargins(config.S(14), config.S(2), config.S(14), config.S(6))
-        controls_layout.setSpacing(config.S(12))
+        controls_layout.setContentsMargins(config.S(12), config.S(2), config.S(12), config.S(6))
+        controls_layout.setSpacing(config.S(10))
+        self._controls_layout = controls_layout
 
-        # --- Left Section: Timecode Pill + Centered + Unified Tools Pill ---
+        # --- Left Section: Timecode Pill + Keep Centered + Editing Tools Pill ---
         left_widget = QWidget()
+        left_widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self._left_controls_widget = left_widget
         left_layout = QHBoxLayout(left_widget)
         left_layout.setContentsMargins(0, 0, 0, 0)
-        left_layout.setSpacing(config.S(10))
+        left_layout.setSpacing(config.S(8))
+        self._left_controls_layout = left_layout
 
         from PySide6.QtGui import QFontMetrics
         tc_pill = QFrame(left_widget)
@@ -473,7 +511,7 @@ class AudioPreviewWidget(QFrame):
         self.lbl_timecode.setObjectName("TimecodeLabel")
         self.lbl_timecode.setAlignment(Qt.AlignCenter)
         tc_font = config.make_font(config.UI_FONT_NAME, 10.0, bold=True)
-        tc_w = max(config.S(88), QFontMetrics(tc_font).horizontalAdvance("00:00:00:00") + config.S(10))
+        tc_w = max(config.S(84), QFontMetrics(tc_font).horizontalAdvance("00:00:00:00") + config.S(10))
         self.lbl_timecode.setFixedWidth(tc_w)
         tc_pill_lay.addWidget(self.lbl_timecode)
         left_layout.addWidget(tc_pill, 0, Qt.AlignVCenter)
@@ -486,25 +524,13 @@ class AudioPreviewWidget(QFrame):
         self.lbl_centered.setStyleSheet(f"color: #b0b0b0; font-size: {config.FS_PX(8.8)}px;")
         left_layout.addWidget(self.lbl_centered, 0, Qt.AlignVCenter)
 
-        # Unified dark pill container for view & editing tools
+        # Unified dark pill container for editing/playback behavior tools
         tools_pill = QFrame(left_widget)
         tools_pill.setObjectName("DockPillGroup")
         tools_pill.setFixedHeight(config.S(28))
         tools_lay = QHBoxLayout(tools_pill)
         tools_lay.setContentsMargins(config.S(3), config.S(2), config.S(3), config.S(2))
         tools_lay.setSpacing(config.S(2))
-
-        self.btn_toggle_video = PreviewToggleBtn("video", parent=tools_pill)
-        self.btn_toggle_video.setChecked(self.show_video)
-        self.btn_toggle_video.setToolTip(self.main_window.txt("tt_toggle_video", "Toggle Video Preview") if self.main_window else "Toggle Video Preview")
-        self.btn_toggle_video.clicked.connect(self.toggle_video_preview)
-        tools_lay.addWidget(self.btn_toggle_video)
-
-        self.btn_toggle_timeline = PreviewToggleBtn("timeline", parent=tools_pill)
-        self.btn_toggle_timeline.setChecked(self.show_timeline)
-        self.btn_toggle_timeline.setToolTip(self.main_window.txt("tt_toggle_timeline", "Toggle Timeline Preview") if self.main_window else "Toggle Timeline Preview")
-        self.btn_toggle_timeline.clicked.connect(self.toggle_timeline_preview)
-        tools_lay.addWidget(self.btn_toggle_timeline)
 
         self.btn_skip_cuts = PreviewToggleBtn("skip_cuts", parent=tools_pill)
         prefs = getattr(self.main_window, "engine", None) and self.main_window.engine.load_preferences() or {}
@@ -539,13 +565,14 @@ class AudioPreviewWidget(QFrame):
         tools_lay.addWidget(self.btn_snap_magnet)
 
         left_layout.addWidget(tools_pill, 0, Qt.AlignVCenter)
-        left_layout.addStretch()
+        left_layout.addStretch(1)
 
         # --- Center Section: Compact Transport + Wide Spotify Seekbar with Final Duration Clock ---
         center_widget = QWidget()
-        center_widget.setMinimumWidth(config.S(260))
-        center_widget.setMaximumWidth(config.S(780))
+        center_widget.setMinimumWidth(config.S(150))
+        center_widget.setMaximumWidth(config.S(640))
         center_widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self._center_controls_widget = center_widget
         center_layout = QVBoxLayout(center_widget)
         center_layout.setContentsMargins(0, 0, 0, config.S(3))
         center_layout.setSpacing(config.S(3))
@@ -607,14 +634,16 @@ class AudioPreviewWidget(QFrame):
         center_layout.addLayout(play_layout)
         center_layout.addLayout(seek_layout)
 
-        # --- Right Section: Universal Vector Zoom Pill + Speed + Volume ---
+        # --- Right Section: Universal Vector Zoom Pill + Speed + Volume + View Toggles Pill ---
         right_widget = QWidget()
+        right_widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self._right_controls_widget = right_widget
         right_layout = QHBoxLayout(right_widget)
         right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.setSpacing(config.S(8))
-        right_layout.addStretch()
+        self._right_controls_layout = right_layout
+        right_layout.addStretch(1)
 
-        from gui.utils import get_vector_icon
         zoom_pill = QFrame(right_widget)
         zoom_pill.setObjectName("DockPillGroup")
         zoom_pill.setFixedHeight(config.S(28))
@@ -626,27 +655,33 @@ class AudioPreviewWidget(QFrame):
         self.btn_zoom_out.setObjectName("DockZoomBtn")
         self.btn_zoom_out.setCursor(Qt.PointingHandCursor)
         self.btn_zoom_out.setFixedSize(config.S(24), config.S(22))
-        self.btn_zoom_out.setIcon(get_vector_icon("minus", size=13, color="#c8c8c8"))
+        self.btn_zoom_out.setIcon(get_vector_icon("minus", size=config.S(13), color="#c8c8c8"))
         self.btn_zoom_out.setIconSize(QSize(config.S(13), config.S(13)))
-        self.btn_zoom_out.setToolTip(self.main_window.txt("tt_zoom_out", "Zoom Out (Ctrl + -)") if self.main_window else "Zoom Out (Ctrl + -)")
+        self.btn_zoom_out.setToolTip(localize_shortcut_text(
+            self.main_window.txt("tt_zoom_out", "Zoom Out (Ctrl + -)") if self.main_window else "Zoom Out (Ctrl + -)"
+        ))
         zoom_lay.addWidget(self.btn_zoom_out)
 
         self.btn_zoom_fit = QPushButton("", zoom_pill)
         self.btn_zoom_fit.setObjectName("DockZoomBtn")
         self.btn_zoom_fit.setCursor(Qt.PointingHandCursor)
         self.btn_zoom_fit.setFixedSize(config.S(26), config.S(22))
-        self.btn_zoom_fit.setIcon(get_vector_icon("fit_timeline", size=14, color="#c8c8c8"))
+        self.btn_zoom_fit.setIcon(get_vector_icon("fit_timeline", size=config.S(14), color="#c8c8c8"))
         self.btn_zoom_fit.setIconSize(QSize(config.S(14), config.S(14)))
-        self.btn_zoom_fit.setToolTip(self.main_window.txt("tt_zoom_fit", "Fit Timeline (Shift + Z)") if self.main_window else "Fit Timeline (Shift + Z)")
+        self.btn_zoom_fit.setToolTip(localize_shortcut_text(
+            self.main_window.txt("tt_zoom_fit", "Fit Timeline (Shift + Z)") if self.main_window else "Fit Timeline (Shift + Z)"
+        ))
         zoom_lay.addWidget(self.btn_zoom_fit)
 
         self.btn_zoom_in = QPushButton("", zoom_pill)
         self.btn_zoom_in.setObjectName("DockZoomBtn")
         self.btn_zoom_in.setCursor(Qt.PointingHandCursor)
         self.btn_zoom_in.setFixedSize(config.S(24), config.S(22))
-        self.btn_zoom_in.setIcon(get_vector_icon("plus", size=13, color="#c8c8c8"))
+        self.btn_zoom_in.setIcon(get_vector_icon("plus", size=config.S(13), color="#c8c8c8"))
         self.btn_zoom_in.setIconSize(QSize(config.S(13), config.S(13)))
-        self.btn_zoom_in.setToolTip(self.main_window.txt("tt_zoom_in", "Zoom In (Alt + Wheel / Ctrl + =)") if self.main_window else "Zoom In (Alt + Wheel)")
+        self.btn_zoom_in.setToolTip(localize_shortcut_text(
+            self.main_window.txt("tt_zoom_in", "Zoom In (Alt + Wheel / Ctrl + =)") if self.main_window else "Zoom In (Alt + Wheel)"
+        ))
         zoom_lay.addWidget(self.btn_zoom_in)
         right_layout.addWidget(zoom_pill, 0, Qt.AlignVCenter)
 
@@ -667,8 +702,30 @@ class AudioPreviewWidget(QFrame):
         self.slider_vol.setFixedWidth(config.S(64))
         right_layout.addWidget(self.slider_vol, 0, Qt.AlignVCenter)
 
+        # Balanced right-side view toggles pill (Video + Timeline)
+        view_pill = QFrame(right_widget)
+        view_pill.setObjectName("DockPillGroup")
+        view_pill.setFixedHeight(config.S(28))
+        view_lay = QHBoxLayout(view_pill)
+        view_lay.setContentsMargins(config.S(3), config.S(2), config.S(3), config.S(2))
+        view_lay.setSpacing(config.S(2))
+
+        self.btn_toggle_video = PreviewToggleBtn("video", parent=view_pill)
+        self.btn_toggle_video.setChecked(self.show_video)
+        self.btn_toggle_video.setToolTip(self.main_window.txt("tt_toggle_video", "Toggle Video Preview") if self.main_window else "Toggle Video Preview")
+        self.btn_toggle_video.clicked.connect(self.toggle_video_preview)
+        view_lay.addWidget(self.btn_toggle_video)
+
+        self.btn_toggle_timeline = PreviewToggleBtn("timeline", parent=view_pill)
+        self.btn_toggle_timeline.setChecked(self.show_timeline)
+        self.btn_toggle_timeline.setToolTip(self.main_window.txt("tt_toggle_timeline", "Toggle Timeline Preview") if self.main_window else "Toggle Timeline Preview")
+        self.btn_toggle_timeline.clicked.connect(self.toggle_timeline_preview)
+        view_lay.addWidget(self.btn_toggle_timeline)
+
+        right_layout.addWidget(view_pill, 0, Qt.AlignVCenter)
+
         controls_layout.addWidget(left_widget, 1)
-        controls_layout.addWidget(center_widget, 4)
+        controls_layout.addWidget(center_widget, 2)
         controls_layout.addWidget(right_widget, 1)
 
         self.content_layout.addWidget(self.controls_widget)
@@ -753,7 +810,21 @@ class AudioPreviewWidget(QFrame):
         self._at_timeline_end = False
         self.clean_ops = None
         self._transcript_follow_paused = False
+        self._transcript_left_view = False
+        self._programmatic_scroll = False
         self._timeline_follow_paused = False
+        self._cut_cache_version = None
+        self._cached_cut_intervals: List[Tuple[float, float]] = []
+        self._cached_final_duration: float = 0.0
+        self._highlight_cache_key = None
+        self._cached_eff_starts: List[float] = []
+        self._cached_word_indices: List[int] = []
+        self._highlight_cache_gen: int = 0
+        self._last_timecode_str: Optional[str] = None
+        self._last_curr_mmss: Optional[str] = None
+        self._last_tot_mmss: Optional[str] = None
+        self._last_tot_raw_dur: Optional[float] = None
+        self._last_seek_val: Optional[int] = None
         try:
             self._cached_legacy_offset = float(prefs.get("offset", 0.133))
         except Exception:
@@ -832,7 +903,9 @@ class AudioPreviewWidget(QFrame):
     def _save_dock_height(self) -> None:
         if self._custom_media_height > 0 and self.main_window and hasattr(self.main_window, "engine"):
             try:
-                self.main_window.engine.save_preferences({"timeline_dock_height": int(self._custom_media_height)})
+                scale = max(0.25, float(getattr(config, "SCALE_FACTOR", 1.0) or 1.0))
+                base_dh = max(1, int(round(float(self._custom_media_height) / scale)))
+                self.main_window.engine.save_preferences({"timeline_dock_height": base_dh})
             except Exception:
                 pass
 
@@ -946,26 +1019,77 @@ class AudioPreviewWidget(QFrame):
         if hasattr(self, "lbl_time_total") and self.lbl_time_total is not None:
             self.lbl_time_total.setVisible(show_seek)
 
+    def _balance_controls_sides(self) -> None:
+        """
+        Balances left and right control containers symmetrically so Play/Pause and the seekbar
+        stay centered across 75%-200% scales and narrower widths (e.g. 1280px), while
+        preventing clipping on tight viewports.
+        """
+        ctrl = getattr(self, "controls_widget", None)
+        c_lay = getattr(self, "_controls_layout", None)
+        l_w = getattr(self, "_left_controls_widget", None)
+        r_w = getattr(self, "_right_controls_widget", None)
+        c_w = getattr(self, "_center_controls_widget", None)
+        l_lay = getattr(self, "_left_controls_layout", None)
+        r_lay = getattr(self, "_right_controls_layout", None)
+        if not all((ctrl, c_lay, l_w, r_w, c_w, l_lay, r_lay)):
+            return
+
+        avail = int(ctrl.contentsRect().width() - 2 * c_lay.spacing())
+        if avail <= 0:
+            return
+
+        # Measure natural content width of left and right control rows
+        lbl_c = getattr(self, "lbl_centered", None)
+        if lbl_c is not None and not lbl_c.isVisible():
+            lbl_c.setVisible(True)
+
+        l_nat = int(l_lay.minimumSize().width())
+        r_nat = int(r_lay.minimumSize().width())
+        center_min = config.S(150)
+        sym_w = max(l_nat, r_nat)
+
+        if avail >= 2 * sym_w + center_min:
+            l_w.setMinimumWidth(sym_w)
+            r_w.setMinimumWidth(sym_w)
+            c_w.setMaximumWidth(min(config.S(640), max(center_min, avail - 2 * sym_w)))
+        else:
+            l_w.setMinimumWidth(0)
+            r_w.setMinimumWidth(0)
+            if lbl_c is not None and avail < l_nat + r_nat + center_min:
+                lbl_c.setVisible(False)
+                l_nat = int(l_lay.minimumSize().width())
+            c_w.setMaximumWidth(min(config.S(640), max(center_min, avail - l_nat - r_nat)))
+
     def eventFilter(self, watched, event):
         mw = getattr(self, "main_window", None)
-        if watched == self.parentWidget() and event.type() == QEvent.Resize:
+        etype = event.type()
+        if mw and etype == QEvent.Wheel:
+            sa = getattr(mw, "scroll_area", None)
+            if sa is not None and watched in (sa, sa.viewport(), sa.verticalScrollBar()):
+                self._on_manual_transcript_scroll()
+        elif watched == self.parentWidget() and etype == QEvent.Resize:
+            self._balance_controls_sides()
             self.update_tab_position()
             self.update_seek_geometry()
-        elif mw and watched == getattr(mw, "scroll_area", None) and event.type() == QEvent.Resize:
+        elif mw and watched == getattr(mw, "scroll_area", None) and etype == QEvent.Resize:
             self.update_seek_geometry()
         return super().eventFilter(watched, event)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self._balance_controls_sides()
         self.update_tab_position()
         self.update_seek_geometry()
 
     def showEvent(self, event):
         super().showEvent(event)
+        self._balance_controls_sides()
         self.update_tab_position()
         self.update_seek_geometry()
 
     def update_seek_margins(self) -> None:
+        self._balance_controls_sides()
         self.update_tab_position()
         self.update_seek_geometry()
 
@@ -1015,7 +1139,11 @@ class AudioPreviewWidget(QFrame):
             pass
         try:
             if self.main_window and hasattr(self.main_window, "scroll_area") and self.main_window.scroll_area:
-                self.main_window.scroll_area.removeEventFilter(self)
+                sa = self.main_window.scroll_area
+                sa.removeEventFilter(self)
+                if sa.viewport() is not None:
+                    sa.viewport().removeEventFilter(self)
+                sa.verticalScrollBar().removeEventFilter(self)
         except Exception:
             pass
         if getattr(self, "toggle_tab", None) is not None:
@@ -1560,6 +1688,7 @@ class AudioPreviewWidget(QFrame):
         self._at_timeline_end = bool(dur > 0 and self._start_pos_s >= max(0.0, dur - 0.05))
 
         if force_word_idx is not None and force_word_idx >= 0:
+            self.resume_follow()
             self._force_highlight_idx = force_word_idx
             self._force_highlight_until = time.time() + 0.3
 
@@ -1593,6 +1722,7 @@ class AudioPreviewWidget(QFrame):
 
     def _on_audio_outputs_changed(self) -> None:
         """Handles dynamic headphone/speaker plug-in or default-sink changes (especially on Linux Pulse/PipeWire)."""
+        invalidate_audio_outputs_cache()
         self.apply_audio_output_device(self._selected_audio_device_id, force_rebind=True)
 
     def apply_audio_output_device(self, device_id: Optional[str] = None, force_rebind: bool = False) -> bool:
@@ -1840,6 +1970,7 @@ class AudioPreviewWidget(QFrame):
     def resume_follow(self) -> None:
         """2A: Resumes temporarily paused Keep centered follow without toggling the switch."""
         self._transcript_follow_paused = False
+        self._transcript_left_view = False
         self._timeline_follow_paused = False
 
     def pause_timeline_follow(self) -> None:
@@ -1862,22 +1993,52 @@ class AudioPreviewWidget(QFrame):
         vp_bot = vp_top + scroll_area.viewport().height()
         return (rect.bottom() >= vp_top) and (rect.top() <= vp_bot)
 
-    def _on_user_scroll(self, action: int) -> None:
+    def _is_current_word_in_safe_zone(self) -> bool:
+        """Returns True if the active word lies comfortably inside the central ~64% of the transcript viewport."""
+        idx = getattr(self, "current_word_idx", -1)
+        canvas = getattr(self.main_window, "text_canvas", None)
+        scroll_area = getattr(self.main_window, "scroll_area", None)
+        if idx < 0 or not canvas or not scroll_area or not getattr(canvas, "words_data", None):
+            return False
+        if idx >= len(canvas.words_data):
+            return False
+        rect = canvas.words_data[idx].get("_rect")
+        if rect is None:
+            return False
+        vbar = scroll_area.verticalScrollBar()
+        vp_h = scroll_area.viewport().height()
+        if vp_h <= 0:
+            return False
+        vp_top = vbar.value()
+        vp_bot = vp_top + vp_h
+        margin = vp_h * 0.18
+        if rect.height() >= vp_h * 0.64:
+            return (rect.bottom() >= vp_top) and (rect.top() <= vp_bot)
+        return (rect.top() >= vp_top + margin) and (rect.bottom() <= vp_bot - margin)
+
+    def _on_manual_transcript_scroll(self, *_args) -> None:
         """
-        2A Resilient Catch-Playhead:
+        Soft Catch-Playhead for transcript:
         - NEVER flips the Keep centered switch OFF automatically.
-        - Scrolling while paused leaves follow completely intact.
-        - Scrolling away during active playback temporarily pauses transcript auto-scroll
-          (never hijacking your eyes), and scrolling back over the playing word resumes it.
+        - Any manual wheel/scrollbar scroll immediately pauses transcript auto-centering
+          so the viewport is never yanked away from the user.
+        - If the user previously scrolled away and now scrolls back onto the active word
+          inside the safe center zone, follow softly resumes.
         """
+        if getattr(self, "_programmatic_scroll", False):
+            return
         if not (getattr(self, "tgl_centered", None) and self.tgl_centered.isChecked()):
             return
-        if not self.is_playing():
-            return
-        if self._is_current_word_visible_in_transcript():
+        self._transcript_follow_paused = True
+        if not self._is_current_word_visible_in_transcript():
+            self._transcript_left_view = True
+        elif getattr(self, "_transcript_left_view", False) and self._is_current_word_in_safe_zone():
             self._transcript_follow_paused = False
-        else:
-            self._transcript_follow_paused = True
+            self._transcript_left_view = False
+
+    def _on_user_scroll(self, action: int) -> None:
+        """Compatibility alias for manual scrollbar triggers."""
+        self._on_manual_transcript_scroll(action)
 
     def _on_tgl_centered_changed(self, state: bool) -> None:
         self.resume_follow()
@@ -1905,12 +2066,16 @@ class AudioPreviewWidget(QFrame):
                 rect = w["_rect"]
                 scroll_area = getattr(self.main_window, "scroll_area", None)
                 if scroll_area:
-                    scroll_area.ensureVisible(rect.x(), rect.y(), 50, 50)
                     vp_h = scroll_area.viewport().height()
                     vbar = scroll_area.verticalScrollBar()
                     target_y = rect.center().y()
-                    new_val = int(target_y - vp_h / 2)
-                    vbar.setValue(max(vbar.minimum(), min(new_val, vbar.maximum())))
+                    new_val = max(vbar.minimum(), min(int(target_y - vp_h / 2), vbar.maximum()))
+                    if new_val != vbar.value():
+                        self._programmatic_scroll = True
+                        try:
+                            vbar.setValue(new_val)
+                        finally:
+                            self._programmatic_scroll = False
 
     def _on_seek_pressed(self) -> None:
         self._seek_dragging = True
@@ -1967,6 +2132,8 @@ class AudioPreviewWidget(QFrame):
 
     def _on_word_timing_changed(self) -> None:
         """Immediately re-syncs karaoke highlight after user drags or resets a word boundary on the waveform."""
+        self._highlight_cache_gen += 1
+        self._highlight_cache_key = None
         cur_t = max(0.0, float(getattr(self, "_start_pos_s", 0.0)))
         wt = getattr(self, "waveform_timeline", None)
         if wt is not None and getattr(wt, "_duration", 0.0) > 0:
@@ -2037,18 +2204,62 @@ class AudioPreviewWidget(QFrame):
             return f"{hh}:{mm:02d}:{ss:02d}"
         return f"{mm}:{ss:02d}"
 
+    def _ensure_cut_cache(self) -> None:
+        """Caches sorted cut intervals and final duration, recomputing only when segments or duration change."""
+        wf_tl = getattr(self, "waveform_timeline", None)
+        raw_dur = max(0.0, float(self.get_total_duration()))
+        cuts_ver = getattr(wf_tl, "_cuts_version", 0) if wf_tl is not None else -1
+        cache_key = (id(wf_tl) if wf_tl is not None else 0, cuts_ver, round(raw_dur, 4))
+        if getattr(self, "_cut_cache_version", None) == cache_key:
+            return
+
+        if not wf_tl:
+            self._cached_cut_intervals = []
+            self._cached_final_duration = raw_dur
+            self._cut_cache_version = cache_key
+            return
+
+        cuts = []
+        for seg in getattr(wf_tl, "_timeline_segments", []):
+            if seg.get("is_cut"):
+                s_s = float(seg.get("start_s", 0.0))
+                e_s = float(seg.get("end_s", 0.0))
+                if e_s > s_s + 0.01:
+                    cuts.append((s_s, e_s))
+        if not cuts:
+            for r in getattr(wf_tl, "_cut_ranges", []):
+                if len(r) >= 2:
+                    s_s, e_s = float(r[0]), float(r[1])
+                    if e_s > s_s + 0.01:
+                        cuts.append((s_s, e_s))
+        if not cuts:
+            merged: List[Tuple[float, float]] = []
+        else:
+            cuts.sort(key=lambda x: x[0])
+            merged = [cuts[0]]
+            for cur in cuts[1:]:
+                prev_s, prev_e = merged[-1]
+                if cur[0] <= prev_e + 0.03:
+                    merged[-1] = (prev_s, max(prev_e, cur[1]))
+                else:
+                    merged.append(cur)
+
+        cut_dur = 0.0
+        if raw_dur > 0.0:
+            for c_start, c_end in merged:
+                s = max(0.0, min(raw_dur, float(c_start)))
+                e = max(0.0, min(raw_dur, float(c_end)))
+                if e > s:
+                    cut_dur += (e - s)
+
+        self._cached_cut_intervals = merged
+        self._cached_final_duration = max(0.0, raw_dur - cut_dur) if raw_dur > 0.0 else 0.0
+        self._cut_cache_version = cache_key
+
     def get_final_duration(self) -> float:
         """Returns final kept timeline duration in seconds (total duration minus all active cut intervals)."""
-        raw_dur = max(0.0, float(self.get_total_duration()))
-        if raw_dur <= 0.0:
-            return 0.0
-        cut_dur = 0.0
-        for c_start, c_end in self.get_cut_intervals():
-            s = max(0.0, min(raw_dur, float(c_start)))
-            e = max(0.0, min(raw_dur, float(c_end)))
-            if e > s:
-                cut_dur += (e - s)
-        return max(0.0, raw_dur - cut_dur)
+        self._ensure_cut_cache()
+        return float(self._cached_final_duration)
 
     def _raw_to_final_time(self, raw_t: float) -> float:
         """Maps a timestamp on the raw timeline into elapsed kept time (omitting cut sections strictly before raw_t)."""
@@ -2130,18 +2341,33 @@ class AudioPreviewWidget(QFrame):
 
         tot_txt = self._format_mmss(final_dur)
         cur_txt = self._format_mmss(final_cur)
-        min_w = max(
-            config.S(38),
-            lbl_tot.fontMetrics().horizontalAdvance(tot_txt) + config.S(6) if lbl_tot else config.S(38),
-            lbl_curr.fontMetrics().horizontalAdvance(cur_txt) + config.S(6) if lbl_curr else config.S(38),
-        )
-        if lbl_curr is not None:
+        if lbl_curr is not None and cur_txt != getattr(self, "_last_curr_mmss", None):
+            self._last_curr_mmss = cur_txt
+            min_w = max(
+                config.S(38),
+                lbl_tot.fontMetrics().horizontalAdvance(tot_txt) + config.S(6) if lbl_tot else config.S(38),
+                lbl_curr.fontMetrics().horizontalAdvance(cur_txt) + config.S(6),
+            )
             if lbl_curr.width() != min_w:
                 lbl_curr.setFixedWidth(min_w)
             lbl_curr.setText(cur_txt)
-        if lbl_tot is not None:
+            if lbl_tot is not None and lbl_tot.width() != min_w:
+                lbl_tot.setFixedWidth(min_w)
+        if lbl_tot is not None and (
+            tot_txt != getattr(self, "_last_tot_mmss", None)
+            or round(raw_dur, 2) != getattr(self, "_last_tot_raw_dur", None)
+        ):
+            self._last_tot_mmss = tot_txt
+            self._last_tot_raw_dur = round(raw_dur, 2)
+            min_w = max(
+                config.S(38),
+                lbl_tot.fontMetrics().horizontalAdvance(tot_txt) + config.S(6),
+                lbl_curr.fontMetrics().horizontalAdvance(cur_txt) + config.S(6) if lbl_curr else config.S(38),
+            )
             if lbl_tot.width() != min_w:
                 lbl_tot.setFixedWidth(min_w)
+            if lbl_curr is not None and lbl_curr.width() != min_w:
+                lbl_curr.setFixedWidth(min_w)
             lbl_tot.setText(tot_txt)
             cut_total = max(0.0, raw_dur - final_dur)
             tpl = (
@@ -2158,37 +2384,15 @@ class AudioPreviewWidget(QFrame):
                 .replace("{cut}", self._format_mmss(cut_total))
             )
         if not getattr(self, "_seek_dragging", False) and self.slider_seek and raw_dur > 0:
-            self.slider_seek.setValue(self._compute_seek_slider_value(raw_t))
+            new_slider_val = self._compute_seek_slider_value(raw_t)
+            if new_slider_val != self._last_seek_val:
+                self._last_seek_val = new_slider_val
+                self.slider_seek.setValue(new_slider_val)
 
     def get_cut_intervals(self) -> List[Tuple[float, float]]:
-        """Returns sorted, merged (start_s, end_s) intervals of active cut sections."""
-        wf_tl = getattr(self, "waveform_timeline", None)
-        if not wf_tl:
-            return []
-        cuts = []
-        for seg in getattr(wf_tl, "_timeline_segments", []):
-            if seg.get("is_cut"):
-                s_s = float(seg.get("start_s", 0.0))
-                e_s = float(seg.get("end_s", 0.0))
-                if e_s > s_s + 0.01:
-                    cuts.append((s_s, e_s))
-        if not cuts:
-            for r in getattr(wf_tl, "_cut_ranges", []):
-                if len(r) >= 2:
-                    s_s, e_s = float(r[0]), float(r[1])
-                    if e_s > s_s + 0.01:
-                        cuts.append((s_s, e_s))
-        if not cuts:
-            return []
-        cuts.sort(key=lambda x: x[0])
-        merged = [cuts[0]]
-        for cur in cuts[1:]:
-            prev_s, prev_e = merged[-1]
-            if cur[0] <= prev_e + 0.03:
-                merged[-1] = (prev_s, max(prev_e, cur[1]))
-            else:
-                merged.append(cur)
-        return merged
+        """Returns cached sorted, merged (start_s, end_s) intervals of active cut sections."""
+        self._ensure_cut_cache()
+        return self._cached_cut_intervals
 
     def _stop_at_timeline_end(self, dur: float) -> None:
         """Pauses playback cleanly at the timeline end boundary so audio never overshoots dur."""
@@ -2253,12 +2457,18 @@ class AudioPreviewWidget(QFrame):
 
         orig_t = self._audio_to_original_time(audio_t) if self.clean_ops else audio_t
 
-        self.lbl_timecode.setText(self._format_timecode(orig_t))
+        tc_str = self._format_timecode(orig_t)
+        if tc_str != getattr(self, "_last_timecode_str", None):
+            self._last_timecode_str = tc_str
+            self.lbl_timecode.setText(tc_str)
         self._refresh_seek_time_labels(audio_t)
 
         # Update seek slider position in final (post-cut) timeline coordinates
         if not self._seek_dragging and dur > 0 and self.slider_seek:
-            self.slider_seek.setValue(self._compute_seek_slider_value(audio_t))
+            slider_val = self._compute_seek_slider_value(audio_t)
+            if slider_val != self._last_seek_val:
+                self._last_seek_val = slider_val
+                self.slider_seek.setValue(slider_val)
 
         # Synchronize Waveform Timeline playhead
         if hasattr(self, "waveform_timeline") and self.waveform_timeline:
@@ -2270,32 +2480,43 @@ class AudioPreviewWidget(QFrame):
             if found_idx != getattr(self, "current_word_idx", -1):
                 self._clear_highlights()
                 self.current_word_idx = found_idx
-                if found_idx >= 0:
+                if found_idx >= 0 and found_idx < len(canvas.words_data):
                     w = canvas.words_data[found_idx]
                     w["_audio_active"] = True
                     canvas.update()
+                if found_idx >= 0 and getattr(self, "tgl_centered", None) and self.tgl_centered.isChecked():
+                    self._apply_soft_keep_centered_on_word_change()
         else:
             self._update_highlight_at_time(orig_t)
 
-    def _update_highlight_at_time(self, orig_t: float) -> None:
-        """
-        Dynamically highlights the word currently at timestamp orig_t across the transcript canvas.
-        Uses each word's EXACT effective timeline start (1:1 with the boundary line on the waveform):
-        - User-moved/edited words (`manual_time_edited` / `manual_locked_start`): exact `start`
-        - ASR v2 (`meta_asr_version == 2`): `anchor_start` or `start` (0.0s offset, never legacy -133ms)
-        - Legacy ASR v1: `anchor_start` or `start + cached_legacy_offset`
-        Zero disk I/O inside this 60 FPS tick!
-        """
-        canvas = getattr(self.main_window, "text_canvas", None)
-        words = getattr(canvas, "words_data", None) if canvas else None
-        if not words:
+    def _apply_soft_keep_centered_on_word_change(self) -> None:
+        """Handles soft Keep centered ONLY when the active word actually changed."""
+        if not (getattr(self, "tgl_centered", None) and self.tgl_centered.isChecked()):
             return
+        if getattr(self, "current_word_idx", -1) < 0:
+            return
+        if getattr(self, "_transcript_follow_paused", False):
+            if not self._is_current_word_visible_in_transcript():
+                self._transcript_left_view = True
+            elif getattr(self, "_transcript_left_view", False) and self._is_current_word_in_safe_zone():
+                self._transcript_follow_paused = False
+                self._transcript_left_view = False
+                self._center_current_word()
+        else:
+            self._center_current_word()
+
+    def _get_cached_highlight_index(self, words: List[Dict[str, Any]]) -> Tuple[List[float], List[int]]:
+        """Builds/caches sorted effective word start timestamps for O(log N) highlight lookup."""
+        wt = getattr(self, "waveform_timeline", None)
+        cuts_ver = getattr(wt, "_cuts_version", 0) if wt is not None else 0
+        key = (id(words), len(words), cuts_ver, getattr(self, "_highlight_cache_gen", 0))
+        if getattr(self, "_highlight_cache_key", None) == key:
+            return self._cached_eff_starts, self._cached_word_indices
 
         is_asr_v2 = bool(isinstance(words[0], dict) and words[0].get("meta_asr_version") == 2)
         default_off = 0.0 if is_asr_v2 else float(getattr(self, "_cached_legacy_offset", 0.133))
-        match_t = float(orig_t) + 0.015
-
-        found_idx = -1
+        eff_starts: List[float] = []
+        word_indices: List[int] = []
         for i, w_item in enumerate(words):
             if not isinstance(w_item, dict) or w_item.get("type") == "silence":
                 continue
@@ -2310,21 +2531,42 @@ class AudioPreviewWidget(QFrame):
                 eff_start = float(w_item["anchor_start"])
             else:
                 eff_start = float(w_item.get("start", 0.0)) + default_off
-            if eff_start <= match_t:
-                found_idx = i
-            else:
-                break
+            eff_starts.append(eff_start)
+            word_indices.append(i)
 
-        if found_idx != getattr(self, "current_word_idx", -1):
+        self._highlight_cache_key = key
+        self._cached_eff_starts = eff_starts
+        self._cached_word_indices = word_indices
+        return eff_starts, word_indices
+
+    def _update_highlight_at_time(self, orig_t: float) -> None:
+        """
+        Dynamically highlights the word currently at timestamp orig_t across the transcript canvas
+        using O(log N) binary search and triggers soft Keep centered ONLY on active word transitions.
+        """
+        canvas = getattr(self.main_window, "text_canvas", None)
+        words = getattr(canvas, "words_data", None) if canvas else None
+        if not words:
+            return
+
+        eff_starts, word_indices = self._get_cached_highlight_index(words)
+        if not eff_starts:
+            return
+
+        match_t = float(orig_t) + 0.015
+        pos = bisect.bisect_right(eff_starts, match_t) - 1
+        found_idx = word_indices[pos] if pos >= 0 else -1
+
+        prev_idx = getattr(self, "current_word_idx", -1)
+        if found_idx != prev_idx:
             self._clear_highlights()
             self.current_word_idx = found_idx
             if found_idx >= 0:
                 w = words[found_idx]
                 w["_audio_active"] = True
                 canvas.update()
-
-        if getattr(self, "tgl_centered", None) and self.tgl_centered.isChecked():
-            self._center_current_word()
+            if found_idx >= 0:
+                self._apply_soft_keep_centered_on_word_change()
 
     def _clear_highlights(self) -> None:
         canvas = getattr(self.main_window, "text_canvas", None)

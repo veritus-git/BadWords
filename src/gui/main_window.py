@@ -24,7 +24,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QPixmap, QGuiApplication,
-    QCursor, QFont
+    QCursor, QFont, QKeySequence
 )
 
 import config
@@ -380,10 +380,11 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         QTimer.singleShot(1500, self._start_update_check)
 
         # --- Populate timeline/track dropdowns synchronously since Resolve API is fast ---
+        self._startup_skip_resolve_refresh = True
         self._populate_timeline_track_combos()
+        self._startup_skip_resolve_refresh = False
 
         self._settings_dialog = None
-        QTimer.singleShot(200, self._preload_settings)
 
     def _init_workspace_ui(self, prefs: dict, is_rebuild: bool = False):
         """Constructs or cleanly reconstructs visual chrome/panels/pages without touching engine or Resolve."""
@@ -532,7 +533,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
     def _bind_prefs(self, manage_settings_dialog: bool = True):
         prefs = self.engine.load_preferences() or {}
-        
+
         toggles = [
             ('ui_tgl_silence_cut', 'tgl_silence_cut'),
             ('ui_tgl_silence_mark', 'tgl_silence_mark'),
@@ -541,17 +542,25 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             ('ui_tgl_show_typos', 'tgl_show_typos'),
             ('ui_tgl_ripple_delete', 'tgl_ripple_delete')
         ]
-        
+
         for key, attr_name in toggles:
             if hasattr(self, attr_name):
                 toggle = getattr(self, attr_name)
-                if key in prefs:
-                    toggle.setChecked(prefs[key], animated=False)
+                toggle.blockSignals(True)
+                try:
+                    if key in prefs:
+                        toggle.setChecked(prefs[key], animated=False)
+                finally:
+                    toggle.blockSignals(False)
                 toggle.toggled.connect(lambda v, k=key: self._save_single_pref(k, v))
-                
+
         if hasattr(self, 'spin_thresh'):
             val = prefs.get('panel_silence_threshold_db', prefs.get('silence_threshold_db', -42.0))
-            self.spin_thresh.setText(f"{float(val):.1f}")
+            self.spin_thresh.blockSignals(True)
+            try:
+                self.spin_thresh.setText(f"{float(val):.1f}")
+            finally:
+                self.spin_thresh.blockSignals(False)
             self.spin_thresh.editingFinished.connect(
                 lambda: (self._save_single_pref('panel_silence_threshold_db',
                     float(self.spin_thresh.text().replace(',', '.') or -42.0)),
@@ -559,8 +568,12 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             )
 
         if hasattr(self, 'spin_pad'):
-            if 'ui_spin_pad' in prefs:
-                self.spin_pad.setText(str(prefs['ui_spin_pad']))
+            self.spin_pad.blockSignals(True)
+            try:
+                if 'ui_spin_pad' in prefs:
+                    self.spin_pad.setText(str(prefs['ui_spin_pad']))
+            finally:
+                self.spin_pad.blockSignals(False)
             self.spin_pad.editingFinished.connect(
                 lambda: self._save_single_pref('ui_spin_pad',
                     float(self.spin_pad.text().replace(',', '.') or 0.05))
@@ -569,7 +582,11 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         if hasattr(self, 'spin_silence_min_dur'):
             base_min_dur = float(prefs.get('silence_min_dur', 0.2))
             val = max(base_min_dur, float(prefs.get('panel_silence_min_dur', base_min_dur)))
-            self.spin_silence_min_dur.setText(f"{float(val):.2f}")
+            self.spin_silence_min_dur.blockSignals(True)
+            try:
+                self.spin_silence_min_dur.setText(f"{float(val):.2f}")
+            finally:
+                self.spin_silence_min_dur.blockSignals(False)
             def _on_spin_min_dur_finished():
                 b_min = float((self.engine.load_preferences() or {}).get('silence_min_dur', 0.2))
                 try:
@@ -584,15 +601,17 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 self._refresh_cut_preview()
             self.spin_silence_min_dur.editingFinished.connect(_on_spin_min_dur_finished)
 
-        
-        # Restore pinned favorites
-        for fav_id in prefs.get('favorites', []):
-            if fav_id in self._pin_buttons:
-                self._pin_buttons[fav_id].click()
+        # Restore pinned favorites without redundant preference writes
+        self._restoring_favorites = True
+        try:
+            for fav_id in prefs.get('favorites', []):
+                if fav_id in self._pin_buttons:
+                    self._pin_buttons[fav_id].click()
+        finally:
+            self._restoring_favorites = False
 
         if manage_settings_dialog:
             self._settings_dialog = None
-            QTimer.singleShot(200, self._preload_settings)
 
     def _get_settings_dialog(self):
         if not hasattr(self, '_settings_dialog') or self._settings_dialog is None:
@@ -971,9 +990,11 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         super().resizeEvent(event)
         self._sync_script_edit_height(animated=False)
         self._update_open_panel_widths()
-        if hasattr(self, 'audio_preview') and self.audio_preview:
-            if hasattr(self.audio_preview, '_apply_modularity_state') and (
-                getattr(self.audio_preview, 'show_video', False) or getattr(self.audio_preview, 'show_timeline', False)
+        if hasattr(self, 'audio_preview') and self.audio_preview and self.audio_preview.isVisible():
+            if (
+                not getattr(self.audio_preview, 'is_collapsed', False)
+                and hasattr(self.audio_preview, '_apply_modularity_state')
+                and (getattr(self.audio_preview, 'show_video', False) or getattr(self.audio_preview, 'show_timeline', False))
             ):
                 self.audio_preview._apply_modularity_state()
             self.audio_preview.update_seek_margins()
@@ -1553,29 +1574,29 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 pass
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        from PySide6.QtCore import QEvent
-        from PySide6.QtWidgets import QApplication
-        
-        if event.type() == QEvent.Type.KeyPress:
+        etype = event.type()
+        if etype == QEvent.Type.KeyPress:
             if not self.isActiveWindow() or QApplication.activeWindow() is None:
                 return super().eventFilter(watched, event)
             if self._is_input_widget():
                 return super().eventFilter(watched, event)
             if hasattr(self, 'audio_preview') and getattr(self.audio_preview, 'is_preview_active', lambda: False)():
                 try:
-                    from PySide6.QtGui import QKeySequence
-                    prefs = self.engine.load_preferences() or {}
-                    scs = prefs.get('shortcuts', {}) if isinstance(prefs, dict) else {}
+                    os_doc = getattr(self.engine, 'os_doc', None)
+                    settings_dict = getattr(os_doc, 'settings', None) if os_doc is not None else None
+                    scs = settings_dict.get('shortcuts', {}) if isinstance(settings_dict, dict) else (
+                        (self.engine.load_preferences() or {}).get('shortcuts', {})
+                    )
                     play_key = scs.get('play_stop', 'Space')
                     back_key = scs.get('skip_backward', 'Left')
                     fwd_key  = scs.get('skip_forward', 'Right')
-                    
+
                     key_val = event.key()
                     mods = event.modifiers()
                     mod_val = mods.value if hasattr(mods, 'value') else int(mods)
                     combo = key_val | mod_val
                     seq_str = QKeySequence(combo).toString()
-                    
+
                     if play_key and seq_str == play_key:
                         self.audio_preview.toggle_play()
                         return True
@@ -1587,16 +1608,16 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                         return True
                 except Exception:
                     pass
-                        
-        if event.type() == QEvent.Type.Enter:
+
+        elif etype == QEvent.Type.Enter:
             if watched == getattr(self, 'btn_analyze_standalone', None):
                 self.shared_tooltip.show_at(watched, self.txt("tooltip_standalone"), is_right_side=False)
             elif watched == getattr(self, 'btn_clear_transcript', None):
                 self.shared_tooltip.show_at(watched, self.txt("tooltip_clear_all_markings"), is_right_side=True)
-        elif event.type() == QEvent.Type.Leave:
+        elif etype == QEvent.Type.Leave:
             if watched in (getattr(self, 'btn_analyze_standalone', None), getattr(self, 'btn_clear_transcript', None)):
                 self.shared_tooltip.hide()
-                
+
         return super().eventFilter(watched, event)
 
 
@@ -2652,8 +2673,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
         if hasattr(self, 'waveform_timeline') and self.waveform_timeline:
             self.waveform_timeline.set_words_data(words)
-
-        if hasattr(self, '_refresh_cut_preview'):
+        elif hasattr(self, '_refresh_cut_preview'):
             self._refresh_cut_preview()
 
         if getattr(self, 'autosave_manager', None) and hasattr(self, '_build_autosave_payload'):
@@ -2812,6 +2832,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         populates both timeline dropdowns (combo_tl_0 / combo_tl_1) asynchronously.
         Guarantees zero UI lag / freezing on Windows.
         """
+        refresh_resolve = not bool(getattr(self, '_startup_skip_resolve_refresh', False))
+        self._startup_skip_resolve_refresh = False
         if getattr(self, 'current_source_type', 'resolve') == 'file':
             return
 
@@ -2826,9 +2848,10 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         class _TimelineWorker(QThread):
             data_ready = Signal(list, str, dict)
 
-            def __init__(self, engine):
+            def __init__(self, engine, should_refresh: bool = True):
                 super().__init__()
                 self._engine = engine
+                self._should_refresh = bool(should_refresh)
 
             def run(self):
                 try:
@@ -2843,9 +2866,11 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                             self.data_ready.emit([], "", {})
                             return
 
-                    # Always refresh Resolve context (re-scans Bridge mailbox & pings active Bridge)
-                    # so starting BadWords Bridge after BadWords connects immediately on Refresh.
-                    rh.refresh_context(silent=True)
+                    # Always refresh Resolve context on explicit Refresh (re-scans Bridge mailbox & pings active Bridge)
+                    # so starting BadWords Bridge after BadWords connects immediately on Refresh, while avoiding a
+                    # redundant second ping milliseconds after InitThread on startup.
+                    if self._should_refresh or not getattr(rh, '_initial_connect_done', False):
+                        rh.refresh_context(silent=True)
 
                     if not rh.is_connected():
                         self.data_ready.emit([], "", {})
@@ -2862,7 +2887,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 except Exception:
                     self.data_ready.emit([], "", {})
 
-        self._timeline_worker = _TimelineWorker(self.engine)
+        self._timeline_worker = _TimelineWorker(self.engine, should_refresh=refresh_resolve)
 
         def _on_timelines_ready(timelines, current_tl_name, tracks_map):
             try:
@@ -3358,11 +3383,13 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 'is_reserved': is_reserved_fav,
             }
             # Persist addition
-            prefs = self.engine.load_preferences() or {}
-            favs = prefs.get('favorites', [])
-            if target_id not in favs: favs.append(target_id)
-            prefs['favorites'] = favs
-            self.engine.save_preferences(prefs)
+            if not getattr(self, '_restoring_favorites', False):
+                prefs = self.engine.load_preferences() or {}
+                favs = prefs.get('favorites', [])
+                if target_id not in favs:
+                    favs.append(target_id)
+                prefs['favorites'] = favs
+                self.engine.save_preferences(prefs)
             self._update_assembly_file_mode()
             # Update layer2 size
             if hasattr(self, 'p_main'):

@@ -2130,7 +2130,7 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         val_app_dir.setToolTip(str(install_dir))
         val_app_dir.setFixedHeight(config.S(30))
         val_app_dir.setStyleSheet(
-            f"color: #b4b4b4; font-family: monospace; font-size: {config.FS_PX(9)}px; "
+            f'color: #b4b4b4; font-family: "{config.get_mono_font_name()}", sans-serif; font-size: {config.FS_PX(9)}px; '
             f"background: {SETTINGS_INPUT_BG}; border: 1px solid {SETTINGS_INPUT_BORDER}; "
             f"border-radius: {config.S(4)}px; padding: 0 {config.S(10)}px;"
         )

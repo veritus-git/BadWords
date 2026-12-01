@@ -325,6 +325,43 @@ def get_system_font_name():
     """Returns the unified application font family."""
     return UI_FONT_NAME
 
+
+_CACHED_MONO_FONT_NAME = None
+
+
+def get_mono_font_name() -> str:
+    """Returns an existing fixed-width font family so Qt never triggers costly alias scans for 'Monospace'."""
+    global _CACHED_MONO_FONT_NAME
+    if _CACHED_MONO_FONT_NAME:
+        return _CACHED_MONO_FONT_NAME
+    try:
+        from PySide6.QtGui import QFontDatabase
+        from PySide6.QtWidgets import QApplication
+        if QApplication.instance() is not None:
+            families = set(QFontDatabase.families())
+            for cand in (
+                "SF Mono",
+                "Menlo",
+                "Monaco",
+                "Consolas",
+                "Cascadia Mono",
+                "DejaVu Sans Mono",
+                "Ubuntu Mono",
+                "Liberation Mono",
+                "Noto Sans Mono",
+                "Courier New",
+            ):
+                if cand in families:
+                    _CACHED_MONO_FONT_NAME = cand
+                    return cand
+            fam = QFontDatabase.systemFont(QFontDatabase.FixedFont).family()
+            if fam and fam.lower() != "monospace":
+                _CACHED_MONO_FONT_NAME = fam
+                return fam
+    except Exception:
+        pass
+    return UI_FONT_NAME
+
 # ==========================================
 # ANALYSIS PARAMETERS
 # ==========================================

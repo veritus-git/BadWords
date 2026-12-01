@@ -56,13 +56,14 @@ class _VideoCanvasWidget(QWidget):
 
     def _on_frame_changed(self, frame) -> None:
         try:
+            if not self.isVisible():
+                return
             if frame is None or not frame.isValid():
                 return
             img = frame.toImage()
             if not img.isNull():
                 self._frame_image = img
-                if self.isVisible():
-                    self.update()
+                self.update()
         except Exception:
             pass
 

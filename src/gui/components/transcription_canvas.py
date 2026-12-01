@@ -2140,9 +2140,13 @@ class TranscriptionCanvas(QWidget):
         is_assembled = bool(hasattr(self.main_window, '_current_chapter_idx') and self.main_window._current_chapter_idx > 0)
         idx = word_obj.get('id', -1)
         if is_assembled and hasattr(self.main_window, 'audio_preview'):
+            if hasattr(self.main_window.audio_preview, 'resume_follow'):
+                self.main_window.audio_preview.resume_follow()
             audio_ts = self.main_window.audio_preview._original_to_audio_time(audio_ts)
             self.main_window.audio_preview.set_position_ms(int(audio_ts * 1000), force_word_idx=idx)
         elif hasattr(self.main_window, 'audio_preview') and self.main_window.audio_preview.is_preview_active():
+            if hasattr(self.main_window.audio_preview, 'resume_follow'):
+                self.main_window.audio_preview.resume_follow()
             self.main_window.audio_preview.set_position_ms(int(audio_ts * 1000), force_word_idx=idx)
 
         wt = getattr(self.main_window, 'waveform_timeline', None)

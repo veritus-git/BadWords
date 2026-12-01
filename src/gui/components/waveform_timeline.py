@@ -16,6 +16,7 @@ cut range hatching (solid vs hatched), High-DPI scaling, and bidirectional playh
 
 from __future__ import annotations
 
+import bisect
 import copy
 import math
 import os
@@ -175,6 +176,14 @@ class WaveformTimelineWidget(QWidget):
         self._words_data: Optional[List[Dict[str, Any]]] = None
         self._cut_ranges: List[Tuple[float, float, str]] = []  # (start_s, end_s, type)
         self._timeline_segments: List[Dict[str, Any]] = []
+        self._cuts_version: int = 0
+        self._words_cache_gen: int = 0
+        self._cached_words_ref: Any = None
+        self._cached_words_len: int = -1
+        self._cached_words_gen: int = -1
+        self._cached_real_words: List[Dict[str, Any]] = []
+        self._cached_word_starts: List[float] = []
+        self._cached_default_off: float = 0.0
         self._show_word_bounds: bool = True
         self._snap_enabled: bool = True
         if main_window and hasattr(main_window, "engine") and main_window.engine:
@@ -184,8 +193,8 @@ class WaveformTimelineWidget(QWidget):
                 self._snap_enabled = bool(_p.get("timeline_snap_enabled", True))
                 self._cached_default_offset = float(_p.get("offset", 0.133))
                 saved_th = int(_p.get("timeline_track_height", 0) or 0)
-                if saved_th >= config.S(54):
-                    self._track_clip_height = saved_th
+                if saved_th >= 54:
+                    self._track_clip_height = config.S(saved_th)
             except Exception:
                 pass
 
@@ -392,6 +401,8 @@ class WaveformTimelineWidget(QWidget):
         self._view_start_time = 0.0
         self._sync_scrollbar()
         self._needs_pixmap_rebuild = True
+        self._cuts_version += 1
+        self._words_cache_gen += 1
         self.segments_changed.emit()
         self.update()
 
@@ -431,6 +442,8 @@ class WaveformTimelineWidget(QWidget):
         self._transcribed_until_s = None
         self._sync_scrollbar()
         self._needs_pixmap_rebuild = True
+        self._cuts_version += 1
+        self._words_cache_gen += 1
         self.update()
 
     def load_from_audio(
@@ -472,8 +485,10 @@ class WaveformTimelineWidget(QWidget):
         if self.main_window and hasattr(self.main_window, "engine"):
             ffmpeg_cmd = getattr(self.main_window.engine, "ffmpeg_cmd", "ffmpeg")
 
-        # Safely detach any previous background worker without killing thread
+        # Do not launch a duplicate WaveformWorker when one is already computing this exact audio
         if self._worker is not None and self._worker.isRunning():
+            if getattr(self._worker, "audio_path", None) == audio_path:
+                return
             try:
                 self._worker.peaks_ready.disconnect()
             except Exception:
@@ -578,6 +593,8 @@ class WaveformTimelineWidget(QWidget):
                     "is_cut": False,
                     "color": RESOLVE_CLIP_COLORS["normal"],
                 }]
+            self._cuts_version += 1
+            self._words_cache_gen += 1
             self.segments_changed.emit()
             return
 
@@ -696,6 +713,8 @@ class WaveformTimelineWidget(QWidget):
             })
 
         self._timeline_segments = filled
+        self._cuts_version += 1
+        self._words_cache_gen += 1
         self.segments_changed.emit()
 
     def set_playhead_time(self, seconds: float) -> None:
@@ -779,10 +798,12 @@ class WaveformTimelineWidget(QWidget):
             self._save_height_timer.start()
 
     def _flush_track_height_pref(self) -> None:
-        """Persists vertical track height lazily after Shift+Scroll gestures finish."""
+        """Persists vertical track height lazily in scale-independent base units after Shift+Scroll gestures finish."""
         if self.main_window and hasattr(self.main_window, "engine") and self.main_window.engine:
             try:
-                self.main_window.engine.save_preferences({"timeline_track_height": int(self._track_clip_height)})
+                scale = max(0.25, float(getattr(config, "SCALE_FACTOR", 1.0) or 1.0))
+                base_th = max(54, int(round(float(self._track_clip_height) / scale)))
+                self.main_window.engine.save_preferences({"timeline_track_height": base_th})
             except Exception:
                 pass
 
@@ -824,6 +845,8 @@ class WaveformTimelineWidget(QWidget):
         self._view_start_time = 0.0
         self._sync_scrollbar()
         self._needs_pixmap_rebuild = True
+        self._cuts_version += 1
+        self._words_cache_gen += 1
         self.segments_changed.emit()
         self.update()
 
@@ -873,6 +896,8 @@ class WaveformTimelineWidget(QWidget):
 
         self._sync_scrollbar()
         self._needs_pixmap_rebuild = True
+        self._cuts_version += 1
+        self._words_cache_gen += 1
         self.update()
 
     def zoom_in(self) -> None:
@@ -1047,7 +1072,7 @@ class WaveformTimelineWidget(QWidget):
         ruler = self._get_ruler_rect()
         work_top = ruler.bottom() + float(config.S(4))
         sb_h = float(config.S(14)) if (hasattr(self, "scrollbar") and self.scrollbar.isVisible()) else float(config.S(6))
-        avail_h = max(44.0, h - work_top - sb_h)
+        avail_h = max(float(config.S(44)), h - work_top - sb_h)
         available_w = max(10.0, float(self.width()) - 2.0 * m_x)
         return QRectF(m_x, work_top, available_w, avail_h)
 
@@ -2200,13 +2225,58 @@ class WaveformTimelineWidget(QWidget):
         t_end = t_start + vis_dur
         return self._collect_silence_handles(vis_dur, t_start, t_end, clip_rect.x(), rw)
 
+    def _get_indexed_word_handles_cache(self) -> Tuple[List[Dict[str, Any]], List[float], float]:
+        """Returns cached (real_words, sorted_disp_starts, default_off) for O(log N) viewport slicing."""
+        words = self._words_data or []
+        if (
+            self._cached_words_ref is words
+            and self._cached_words_len == len(words)
+            and self._cached_words_gen == self._words_cache_gen
+        ):
+            return self._cached_real_words, self._cached_word_starts, self._cached_default_off
+
+        real_words = [
+            w for w in words
+            if isinstance(w, dict)
+            and w.get("type") != "silence"
+            and (str(w.get("text", "")).strip() or float(w.get("end", 0.0)) > float(w.get("start", 0.0)))
+        ]
+        if not real_words:
+            self._cached_words_ref = words
+            self._cached_words_len = len(words)
+            self._cached_words_gen = self._words_cache_gen
+            self._cached_real_words = []
+            self._cached_word_starts = []
+            self._cached_default_off = 0.0
+            return [], [], 0.0
+
+        has_v2 = bool(
+            (words and isinstance(words[0], dict) and words[0].get("meta_asr_version") == 2)
+            or real_words[0].get("meta_asr_version") == 2
+        )
+        default_off = 0.0 if has_v2 else self._cached_default_offset
+        disp_starts: List[float] = []
+        for w in real_words:
+            raw_s = float(w.get("start", 0.0))
+            start_edited = self._is_word_edge_edited(w, "start")
+            disp_s = raw_s if start_edited else float(w.get("anchor_start", raw_s + default_off))
+            disp_starts.append(disp_s)
+
+        self._cached_words_ref = words
+        self._cached_words_len = len(words)
+        self._cached_words_gen = self._words_cache_gen
+        self._cached_real_words = real_words
+        self._cached_word_starts = disp_starts
+        self._cached_default_off = default_off
+        return real_words, disp_starts, default_off
+
     def _collect_word_handles(self, vis_dur: float, t_start: float, t_end: float, rx: float, rw: float) -> List[Dict[str, Any]]:
         """
         1A WYSIWYG Cut & Word Boundaries:
-        - When Word cuts is ON (vis_dur <= 28s): shows all word start boundaries + word pills.
+        - Uses binary search on cached word timestamps to inspect ONLY words overlapping [t_start, t_end].
+        - When Word cuts is ON (vis_dur <= 28s): shows visible word start boundaries + word pills.
         - When Word cuts is OFF (vis_dur <= 120s): exposes ONLY outer color-cut transition
-          edges (where status changes between adjacent words, e.g. kept <-> red/blue/green cut)
-          so real cut boundaries are ALWAYS trimmable on hover without cluttering the waveform.
+          edges within the visible window so real cut boundaries are always trimmable at 60-144 FPS.
         """
         cut_edges_only = not self._show_word_bounds
         if not self._words_data or self._duration <= 0:
@@ -2216,35 +2286,53 @@ class WaveformTimelineWidget(QWidget):
         if not cut_edges_only and vis_dur > 28.0:
             return []
 
-        real_words = [
-            w for w in self._words_data
-            if isinstance(w, dict)
-            and w.get("type") != "silence"
-            and (str(w.get("text", "")).strip() or float(w.get("end", 0.0)) > float(w.get("start", 0.0)))
-        ]
-        if not real_words:
+        real_words, disp_starts, default_off = self._get_indexed_word_handles_cache()
+        n_words = len(real_words)
+        if n_words == 0:
             return []
 
-        default_off = 0.0 if real_words[0].get("meta_asr_version") == 2 else self._cached_default_offset
-
-        # When Word cuts is OFF, expose ONLY boundaries that match an actual visible non-normal
-        # (colored or cut) word segment edge on the timeline - NEVER phantom edges inside solid green clips!
-        visible_word_cut_edges: List[float] = []
         active_drag_id = self._active_drag["handle"]["id"] if self._active_drag else None
+        active_drag_idx = self._active_drag["handle"].get("idx") if self._active_drag else None
+
+        # When Word cuts is OFF, collect ONLY cut edges overlapping the visible window [t_start, t_end]
+        visible_word_cut_edges: List[float] = []
         if cut_edges_only:
+            seg_lo = t_start - 0.5
+            seg_hi = t_end + 0.5
             for seg in self._timeline_segments:
+                ss = float(seg.get("start_s", -1.0))
+                se = float(seg.get("end_s", -1.0))
+                if ss > seg_hi:
+                    break
+                if se < seg_lo:
+                    continue
                 st = str(seg.get("type") or "normal").lower()
                 if st in ("normal", "silence_cut", "silence_mark"):
                     continue
-                visible_word_cut_edges.append(float(seg.get("start_s", -1.0)))
-                visible_word_cut_edges.append(float(seg.get("end_s", -1.0)))
+                visible_word_cut_edges.append(ss)
+                visible_word_cut_edges.append(se)
             if not visible_word_cut_edges and not active_drag_id:
                 return []
+            visible_word_cut_edges.sort()
+
+        # Binary search visible word range [lo, hi) with a small buffer for spanning words
+        lo = max(0, bisect.bisect_left(disp_starts, t_start - 0.5) - 1)
+        hi = min(n_words, bisect.bisect_right(disp_starts, t_end + 0.5) + 1)
+
+        candidate_indices = list(range(lo, hi))
+        if (
+            active_drag_idx is not None
+            and isinstance(active_drag_idx, int)
+            and 0 <= active_drag_idx < n_words
+            and not (lo <= active_drag_idx < hi)
+        ):
+            candidate_indices.append(active_drag_idx)
 
         handles: List[Dict[str, Any]] = []
-        n_words = len(real_words)
+        win_pad = 0.05
 
-        for idx, w in enumerate(real_words):
+        for idx in candidate_indices:
+            w = real_words[idx]
             prev_w = real_words[idx - 1] if idx > 0 else None
             next_w = real_words[idx + 1] if idx + 1 < n_words else None
 
@@ -2253,19 +2341,6 @@ class WaveformTimelineWidget(QWidget):
             start_edited = self._is_word_edge_edited(w, "start")
             disp_s = raw_s if start_edited else float(w.get("anchor_start", raw_s + default_off))
 
-            handle_id = f"{idx}:start"
-            if cut_edges_only:
-                is_cut_edge = bool(
-                    any(abs(disp_s - et) <= 0.025 for et in visible_word_cut_edges)
-                    or (active_drag_id == handle_id)
-                )
-                if not is_cut_edge:
-                    continue
-            else:
-                w_status = str(w.get("status") or "normal").lower()
-                prev_status = str(prev_w.get("status") or "normal").lower() if prev_w is not None else "normal"
-                is_cut_edge = bool(prev_w is not None and w_status != prev_status)
-
             if next_w is not None:
                 nxt_exact = self._is_word_edge_edited(next_w, "start")
                 next_start_s = float(next_w.get("start", raw_e)) if nxt_exact else float(
@@ -2273,6 +2348,26 @@ class WaveformTimelineWidget(QWidget):
                 )
             else:
                 next_start_s = self._duration if self._duration > 0 else max(raw_e, disp_s + 0.1)
+
+            handle_id = f"{idx}:start"
+            if max(disp_s, next_start_s) < t_start - win_pad or disp_s > t_end + win_pad:
+                if active_drag_id != handle_id:
+                    continue
+
+            if cut_edges_only:
+                is_cut_edge = (active_drag_id == handle_id)
+                if not is_cut_edge and visible_word_cut_edges:
+                    pos = bisect.bisect_left(visible_word_cut_edges, disp_s)
+                    if (pos < len(visible_word_cut_edges) and abs(visible_word_cut_edges[pos] - disp_s) <= 0.025) or (
+                        pos > 0 and abs(visible_word_cut_edges[pos - 1] - disp_s) <= 0.025
+                    ):
+                        is_cut_edge = True
+                if not is_cut_edge:
+                    continue
+            else:
+                w_status = str(w.get("status") or "normal").lower()
+                prev_status = str(prev_w.get("status") or "normal").lower() if prev_w is not None else "normal"
+                is_cut_edge = bool(prev_w is not None and w_status != prev_status)
 
             if prev_w is not None:
                 prev_exact = self._is_word_edge_edited(prev_w, "start")
@@ -2397,6 +2492,7 @@ class WaveformTimelineWidget(QWidget):
 
         handle["time"] = clamped
         handle["is_edited"] = True
+        self._words_cache_gen += 1
 
         if not defer_recalc:
             self._recalculate_cut_ranges()
@@ -2602,15 +2698,17 @@ class WaveformTimelineWidget(QWidget):
             return txt_fn("tt_word_bound_locked", "Locked boundary (click padlock to unlock; RMB for options)")
 
         if is_end and owner:
+            from gui.utils import localize_shortcut_text
             base = txt_fn("tt_word_end_drag", "End of '{word}' ({time}) - Drag to adjust (hold Alt to disable snap)")
-            return base.replace("{word}", owner).replace("{time}", t_str)
+            return localize_shortcut_text(base.replace("{word}", owner).replace("{time}", t_str))
 
+        from gui.utils import localize_shortcut_text
         if handle.get("is_edited"):
-            return txt_fn(
+            return localize_shortcut_text(txt_fn(
                 "tt_word_bound_edited",
                 "Manually adjusted boundary - Drag to adjust (hold Alt to disable snap, RMB to lock or reset)",
-            )
-        return txt_fn("tt_word_bound_drag", "Drag horizontally to adjust word boundary (hold Alt to disable snap, RMB for options)")
+            ))
+        return localize_shortcut_text(txt_fn("tt_word_bound_drag", "Drag horizontally to adjust word boundary (hold Alt to disable snap, RMB for options)"))
 
     def _paint_word_boundaries(self, painter: QPainter, clip_rect: QRectF, ruler_rect: QRectF) -> None:
         """
@@ -2640,10 +2738,12 @@ class WaveformTimelineWidget(QWidget):
 
         # Register active silence block hitboxes for RMB context menu
         for seg in self._timeline_segments:
-            if seg.get("type") not in ("silence_cut", "silence_mark"):
-                continue
             ss, se = float(seg["start_s"]), float(seg["end_s"])
-            if se < t_start or ss > t_end:
+            if ss > t_end:
+                break
+            if se < t_start:
+                continue
+            if seg.get("type") not in ("silence_cut", "silence_mark"):
                 continue
             sx0 = max(rx, rx + ((ss - t_start) / vis_dur) * rw)
             sx1 = min(rx + rw, rx + ((se - t_start) / vis_dur) * rw)

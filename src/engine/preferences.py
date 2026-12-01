@@ -251,6 +251,49 @@ class PreferencesMixin:
         if current_seg: segments.append(current_seg)
         return segments
 
+    def _get_or_build_bws_preview_flac(self, audio_path: str):
+        """Returns a cached _bws_preview.flac path for unchanged WAV audio within the session."""
+        if not audio_path or not os.path.exists(audio_path):
+            return None
+        lock = getattr(self, "_bws_flac_lock", None)
+        if lock is None:
+            lock = threading.Lock()
+            self._bws_flac_lock = lock
+        with lock:
+            try:
+                st = os.stat(audio_path)
+                sig = (os.path.abspath(audio_path), int(st.st_size), int(getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9))))
+            except Exception:
+                sig = (os.path.abspath(audio_path), 0, 0)
+
+            cache = getattr(self, "_flac_preview_cache", None)
+            if isinstance(cache, dict) and cache.get("sig") == sig:
+                cached_path = cache.get("flac_path")
+                if cached_path and os.path.exists(cached_path) and os.path.getsize(cached_path) > 0:
+                    return cached_path
+
+            # Remove previous stale cached FLAC if switching to a different audio file
+            if isinstance(cache, dict):
+                old_path = cache.get("flac_path")
+                if old_path and old_path != (audio_path.rsplit('.', 1)[0] + '_bws_preview.flac') and os.path.exists(old_path):
+                    try:
+                        os.remove(old_path)
+                    except Exception:
+                        pass
+
+            flac_temp_path = audio_path.rsplit('.', 1)[0] + '_bws_preview.flac'
+            if not self._convert_wav_to_flac(audio_path, flac_temp_path):
+                return None
+
+            os_doc = getattr(self, "os_doc", None)
+            if os_doc is not None and hasattr(os_doc, "register_active_temp_path"):
+                try:
+                    os_doc.register_active_temp_path(flac_temp_path)
+                except Exception:
+                    pass
+            self._flac_preview_cache = {"sig": sig, "flac_path": flac_temp_path}
+            return flac_temp_path
+
     def save_bws(self, file_path, data_packet, audio_path=None, drt_path=None,
                  assembly_recipe=None, timeline_fingerprint=None, media_inventory=None,
                  xml_path=None):
@@ -258,110 +301,116 @@ class PreferencesMixin:
         Save project as .bws archive (ZIP-based).
 
         Archive structure:
-            project.json           — transcript data, chapters, source info
-            manifest.json          — archive metadata, fingerprints, file inventory
-            audio/source.flac       — source audio converted to FLAC (preview-only)
-            timeline/source.drt    — original unedited DaVinci timeline (optional)
-            timeline/source.xml    — fallback timeline XML (for Resolve Free 21.1+)
-            recipes/assembly_ops.json — FFmpeg recipe to recreate assembled audio
+            project.json           - transcript data, chapters, source info
+            manifest.json          - archive metadata, fingerprints, file inventory
+            audio/source.flac      - source audio converted to FLAC (preview-only)
+            timeline/source.drt    - original unedited DaVinci timeline (optional)
+            timeline/source.xml    - fallback timeline XML (for Resolve Free 21.1+)
+            recipes/assembly_ops.json - FFmpeg recipe to recreate assembled audio
         """
         import zipfile
         import hashlib
         from datetime import datetime, timezone
 
-        try:
-            # 1. Build optimized project.json (reuse existing logic)
-            optimized_words = self._optimize_words_floats(data_packet.get("words_data", []))
-            chapters = data_packet.get("chapters", [])
-            for ch in chapters:
-                if "words" in ch:
-                    ch["words"] = self._optimize_words_floats(ch["words"])
+        bws_lock = getattr(self, "_bws_write_lock", None)
+        if bws_lock is None:
+            bws_lock = threading.Lock()
+            self._bws_write_lock = bws_lock
 
-            project_state = data_packet.copy()
-            project_state["version"] = config.VERSION
-            project_state["timestamp"] = time.time()
-            project_state["words_data"] = optimized_words
-            if "chapters" in project_state:
-                project_state["chapters"] = chapters
+        with bws_lock:
+            tmp_bws_path = None
+            try:
+                # 1. Build optimized project.json (reuse existing logic)
+                optimized_words = self._optimize_words_floats(data_packet.get("words_data", []))
+                chapters = data_packet.get("chapters", [])
+                for ch in chapters:
+                    if "words" in ch:
+                        ch["words"] = self._optimize_words_floats(ch["words"])
 
-            # Strip absolute audio path from words_data for portability
-            for w in project_state.get("words_data", []):
-                w.pop("meta_audio_path", None)
-            for ch in project_state.get("chapters", []):
-                for w in ch.get("words", []):
+                project_state = data_packet.copy()
+                project_state["version"] = config.VERSION
+                project_state["timestamp"] = time.time()
+                project_state["words_data"] = optimized_words
+                if "chapters" in project_state:
+                    project_state["chapters"] = chapters
+
+                # Strip absolute audio path from words_data for portability
+                for w in project_state.get("words_data", []):
                     w.pop("meta_audio_path", None)
+                for ch in project_state.get("chapters", []):
+                    for w in ch.get("words", []):
+                        w.pop("meta_audio_path", None)
 
-            project_json_bytes = json.dumps(project_state, separators=(',', ':')).encode('utf-8')
+                project_json_bytes = json.dumps(project_state, separators=(',', ':')).encode('utf-8')
 
-            # 2. Convert WAV → FLAC (if audio available)
-            flac_temp_path = None
-            if audio_path and os.path.exists(audio_path):
-                flac_temp_path = audio_path.rsplit('.', 1)[0] + '_bws_preview.flac'
-                if not self._convert_wav_to_flac(audio_path, flac_temp_path):
-                    flac_temp_path = None  # Fallback: no audio in archive
+                # 2. Convert WAV -> FLAC (reusing session cache when WAV is unchanged)
+                flac_temp_path = self._get_or_build_bws_preview_flac(audio_path)
 
-            # 3. Build manifest
-            manifest = {
-                "bws_version": 2,
-                "badwords_version": config.VERSION,
-                "created_at": datetime.now(timezone.utc).isoformat(),
-                "platform": platform.system(),
-                "timeline_fingerprint": timeline_fingerprint,
-                "timeline_name": (data_packet.get("transcription_source") or {}).get("timeline_name", ""),
-                "resolve_project": self._get_resolve_project_name(),
-                "media_inventory": media_inventory or [],
-                "files": {}
-            }
+                # 3. Build manifest
+                manifest = {
+                    "bws_version": 2,
+                    "badwords_version": config.VERSION,
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                    "platform": platform.system(),
+                    "timeline_fingerprint": timeline_fingerprint,
+                    "timeline_name": (data_packet.get("transcription_source") or {}).get("timeline_name", ""),
+                    "resolve_project": self._get_resolve_project_name(),
+                    "media_inventory": media_inventory or [],
+                    "files": {}
+                }
 
-            # 4. Create ZIP archive with BadWords BWS container signature
-            with zipfile.ZipFile(file_path, 'w') as zf:
-                zf.comment = b"BADWORDS_BWS_PROJECT_V2"
+                # 4. Create ZIP archive atomically (.tmp -> os.replace)
+                parent_dir = os.path.dirname(os.path.abspath(file_path))
+                if parent_dir:
+                    os.makedirs(parent_dir, exist_ok=True)
+                tmp_bws_path = f"{file_path}.{os.getpid()}.{threading.get_ident()}.tmp"
 
-                # project.json (compressed)
-                zf.writestr('project.json', project_json_bytes, compress_type=zipfile.ZIP_DEFLATED)
-                manifest["files"]["project.json"] = {"size": len(project_json_bytes)}
+                with zipfile.ZipFile(tmp_bws_path, 'w') as zf:
+                    zf.comment = b"BADWORDS_BWS_PROJECT_V2"
 
-                # audio/source.flac (stored — already compressed audio)
-                if flac_temp_path and os.path.exists(flac_temp_path):
-                    zf.write(flac_temp_path, 'audio/source.flac', compress_type=zipfile.ZIP_STORED)
-                    manifest["files"]["audio/source.flac"] = {"size": os.path.getsize(flac_temp_path)}
+                    # project.json (compressed)
+                    zf.writestr('project.json', project_json_bytes, compress_type=zipfile.ZIP_DEFLATED)
+                    manifest["files"]["project.json"] = {"size": len(project_json_bytes)}
 
-                # timeline/source.drt (stored — already a ZIP itself)
-                if drt_path and os.path.exists(drt_path):
-                    zf.write(drt_path, 'timeline/source.drt', compress_type=zipfile.ZIP_STORED)
-                    manifest["files"]["timeline/source.drt"] = {"size": os.path.getsize(drt_path)}
+                    # audio/source.flac (stored - already compressed audio)
+                    if flac_temp_path and os.path.exists(flac_temp_path):
+                        zf.write(flac_temp_path, 'audio/source.flac', compress_type=zipfile.ZIP_STORED)
+                        manifest["files"]["audio/source.flac"] = {"size": os.path.getsize(flac_temp_path)}
 
-                # timeline/source.xml (compressed XML fallback for Resolve 21.1+ Free)
-                if xml_path and os.path.exists(xml_path):
-                    zf.write(xml_path, 'timeline/source.xml', compress_type=zipfile.ZIP_DEFLATED)
-                    manifest["files"]["timeline/source.xml"] = {"size": os.path.getsize(xml_path)}
+                    # timeline/source.drt (stored - already a ZIP itself)
+                    if drt_path and os.path.exists(drt_path):
+                        zf.write(drt_path, 'timeline/source.drt', compress_type=zipfile.ZIP_STORED)
+                        manifest["files"]["timeline/source.drt"] = {"size": os.path.getsize(drt_path)}
 
-                # recipes/assembly_ops.json (compressed)
-                if assembly_recipe:
-                    recipe_bytes = json.dumps(assembly_recipe, separators=(',', ':')).encode('utf-8')
-                    zf.writestr('recipes/assembly_ops.json', recipe_bytes, compress_type=zipfile.ZIP_DEFLATED)
-                    manifest["files"]["recipes/assembly_ops.json"] = {"size": len(recipe_bytes)}
+                    # timeline/source.xml (compressed XML fallback for Resolve 21.1+ Free)
+                    if xml_path and os.path.exists(xml_path):
+                        zf.write(xml_path, 'timeline/source.xml', compress_type=zipfile.ZIP_DEFLATED)
+                        manifest["files"]["timeline/source.xml"] = {"size": os.path.getsize(xml_path)}
 
-                # manifest.json (compressed, written last so file sizes are known)
-                manifest_bytes = json.dumps(manifest, indent=2).encode('utf-8')
-                zf.writestr('manifest.json', manifest_bytes, compress_type=zipfile.ZIP_DEFLATED)
+                    # recipes/assembly_ops.json (compressed)
+                    if assembly_recipe:
+                        recipe_bytes = json.dumps(assembly_recipe, separators=(',', ':')).encode('utf-8')
+                        zf.writestr('recipes/assembly_ops.json', recipe_bytes, compress_type=zipfile.ZIP_DEFLATED)
+                        manifest["files"]["recipes/assembly_ops.json"] = {"size": len(recipe_bytes)}
 
-            log_info(f"save_bws: wrote robust container {file_path} ({os.path.getsize(file_path)} bytes)")
+                    # manifest.json (compressed, written last so file sizes are known)
+                    manifest_bytes = json.dumps(manifest, indent=2).encode('utf-8')
+                    zf.writestr('manifest.json', manifest_bytes, compress_type=zipfile.ZIP_DEFLATED)
 
-            # Cleanup temp FLAC
-            if flac_temp_path and os.path.exists(flac_temp_path):
-                try: os.remove(flac_temp_path)
-                except Exception: pass
+                os.replace(tmp_bws_path, file_path)
+                tmp_bws_path = None
+                log_info(f"save_bws: wrote robust container {file_path} ({os.path.getsize(file_path)} bytes)")
+                return True
 
-            return True
-
-        except Exception as e:
-            log_error(f"save_bws error: {e}\n{traceback.format_exc()}")
-            # Cleanup temp FLAC on error
-            if flac_temp_path and os.path.exists(flac_temp_path):
-                try: os.remove(flac_temp_path)
-                except Exception: pass
-            raise e
+            except Exception as e:
+                log_error(f"save_bws error: {e}\n{traceback.format_exc()}")
+                raise e
+            finally:
+                if tmp_bws_path and os.path.exists(tmp_bws_path):
+                    try:
+                        os.remove(tmp_bws_path)
+                    except Exception:
+                        pass
 
     def load_bws(self, file_path):
         """

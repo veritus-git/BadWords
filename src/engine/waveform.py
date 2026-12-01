@@ -71,38 +71,69 @@ class WaveformPeaks:
         )
 
     def save(self, cache_path: str) -> None:
-        """Persists peaks to compressed NumPy format (.npz)."""
+        """Persists peaks atomically to compressed NumPy format (.npz) via .tmp + os.replace."""
+        import threading
+        tmp_path = None
         try:
-            os.makedirs(os.path.dirname(cache_path), exist_ok=True)
-            np.savez_compressed(
-                cache_path,
-                min=self.peaks_min.astype(np.float32),
-                max=self.peaks_max.astype(np.float32),
-                rms=self.peaks_rms.astype(np.float32),
-                duration=np.float32(self.duration),
-                sample_rate=np.int32(self.sample_rate),
-                pps=np.int32(self.points_per_second),
-            )
+            cache_dir = os.path.dirname(cache_path)
+            if cache_dir:
+                os.makedirs(cache_dir, exist_ok=True)
+            tmp_path = f"{cache_path}.{os.getpid()}.{threading.get_ident()}.tmp"
+            with open(tmp_path, "wb") as f:
+                np.savez_compressed(
+                    f,
+                    min=self.peaks_min.astype(np.float32),
+                    max=self.peaks_max.astype(np.float32),
+                    rms=self.peaks_rms.astype(np.float32),
+                    duration=np.float32(self.duration),
+                    sample_rate=np.int32(self.sample_rate),
+                    pps=np.int32(self.points_per_second),
+                )
+                f.flush()
+                try:
+                    os.fsync(f.fileno())
+                except Exception:
+                    pass
+            os.replace(tmp_path, cache_path)
+            tmp_path = None
         except Exception as e:
             log_error(f"WaveformPeaks: failed to save cache '{cache_path}': {e}")
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except Exception:
+                    pass
 
     @classmethod
     def load(cls, cache_path: str) -> Optional[WaveformPeaks]:
-        """Loads precomputed peaks from a compressed .npz cache file."""
+        """Loads precomputed peaks from a compressed .npz cache file; self-heals corrupt files."""
         if not os.path.isfile(cache_path):
             return None
         try:
             with np.load(cache_path) as data:
+                p_min = np.array(data["min"], copy=True)
+                p_max = np.array(data["max"], copy=True)
+                p_rms = np.array(data["rms"], copy=True) if "rms" in data else np.zeros_like(p_min)
+                dur = float(data["duration"])
+                sr = int(data["sample_rate"]) if "sample_rate" in data else 16000
+                pps = int(data["pps"]) if "pps" in data else 100
+                if p_min.size == 0 or p_min.shape != p_max.shape:
+                    raise ValueError("Empty or mismatched waveform peak arrays")
                 return cls(
-                    peaks_min=data["min"],
-                    peaks_max=data["max"],
-                    peaks_rms=data.get("rms", np.zeros_like(data["min"])),
-                    duration=float(data["duration"]),
-                    sample_rate=int(data.get("sample_rate", 16000)),
-                    points_per_second=int(data.get("pps", 100)),
+                    peaks_min=p_min,
+                    peaks_max=p_max,
+                    peaks_rms=p_rms,
+                    duration=dur,
+                    sample_rate=sr,
+                    points_per_second=pps,
                 )
         except Exception as e:
             log_error(f"WaveformPeaks: failed to load cache '{cache_path}': {e}")
+            try:
+                os.remove(cache_path)
+            except Exception:
+                pass
             return None
 
 

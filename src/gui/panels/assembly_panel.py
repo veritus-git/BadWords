@@ -150,8 +150,9 @@ def build_assembly_panel(win) -> QFrame:
     p_assembly.l_colors = l_colors_container
     
     div_top = QFrame()
+    div_top.setObjectName("AssemblyDividerTop")
     div_top.setFixedHeight(config.S(1))
-    div_top.setStyleSheet("background-color: #383838; margin-top: 4px; margin-bottom: 2px; border: none;")
+    div_top.setStyleSheet("QFrame#AssemblyDividerTop { background-color: #383838; margin-top: 4px; margin-bottom: 2px; border: none; }")
     l_colors_container.addWidget(div_top)
     
     from gui.utils import get_layout_icon_path
@@ -172,7 +173,8 @@ def build_assembly_panel(win) -> QFrame:
 
     def _render_color_item(color_name: str, color_hex: str, is_scissors_only: bool):
         row_widget = QWidget()
-        row_widget.setStyleSheet("background: transparent; border: none;")
+        row_widget.setObjectName(f"AssemblyColorRow_{color_name.lower()}")
+        row_widget.setStyleSheet(f"QWidget#AssemblyColorRow_{color_name.lower()} {{ background: transparent; border: none; }}")
         row_color = QHBoxLayout(row_widget)
         row_color.setContentsMargins(0, 0, 0, 0)
         row_color.setSpacing(config.S(8))
@@ -187,9 +189,10 @@ def build_assembly_panel(win) -> QFrame:
         
         if not is_scissors_only:
             btn_auto = QPushButton()
+            btn_auto.setObjectName(f"AssemblyAutoBtn_{color_name.lower()}")
             btn_auto.setFixedSize(config.S(24), config.S(24))
             btn_auto.setCursor(Qt.PointingHandCursor)
-            btn_auto.setStyleSheet("background: transparent; border: none;")
+            btn_auto.setStyleSheet(f"QPushButton#AssemblyAutoBtn_{color_name.lower()} {{ background: transparent; border: none; }}")
             btn_auto.setCheckable(True)
             btn_auto.setToolTip(win.txt("tooltip_auto_cut"))
             
@@ -208,9 +211,10 @@ def build_assembly_panel(win) -> QFrame:
             win.color_cut_buttons[color_name] = btn_auto
         
         btn_cut_now = QPushButton()
+        btn_cut_now.setObjectName(f"AssemblyCutBtn_{color_name.lower()}")
         btn_cut_now.setFixedSize(config.S(24), config.S(24))
         btn_cut_now.setCursor(Qt.PointingHandCursor)
-        btn_cut_now.setStyleSheet("background: transparent; border: none;")
+        btn_cut_now.setStyleSheet(f"QPushButton#AssemblyCutBtn_{color_name.lower()} {{ background: transparent; border: none; }}")
         btn_cut_now.setIcon(QIcon(get_layout_icon_path("cut.png")))
         btn_cut_now.setIconSize(QSize(config.S(20), config.S(20)))
         btn_cut_now.setToolTip(win.txt("tooltip_cut_now"))
@@ -239,14 +243,16 @@ def build_assembly_panel(win) -> QFrame:
         _render_color_item(color_name, color_hex, is_scissors_only=False)
         if idx == 2:
             div = QFrame()
+            div.setObjectName("AssemblyDividerMid")
             div.setFixedHeight(config.S(1))
-            div.setStyleSheet("background-color: #383838; margin: 2px 0px; border: none;")
+            div.setStyleSheet("QFrame#AssemblyDividerMid { background-color: #383838; margin: 2px 0px; border: none; }")
             l_colors_container.addWidget(div)
 
     # 2. Divider before reserved colors at the bottom
     div_reserved = QFrame()
+    div_reserved.setObjectName("AssemblyDividerReserved")
     div_reserved.setFixedHeight(config.S(1))
-    div_reserved.setStyleSheet("background-color: #383838; margin-top: 4px; margin-bottom: 2px; border: none;")
+    div_reserved.setStyleSheet("QFrame#AssemblyDividerReserved { background-color: #383838; margin-top: 4px; margin-bottom: 2px; border: none; }")
     l_colors_container.addWidget(div_reserved)
     win._assembly_reserved_divider = div_reserved
 

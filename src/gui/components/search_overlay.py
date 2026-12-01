@@ -98,7 +98,7 @@ class SearchOverlayWidget(QFrame):
         if not pix.isNull():
             self.btn_open_search.setIcon(QIcon(pix))
         else:
-            self.btn_open_search.setIcon(get_vector_icon("search", size=18, color="#cccccc"))
+            self.btn_open_search.setIcon(get_vector_icon("search", size=config.S(18), color="#cccccc"))
         self.btn_open_search.setIconSize(QSize(config.S(18), config.S(18)))
             
         self.btn_open_search.setToolTip(self.main_window.txt("search_placeholder"))
@@ -117,13 +117,13 @@ class SearchOverlayWidget(QFrame):
         self.counter_label = QLabel(self.main_window.txt("search_results_counter_empty"))
         
         self.btn_prev = QPushButton()
-        self.btn_prev.setIcon(get_vector_icon("chevron_up", size=12, color="#dddddd"))
+        self.btn_prev.setIcon(get_vector_icon("chevron_up", size=config.S(12), color="#dddddd"))
         self.btn_prev.setIconSize(QSize(config.S(12), config.S(12)))
         self.btn_prev.setToolTip(self.main_window.txt("search_tooltip_prev"))
         self.btn_prev.setFixedSize(config.S(24), config.S(24))
         
         self.btn_next = QPushButton()
-        self.btn_next.setIcon(get_vector_icon("chevron_down", size=12, color="#dddddd"))
+        self.btn_next.setIcon(get_vector_icon("chevron_down", size=config.S(12), color="#dddddd"))
         self.btn_next.setIconSize(QSize(config.S(12), config.S(12)))
         self.btn_next.setToolTip(self.main_window.txt("search_tooltip_next"))
         self.btn_next.setFixedSize(config.S(24), config.S(24))

@@ -42,8 +42,29 @@ def _startup_scale_helpers():
     return _s, _fs_px
 
 
+def _startup_mono_font():
+    try:
+        import config
+        if hasattr(config, "get_mono_font_name"):
+            return config.get_mono_font_name()
+    except Exception:
+        pass
+    try:
+        from PySide6.QtGui import QFontDatabase
+        from PySide6.QtWidgets import QApplication
+        if QApplication.instance() is not None:
+            families = set(QFontDatabase.families())
+            for cand in ("SF Mono", "Menlo", "Monaco", "Consolas", "Cascadia Mono", "DejaVu Sans Mono", "Ubuntu Mono", "Liberation Mono", "Courier New"):
+                if cand in families:
+                    return cand
+    except Exception:
+        pass
+    return "Ubuntu Sans"
+
+
 def _build_dialog_qss():
     _S, _FS_PX = _startup_scale_helpers()
+    _mono = _startup_mono_font()
     return f"""
 QDialog {{
     background-color: #161616;
@@ -68,7 +89,7 @@ QPlainTextEdit#StartupDetails {{
     border: 1px solid #2d2d2d;
     border-radius: {_S(6)}px;
     padding: {_S(8)}px;
-    font-family: monospace;
+    font-family: "{_mono}", sans-serif;
     font-size: {_FS_PX(9)}px;
 }}
 QPushButton {{

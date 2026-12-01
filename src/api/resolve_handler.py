@@ -66,6 +66,7 @@ class ResolveHandler:
         # Defer native DaVinciResolveScript/fusionscript.dll loading until _connect
         # confirms embedded execution or an active Resolve process (non-Free).
         self._connect(silent=True)
+        self._initial_connect_done = True
 
     _fusionscript_probe_result = None
 
@@ -205,22 +206,23 @@ class ResolveHandler:
             is_free = (edition_info.get("edition") == "Free")
             is_free_21_1 = (is_free and edition_info.get("is_21_1_or_newer", False))
 
-            if not self.resolve and not is_free:
-                resolve_proc_running = True
-                if hasattr(self, 'os_doc') and self.os_doc and hasattr(self.os_doc, 'is_process_running'):
-                    resolve_proc_running = self.os_doc.is_process_running(["Resolve", "resolve", "fuscript"])
+            # Fast OS process guard before attempting either external native scripting or Bridge ping
+            # (eliminates pointless 1.5-3.0s startup timeouts when DaVinci Resolve is not running).
+            resolve_proc_running = True
+            if not self.resolve and hasattr(self, 'os_doc') and self.os_doc and hasattr(self.os_doc, 'is_process_running'):
+                resolve_proc_running = bool(self.os_doc.is_process_running(["Resolve", "resolve", "fuscript"]))
 
-                if resolve_proc_running:
-                    if not hasattr(self, 'bmd') or not self.bmd:
-                        self._load_resolve_script_module()
-                    if hasattr(self, 'bmd') and self.bmd:
-                        try:
-                            obj = self.bmd.scriptapp("Resolve")
-                            if obj and hasattr(obj, 'GetProjectManager'):
-                                self.resolve = obj
-                        except Exception as e:
-                            if not silent:
-                                log_warn(f"External scriptapp('Resolve') attempt: {e}")
+            if not self.resolve and not is_free and resolve_proc_running:
+                if not hasattr(self, 'bmd') or not self.bmd:
+                    self._load_resolve_script_module()
+                if hasattr(self, 'bmd') and self.bmd:
+                    try:
+                        obj = self.bmd.scriptapp("Resolve")
+                        if obj and hasattr(obj, 'GetProjectManager'):
+                            self.resolve = obj
+                    except Exception as e:
+                        if not silent:
+                            log_warn(f"External scriptapp('Resolve') attempt: {e}")
 
             # 1.4. If native resolve object was acquired, initialize project and timeline
             if self.resolve:
@@ -269,7 +271,7 @@ class ResolveHandler:
             # ══════════════════════════════════════════════════════════════════════
             # 2. RESOLVE FREE / BRIDGE FALLBACK (PRIORITY 2: EXTERNAL LAUNCH WITH BRIDGE)
             # ══════════════════════════════════════════════════════════════════════
-            if self.bridge_client.is_bridge_alive(timeout_secs=1.5):
+            if resolve_proc_running and self.bridge_client.is_bridge_alive(timeout_secs=1.5):
                 try:
                     res = self.bridge_client.call("GetTimelineInfo", timeout_secs=5.0)
                     if res and res.get("ok"):

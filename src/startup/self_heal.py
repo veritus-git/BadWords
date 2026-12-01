@@ -449,14 +449,43 @@ def ensure_whisper_server_binary(src_dir):
 
 def ensure_components(src_dir):
     """Check core packages and repair missing ones only with explicit user consent."""
-    abs_src = os.path.abspath(src_dir)
-    drv_major = nvidia_driver_major()
-    has_nvidia_cuda = bool(drv_major is not None and drv_major >= 525 and sys.platform != "darwin")
-    soft_req = SOFT_REQUIRED + (NVIDIA_REQUIRED if has_nvidia_cuda else ())
+    import importlib.util
 
+    abs_src = os.path.abspath(src_dir)
     hard_missing = missing_packages(HARD_REQUIRED)
-    soft_missing = missing_packages(soft_req)
-    wcpp_missing = (not has_nvidia_cuda) and (sys.platform != "darwin") and (not _find_whisper_server(abs_src)) and ("faster_whisper" not in soft_missing)
+    soft_missing = missing_packages(SOFT_REQUIRED)
+    has_wcpp = bool(_find_whisper_server(abs_src))
+    nvidia_pkg_missing = (
+        [pkg for pkg in NVIDIA_REQUIRED if importlib.util.find_spec(pkg) is None]
+        if sys.platform != "darwin"
+        else []
+    )
+
+    # Fast path: skip GPU driver probing (nvidia-smi) before BootSplash when no
+    # GPU-dependent runtime package or whisper-server binary is missing.
+    if not hard_missing and not soft_missing and (
+        sys.platform == "darwin" or has_wcpp or not nvidia_pkg_missing
+    ):
+        return
+
+    needs_gpu_eval = bool(
+        sys.platform != "darwin"
+        and (not has_wcpp)
+        and (nvidia_pkg_missing or "faster_whisper" in soft_missing)
+    )
+    drv_major = nvidia_driver_major() if needs_gpu_eval else None
+    has_nvidia_cuda = bool(drv_major is not None and drv_major >= 525 and sys.platform != "darwin")
+    if has_nvidia_cuda:
+        for pkg in nvidia_pkg_missing:
+            if pkg not in soft_missing:
+                soft_missing.append(pkg)
+
+    wcpp_missing = (
+        (not has_nvidia_cuda)
+        and (sys.platform != "darwin")
+        and (not has_wcpp)
+        and ("faster_whisper" not in soft_missing)
+    )
     all_missing = hard_missing + soft_missing
 
     if not all_missing and not wcpp_missing:

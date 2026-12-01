@@ -13,10 +13,28 @@ Helper utilities for GUI (e.g., time formatting, icon loading).
 
 import os
 import platform
+import re
+import sys
+from collections import OrderedDict
 from PySide6.QtWidgets import QApplication, QWidget
 from PySide6.QtGui import QIcon, QFontDatabase, QPixmap
 from PySide6.QtCore import QByteArray
 import config
+
+
+_SVG_PIXMAP_CACHE: "OrderedDict[tuple, QPixmap]" = OrderedDict()
+_SVG_PIXMAP_CACHE_MAX = 256
+_SHORTCUT_CTRL_RE = re.compile(r"\bCtrl\b")
+_SHORTCUT_ALT_RE = re.compile(r"\bAlt\b")
+
+
+def localize_shortcut_text(text: str) -> str:
+    """Formats shortcut strings for macOS display (Ctrl -> Cmd, Alt -> Option) while keeping Windows/Linux unchanged."""
+    if not text or sys.platform != "darwin":
+        return text or ""
+    out = _SHORTCUT_CTRL_RE.sub("Cmd", text)
+    out = _SHORTCUT_ALT_RE.sub("Option", out)
+    return out
 
 
 def init_embedded_fonts():
@@ -185,12 +203,29 @@ def render_svg_pixmap(
     dpr: float = 2.0,
     is_file: bool = False,
 ) -> QPixmap:
-    """Renders an SVG file or markup string into a crisp HiDPI QPixmap, preserving aspect ratio."""
+    """Renders an SVG file or markup string into a crisp HiDPI QPixmap (LRU cached), preserving aspect ratio."""
     try:
-        import re
         from PySide6.QtSvg import QSvgRenderer
         from PySide6.QtGui import QPainter
         from PySide6.QtCore import Qt
+
+        h = max(1, int(round(height)))
+        w_req = max(1, int(round(width))) if width is not None else None
+        eff_dpr = float(dpr) if (dpr and dpr > 0) else 2.0
+        app_inst = QApplication.instance()
+        cache_key = (
+            id(app_inst) if app_inst is not None else 0,
+            svg_source or "",
+            h,
+            w_req,
+            color or "",
+            round(eff_dpr, 3),
+            bool(is_file),
+        )
+        cached = _SVG_PIXMAP_CACHE.get(cache_key)
+        if cached is not None and not cached.isNull():
+            _SVG_PIXMAP_CACHE.move_to_end(cache_key)
+            return cached
 
         if is_file:
             if not svg_source or not os.path.isfile(svg_source):
@@ -215,15 +250,13 @@ def render_svg_pixmap(
         if not renderer.isValid():
             return QPixmap()
 
-        h = max(1, int(round(height)))
-        if width is not None:
-            w = max(1, int(round(width)))
+        if w_req is not None:
+            w = w_req
         else:
             vb = renderer.viewBoxF()
             aspect = (vb.width() / vb.height()) if (vb.isValid() and vb.height() > 0) else 1.0
             w = max(1, int(round(h * aspect)))
 
-        eff_dpr = float(dpr) if (dpr and dpr > 0) else 2.0
         pixmap = QPixmap(max(1, int(round(w * eff_dpr))), max(1, int(round(h * eff_dpr))))
         pixmap.fill(Qt.transparent)
         painter = QPainter(pixmap)
@@ -232,6 +265,12 @@ def render_svg_pixmap(
         renderer.render(painter)
         painter.end()
         pixmap.setDevicePixelRatio(eff_dpr)
+
+        if app_inst is not None and not pixmap.isNull():
+            _SVG_PIXMAP_CACHE[cache_key] = pixmap
+            _SVG_PIXMAP_CACHE.move_to_end(cache_key)
+            while len(_SVG_PIXMAP_CACHE) > _SVG_PIXMAP_CACHE_MAX:
+                _SVG_PIXMAP_CACHE.popitem(last=False)
         return pixmap
     except Exception:
         return QPixmap()

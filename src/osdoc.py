@@ -628,18 +628,38 @@ class OSDoctor:
         engine.py and gui.py should call this instead of reading JSON directly.
         Settings keys take precedence over user_data keys if names ever collide.
         """
+        import copy
         merged = {}
-        merged.update(self.user_data)
-        merged.update(self.settings)
+        for k, v in self.user_data.items():
+            merged[k] = copy.deepcopy(v) if isinstance(v, (dict, list)) else v
+        for k, v in self.settings.items():
+            merged[k] = copy.deepcopy(v) if isinstance(v, (dict, list)) else v
         return merged
+
+    @staticmethod
+    def _prefs_snapshot(data: dict) -> str:
+        try:
+            return json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        except Exception:
+            return repr(sorted((str(k), repr(v)) for k, v in data.items()))
 
     def save_all_prefs(self, prefs_dict: dict):
         """Bulk preference router: routes each key to user.json or settings.json atomically.
+        Skips disk writes and os.fsync when serialized values did not change.
         engine.py and gui.py should call this instead of writing JSON directly.
         """
         import config as _cfg
-        user_modified    = False
-        settings_modified = False
+        user_touched = False
+        settings_touched = False
+
+        if not hasattr(self, "_last_saved_user_snapshot"):
+            self._last_saved_user_snapshot = (
+                self._prefs_snapshot(self.user_data) if os.path.exists(self.user_file) else None
+            )
+        if not hasattr(self, "_last_saved_settings_snapshot"):
+            self._last_saved_settings_snapshot = (
+                self._prefs_snapshot(self.settings) if os.path.exists(self.settings_file) else None
+            )
 
         for key, value in prefs_dict.items():
             if not isinstance(key, str):
@@ -648,24 +668,30 @@ class OSDoctor:
 
             if key in _cfg.DEFAULT_USER_DATA:
                 self.user_data[key] = value
-                user_modified = True
+                user_touched = True
             else:
                 self.settings[key] = value
-                settings_modified = True
+                settings_touched = True
 
-        if user_modified:
-            try:
-                atomic_write_json(self.user_file, self.user_data)
-                log_info("save_all_prefs: user.json updated")
-            except Exception as e:
-                log_error(f"save_all_prefs: cannot write user.json: {e}")
+        if user_touched:
+            user_snap = self._prefs_snapshot(self.user_data)
+            if (not os.path.exists(self.user_file)) or user_snap != self._last_saved_user_snapshot:
+                try:
+                    atomic_write_json(self.user_file, self.user_data)
+                    self._last_saved_user_snapshot = user_snap
+                    log_info("save_all_prefs: user.json updated")
+                except Exception as e:
+                    log_error(f"save_all_prefs: cannot write user.json: {e}")
 
-        if settings_modified:
-            try:
-                atomic_write_json(self.settings_file, self.settings)
-                log_info("save_all_prefs: settings.json updated")
-            except Exception as e:
-                log_error(f"save_all_prefs: cannot write settings.json: {e}")
+        if settings_touched:
+            settings_snap = self._prefs_snapshot(self.settings)
+            if (not os.path.exists(self.settings_file)) or settings_snap != self._last_saved_settings_snapshot:
+                try:
+                    atomic_write_json(self.settings_file, self.settings)
+                    self._last_saved_settings_snapshot = settings_snap
+                    log_info("save_all_prefs: settings.json updated")
+                except Exception as e:
+                    log_error(f"save_all_prefs: cannot write settings.json: {e}")
 
     def _init_smart_temp_dir(self):
         """
@@ -1292,10 +1318,16 @@ class OSDoctor:
 
     def get_ffmpeg_cmd(self):
         """
-        Returns FFmpeg command.
+        Returns FFmpeg command (cached per session once verified).
         PRIORITY: Local 'bin' folder > System PATH.
         Now with explicit logging of source.
         """
+        cached = getattr(self, "_cached_ffmpeg_cmd", None)
+        if cached:
+            if os.path.exists(cached) or shutil.which(cached):
+                return cached
+            self._cached_ffmpeg_cmd = None
+
         # 1. Check Portable Bin Folder (Created by Installer)
         portable_ffmpeg = os.path.join(self.bin_dir, "ffmpeg")
         if self.is_win: portable_ffmpeg += ".exe"
@@ -1308,9 +1340,11 @@ class OSDoctor:
                     log_error(f"get_ffmpeg_cmd: chmod failed on {portable_ffmpeg}: {e}")
             if self.is_win:
                 log_info(f"[FFMPEG] Using Portable Binary: {portable_ffmpeg}")
+                self._cached_ffmpeg_cmd = portable_ffmpeg
                 return portable_ffmpeg
             if self._test_executable(portable_ffmpeg):
                 log_info(f"[FFMPEG] Using Portable Binary: {portable_ffmpeg}")
+                self._cached_ffmpeg_cmd = portable_ffmpeg
                 return portable_ffmpeg
             else:
                 log_error(f"[FFMPEG] Portable Binary {portable_ffmpeg} is corrupted or incompatible. Falling back...")
@@ -1320,12 +1354,14 @@ class OSDoctor:
             local_bin = os.path.expanduser("~/.local/bin/ffmpeg")
             if os.path.exists(local_bin) and self._test_executable(local_bin): 
                 log_info(f"[FFMPEG] Using Legacy Local Binary: {local_bin}")
+                self._cached_ffmpeg_cmd = local_bin
                 return local_bin
             
         # 3. System PATH fallback
         sys_ffmpeg = shutil.which("ffmpeg")
         if sys_ffmpeg and self._test_executable(sys_ffmpeg):
             log_info(f"[FFMPEG] Using System Binary: {sys_ffmpeg}")
+            self._cached_ffmpeg_cmd = sys_ffmpeg
             return sys_ffmpeg
         
         log_error("[FFMPEG] Critical: FFmpeg not found anywhere.")
