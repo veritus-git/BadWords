@@ -11,33 +11,35 @@
 
 ## Postęp prac (Checklista punktów 1-22)
 
+> **Ważne (aktywny krok przed wznowieniem punktów 5-22):** Zanim przejdziemy do dalszego cementowania poniżej, zamykamy pełną stabilizację nowego silnika i osi NLE według planu [docs/STABILIZATION_420_PLAN.md](docs/STABILIZATION_420_PLAN.md) (`S0 -> S1A -> S1B -> S2 -> S3 -> S4 -> S5 -> S6A -> S6B -> S8`). Poniższa lista punktów 5-22 została przekalibrowana po wejściu ASR v2 i nowej osi NLE.
+>
 > *Poniższa lista pozwala od razu sprawdzić, co zostało już w pełni zamknięte i zabezpieczone, a co czeka na swoją sesję.*
 
 - [x] **Punkt 1** - Start aplikacji, dobór środowiska Pythona i „samoleczenie” przy uruchomieniu *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 6)*
 - [x] **Punkt 2** - Rozdzielenie trybu roboczego (DEV) od wersji dla użytkownika oraz porządek w plikach danych *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 8)*
 - [x] **Punkt 3** - Okno bez ramki, własny pasek tytułu, tryb „Zawsze na wierzchu” i płynność animacji między systemami *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 4)*
 - [x] **Punkt 4** - Spójność języków, brak emoji i tekstów na sztywno, wygląd paska postępu i skalowanie interfejsu *(✅ ZAKOŃCZONO 2026-11-25 → `docs/CEMENTED.md` Sekcja 10)*
-- [ ] **Punkt 5** - Wyciąganie dźwięku z wideo/osi, normalizacja głośności i wstępne wykrywanie ciszy
-- [ ] **Punkt 6** - Wykrywanie karty graficznej (NVIDIA / Apple Silicon / procesor) i bezpieczny powrót na procesor
-- [ ] **Punkt 7** - Pobieranie modeli AI, uruchamianie transkrypcji i strumieniowanie słów na żywo
-- [ ] **Punkt 8** - Wykrywanie powtórek, słów-wypełniaczy, fragmentów niezrozumiałych i ochrona ręcznych oznaczeń
-- [ ] **Punkt 9** - Wczytywanie scenariuszy (DOCX/PDF/TXT), porównanie ze scenariuszem i widok obok siebie (Side-by-Side)
-- [ ] **Punkt 10A** - Odchudzenie głównego okna (cz. 1): statystyki cięć, legenda kolorów, podgląd przekreśleń i eksport tekstu
-- [ ] **Punkt 10B** - Odchudzenie głównego okna (cz. 2): paski boczne, skróty klawiszowe, obsługa zdarzeń i przyciski markerów
-- [ ] **Punkt 10C** - Odchudzenie głównego okna (cz. 3): zadania w tle, sprawdzanie aktualizacji, komunikaty statusu i zamykanie
-- [ ] **Punkt 11** - Ekran powitalny: przełączanie źródła, kolejka plików lokalnych, wybór ścieżek i Szybka Cisza
-- [ ] **Punkt 12A** - Płótno transkrypcji: zaznaczanie ramką i tekstem, malowanie, przekreślenia, wyszukiwarka i Cofnij/Ponów
-- [ ] **Punkt 12B** - Wydajność edycji i przeliczania cięć na wielogodzinnych nagraniach (zgłoszenie GitHub `#20`)
-- [ ] **Punkt 13** - Dolny odtwarzacz audio/wideo, omijanie cięć w czasie rzeczywistym i regulacja głośności
-- [ ] **Punkt 14** - Wykres fali dźwiękowej, podgląd wideo 360p (proxy) oraz suwaki ciszy na żywo
-- [ ] **Punkt 15** - Okno Ustawień i biblioteka własnych kontrolek interfejsu
-- [ ] **Punkt 16** - Łączność z DaVinci Resolve, mostek dla darmowej wersji 21.1+ i praca całkowicie bez Resolve
-- [ ] **Punkt 17** - Dokładność klatkowa i montaż osi czasu w DaVinci Resolve (XML vs natywny DRT)
-- [ ] **Punkt 18** - Eksport dla innych programów montażowych w trybie niezależnym (XML, FCPXML, OTIO, EDL i cięcie pliku)
-- [ ] **Punkt 19** - Zapis projektu (`.bws`), autozapis, odzyskiwanie po awarii i okno niezapisanych zmian
-- [ ] **Punkt 20** - Nowoczesny instalator, uruchamiacze (launchery) i porządek ze starym instalatorem
-- [ ] **Punkt 21** - Jedna, spójna ścieżka aktualizacji aplikacji i usunięcie powielonych skryptów
-- [ ] **Punkt 22** - Telemetria, zgłaszanie błędów z logami oraz automatyczne testy i kontrola wydań
+- [ ] **Punkt 5** - `[WYMAGA ADAPTACJI]` Wyciąganie dźwięku z wideo/osi i osobny tor wykrywania ciszy P10/P85 (bez ingerencji w ASR v2 i odsłuch)
+- [ ] **Punkt 6** - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Wykrywanie sprzętu AI (CUDA / Vulkan / Apple Silicon MLX / CPU) i bezpieczny powrót na procesor
+- [ ] **Punkt 7** - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Pobieranie modeli AI, silnik ASR v2 (`whisper.cpp`/CUDA/MLX + ONNX) i strumieniowanie słów na żywo
+- [ ] **Punkt 8** - `[WYMAGA ADAPTACJI]` Wykrywanie powtórek, słów-wypełniaczy, fragmentów niezrozumiałych i ochrona ręcznych oznaczeń/kłódek
+- [ ] **Punkt 9** - `[WYMAGA ADAPTACJI]` Wczytywanie scenariuszy (DOCX/PDF/TXT), porównanie ze scenariuszem i widok obok siebie (Side-by-Side) z ochroną edycji słów
+- [ ] **Punkt 10A** - `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (cz. 1): statystyki cięć, legenda kolorów, podgląd przekreśleń, eksport tekstu i spójność z nową osią NLE
+- [ ] **Punkt 10B** - `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (cz. 2): paski boczne, skróty klawiszowe (w tym oś NLE i edycja słów inline), obsługa zdarzeń i przyciski markerów
+- [ ] **Punkt 10C** - `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (cz. 3): zadania w tle (`whisper-server`, ONNX, proxy, fala), aktualizacje, komunikaty statusu i zamykanie
+- [ ] **Punkt 11** - `[WYMAGA ADAPTACJI]` Ekran powitalny: przełączanie źródła, kolejka plików lokalnych, wybór ścieżek (Free 21.1+) i Szybka Cisza (bez selektora modelu)
+- [ ] **Punkt 12A** - `[WYMAGA ADAPTACJI]` Płótno transkrypcji: zaznaczanie, przekreślenia, wyszukiwarka, edycja inline/podział słów i Cofnij/Ponów
+- [ ] **Punkt 12B** - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Wydajność edycji i przeliczania cięć na wielogodzinnych nagraniach (zgłoszenie GitHub `#20`)
+- [ ] **Punkt 13** - `[WYMAGA ADAPTACJI]` Dolny odtwarzacz audio/wideo (`QVideoSink`, seekbar czasu końcowego, hotplug audio), omijanie cięć i głośność
+- [ ] **Punkt 14** - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Oś NLE wykresu fali (kłódki, granice słów, ręczna cisza), podgląd wideo 360p (proxy) i suwaki ciszy na żywo
+- [ ] **Punkt 15** - `[WYMAGA ADAPTACJI]` Okno Ustawień (AI Engine, urządzenie audio, skróty NLE, kanał Beta) i biblioteka własnych kontrolek interfejsu
+- [ ] **Punkt 16** - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Łączność z DaVinci Resolve, mostek Lua dla Free 21.1+ i praca całkowicie bez Resolve
+- [ ] **Punkt 17** - `[WYMAGA ADAPTACJI]` Dokładność klatkowa i montaż osi czasu w DaVinci Resolve (XML 2.0 Stereo vs natywny DRT, `0.0s` ASR v2 i nadpisania ciszy)
+- [ ] **Punkt 18** - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Eksport dla innych programów montażowych w trybie niezależnym (XML, FCPXML 1.8, OTIO, EDL, auto-konwersja audio i cięcie pliku)
+- [ ] **Punkt 19** - `[WYMAGA ADAPTACJI]` Zapis projektu (`.bws` z polami ASR v2 i kłódkami), autozapis, odzyskiwanie po awarii i okno niezapisanych zmian
+- [ ] **Punkt 20** - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Nowoczesny instalator (ASR v2, pre-download, VC++ >= 14.40, macOS), launchery i porządek ze starym `setup.py`
+- [ ] **Punkt 21** - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Jedna, spójna ścieżka aktualizacji aplikacji (w tym domknięcie po Beta/Pre-release z S6B) i usunięcie powielonych skryptów
+- [ ] **Punkt 22** - `[BEZ ZMIAN]` Telemetria, zgłaszanie błędów z logami oraz automatyczne testy i kontrola wydań CI (z dopięciem testów ASR v2)
 
 ---
 
@@ -231,149 +233,155 @@ Po mojej akceptacji i wdrożeniu: uruchom testy regresyjne i wizualne (tests/ + 
 
 ---
 
-### 5. Wyciąganie dźwięku z wideo/osi, normalizacja głośności i wstępne wykrywanie ciszy
+### 5. `[WYMAGA ADAPTACJI]` Wyciąganie dźwięku z wideo/osi i osobny tor wykrywania ciszy P10/P85
 
-- **Co obejmuje:** Wyszukiwanie narzędzia FFmpeg na komputerze użytkownika, wyciąganie ścieżki dźwiękowej z plików wideo lub audio, wyrównywanie głośności przed analizą, wykrywanie fragmentów ciszy oraz łączenie krótkich wypowiedzi w dłuższe paczki („wyspy dźwięku”) dla AI.
+- **Status po 4.2.0:** `[WYMAGA ADAPTACJI]` - ASR v2 nie używa już „wysp dźwięku” FFmpeg dla transkrypcji (ma własny Silero VAD v6). Ten punkt skupia się na FFmpeg, wyciąganiu audio i osobnym torze wykrywania ciszy pod cięcia oraz Szybką Ciszę, bez ingerencji w surowe audio dla ASR v2 i odsłuch oraz z poszanowaniem `meta_audio_duration` i reguły sąsiedztwa ciszy wdrożonych w Sesji S4 (`docs/STABILIZATION_420_PLAN.md`).
+- **Co obejmuje:** Wyszukiwanie narzędzia FFmpeg na komputerze użytkownika, wyciąganie ścieżki dźwiękowej z plików wideo lub audio, obsługę wielostrumieniowych plików i osobny tor detekcji ciszy P10/P85.
 - **Zaplanowane ulepszenie detekcji ciszy (tylko na potrzeby wykrywania pauz, bez ingerencji w odsłuch i ASR v2):** W ramach tego punktu należy zaprojektować i przetestować na realnych nagraniach (cichy mikrofon XLR, głośny mikrofon USB, szumiący pokój, nagrania z buczeniem) osobny tor analizy wyłącznie pod wykrywanie ciszy, bez naiwnego podbijania głośności (które podnosi szum tła powyżej `-42 dB` i zamienia pauzy w `(...)` inaudible):
   1. **Pomiar tła pokoju (`P10` RMS) i aktywnej mowy (`P85` RMS)** po delikatnym filtrze `highpass=80 Hz` (usuwanie niskiego buczenia biurka/klimatyzacji) zamiast ślepej normalizacji LUFS/loudnorm.
   2. **Automatyczna kalibracja progu ciszy / opcja "Auto-próg" (względem szumu tła i SNR nagrania)** - dzięki temu cichy mikrofon i głośny mikrofon dostają precyzyjny próg bez psucia poziomu dB i bez podbijania szumu w pauzach.
   3. **Histereza (dwa progi otwarcia/zamknięcia bramki) + opcjonalna weryfikacja Silero VAD** - chroni ciche końcówki spółgłosek (`s`, `f`, `t`) przed ucinaniem oraz eliminuje fałszywe przecięcia na cichych oddechach.
-- **Dlaczego to ważne:** Z logów wynikał problem z brakiem wykrywania FFmpeg na macOS. Dodatkowo od jakości wyciągniętego dźwięku i łączenia pauz zależy dokładność zarówno cięcia ciszy, jak i całej transkrypcji - przy długich lub wielokanałowych plikach drobny błąd powoduje przesunięcia w czasie lub brak dźwięku.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Logika wyciągania dźwięku jest podzielona między dwa pliki silnika (jeden robi podstawową obróbkę i normalizację, drugi składa wiele plików i bada ich parametry). Zebranie reguł pracy z mediami i FFmpeg w jedno czytelne miejsce ułatwi w przyszłości obsługę np. wielu ścieżek lektorów naraz.
+- **Dlaczego to ważne:** Z logów wynikał problem z brakiem wykrywania FFmpeg na macOS. Dodatkowo od jakości wyciągniętego dźwięku i wykrywania pauz zależy precyzja cięcia ciszy i Szybkiej Ciszy przy długich lub wielokanałowych plikach.
+- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Logika wyciągania dźwięku jest podzielona między dwa pliki silnika (jeden robi podstawową obróbkę, drugi składa wiele plików i bada ich parametry). Zebranie reguł pracy z mediami i FFmpeg w jedno czytelne miejsce ułatwi w przyszłości obsługę np. wielu ścieżek lektorów naraz.
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 5 planu cementowania: Wyszukiwanie FFmpeg, wyciąganie dźwięku z klipów, normalizacja głośności, wykrywanie ciszy i grupowanie fragmentów mowy.
+Przeanalizuj punkt 5 planu cementowania (przekalibrowany po ASR v2 i stabilizacji 4.2.0): Wyszukiwanie FFmpeg, wyciąganie dźwięku z klipów oraz osobny tor wykrywania ciszy P10/P85 (bez ingerencji w ASR v2 i odsłuch).
 
 ZASADY PRACY:
 1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
 2. Przeanalizuj dokładnie te pliki i powiązania:
    - src/engine/audio_extraction.py
-   - część przygotowania mediów i łączenia dźwięku w src/engine/audio_engine.py
+   - część przygotowania mediów, łączenia dźwięku i detekcji ciszy w src/engine/audio_engine.py (z uwzględnieniem meta_audio_duration, meta_silence_overrides oraz reguły sąsiedztwa ciszy ze stabilizacji S4)
    - wyszukiwanie narzędzia FFmpeg w src/osdoc.py
+   - docs/CEMENTED.md (Sekcja 12 - niezmienniki ASR v2 i osi NLE)
    - raport/logi_macOS_prawdopodobnie_blad_pobierania_ffmpega.log
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej plikami w pozostałych częściach projektu (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Sprawdź, czy rozwiązanie jest optymalne i spójne między Windows, Linux i macOS (różne formaty wideo/audio, ścieżki ze spacjami lub polskimi znakami, bardzo długie nagrania, pliki bez dźwięku albo z kilkoma ścieżkami audio, oraz ścieżki klipów przekazywane z DaVinci Resolve w tym przez mostek Lua w wersji Free 21.1+). Dodatkowo zaprojektuj osobny, bezpieczny tor analizy audio TYLKO dla wykrywania ciszy (pomiar tła pokoju P10 vs aktywnej mowy P85 + highpass 80 Hz + auto-próg / histereza / weryfikacja Silero VAD, bez ślepego podbijania szumu tła i bez ruszania odsłuchu ani ASR v2).
+3. Sprawdź, czy rozwiązanie jest optymalne i spójne między Windows, Linux i macOS (różne formaty wideo/audio, ścieżki ze spacjami lub polskimi znakami, bardzo długie nagrania, pliki bez dźwięku albo z kilkoma ścieżkami audio, oraz ścieżki klipów przekazywane z DaVinci Resolve w tym przez mostek Lua w wersji Free 21.1+). Zaprojektuj osobny, bezpieczny tor analizy audio TYLKO dla wykrywania ciszy (pomiar tła pokoju P10 vs aktywnej mowy P85 + highpass 80 Hz + auto-próg / histereza / weryfikacja Silero VAD, bez ślepego podbijania szumu tła i bez ruszania odsłuchu ani ASR v2).
 4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
-   (A) Co wygląda dziwnie lub podejrzanie (jakie obejścia siedzą przy szukaniu FFmpeg, normalizacji i łączeniu „wysp mowy” - co realnie zepsułoby się w nagraniu użytkownika, gdybyśmy je wyjęli)?
+   (A) Co wygląda dziwnie lub podejrzanie (jakie obejścia siedzą przy szukaniu FFmpeg i wykrywaniu ciszy - co realnie zepsułoby się w nagraniu użytkownika, gdybyśmy je wyjęli)?
    (B) Co obecnie może się psuć w oczach użytkownika (konkretne przypadki: np. użytkownik na macOS wrzuca film i po kliknięciu Analizuj widzi błąd FFmpeg mimo że program go pobierał; wrzuca nagranie ekranu bez ścieżki audio albo grę z 2 ścieżkami audio i transkrypcja analizuje pustkę lub grę zamiast mikrofonu; przy 3-godzinnym pliku czeka bardzo długo bez informacji o etapie)?
-   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji opisz jasno, co zobaczy użytkownik i co dostanie na ekranie (komunikat przy braku dźwięku, wybór ścieżki, brak FFmpeg).
+   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji opisz jasno, co zobaczy użytkownik i co dostanie na ekranie (komunikat przy braku dźwięku, wybór ścieżki, brak FFmpeg, auto-próg ciszy).
 
 Po mojej akceptacji i wdrożeniu: napisz testy blokujące regresję (tests/ + run_tests.py) oraz przetestuj na żywo prawdziwy przebieg FFmpeg na próbce audio/wideo (nie tylko testy na makietach), wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 5 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 ```
 
 ---
 
-### 6. Wykrywanie karty graficznej (NVIDIA / Apple Silicon / procesor) i bezpieczny powrót na procesor
+### 6. `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Wykrywanie sprzętu AI (CUDA / Vulkan / Apple Silicon MLX / CPU) i bezpieczny powrót na procesor
 
-- **Co obejmuje:** Automatyczne sprawdzanie przed startem transkrypcji, czy komputer ma sprawną kartę graficzną NVIDIA (z wymaganą wersją sterowników i bibliotekami na dysku), czy działa na procesorze Apple Silicon (M1-M5), czy powinien spokojnie przełączyć się na zwykły procesor - bez nagłego zamykania programu.
-- **Dlaczego to ważne:** Na słabszych lub szkolnych komputerach, przy niekompletnych sterownikach NVIDIA albo braku części bibliotek graficznych (jak w zgłoszeniu GitHub `#19`), silnik AI potrafił nagle wybuchnąć podczas uruchamiania. Choć wprowadzono już poprawki awaryjne, ten obszar wymaga pełnego sprawdzenia na wszystkich trzech systemach.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Część wykrywania sprzętu leży w module systemowym, a druga w module transkrypcji, przy czym test karty uruchamiany jest przez sklejany dynamicznie tekst skryptu. Uporządkowanie wykrywania sprzętu w jednym miejscu bez sklejanych skryptów bardzo ułatwi dodanie w przyszłości nowych akceleratorów.
+- **Status po 4.2.0:** `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` - Krytyczne wykrywanie (`driver >= 525`, czarna lista starych iGPU, sonda Vulkana, brak `psutil`, sonda ONNX, fallback `wcpp_vulkan -> wcpp_cpu` i dobór domyślnego modelu wg RAM/sprzętu) zostało naprawione w Sesjach `S1A`/`S1B`/`S6A`. Ten punkt służy pełnemu scaleniu rozproszonej detekcji sprzętu (`osdoc.py`, `wcpp_backend.py`, `transcription.py`, `self_heal.py`) w jeden czysty moduł bez sklejanych skryptów.
+- **Co obejmuje:** Jednolite sprawdzanie sprzętu przed startem ASR v2: NVIDIA CUDA (sterownik `>= 525` + biblioteki `cublas`/`cudnn`), AMD/Intel GPU Vulkan (`wcpp_vulkan` z wykluczeniem słabych iGPU), Apple Silicon (`mlx`), Intel Mac / procesor (`wcpp_cpu` / `cpu_fw`) oraz kondycja `onnxruntime` - bez nagłego zamykania programu.
+- **Dlaczego to ważne:** Na słabszych lub szkolnych komputerach, przy niekompletnych sterownikach NVIDIA, starych iGPU lub niekompatybilnym VC++ dla ONNX silnik AI potrafił wybuchnąć przy starcie. Jedno źródło prawdy eliminuje rozjazdy między aplikacją, `self_heal` i instalatorem.
+- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Detekcja sprzętu nadal jest rozproszona po kilku modułach. Zebranie jej w jeden czysty komponent sprzętowy ułatwi dodanie przyszłych akceleratorów bez rozjazdów.
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 6 planu cementowania: Wykrywanie i weryfikacja sprzętu dla AI (NVIDIA, Apple Silicon, CPU) oraz bezpieczne przełączanie awaryjne na procesor.
+Przeanalizuj punkt 6 planu cementowania (przekalibrowany po ASR v2 i stabilizacji S1A/S1B/S6A): Ujednolicone wykrywanie i weryfikacja sprzętu dla ASR v2 (NVIDIA CUDA, Vulkan GPU, Apple Silicon MLX, Intel Mac, CPU, ONNX) oraz bezpieczne przełączanie awaryjne na procesor.
 
 ZASADY PRACY:
 1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
 2. Przeanalizuj dokładnie te obszary:
-   - sprawdzanie karty graficznej, sterowników, bibliotek i doboru wątków procesora w src/osdoc.py
-   - sprawdzanie sprawności karty, wybór trybu obliczeń i obsługę Apple Silicon w src/engine/transcription.py
-   - testy w tests/test_host_env_fixes.py (żeby zrozumieć, co już jest zabezpieczone)
-   - zamknięte zgłoszenie GitHub #19 (`gh issue view 19`) i sprawdź otwarte zgłoszenia (`gh issue list --state open`), czy coś nowego dotyczy CUDA/GPU.
+   - sprawdzanie karty graficznej, sterowników, bibliotek i fizycznych rdzeni procesora w src/osdoc.py
+   - wykrywanie i fallbacki w src/engine/wcpp_backend.py, src/engine/transcription.py oraz src/startup/self_heal.py
+   - testy w tests/test_host_env_fixes.py i tests/test_asr_v2_pipeline.py oraz docs/CEMENTED.md (Sekcja 3 i 12)
+   - zamknięte zgłoszenie GitHub #19 (`gh issue view 19`) i otwarte zgłoszenia (`gh issue list --state open`).
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej plikami w pozostałych częściach projektu (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Sprawdź spójność i bezpieczeństwo na Windowsie, Linuksie i macOS (tryb Auto, ręcznie wymuszone GPU bez karty lub ze starym sterownikiem, komputer z małą ilością pamięci RAM, różnice między Intel Mac a Apple Silicon).
+3. Sprawdź spójność między Windows, Linux i macOS (tryb Auto, ręcznie wymuszone GPU bez karty lub ze starym sterownikiem/iGPU, brak VC++ dla ONNX, niski RAM <= 8 GB, różnice Intel Mac vs Apple Silicon) oraz upewnij się, że PC bez NVIDIA nigdy nie wymaga `faster-whisper`/`ctranslate2`/CUDA.
 4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
-   (A) Co wygląda dziwnie lub podejrzanie (które obecne zabezpieczenia sterowników i bibliotek chronią użytkownika przed nagłym zamknięciem całego programu przy starcie AI - opisz konkretny przypadek np. szkolnego komputera, gdzie to ratuje pracę)?
-   (B) Co obecnie może się psuć w oczach użytkownika (konkretne scenariusze: np. użytkownik ze słabszą kartą albo starszym sterownikiem klika Analizuj, program długo sprawdza sprzęt lub w ogóle znika bez wyjaśnienia; albo w ustawieniach ręcznie wymusił GPU na komputerze bez karty i zamiast czytelnej podpowiedzi dostaje tajemniczy błąd)?
-   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji wyjaśnij, co zobaczy użytkownik (np. dyskretne powiadomienie vs ciche przełączenie na procesor, co zrobić gdy ręcznie wybrał GPU a karta nie działa).
+   (A) Co w tym obszarze zostało już naprawione w stabilizacji 4.2.0, a gdzie nadal siedzą duplikaty lub kruche obejścia między modułami?
+   (B) Co nadal może się psuć lub działać niespójnie w oczach użytkownika (konkretne scenariusze: ręcznie wymuszone GPU na komputerze bez karty, stare iGPU, brak VC++, niski RAM)?
+   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji wyjaśnij, co zobaczy użytkownik (np. dyskretne powiadomienie przy fallbacku vs ciche przełączenie na procesor).
 
 Po mojej akceptacji i wdrożeniu: rozbuduj testy w tests/ (uruchom run_tests.py), przetestuj na żywo prawdziwe sondowanie sprzętu i bezpieczny powrót awaryjny na procesor, a jeśli zmienisz okienka/komunikaty ostrzeżeń - wygeneruj i obejrzyj zrzuty ekranu, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 6 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 ```
 
 ---
 
-### 7. Pobieranie modeli AI, uruchamianie transkrypcji i strumieniowanie słów na żywo
+### 7. `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Pobieranie modeli AI, silnik ASR v2 i strumieniowanie słów na żywo
 
-- **Co obejmuje:** Pobieranie wybranych modeli Whisper (oraz wersji dla Apple Silicon) z pokazywaniem postępu, obsługę błędów przy braku sieci lub zablokowaniu zapory (jak opisywano w zgłoszeniach `#3` i `#7`), zgodność z nowszą biblioteką dekodującą audio/wideo, uruchamianie transkrypcji w kawałkach lub w całości oraz pokazywanie słów na żywo w edytorze w trakcie pracy AI.
-- **Dlaczego to ważne:** Transkrypcja to najdłuższa czynność dla użytkownika. Wewnątrz mechanizmu transkrypcji siedziały delikatne obejścia (np. udawanie terminala przy pobieraniu modelu czy wklejanie łatek zgodności do tymczasowo tworzonych skryptów), a stare zgłoszenia `#3` i `#7` pokazały, że użytkownik musi od razu rozumieć, czy problemem jest sieć/zapora, brak modelu czy inny błąd.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Pobieranie modeli, budowanie podpowiedzi początkowych i uruchamianie skryptów tymczasowych siedzą razem w jednym dużym module. Zastąpienie sklejanych w locie plików czystymi, stałymi skryptami pomocniczymi otworzy bezpieczną drogę do nowych funkcji (np. rozpoznawania mówców lub nowszych modeli AI).
+- **Status po 4.2.0:** `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` - Stary silnik zastąpiono ASR v2 (`asr_v2.py`, `wcpp_backend.py`, `whisper-server`, Silero VAD v6, ONNX alignery), a w Sesjach `S1A`/`S1B`/`S6A` załatano `charmap`, `.lock`, `certifi`, deadlock `stdout`, ścieżki non-ASCII, zombie procesy i pre-download. Punkt 7 domyka czyste rozbicie `transcription.py` i zastąpienie sklejanych w locie skryptów tymczasowych (`fw_runner_*.py`, `fw_downloader.py`) stałymi, czystymi modułami dla wszystkich 4 backendów.
+- **Co obejmuje:** Pobieranie modeli Whisper (GGML / CTranslate2 / MLX) i ONNX alignerów z czytelnym postępem i obsługą błędów sieci/zapory (`#3`, `#7`), stałe moduły wykonawcze ASR v2 zamiast generowanych tekstowo plików tymczasowych, niezawodne anulowanie analizy oraz wydajne strumieniowanie słów na żywo do edytora i fali.
+- **Dlaczego to ważne:** Transkrypcja to najdłuższa czynność dla użytkownika - stałe moduły zamiast sklejanych skryptów radykalnie zmniejszają ryzyko błędów składniowych, literówek i wycieków procesów przy dalszym rozwoju AI.
+- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Zastąpienie sklejanych skryptów stałymi modułami i rozdzielenie pobierania od uruchamiania otworzy czystą drogę do przyszłych funkcji (np. rozpoznawanie mówców / diarization lub nowsze modele).
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 7 planu cementowania: Pobieranie modeli AI, bezpieczne uruchamianie transkrypcji (Windows/Linux/macOS) oraz strumieniowanie słów na żywo do edytora.
+Przeanalizuj punkt 7 planu cementowania (przekalibrowany po ASR v2 i stabilizacji S1A/S1B/S6A): Pobieranie modeli AI (Whisper + ONNX), zastąpienie sklejanych skryptów ASR v2 stałymi modułami oraz strumieniowanie słów na żywo do edytora i osi fali.
 
 ZASADY PRACY:
 1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
 2. Przeanalizuj dokładnie te pliki:
-   - src/engine/transcription.py
+   - src/engine/transcription.py, src/engine/asr_v2.py, src/engine/wcpp_backend.py
    - src/config/analysis_params.py (domyślne podpowiedzi i ustawienia AI)
    - src/handlers/analysis_worker.py
-   - wywołania analizy i strumieniowania w src/engine/audio_engine.py oraz odbiór fragmentów na żywo w src/gui/main_window.py i src/gui/components/transcription_canvas.py
-   - historyczne zgłoszenia GitHub #7, #3 i #19 (`gh issue view 7`, `gh issue view 3`) - sprawdź szczególnie, czy propozycja czytelnego komunikatu przy zablokowanym internecie/pobieraniu modelu ze zgłoszenia #7 została w pełni i wielojęzycznie wdrożona.
+   - wywołania analizy i strumieniowania w src/engine/audio_engine.py oraz odbiór fragmentów na żywo w src/gui/main_window.py, src/gui/components/transcription_canvas.py i src/gui/components/waveform_timeline.py
+   - docs/CEMENTED.md (Sekcja 12) oraz historyczne zgłoszenia GitHub #7, #3 i #19 (`gh issue view 7`, `gh issue view 3`).
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej plikami w pozostałych częściach projektu (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Sprawdź działanie i spójność na Windows, Linux i macOS (pobieranie przy słabym internecie lub przerwaniu w połowie, ścieżki z polskimi znakami, równoległe przetwarzanie kawałków, zachowanie przycisku zatrzymania analizy, czyszczenie plików tymczasowych).
+3. Sprawdź działanie i spójność na Windows, Linux i macOS dla wszystkich 4 backendów (`cuda_fw`, `wcpp_vulkan`, `wcpp_cpu`, `mlx`): przerwanie pobierania lub analizy w połowie, brak sieci, ścieżki z polskimi znakami, czyste sprzątanie procesów i zachowanie ręcznych oznaczeń podczas strumieniowania (niezmiennik Sekcji 11).
 4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
-   (A) Co wygląda dziwnie lub podejrzanie (jakie kruche obejścia - typu udawanie okna konsoli czy sklejane w locie skrypty - tu działają i jaki realny problem użytkownika dziś łatają)?
-   (B) Co obecnie może się psuć z perspektywy użytkownika (konkretne scenariusze: np. użytkownik za firmową zaporą lub z wolnym internetem klika Analizuj, pobiera model pierwszy raz i widzi zacięty pasek albo obcojęzyczny błąd zamiast jasnej instrukcji; albo wciska Zatrzymaj w połowie pobierania i zostaje uszkodzony model, który psuje kolejne próby)?
-   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji opisz, co dokładnie zobaczy i zrobi użytkownik (przerwanie w połowie, brak sieci/miejsca na dysku, komunikaty podczas pobierania).
+   (A) Co w tym miejscu zostało już załatane w stabilizacji 4.2.0, a jakie kruche pozostałości (np. sklejane w locie skrypty) warto teraz wyprostować?
+   (B) Co obecnie może się jeszcze psuć z perspektywy użytkownika (słaby internet, przerwanie w połowie, wielojęzyczne komunikaty błędów, strumieniowanie na żywo)?
+   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji opisz, co dokładnie zobaczy i zrobi użytkownik.
 
 Po mojej akceptacji i wdrożeniu: napisz testy blokujące regresję (tests/ + run_tests.py), przetestuj na żywo uruchamianie potoku transkrypcji/anulowania i obsługę błędów sieci, wygeneruj i obejrzyj zrzuty ekranu okien pobierania/błędów, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 7 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 ```
 
 ---
 
-### 8. Wykrywanie powtórek, słów-wypełniaczy, fragmentów niezrozumiałych i ochrona ręcznych oznaczeń
+### 8. `[WYMAGA ADAPTACJI]` Wykrywanie powtórek, słów-wypełniaczy, fragmentów niezrozumiałych i ochrona ręcznych oznaczeń/kłódek
 
-- **Co obejmuje:** Czyszczenie typowych halucynacji Whispera, dzielenie strumienia słów na zdania i segmenty, samodzielne wykrywanie powtórzonych ujęć (dubli) i jąkań bez scenariusza, oznaczanie słów-wypełniaczy („yyy”, „eee”), wchłanianie niezrozumiałych przerw `(...)` w wycinane powtórki oraz ścisłą zasadę, że ręczne kliknięcie użytkownika jest zawsze ważniejsze niż podpowiedź algorytmu.
-- **Dlaczego to ważne:** To główny „mózg” edycyjny BadWords. Jeśli algorytm nadpisze ręcznie pokolorowane słowo użytkownika albo zgubi dane projektu trzymane przy pierwszym słowie listy, kolejne etapy (podgląd cięć, montaż osi czasu) dostają błędne dane.
+- **Status po 4.2.0:** `[WYMAGA ADAPTACJI]` - Doszła warstwa ręcznych edycji czasu/tekstu/kłódek (`manual_locked_*`, `manual_edited_*`, `manual_time_edited`, `manual_text_edited`), zachowanie brązowych `[inaudible]` oraz Gumka (`manual_status='normal'`). Regresje Standalone/Compare naprawiono w Sesji `S3`, a Punkt 8 rozbija 2200-linijkowy `algorithms.py` i cementuje dwuwarstwowe reguły priorytetów oraz pełną nietykalność ręcznie edytowanych/zablokowanych słów.
+- **Co obejmuje:** Czyszczenie typowych halucynacji Whispera, dzielenie strumienia słów na zdania i segmenty, samodzielne wykrywanie powtórzonych ujęć (dubli) i jąkań bez scenariusza, oznaczanie słów-wypełniaczy („yyy”, „eee”), nienaruszalność fragmentów niezrozumiałych `(...)` oraz ścisłą zasadę, że ręczne kliknięcie/edycja/kłódka użytkownika jest zawsze ważniejsza niż podpowiedź algorytmu.
+- **Dlaczego to ważne:** To główny „mózg” edycyjny BadWords. Jeśli algorytm nadpisze ręcznie pokolorowane lub zablokowane kłódką słowo albo zgubi dane projektu z `words_data[0]`, kolejne etapy (oś NLE, podgląd cięć, montaż) dostają błędne dane.
 - **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Algorytmy tekstowe są w jednym ponad 2-tysięcznym pliku, a odpalanie porównania w tle siedzi zagnieżdżone w środku silnika audio. Rozdzielenie reguł czyszczenia, wykrywania powtórek i porównywania ułatwi przyszłe ulepszanie wykrywania pomyłek bez ruszania reszty aplikacji.
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 8 planu cementowania: Czyszczenie halucynacji AI, dzielenie na zdania, samodzielne wykrywanie powtórek i zacięć, automatyczne wypełniacze oraz nienaruszalność ręcznych oznaczeń użytkownika.
+Przeanalizuj punkt 8 planu cementowania (przekalibrowany po ASR v2 i stabilizacji S3): Czyszczenie halucynacji AI, dzielenie na zdania, samodzielne wykrywanie powtórek i zacięć, automatyczne wypełniacze oraz nienaruszalność ręcznych oznaczeń, Gumki, `[inaudible]` i kłódek słów.
 
 ZASADY PRACY:
 1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
 2. Przeanalizuj dokładnie te pliki i testy:
-   - src/algorithms.py (czyszczenie halucynacji, samodzielna analiza powtórek, wchłanianie niezrozumiałych fragmentów, reguła pierwszeństwa oznaczeń ręcznych, rozchodzenie się zmian)
-   - metody budowania struktury słów i analizy w src/engine/audio_engine.py
-   - testy w tests/test_algorithms.py i tests/test_data_contracts.py
+   - src/algorithms.py (czyszczenie halucynacji, samodzielna analiza powtórek, reguła pierwszeństwa oznaczeń ręcznych, obsługa Gumki `manual_status='normal'` i ochrona słów z `manual_locked_*`/`manual_time_edited`/`manual_text_edited`)
+   - metody budowania struktury słów i analizy w src/engine/audio_engine.py oraz `_calculate_visual_layer` w src/gui/main_window.py
+   - testy w tests/test_algorithms.py, tests/test_data_contracts.py i docs/CEMENTED.md (Sekcja 12).
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej plikami w pozostałych częściach projektu (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Sprawdź poprawność działania na skrajnych przypadkach (puste nagrania, brak wykrytej mowy, bardzo długie powtórzenia, przełączanie filtrów po ręcznej edycji, nieangielskie znaki i interpunkcja).
+3. Sprawdź poprawność działania na skrajnych przypadkach (puste nagrania, brak wykrytej mowy, wielokrotne klikanie Standalone po użyciu Gumki, przełączanie filtrów po ręcznej edycji/kłódce, nieangielskie znaki i interpunkcja).
 4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
-   (A) Co wygląda dziwnie lub podejrzanie (gdzie siedzą ukryte zasady kolejności warstw kolorów i pamięci pierwszego elementu listy - co dokładnie rozjechałoby się na montażu, gdyby ktoś to naruszył)?
-   (B) Co obecnie może się psuć z perspektywy montażysty (konkretne przykłady zdań/nagrań: np. użytkownik ręcznie zostawia jedno „eee” bo pasuje do żartu, potem przestawia suwak albo filtr wypełniaczy i jego ręczna decyzja znika; albo lektor zacina się 3 razy na jednym zdaniu z przerwą `(...)` i wycięcie ucina początek właściwego zdania)?
+   (A) Co wygląda dziwnie lub podejrzanie (gdzie siedzą ukryte zasady kolejności warstw kolorów, Gumki, kłódek i pamięci pierwszego elementu listy - co dokładnie rozjechałoby się na montażu, gdyby ktoś to naruszył)?
+   (B) Co obecnie może się psuć z perspektywy montażysty (konkretne przykłady zdań/nagrań)?
    (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji podaj konkretny przykład na zdaniu, jak zachowa się tekst po kliknięciu użytkownika i zmianie automatu.
 
-Po mojej akceptacji i wdrożeniu: rozbuduj testy w tests/ (run_tests.py) z prawdziwymi przypadkami zdań/powtórek/pustych nagrań, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 8 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+Po mojej akceptacji i wdrożeniu: rozbuduj testy w tests/ (run_tests.py) z prawdziwymi przypadkami zdań/powtórek/kłódek/pustych nagrań, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 8 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 ```
 
 ---
 
-### 9. Wczytywanie scenariuszy (DOCX/PDF/TXT), porównanie ze scenariuszem i widok obok siebie (Side-by-Side)
+### 9. `[WYMAGA ADAPTACJI]` Wczytywanie scenariuszy (DOCX/PDF/TXT), porównanie ze scenariuszem i widok obok siebie (Side-by-Side)
 
-- **Co obejmuje:** Wczytywanie scenariuszy z dysku lub wklejanie tekstu w panelu bocznym, wyciąganie specjalistycznych słów-kluczy ze scenariusza jako podpowiedzi dla AI, silnik porównujący nagrane słowa ze scenariuszem oraz okno/widok porównania linijka po linijce (Side-by-Side) ze skokiem do odpowiedniego miejsca na osi.
+- **Status po 4.2.0:** `[WYMAGA ADAPTACJI]` - Po wejściu edycji słów i kłódek `CompareEngine` (`_sanitize_numbers`, Phase G) musi bezwzględnie chronić słowa edytowane/zablokowane przez użytkownika, zachowywać brązowe `[inaudible]`, nie tracić metadanych `words_data[0]` i nie wycinać `_is_hallucination`. Regresja czyszczenia kolorów w Compare została naprawiona w Sesji `S3`.
+- **Co obejmuje:** Wczytywanie scenariuszy z dysku lub wklejanie tekstu w panelu bocznym, wyciąganie specjalistycznych słów-kluczy ze scenariusza jako podpowiedzi dla ASR v2, silnik porównujący nagrane słowa ze scenariuszem oraz okno/widok porównania linijka po linijce (Side-by-Side) ze skokiem do odpowiedniego miejsca na osi.
 - **Dlaczego to ważne:** Porównywanie ze scenariuszem to jeden z największych wyróżników BadWords. W praktyce duże scenariusze lub nietypowo sformatowane pliki PDF/DOCX potrafią gubić polskie znaki, mylić dopasowanie przy długich dygresjach lub rozsynchronizować widok Side-by-Side względem głównego tekstu.
 - **Porządki „pod spodem” pod przyszłe funkcje:** **Tak - bardzo ważne dla przyszłości.** Silnik porównywania i budowanie widoku Side-by-Side są bardzo długie i ściśle powiązane z uruchamianiem skryptu pomocniczego z wnętrza silnika audio. Warto je wydzielić w czytelny sposób z myślą o otwartym zgłoszeniu **GitHub `#8`** (przyszła rozbudowa o nieliniowe dopasowanie scenariusza i pracę z wywiadami), ale **w tym etapie nie wdrażamy nowych funkcji z `#8`** - jedynie porządkujemy obecne porównywanie liniowe tak, by w przyszłości dało się łatwo dołożyć nowe tryby.
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 9 planu cementowania: Obsługa plików scenariusza (DOCX/PDF/TXT), podpowiedzi trudnych słów dla AI, algorytm porównania ze scenariuszem oraz widok porównania obok siebie (Side-by-Side).
+Przeanalizuj punkt 9 planu cementowania (przekalibrowany po ASR v2 i stabilizacji S3): Obsługa plików scenariusza (DOCX/PDF/TXT), podpowiedzi trudnych słów dla ASR v2, algorytm porównania ze scenariuszem (z ochroną kłódek, edycji słów i `[inaudible]`) oraz widok porównania obok siebie (Side-by-Side).
 
 ZASADY PRACY:
 1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
 2. Przeanalizuj dokładnie te obszary:
-   - wczytywanie DOCX/PDF, dopasowywanie ze scenariuszem i budowanie układu Side-by-Side w src/algorithms.py
-   - wyciąganie trudnych słów i uruchamianie porównania w src/engine/audio_engine.py
+   - wczytywanie DOCX/PDF, dopasowywanie ze scenariuszem, ochrona ręcznie edytowanych/zablokowanych słów oraz budowanie układu Side-by-Side w src/algorithms.py
+   - wyciąganie trudnych słów (hotwords dla ASR v2) i uruchamianie porównania w src/engine/audio_engine.py
    - src/gui/panels/script_panel.py
-   - obsługa wczytywania skryptu, uruchamiania analizy porównawczej i widoku Side-by-Side w src/gui/main_window.py
+   - obsługa wczytywania skryptu, uruchamiania analizy porównawczej (`_finalize_analysis_words`) i widoku Side-by-Side w src/gui/main_window.py
    - zobacz też otwarte zgłoszenie GitHub #8 (`gh issue view 8`) wyłącznie jako kontekst przyszłego kierunku rozwoju - NIE wdrażaj teraz funkcji z #8 i NIE zamykaj #8; sprawdź tylko, czy obecne porządki ułatwią jego realizację w przyszłości.
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej plikami w pozostałych częściach projektu (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Sprawdź zachowanie na Windows, Linux i macOS (kodowanie polskich i międzynarodowych znaków w plikach TXT/PDF/DOCX, bardzo duże dokumenty, sytuacja gdy lektor przeczytał fragment w innej kolejności albo zaimprowizował długi blok).
+3. Sprawdź zachowanie na Windows, Linux i macOS (kodowanie polskich i międzynarodowych znaków w plikach TXT/PDF/DOCX, bardzo duże dokumenty, sytuacja gdy lektor przeczytał fragment w innej kolejności albo zaimprowizował długi blok, zachowanie kłódek i `[inaudible]` oraz Cofnij/Ponów po Compare).
 4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
    (A) Co wygląda dziwnie lub podejrzanie (jakie skróty albo osobne sposoby odpalania analizy scenariusza tu siedzą i dlaczego są - czy ułatwią przyszłe nieliniowe dopasowanie z `#8`)?
-   (B) Co obecnie może się psuć w oczach użytkownika (konkretne scenariusze: np. użytkownik wrzuca scenariusz PDF z polskimi znakami i zamiast liter widzi krzaczki przez co nic się nie dopasowuje; lektor robi 2-minutową dygresję od scenariusza i widok Obok siebie zaczyna podświetlać złe linijki; albo duży scenariusz w DOCX wiesza okno na kilkanaście sekund)?
+   (B) Co obecnie może się psuć w oczach użytkownika (konkretne scenariusze: PDF z polskimi znakami, długa dygresja, duży DOCX, interakcja z ręcznie edytowanymi słowami/kłódkami)?
    (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji wyjaśnij, co zobaczy użytkownik w panelu scenariusza i widoku Obok siebie.
 
 Po mojej akceptacji i wdrożeniu: napisz testy regresyjne (tests/ + run_tests.py) na realnych plikach DOCX/PDF/TXT z polskimi znakami, jeśli zmienisz widok Side-by-Side/panel scenariusza - wygeneruj i obejrzyj zrzuty ekranu, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 9 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
@@ -387,27 +395,29 @@ Po mojej akceptacji i wdrożeniu: napisz testy regresyjne (tests/ + run_tests.py
 
 ---
 
-### 10A. Odchudzenie głównego okna (część 1): statystyki cięć, legenda kolorów, podgląd przekreśleń i eksport tekstu
+### 10A. `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (część 1): statystyki cięć, legenda kolorów, podgląd przekreśleń i eksport tekstu
 
-- **Co obejmuje:** Wydzielenie z głównego okna (które ma ponad 5 tysięcy linijek) pierwszego dużego bloku niezwiązanego bezpośrednio z budową samego okna: przeliczania statystyk czasu i ciszy, odświeżania legendy kolorów i przełączników „Usuń”, wyliczania podglądu przekreśleń na tekście, szybkiego wycinania pojedynczym kolorem oraz eksportu i kopiowania czystego tekstu transkrypcji.
-- **Dlaczego to ważne:** Ten blok wywołuje się przy niemal każdym kliknięciu na słowo w edytorze i bezpośrednio łączy się z powolnym działaniem na bardzo długich nagraniach (otwarte zgłoszenie GitHub `#20`). Wydzielenie go na zewnątrz pozwoli zmierzyć jego szybkość i łatwo go zoptymalizować w Punkcie 12B.
+- **Status po 4.2.0:** `[WYMAGA ADAPTACJI]` - `main_window.py` urósł do ok. 6250 linii; doszły `_finalize_analysis_words`, ręczne nadpisania ciszy `meta_silence_overrides`, ukrywanie rzędów Resolve-only w trybie plikowym oraz odświeżanie nowej osi NLE `WaveformTimelineWidget` (bez podwójnego przeliczania naprawionego w S2).
+- **Co obejmuje:** Wydzielenie z głównego okna pierwszego dużego bloku niezwiązanego bezpośrednio z budową samego okna: przeliczania statystyk czasu i ciszy, odświeżania legendy kolorów i przełączników „Usuń”, wyliczania podglądu przekreśleń na tekście, szybkiego wycinania pojedynczym kolorem oraz eksportu i kopiowania czystego tekstu transkrypcji.
+- **Dlaczego to ważne:** Ten blok wywołuje się przy niemal każdym kliknięciu na słowo w edytorze i bezpośrednio łączy się z powolnym działaniem na bardzo długich nagraniach (otwarte zgłoszenie GitHub `#20`). Wydzielenie go na zewnątrz jest pierwszym krokiem przed zamknięciem `#20` w Punkcie 12B.
 - **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** To pierwsza z trzech bezpiecznych części rozbijania głównego okna na mniejsze, niezależne klocki bez zmiany działania widzianego przez użytkownika.
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 10A planu cementowania: Wydzielenie z głównego okna przeliczania statystyk, legendy kolorów, podglądu przekreśleń cięć i eksportu tekstu (bez zmiany działania dla użytkownika).
+Przeanalizuj punkt 10A planu cementowania (przekalibrowany po ASR v2, nowej osi NLE i stabilizacji S2/S3): Wydzielenie z głównego okna przeliczania statystyk, legendy kolorów, podglądu przekreśleń cięć i eksportu tekstu (bez zmiany działania dla użytkownika).
 
 ZASADY PRACY:
 1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
 2. Przeanalizuj dokładnie tylko ten fragment projektu:
-   - metody statystyk, legendy kolorów, podglądu cięć, wycinania koloru i eksportu/kopiowania tekstu w src/gui/main_window.py
-   - src/gui/panels/colors_panel.py oraz src/gui/panels/assembly_panel.py
-   - otwarte zgłoszenie GitHub #20 (`gh issue view 20`) - sprawdź, czy przeliczanie statystyk i legendy przy każdym kliknięciu słowa dokłada się do lagów na nagraniach 3-5+ godzinnych.
+   - metody statystyk, legendy kolorów, podglądu cięć, `_finalize_analysis_words`, `_calculate_visual_layer`, wycinania koloru i eksportu/kopiowania tekstu w src/gui/main_window.py
+   - src/gui/panels/colors_panel.py oraz src/gui/panels/assembly_panel.py (z zachowaniem ukrywania opcji Resolve-only w trybie plikowym)
+   - styk z nową osią NLE w src/gui/components/waveform_timeline.py (`meta_silence_overrides`, `meta_asr_version == 2`)
+   - otwarte zgłoszenie GitHub #20 (`gh issue view 20`) - sprawdź, co w przeliczaniu statystyk i legendy przy każdym kliknięciu słowa nadal dokłada się do lagów na nagraniach 3-5+ godzinnych.
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej elementami w pozostałych częściach projektu (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Sprawdź, gdzie statystyki i legenda są wywoływane z zewnątrz (np. panel ciszy, płótno transkrypcji, cofanie zmian, montaż) i jak zachowują się na długich projektach.
+3. Sprawdź, gdzie statystyki i legenda są wywoływane z zewnątrz (np. panel ciszy, płótno transkrypcji, wykres fali, cofanie zmian, montaż) i jak zachowują się na długich projektach.
 4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
-   (A) Co wygląda dziwnie lub podejrzanie (co ciężkiego wykonuje się dziś niepotrzebnie w oknie głównym przy pojedynczym kliknięciu słowa)?
-   (B) Co obecnie może się psuć z perspektywy użytkownika (konkretne sytuacje: np. użytkownik ma 4-godzinny film, zaznacza jedno słowo i program przelicza cały tekst od zera powodując przycięcie; w panelu ciszy widzi inne minuty cięć niż w legendzie; albo eksportuje czysty tekst i dostaje wycięte już powtórki zamiast samej mowy)?
+   (A) Co wygląda dziwnie lub podejrzanie (co ciężkiego wykonuje się dziś niepotrzebnie w oknie głównym przy pojedynczym kliknięciu słowa lub przesunięciu granicy ciszy)?
+   (B) Co obecnie może się psuć z perspektywy użytkownika (konkretne sytuacje na 4-godzinnym filmie, w panelu ciszy, legendzie i eksporcie czystego tekstu)?
    (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji opisz jasno, co zmienia się dla użytkownika w licznikach, legendzie i eksporcie tekstu.
 
 Po mojej akceptacji i wdrożeniu: napisz testy dla liczników, legendy i eksportu tekstu (tests/ + run_tests.py + kontrola GUI), zweryfikuj na żywo spójność liczników przy klikaniu i cofaniu zmian, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 10A jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
@@ -415,27 +425,28 @@ Po mojej akceptacji i wdrożeniu: napisz testy dla liczników, legendy i eksport
 
 ---
 
-### 10B. Odchudzenie głównego okna (część 2): paski boczne, skróty klawiszowe, obsługa zdarzeń i przyciski markerów
+### 10B. `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (część 2): paski boczne, skróty klawiszowe, obsługa zdarzeń i przyciski markerów
 
-- **Co obejmuje:** Wydzielenie z głównego okna drugiego niezależnego bloku: zarządzania paskami bocznymi i zapamiętywania ich układu, przełączania ekranów (Powitanie / Przetwarzanie / Edytor), budowania przycisków wyboru kolorów markerów, zarządzania skrótami klawiszowymi (w tym blokowania skrótów podczas pisania w polach tekstowych) oraz trybu „Zawsze na wierzchu” / maksymalizacji.
-- **Dlaczego to ważne:** Obsługa skrótów i pasków bocznych jest bardzo wrażliwa na kolejność kliknięć i różnice między Windows, Linux i macOS (np. kiedy piszesz nazwę pliku albo szukasz w tekście i naciśniesz klawisz koloru). Osobny, uporządkowany moduł od skrótów i układu okien da pewność, że nowe przyciski lub skróty nie zepsują pisania w polach tekstowych.
+- **Status po 4.2.0:** `[WYMAGA ADAPTACJI]` - Doszło ~9 nowych skrótów osi NLE (`J/K/L`, `Shift+Z`, `N`, `,`/`.`, `Home`/`End`, zoom/pan) oraz nowy edytor słów `InlineWordEditBox` wymagający pełnego blokowania skrótów podczas pisania (wstępnie załatanego w S3).
+- **Co obejmuje:** Wydzielenie z głównego okna drugiego niezależnego bloku: zarządzania paskami bocznymi i zapamiętywania ich układu, przełączania ekranów (Powitanie / Przetwarzanie / Edytor), budowania przycisków wyboru kolorów markerów, zarządzania wszystkimi skrótami klawiszowymi (w tym osi NLE i izolacji podczas pisania) oraz trybu „Zawsze na wierzchu” / maksymalizacji.
+- **Dlaczego to ważne:** Obsługa skrótów i pasków bocznych jest bardzo wrażliwa na kolejność kliknięć i różnice między Windows, Linux i macOS (`Ctrl` vs `Cmd`). Osobny, uporządkowany moduł od skrótów i układu okien da pewność, że nowe przyciski lub skróty nie zepsują pisania w polach tekstowych.
 - **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Drugi krok odchudzania głównego okna - pozwoli w przyszłości bez stresu dodawać nowe zakładki na pasku bocznym i nowe skróty.
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 10B planu cementowania: Wydzielenie z głównego okna zarządzania paskami bocznymi, przełączania ekranów, przycisków markerów i skrótów klawiszowych.
+Przeanalizuj punkt 10B planu cementowania (przekalibrowany po nowej osi NLE i stabilizacji S2/S3): Wydzielenie z głównego okna zarządzania paskami bocznymi, przełączania ekranów, przycisków markerów i skrótów klawiszowych (w tym skrótów NLE i izolacji podczas pisania w InlineWordEditBox).
 
 ZASADY PRACY:
 1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
 2. Przeanalizuj dokładnie tylko ten fragment projektu:
-   - metody pasków bocznych, przełączania aktywności, przycisków markerów, skrótów klawiszowych, filtrowania zdarzeń oraz przełączania stron w src/gui/main_window.py
+   - metody pasków bocznych, przełączania aktywności, przycisków markerów, skrótów klawiszowych (w tym skrótów osi NLE), filtrowania zdarzeń oraz przełączania stron w src/gui/main_window.py
    - src/gui/panels/main_workspace_panel.py, src/gui/views/editor_view.py, src/gui/views/processing_view.py
-   - src/gui/dialogs/overlay.py (styk z globalnym przechwytywaniem kliknięć i klawisza Enter)
+   - src/gui/dialogs/overlay.py (styk z globalnym przechwytywaniem kliknięć, InlineWordEditBox i opóźnieniem dymków)
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej elementami w pozostałych częściach projektu (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Sprawdź spójność na Windows, Linux i macOS (skróty klawiszowe podczas pisania w wyszukiwarce lub polu scenariusza, zapamiętywanie układu pasków bocznych, kolejność rysowania przejść między ekranami).
+3. Sprawdź spójność na Windows, Linux i macOS (skróty klawiszowe podczas pisania w InlineWordEditBox, wyszukiwarce, polu scenariusza lub Ustawieniach, brak aktywności skrótów edytora na ekranie powitalnym, zapamiętywanie układu pasków bocznych).
 4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
    (A) Co wygląda dziwnie lub podejrzanie (jakie ręczne sztuczki przechwytujące klawisze i kliknięcia siedzą dziś w oknie głównym - co przestałoby działać na ekranie, gdyby je usunąć)?
-   (B) Co obecnie może się psuć w codziennej pracy (konkretne scenariusze: np. użytkownik wpisuje szukane słowo w wyszukiwarce lub wkleja scenariusz i naciśnięcie litery albo Spacji niespodziewanie uruchamia skrót malowania lub włącza dźwięk; zamyka program z otwartym panelem bocznym i po restarcie układ nie wraca)?
+   (B) Co obecnie może się psuć w codziennej pracy (konkretne scenariusze z pisaniem w edytorze słowa, wyszukiwarce, paskami bocznymi i skrótami NLE)?
    (C) Ponumerowana lista pytań decyzyjnych do mnie - dla każdego pytania wskaż dokładnie, jak skróty i paski mają reagować przy pisaniu i w oknach pomocniczych.
 
 Po mojej akceptacji i wdrożeniu: napisz testy (tests/ + run_tests.py + kontrola GUI), przetestuj na żywo zdarzenia klawiszy i zapamiętywanie układu paneli w oknie Qt, zrób zrzuty ekranu układu edytora z paskami i sam je obejrzyj, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 10B jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
@@ -443,103 +454,107 @@ Po mojej akceptacji i wdrożeniu: napisz testy (tests/ + run_tests.py + kontrola
 
 ---
 
-### 10C. Odchudzenie głównego okna (część 3): zadania w tle, sprawdzanie aktualizacji, komunikaty statusu i zamykanie
+### 10C. `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (część 3): zadania w tle, sprawdzanie aktualizacji, komunikaty statusu i zamykanie
 
-- **Co obejmuje:** Wydzielenie z głównego okna trzeciego, ostatniego bloku pomocniczego: uruchamiania i odbierania wyników zadań w tle (analiza, Szybka Cisza, wideo podglądu w tle, wczytywanie projektu w tle), obsługi tymczasowych komunikatów na górnej wyspie statusu, wywołania sprawdzenia telemetrii i aktualizacji po starcie oraz procedury bezpiecznego zamykania programu.
-- **Dlaczego to ważne:** Gdy w jednym pliku mieszają się kliknięcia użytkownika z odbieraniem wyników pracy w tle i zamykaniem wątków przy wyjściu z programu, łatwo o zawieszenie lub błąd przy zamknięciu aplikacji podczas trwającej analizy albo tworzenia proxy.
+- **Status po 4.2.0:** `[WYMAGA ADAPTACJI]` - Doszły nowe procesy tła ASR v2 (`whisper-server`, pobieranie ONNX), non-blocking proxy Resolve oraz `WaveformWorker`. S1A/S3 załatają krytyczne zamykanie i reset sesji, a 10C scali zarządzanie cyklem życia wszystkich wątków i zamykaniem w czysty menedżer.
+- **Co obejmuje:** Wydzielenie z głównego okna trzeciego, ostatniego bloku pomocniczego: uruchamiania, anulowania i odbierania wyników zadań w tle (analiza ASR v2, Szybka Cisza, wideo podglądu w tle, wczytywanie projektu w tle), obsługi tymczasowych komunikatów na górnej wyspie statusu, wywołania sprawdzenia telemetrii i aktualizacji po starcie oraz procedury bezpiecznego zamykania programu.
+- **Dlaczego to ważne:** Gdy w jednym pliku mieszają się kliknięcia użytkownika z odbieraniem wyników pracy w tle i zamykaniem wątków/procesów potomnych przy wyjściu z programu, łatwo o zawieszenie, procesy zombie lub utratę stanu.
 - **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Po tym punkcie główne okno stanie się lekkim szkieletem łączącym panele, dokładnie tak jak wymagają zasady projektu.
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 10C planu cementowania: Wydzielenie z głównego okna obsługi zadań w tle, górnych komunikatów statusu, uruchamiania sprawdzeń po starcie oraz bezpiecznego zamykania aplikacji.
+Przeanalizuj punkt 10C planu cementowania (przekalibrowany po ASR v2 i stabilizacji S1A/S3/S5): Wydzielenie z głównego okna obsługi zadań w tle (ASR v2, Szybka Cisza, non-blocking proxy Resolve, wczytywanie .bws), górnych komunikatów statusu, uruchamiania sprawdzeń po starcie oraz bezpiecznego zamykania aplikacji.
 
 ZASADY PRACY:
 1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
 2. Przeanalizuj dokładnie tylko ten fragment projektu:
-   - metody uruchamiania i zakończenia analizy, Szybkiej Ciszy, proxy w tle, wczytywania projektu w tle, komunikatów statusu, sprawdzania aktualizacji/telemetrii oraz zamykania w src/gui/main_window.py
+   - metody uruchamiania, anulowania i zakończenia analizy, Szybkiej Ciszy, proxy w tle, wczytywania projektu w tle, komunikatów statusu, sprawdzania aktualizacji/telemetrii oraz zamykania (`closeEvent`) w src/gui/main_window.py
    - src/handlers/analysis_worker.py
    - src/gui/components/top_status_island.py
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej elementami w pozostałych częściach projektu (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Sprawdź spójność między Windows, Linux i macOS (co się dzieje, gdy użytkownik zamknie okno podczas trwającej transkrypcji lub budowania podglądu wideo, czy blokada edytora podczas strumieniowania na żywo zawsze zdejmuje się po błędzie).
+3. Sprawdź spójność między Windows, Linux i macOS (zamykanie okna podczas trwającej transkrypcji `whisper-server`/ONNX lub budowania podglądu wideo 360p, zdejmowanie blokady edytora po błędzie, kolejność okienek po starcie).
 4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
    (A) Co wygląda dziwnie lub podejrzanie (jakie obejścia przy przełączaniu zadań w tle, blokowaniu edycji czy okienkach po starcie tu siedzą)?
-   (B) Co obecnie może się psuć z perspektywy użytkownika (konkretne scenariusze: np. użytkownik zamyka okno w trakcie analizy lub robienia proxy 360p - okno znika, a w tle dalej działa proces zjadający procesor i blokujący pliki; po nieudanej analizie edytor zostaje wyszarzony na stałe; albo na górnej wyspie nakładają się komunikaty)?
-   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji opisz jasno zachowanie na ekranie (czy przy zamykaniu podczas analizy pytamy o przerwanie, w jakiej kolejności pojawiają się okienka po starcie).
+   (B) Co obecnie może się psuć z perspektywy użytkownika (zamykanie w trakcie analizy lub proxy, wyszarzony edytor po błędzie, nakładanie się komunikatów na górnej wyspie)?
+   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji opisz jasno zachowanie na ekranie.
 
 Po mojej akceptacji i wdrożeniu: napisz testy (tests/ + run_tests.py + kontrola GUI), przetestuj na żywo cykl startu/anulowania/zamykania wątków w tle oraz wygeneruj i obejrzyj zrzuty ekranu górnej wyspy statusu, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 10C jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 ```
 
 ---
 
-### 11. Ekran powitalny: przełączanie źródła, kolejka plików lokalnych, wybór ścieżek i Szybka Cisza
+### 11. `[WYMAGA ADAPTACJI]` Ekran powitalny: przełączanie źródła, kolejka plików lokalnych, wybór ścieżek i Szybka Cisza
 
+- **Status po 4.2.0:** `[WYMAGA ADAPTACJI]` - Z ekranu powitalnego usunięto selektor modelu AI (jest w Ustawieniach -> AI Engine, domyślnie dobierany pod sprzęt/RAM), wdrożono ścisłą izolację trybu plikowego od Resolve oraz naprawiono spinner w Szybkiej Ciszy (S3) i blokadę XML w szufladzie na Free 21.1+ (S5).
 - **Co obejmuje:** Pierwszy ekran po otwarciu BadWords: przełącznik między trybem DaVinci Resolve a trybem Plik lokalny, strefa przeciągnij-i-upuść z listą wielu plików i zmianą kolejności, wysuwana szuflada wyboru konkretnych ścieżek audio/wideo z osi czasu oraz przycisk szybkiego cięcia samej ciszy bez transkrypcji.
-- **Dlaczego to ważne:** Na ekranie powitalnym użytkownik często zmienia tryby, odłącza lub podłącza DaVinci Resolve, wrzuca różne pliki wideo/audio z dysku lub odświeża osie czasu. W tych animowanych przejściach i kolejkach plików łatwo o przycięty układ okna, zapamiętanie nieistniejącej już ścieżki lub błędne zablokowanie trybu na komputerze bez Resolve.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Sposób, w jaki ekran powitalny komunikuje się z szufladą ścieżek i listą plików, jest silnie powiązany z oknem głównym. Warto go uporządkować, żeby w przyszłości łatwo było np. dodać obsługę zapisanych zestawów ustawień.
+- **Dlaczego to ważne:** Na ekranie powitalnym użytkownik często zmienia tryby, odłącza lub podłącza DaVinci Resolve, wrzuca różne pliki wideo/audio z dysku lub odświeża osie czasu.
+- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Sposób, w jaki ekran powitalny komunikuje się z szufladą ścieżek i listą plików, jest silnie powiązany z oknem głównym. Warto go uporządkować pod przyszłe profile ustawień.
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 11 planu cementowania: Ekran powitalny, wybór źródła (Plik lokalny vs Resolve), strefa upuszczania wielu plików, szuflada wyboru ścieżek oraz funkcja Szybka Cisza.
+Przeanalizuj punkt 11 planu cementowania (przekalibrowany po usunięciu selektora modelu z Welcome i stabilizacji S3/S5): Ekran powitalny, wybór źródła (Plik lokalny vs Resolve), strefa upuszczania wielu plików, szuflada wyboru ścieżek oraz funkcja Szybka Cisza.
 
 ZASADY PRACY:
 1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
 2. Przeanalizuj dokładnie te pliki:
-   - src/gui/views/welcome_view.py
+   - src/gui/views/welcome_view.py (bez przywracania selektora modelu AI - niezmiennik Sekcji 12)
    - src/gui/widgets/file_drop_zone.py
    - src/gui/components/track_options_drawer.py
    - obsługa ekranu powitalnego, wyboru osi/ścieżek i Szybkiej Ciszy w src/gui/main_window.py i src/engine/audio_engine.py
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej plikami w pozostałych częściach projektu (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Sprawdź spójność między Windows, Linux i macOS (przeciąganie plików z eksploratora/Findera/menedżera plików, aktualne zasady DaVinci Resolve 21.1+ - gdzie wersja Free łączy się wyłącznie przez mostek Lua bez bezpośredniego Pythona, a wersja Studio pozwala na natywne połączenie, zachowanie bez zainstalowanego Resolve, płynność animacji zwijania i rozwijania).
+3. Sprawdź spójność między Windows, Linux i macOS (przeciąganie plików, aktualne zasady DaVinci Resolve 21.1+ - wersja Free wyłącznie przez mostek Lua, zachowanie bez zainstalowanego Resolve, ścisła izolacja trybu plikowego, płynność animacji zwijania i rozwijania przy skali 75%-200%).
 4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
    (A) Co wygląda dziwnie lub podejrzanie (obejścia przy animacji szuflady ścieżek, rozpoznawaniu otwartego Resolve Free 21.1+ / Studio czy kolejce plików)?
-   (B) Co obecnie może się psuć z punktu widzenia użytkownika (konkretne scenariusze: np. użytkownik darmowego Resolve 21.1+ włącza ekran powitalny przed uruchomieniem mostka Lua i widzi mylące komunikaty lub puste ścieżki; wrzuca do kolejki 2 filmy oraz nieobsługiwany dokument i nie dostaje jasnego sygnału; zmienia kolejność w kolejce lub wybiera Szybką Ciszę i szuflada przycina napisy)?
-   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji opisz jasno reakcję na ekranie (duplikaty plików, mieszane rozdzielczości, brak otwartego mostka Resolve, Szybka Cisza).
+   (B) Co obecnie może się psuć z punktu widzenia użytkownika (darmowe Resolve 21.1+ bez mostka, nieobsługiwane pliki w kolejce, zmiana kolejności, Szybka Cisza)?
+   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji opisz jasno reakcję na ekranie.
 
 Po mojej akceptacji i wdrożeniu: napisz testy (tests/ + run_tests.py), przetestuj na żywo przełączanie trybów i animację szuflady w oknie Qt, wygeneruj zrzuty ekranu obu trybów ekranu powitalnego i szuflady ścieżek i sam je obejrzyj, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 11 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 ```
 
 ---
 
-### 12A. Płótno transkrypcji: zaznaczanie ramką i tekstem, malowanie, przekreślenia, wyszukiwarka i Cofnij/Ponów
+### 12A. `[WYMAGA ADAPTACJI]` Płótno transkrypcji: zaznaczanie, przekreślenia, wyszukiwarka, edycja inline/podział słów i Cofnij/Ponów
 
-- **Co obejmuje:** Główny edytor tekstowy transkrypcji: układ ciągły i segmentowy, rysowanie ciągłego przekreślenia na wycinanych słowach, działanie lewego i prawego przycisku myszy (zaznaczanie jak w Notatniku, zaznaczanie prostokątną ramką, malowanie pędzlem), pływająca wyszukiwarka słów w tekście, własne markery oraz historia Cofnij / Ponów.
-- **Dlaczego to ważne:** To tutaj użytkownik spędza 90% czasu. Z raportów w repozytorium wynika, że użytkownicy potrafią nie znaleźć przełącznika zaznaczania ramką albo trafić na drobne błędy przewijania, przycinania zaznaczeń przy szybkim ruchu myszą lub niepełnego cofania zmian w legendzie i statystykach po naciśnięciu Ctrl+Z.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Układanie słów na ekranie, obsługa myszki i rysowanie w jednym dużym pliku płótna są dość mocno splecione. Rozdzielenie samego liczenia pozycji słów od ich rysowania i obsługi kliknięć ułatwi w przyszłości np. obsługę etykiet mówców czy poprawianie literówek w słowach.
+- **Status po 4.2.0:** `[WYMAGA ADAPTACJI]` - Płótno zyskało edycję słów inline (`InlineWordEditBox`), podział słów po dolinach RMS, rozwijanie `(...)`, menu PPM `< 5px` z `"Delete from transcript"` (LPM = zaznaczanie, PPM = menu kontekstowe) oraz nowe typy Undo (`"timing"`, `"snapshot"`, `"silence_overrides"`). Należy zachować zacementowany debouncing wyszukiwarki z `v4.1.2` (Sekcja 11) oraz poprawki Undo/skrótów z Sesji `S3`.
+- **Co obejmuje:** Główny edytor tekstowy transkrypcji: układ ciągły i segmentowy, rysowanie ciągłego przekreślenia na wycinanych słowach, obsługa LPM/PPM (zaznaczanie, menu kontekstowe, dwuklik edycji inline, podział/usuwanie słów), pływająca wyszukiwarka słów w tekście, własne markery oraz historia Cofnij / Ponów.
+- **Dlaczego to ważne:** To tutaj użytkownik spędza 90% czasu - każdy drobny błąd przewijania, fokusu lub Undo psuje płynność montażu.
+- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Rozdzielenie liczenia pozycji słów, rysowania, obsługi kliknięć i edycji inline w osobnym podpakiecie ułatwi np. etykiety mówców.
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 12A planu cementowania: Płótno transkrypcji, tryby zaznaczania myszą (tekst, ramka, pędzel), przekreślenia cięć, wyszukiwarka w tekście, własne markery oraz Cofnij/Ponów.
+Przeanalizuj punkt 12A planu cementowania (przekalibrowany po wejściu edycji słów inline i stabilizacji S3): Płótno transkrypcji, tryby zaznaczania myszą, menu PPM < 5px, edycja inline / podział / usuwanie słów, przekreślenia cięć, wyszukiwarka w tekście, własne markery oraz Cofnij/Ponów.
 
 ZASADY PRACY:
 1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
 2. Przeanalizuj dokładnie te pliki:
    - src/gui/components/transcription_canvas.py
-   - src/gui/components/search_overlay.py
+   - src/gui/components/search_overlay.py (zachowaj zacementowany 300ms debouncing z Sekcji 11)
    - src/handlers/undo_manager.py
    - src/gui/dialogs/marker_dialog.py
-   - src/gui/dialogs/overlay.py (globalny filtr kliknięć i opóźnienie dymków)
+   - src/gui/dialogs/overlay.py (globalny filtr kliknięć, InlineWordEditBox i opóźnienie dymków)
    - połączenie edytora z legendą i skrótami w src/gui/main_window.py
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej plikami w pozostałych częściach projektu (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Sprawdź spójność na Windows, Linux i macOS (różnice w skrótach Ctrl vs Cmd na Macu, szybkie przewijanie kółkiem myszy i gładzikiem, klikanie podczas strumieniowania słów na żywo, intuicyjność przełączania trybów myszy).
+3. Sprawdź spójność na Windows, Linux i macOS (różnice Ctrl vs Cmd, szybkie przewijanie, klikanie podczas strumieniowania na żywo, skalowanie 75%-200% w InlineWordEditBox, spójność Undo po każdej operacji).
 4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
-   (A) Co wygląda dziwnie lub podejrzanie (jakie obejścia siedzą w rysowaniu przekreśleń, przeskoku z dymkami czy układaniu słów i co popsulibyśmy usuwając je bez planu)?
-   (B) Co obecnie może się psuć z perspektywy użytkownika (konkretne przypadki z raportów i codziennej pracy: np. nowy użytkownik nie może znaleźć zaznaczania ramką; przy szybkim malowaniu myszą gubi słowa na zakrętach wiersza; klika Ctrl+Z i kolor słowa znika, ale odtwarzacz dalej przeskakuje to słowo; albo podczas strumieniowania na żywo klika słowo i edytor rozjeżdża zaznaczenie)?
+   (A) Co wygląda dziwnie lub podejrzanie (jakie obejścia siedzą w rysowaniu przekreśleń, edycji inline, menu PPM czy układaniu słów i co popsulibyśmy usuwając je bez planu)?
+   (B) Co obecnie może się psuć z perspektywy użytkownika (szybkie malowanie, Undo/Redo po podziale/usunięciu, klikanie podczas strumieniowania, wyszukiwarka)?
    (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji wskaż wprost, jak rysuje się i zaznacza tekst pod kursorem użytkownika.
 
-Po mojej akceptacji i wdrożeniu: napisz testy regresyjne (tests/ + run_tests.py), przetestuj na żywo operacje zaznaczania, szukania i Cofnij/Ponów w uruchomionym płótnie Qt, wygeneruj zrzuty ekranu edytora (w tym ramki, przekreśleń, wyszukiwarki i markerów) i sam je obejrzyj, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 12A jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+Po mojej akceptacji i wdrożeniu: napisz testy regresyjne (tests/ + run_tests.py), przetestuj na żywo operacje zaznaczania, edycji inline, szukania i Cofnij/Ponów w uruchomionym płótnie Qt, wygeneruj zrzuty ekranu edytora (w tym ramki, przekreśleń, edycji inline, wyszukiwarki i markerów) i sam je obejrzyj, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 12A jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 ```
 
 ---
 
-### 12B. Wydajność edycji i przeliczania cięć na wielogodzinnych nagraniach (zgłoszenie GitHub `#20`)
+### 12B. `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Wydajność edycji i przeliczania cięć na wielogodzinnych nagraniach (zgłoszenie GitHub `#20`)
 
-- **Co obejmuje:** Kompleksowe zbadanie i wyeliminowanie zacinania programu podczas zaznaczania słów (szczególnie na czerwono) przy bardzo długich filmach i podcastach trwających 3-5 godzin i więcej - zgodnie z otwartym zgłoszeniem na GitHubie (`#20`), gdzie przy 1 godzinie wszystko działa płynnie, a powyżej 3 godzin każde zaznaczenie słowa powoduje wyraźne przycięcie.
-- **Dlaczego to ważne:** Przy kilkugodzinnym materiale transkrypcja ma dziesiątki tysięcy słów. Jeśli po zaznaczeniu choćby jednego słowa program za każdym razem od nowa układa cały dokument, przerysowuje całą falę dźwiękową, przelicza całą oś czasu i planuje zapis na dysk - interfejs zaczyna stawać na ułamek sekundy lub dłużej przy każdym ruchu myszą.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Wymaga wyraźnego oddzielenia lekkiego odświeżenia samego widocznego fragmentu ekranu od ciężkiego pełnego przeliczania całego projektu, aby przyszłe funkcje edytora także działały błyskawicznie nawet przy 8-godzinnych transmisjach.
+- **Status po 4.2.0:** `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` - Sesja `S2` usuwa krytyczne nowe wąskie gardła z `4.2.0-beta` (`~6 FPS` w `WaveformTimelineWidget`, brak cache SVG, 10x sortowanie cięć na klatkę, brak cache FLAC w autozapisie), a `S1B` usuwa `O(N^2)` przy strumieniowaniu. Ten punkt domyka pełne rozwiązanie zgłoszenia `#20` dla 3-5+ godzinnych nagrań (wirtualizacja / inkrementalne odświeżanie `TranscriptionCanvas`, lekkie odświeżanie statystyk/cięć po 10A oraz realny benchmark na 5h projekcie).
+- **Co obejmuje:** Kompleksowe wyeliminowanie zacinania programu podczas zaznaczania i malowania słów przy bardzo długich filmach i podcastach trwających 3-5 godzin i więcej (otwarte zgłoszenie GitHub `#20`).
+- **Dlaczego to ważne:** Przy kilkugodzinnym materiale transkrypcja ma 30-50 tysięcy słów - pojedyncze kliknięcie słowa musi podświetlić je w ułamku milisekundy bez przeliczania całego dokumentu.
+- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Oddzielenie lekkiego odświeżenia widocznego wycinka ekranu od pełnego przeliczania całego projektu zagwarantuje płynność nawet na 8-godzinnych transmisjach.
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 12B planu cementowania: Wydajność zaznaczania i malowania słów oraz przeliczania podglądu cięć przy wielogodzinnych nagraniach (otwarte zgłoszenie GitHub #20).
+Przeanalizuj punkt 12B planu cementowania (przekalibrowany po stabilizacji S2 i wydzieleniu 10A): Wydajność zaznaczania i malowania słów oraz przeliczania podglądu cięć przy wielogodzinnych nagraniach (otwarte zgłoszenie GitHub #20).
 
 ZASADY PRACY:
 1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
@@ -547,14 +562,14 @@ ZASADY PRACY:
    - src/gui/components/transcription_canvas.py (przeliczanie układu i odświeżanie po zmianie koloru słowa)
    - wywołania odświeżania podglądu cięć, statystyk i legendy kolorów w src/gui/main_window.py (lub wydzielonym module z Punktu 10A)
    - src/engine/audio_engine.py (przeliczanie cięć osi czasu wywoływane w trakcie edycji)
-   - src/gui/components/waveform_timeline.py oraz src/gui/components/audio_preview.py (reakcja wykresu fali i odtwarzacza na zmianę koloru słowa)
+   - src/gui/components/waveform_timeline.py oraz src/gui/components/audio_preview.py (uwzględniając optymalizacje z S2)
    - src/handlers/autosave_manager.py (czy przy każdym słowie nie kopiuje się w pamięci dziesiątek tysięcy słów)
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku w tym łańcuchu reakcji (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Zmierz realnie (na żywo w pamięci / oknie Qt na wygenerowanym 5-godzinnym projekcie z dziesiątkami tysięcy słów) czas reakcji dla 1 godziny vs 5 godzin na pojedyncze zaznaczenie i szybkie malowanie myszą.
+3. Zmierz realnie (na żywo w pamięci / oknie Qt na wygenerowanym 5-godzinnym projekcie z ~45 000 słów) czas reakcji dla 1 godziny vs 5 godzin na pojedyncze zaznaczenie i szybkie malowanie myszą.
 4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
-   (A) Co w tym łańcuchu odświeżania wygląda dziwnie lub nadmiarowo (dlaczego przy kliknięciu jednego słowa program wykonuje ciężką pracę jak dla całego filmu)?
-   (B) Co dokładnie odczuwa użytkownik ze zgłoszenia #20 (opisz krok po kroku: ile milisekund/sekund stoi ekran przy kliknięciu słowa na 5-godzinnym podcaście, co dzieje się przy przeciąganiu pędzlem i jakie inne miejsca także przytną program przy długim nagraniu)?
-   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji podaj odczuwalną dla użytkownika różnicę (np. czy przy malowaniu statystyki i wykres fali odświeżają się natychmiast po puszczeniu przycisku myszy z opóźnieniem 50-100 ms, a samo słowo podświetla się w ułamku milisekundy).
+   (A) Co w tym łańcuchu odświeżania nadal jest ciężkie po optymalizacjach S2 (dlaczego przy kliknięciu jednego słowa program wykonuje pracę jak dla całego 5-godzinnego filmu)?
+   (B) Co dokładnie odczuwa użytkownik ze zgłoszenia #20 (konkretne czasy w ms na 5-godzinnym podcaście przy kliknięciu, malowaniu pędzlem i cofaniu)?
+   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji podaj odczuwalną dla użytkownika różnicę.
 
 Po mojej akceptacji i wdrożeniu:
 - napisz i uruchom realny test wydajnościowy na żywo na zestawie słów odpowiadającym 5 godzinom mowy (zmierz dokładny czas przed i po) oraz uruchom run_tests.py,
@@ -565,46 +580,48 @@ Po mojej akceptacji i wdrożeniu:
 
 ---
 
-### 13. Dolny odtwarzacz audio/wideo, omijanie cięć w czasie rzeczywistym i regulacja głośności
+### 13. `[WYMAGA ADAPTACJI]` Dolny odtwarzacz audio/wideo (`QVideoSink`, seekbar czasu końcowego, hotplug audio), omijanie cięć i głośność
 
-- **Co obejmuje:** Dolny dok odtwarzania: przyciski Play/Stop/Przewijanie, suwak czasu, szybkość odtwarzania, zwijanie i rozwijanie panelu, dynamiczne omijanie wyciętych słów i ciszy w locie („Skip Cuts”), głośność oraz automatyczne pobieranie brakującego dźwięku z Resolve po wczytaniu starego projektu.
-- **Dlaczego to ważne:** Testerzy zgłaszali kłopoty z niedziałającymi przyciskami odtwarzacza oraz ostrzeżenia o stylach czcionek w tym panelu. Dodatkowo odtwarzacz zawiera osobne obejście do sterowania głośnością na Linuksie (poprzez systemowy mikser dźwięku) oraz sztuczkę wyciszania przy przeskoku, żeby uniknąć trzasków w słuchawkach - wszystko to musi działać gładko na każdym systemie.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Odtwarzacz łączy w sobie sterowanie oknem, logikę przeskakiwania wycięć, podgląd wideo i dogrywanie brakującego dźwięku w jednym rozbudowanym pliku. Wydzielenie logiki omijania cięć i synchronizacji ze słowami do osobnej małej części zapobiegnie błędom rozsynchronizowania przy przyszłych zmianach odtwarzacza.
+- **Status po 4.2.0:** `[WYMAGA ADAPTACJI]` - Odtwarzacz przeszedł pełną przebudowę: styl Spotify z czasem końcowym na seekbarze, czysto-Qt `QVideoSink` + `QPainter` (zamiast natywnego `QVideoWidget`), hotplug `QMediaDevices` i wybór urządzenia wyjściowego, auto-ukrywanie podglądu na audio-only, karaoke 1:1 z `0.0s` ASR v2 i ręcznymi granicami, oraz nowy symetryczny układ doku i miękkie `Keep centered` z Sesji `S2`.
+- **Co obejmuje:** Dolny dok odtwarzania: transport Play/Stop/Przewijanie, seekbar czasu końcowego i timecode SMPTE, szybkość odtwarzania, zwijanie/rozszerzanie doku, omijanie cięć w locie (`Skip Cuts`), hotplug urządzeń audio, regulacja głośności oraz dogrywanie brakującego audio z Resolve.
+- **Dlaczego to ważne:** Odtwarzacz łączy w sobie multimedia, podgląd wideo, synchronizację z transkryptem i osią NLE - wydzielenie logiki omijania cięć i synchronizacji ze słowami zabezpieczy go przed rozsynchronizowaniem.
+- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Warto wydzielić logikę mapowania czasu (surowy <-> końcowy / omijanie cięć) i synchronizację karaoke do osobnego, łatwo testowalnego komponentu.
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 13 planu cementowania: Dolny odtwarzacz audio/wideo, automatyczne omijanie wyciętych fragmentów na żywo, głośność między systemami oraz dogrywanie brakującego audio.
+Przeanalizuj punkt 13 planu cementowania (przekalibrowany po przebudowie doku 4.2.0 i stabilizacji S2): Dolny odtwarzacz audio/wideo (QVideoSink, seekbar czasu końcowego, hotplug QMediaDevices, miękkie Keep centered), automatyczne omijanie cięć na żywo, głośność między systemami oraz dogrywanie brakującego audio.
 
 ZASADY PRACY:
 1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
 2. Przeanalizuj dokładnie te pliki:
    - src/gui/components/audio_preview.py
-   - src/gui/components/video_preview.py
+   - src/gui/components/video_preview.py (pure-Qt QVideoSink + QPainter)
    - src/gui/widgets/sliders.py
    - przygotowanie pliku audio do podglądu w src/engine/audio_extraction.py
    - powiązania odtwarzacza z edytorem i oknem głównym w src/gui/main_window.py
-   - raport/raport.md (zgłoszenie testera o problemach z odtwarzaczem)
+   - docs/CEMENTED.md (Sekcja 12) i raport/raport.md.
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej plikami w pozostałych częściach projektu (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Sprawdź spójność między Windows, Linux i macOS (różne silniki multimedialne, regulacja głośności na Linuksie bez systemowego miksera, płynność przeskoku nad wieloma krótkimi wycięciami bez trzasków, synchronizacja czasu i podświetlanego słowa, a także skok głowicy na osi DaVinci Resolve z uwzględnieniem mostka Lua w darmowym Resolve 21.1+ vs Studio).
+3. Sprawdź spójność między Windows, Linux i macOS (hotplug słuchawek/głośników, regulacja głośności na Linuksie, płynność przeskoku nad wieloma krótkimi wycięciami bez trzasków, synchronizacja czasu końcowego i karaoke przy 1.5x/2x, skok głowicy na osi DaVinci Resolve przez mostek Lua Free 21.1+ vs Studio, zachowanie symetrii doku w 75%-200%).
 4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
-   (A) Co wygląda dziwnie lub podejrzanie (jakie obejścia dla głośności na Linuksie, wyciszania trzasków przy skoku czy dogrywania brakującego audio ze starego projektu tu siedzą)?
-   (B) Co obecnie może się psuć w oczach użytkownika (konkretne sytuacje z raportu testera i codziennego montażu: np. użytkownik klika Play/Pauza w dolnym pasku i nic się nie dzieje; włącza prędkość 1.5x/2x z omijaniem cięć i podświetlane słowo rozjeżdża się z głosem albo słychać trzask w słuchawkach przy serii powtórek; wczytuje stary projekt bez dźwięku podglądu i odtwarzacz milczy bez wskazówki)?
-   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji opisz, co użytkownik usłyszy i zobaczy po kliknięciu Play, kliknięciu wyciętego słowa i dojściu do końca nagrania.
+   (A) Co wygląda dziwnie lub podejrzanie (jakie obejścia dla głośności na Linuksie, wyciszania trzasków, hotpluga czy dogrywania brakującego audio tu siedzą)?
+   (B) Co obecnie może się psuć w oczach użytkownika (konkretne scenariusze z odtwarzaniem 1.5x/2x, przełączaniem słuchawek, końcem nagrania, brakiem audio w starym projekcie)?
+   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji opisz, co użytkownik usłyszy i zobaczy.
 
 Po mojej akceptacji i wdrożeniu: napisz testy dla przedziałów pomijania i czasu (tests/ + run_tests.py), przetestuj na żywo sterowanie dolnym odtwarzaczem i logikę omijania cięć, wygeneruj i obejrzyj zrzuty ekranu odtwarzacza (zwinięty/rozwinięty/podgląd wideo), wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 13 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 ```
 
 ---
 
-### 14. Wykres fali dźwiękowej, podgląd wideo 360p (proxy) oraz suwaki ciszy na żywo
+### 14. `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Oś NLE wykresu fali, podgląd wideo 360p (proxy) oraz suwaki ciszy na żywo
 
-- **Co obejmuje:** Tworzenie i zapamiętywanie w pamięci podręcznej wykresu fali dźwiękowej, rysowanie zielonej wstęgi klipów z kreskowanymi strefami cięć, przybliżanie i przewijanie osi podglądu, generowanie lekkiego wideo 360p w tle (zarówno z plików lokalnych, jak i z osi Resolve) oraz natychmiastowe przeliczanie statystyk i cięć ciszy przy przesuwaniu suwaków w panelu Cisza.
-- **Dlaczego to ważne:** Te elementy tworzą wrażenie płynnej pracy w czasie rzeczywistym („jak w dużym programie montażowym”). Jeśli wyliczenia wykresu fali albo kolejność przycięcia wideo proxy z kilku klipów rozjadą się z wyliczeniem cięć, użytkownik zobaczy na podglądzie inne miejsce niż to, co wytnie montaż końcowy.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Przeliczanie statystyk cięć na żywo jest rozrzucone między panelem ciszy a oknem głównym, a tworzenie proxy 360p ma własne gałęzie doboru kodeków dla kart graficznych i procesorów. Uporządkowanie tego w jedno wspólne miejsce da pewność, że przyszłe ulepszenia osi podglądu nie rozjadą się z montażem.
+- **Status po 4.2.0:** `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` - `waveform_timeline.py` został przebudowany na pełną oś NLE DaVinci 1:1 (przeciągane granice słów, kłódki SVG, ręczne/wyłączone bloki ciszy `meta_silence_overrides`, Catch-Playhead Page Scroll, cache pionowego zoomu). Sesje `S2`/`S4`/`S5` naprawiają płynność fali, końcówkę osi, atomowe `.npz` i proxy 360p z Resolve; Punkt 14 porządkuje i cementuje całość.
+- **Co obejmuje:** Pamięć podręczna wykresu fali (`.npz`), rysowanie i interakcja na osi NLE (granice słów, kłódki, bloki ciszy, `Shift+Scroll`/`Alt+Scroll`), generowanie lekkiego wideo 360p w tle (plik lokalny i Resolve) oraz przeliczanie statystyk i cięć ciszy przy przesuwaniu suwaków w panelu Cisza.
+- **Dlaczego to ważne:** To serce wizualnego montażu w BadWords - każda niezgodność między falą, blokami ciszy, proxy 360p i obliczeniem cięć natychmiast podważa zaufanie montażysty.
+- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Warto rozdzielić czystą warstwę danych/geometrii osi (ponad 3300 linii w `waveform_timeline.py`) od rysowania i obsługi myszy oraz zebrać wybór kodeków proxy w jedno miejsce.
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 14 planu cementowania: Wykres fali dźwiękowej, podgląd wideo 360p w tle oraz przeliczanie cięć ciszy na żywo przy przesuwaniu suwaków.
+Przeanalizuj punkt 14 planu cementowania (przekalibrowany po przebudowie osi NLE i stabilizacji S2/S4/S5): Oś NLE wykresu fali (granice słów, kłódki, ręczne bloki ciszy `meta_silence_overrides`, atomowe `.npz`), podgląd wideo 360p w tle oraz przeliczanie cięć ciszy na żywo przy przesuwaniu suwaków.
 
 ZASADY PRACY:
 1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
@@ -614,43 +631,42 @@ ZASADY PRACY:
    - src/gui/panels/silence_panel.py
    - generowanie podglądu wideo 360p i dostrajanie przedziałów ciszy w src/engine/audio_engine.py oraz src/handlers/analysis_worker.py
    - uruchamianie przeliczania ciszy i proxy w tle w src/gui/main_window.py
+   - docs/CEMENTED.md (Sekcja 12).
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej plikami w pozostałych częściach projektu (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Sprawdź spójność na Windows, Linux i macOS (sprzętowe vs programowe tworzenie wideo 360p, płynność przy wielokrotnym przesuwaniu suwaków ciszy, synchronizacja przybliżenia fali z podglądem cięć i wieloma klipami oraz tworzenie podglądu z osi DaVinci Resolve w tym Free 21.1+ przez mostek Lua).
+3. Sprawdź spójność na Windows, Linux i macOS (sprzętowe vs programowe tworzenie wideo 360p, płynność 60-144 FPS przy suwakach ciszy i zoomie, zgodność osi fali z wieloklipową kolejką oraz tworzenie podglądu z osi DaVinci Resolve w tym Free 21.1+ przez mostek Lua bez kasowania cudzej kolejki renderu).
 4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
-   (A) Co wygląda dziwnie lub podejrzanie (jakie obejścia przy wyborze kodeka karty graficznej do proxy 360p, pamięci podręcznej wykresu fali czy płynnym wygaszaniu statystyk są zastosowane)?
-   (B) Co obecnie może się psuć w oczach użytkownika (konkretne scenariusze: np. użytkownik na starszej karcie graficznej otwiera projekt i w tle cicho wysypuje się podgląd wideo 360p; przybliża falę dźwiękową kółkiem i kliknięcie na fali przenosi w inne miejsce niż zaznaczona kreska; albo na godzinnym wywiadzie przesuwa suwak ciszy i wskaźniki zaczną skakać lub zatykają pamięć)?
-   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji wskaż wprost, co zmieni się na ekranie przy kolejce filmów o różnych proporcjach i przy zoomie fali.
+   (A) Co zostało już dopięte w stabilizacji 4.2.0, a jakie obejścia nadal wymagają uporządkowania/rozbicia w `waveform_timeline.py` i proxy 360p?
+   (B) Co obecnie może się jeszcze psuć w oczach użytkownika (starsza karta graficzna przy proxy, mieszane proporcje klipów, długi wywiad przy suwakach ciszy)?
+   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji wskaż wprost, co zmieni się na ekranie.
 
 Po mojej akceptacji i wdrożeniu: napisz testy regresyjne (tests/ + run_tests.py), przetestuj na żywo generowanie fali/proxy i reakcję suwaków ciszy, zrób zrzuty ekranu wykresu fali oraz panelu ciszy i sam je obejrzyj, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 14 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 ```
 
 ---
 
-### 15. Okno Ustawień i biblioteka własnych kontrolek interfejsu
+### 15. `[WYMAGA ADAPTACJI]` Okno Ustawień i biblioteka własnych kontrolek interfejsu
 
-- **Co obejmuje:** Okno Ustawień (wyszukiwarka opcji, tryb Podstawowy vs Zaawansowany, płynne przyciemnianie opcji XML/DRT, zakładki, eksport/import ustawień, przywracanie domyślnych) oraz biblioteka własnych kontrolek (przełączniki, listy rozwijane z przewijanym długim tekstem, przyciski nagrywania skrótów myszy i klawiatury, przycisk dzielony Assemble).
-- **Dlaczego to ważne:** Okno Ustawień ma ponad 3,3 tys. linijek, a zbiór własnych przycisków ponad 2,7 tys. linijek - i niemal każdy ekran aplikacji z nich korzysta! Jedna zmiana w liście rozwijanej czy przycisku potrafi popsuć wygląd wielu okien naraz, a w samych ustawieniach siedzą wbudowane kopie logiki aktualizacji i zgłaszania błędów.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Zarówno okno Ustawień, jak i plik z przyciskami przydałoby się rozbić na mniejsze, tematyczne części, zachowując pełną wsteczną zgodność, aby łatwo dodawać nowe ustawienia w przyszłości.
+- **Status po 4.2.0:** `[WYMAGA ADAPTACJI]` - W Ustawieniach doszły: Model Whisper + Sprzęt w trybie Podstawowym (z lokalnym statusem pobrania z S6A), Urządzenie wyjściowe audio w Ogólnych, 9 skrótów osi NLE, opt-in kanału Beta (S6B) oraz usunięto martwe `Silence snap` i `mouse_rmb_mode`. Nadal warto rozbić ogromne `settings_dialog.py` i `buttons.py` z pełnym poszanowaniem niezmienników Sekcji 4, 9, 10 i 11.
+- **Co obejmuje:** Okno Ustawień (wyszukiwarka opcji, tryb Podstawowy vs Zaawansowany, płynne przyciemnianie opcji XML/DRT i Chunking, 9 zakładek, eksport/import ustawień, reset domyślnych) oraz biblioteka własnych kontrolek (przełączniki, listy rozwijane, nagrywanie skrótów z natywnymi nazwami na macOS, przycisk Assemble).
+- **Dlaczego to ważne:** `settings_dialog.py` ma ponad 5 tys. linijek, a `buttons.py` blisko 3 tys. - niemal każdy ekran aplikacji z nich korzysta.
+- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Podział `settings_dialog.py` na tematyczne moduły zakładek (z zachowaniem pełnej wstecznej zgodności) znacznie ułatwi przyszły rozwój.
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 15 planu cementowania: Okno Ustawień oraz wspólne własne kontrolki interfejsu (przyciski, przełączniki, listy rozwijane, przechwytywanie skrótów).
+Przeanalizuj punkt 15 planu cementowania (przekalibrowany po 4.2.0 i stabilizacji S2/S5/S6A/S6B): Okno Ustawień (w tym AI Engine ze statusem modelu, Audio Output Device, skróty NLE, kanał Beta) oraz wspólne własne kontrolki interfejsu.
 
 ZASADY PRACY:
 1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
 2. Przeanalizuj dokładnie te pliki:
-   - src/gui/dialogs/settings_dialog.py
-   - src/gui/widgets/buttons.py
-   - src/gui/widgets/delegates.py
-   - src/gui/widgets/labels.py
-   - src/gui/widgets/language_selector.py
-   - src/gui/widgets/layouts.py i splitters.py
+   - src/gui/dialogs/settings_dialog.py i src/gui/dialogs/settings_widgets.py
+   - src/gui/widgets/buttons.py, delegates.py, labels.py, language_selector.py, layouts.py, splitters.py
+   - docs/CEMENTED.md (Sekcje 4, 9, 10, 11 - niezmienniki QMainWindow, 35px wierszy, Apply-only scale, macOS zamykanie, 180ms wyszukiwarka).
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej plikami w pozostałych częściach projektu (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Sprawdź spójność na Windows, Linux i macOS (listy rozwijane w oknach bez ramki, skalowanie 75%-150%, wyszukiwarka ustawień, rozpoznawanie trybów myszki niezależnie od języka UI, skróty Cmd na macOS oraz poprawne blokowanie opcji DRT w zakładce DaVinci Resolve dla darmowej wersji 21.1+ z aktualną dokumentacją).
+3. Sprawdź spójność na Windows, Linux i macOS (listy rozwijane w oknach bez ramki, skalowanie 75%-200%, wyszukiwarka ustawień, skróty Cmd/Option na macOS, blokowanie DRT dla Resolve Free 21.1+ oraz brak powielonej logiki aktualizacji/wsparcia).
 4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
-   (A) Co wygląda dziwnie lub podejrzanie (dlaczego w oknie Ustawień zostały obejścia przy przełączaniu języka na żywo, sprawdzaniu nazw opcji po przetłumaczonym tekście czy kawałku starej logiki aktualizacji)?
-   (B) Co obecnie może się psuć z perspektywy użytkownika (konkretne sytuacje: np. użytkownik na Linuksie lub macOS otwiera listę rozwijaną i lista chowa się za oknem; zmienia 3 ustawienia i klika Anuluj, a mimo to część zmian zostaje albo przy wyszukiwaniu opcji zaawansowanej nie widzi wyniku; ustawia skrót na Macu i zamiast Cmd dostaje dziwny symbol)?
-   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji napisz wyraźnie, co zobaczy i odczuje użytkownik po kliknięciu Zapisz, Anuluj czy wpisaniu hasła w wyszukiwarkę.
+   (A) Co wygląda dziwnie lub podejrzanie (gdzie zostały obejścia lub duplikaty w ogromnym `settings_dialog.py` i `buttons.py`)?
+   (B) Co obecnie może się psuć z perspektywy użytkownika (listy rozwijane, Anuluj vs Zapisz, wyszukiwanie opcji zaawansowanych, skróty na Macu)?
+   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji napisz wyraźnie, co zobaczy i odczuje użytkownik.
 
 Po mojej akceptacji i wdrożeniu: rozbuduj testy w tests/test_settings_and_version.py (uruchom run_tests.py), przetestuj na żywo otwieranie zakładek, wyszukiwarkę, przełącznik XML/DRT i animację przyciemniania, wygeneruj i obejrzyj zrzuty ekranu wszystkich zmienionych zakładek i kontrolek, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 15 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 ```
@@ -663,15 +679,16 @@ Po mojej akceptacji i wdrożeniu: rozbuduj testy w tests/test_settings_and_versi
 
 ---
 
-### 16. Łączność z DaVinci Resolve, mostek dla darmowej wersji 21.1+ i praca całkowicie bez Resolve
+### 16. `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Łączność z DaVinci Resolve, mostek dla darmowej wersji 21.1+ i praca całkowicie bez Resolve
 
+- **Status po 4.2.0:** `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` - W 4.2.0 i Sesji `S5` dodano nieblokujące proxy RPC (`Start/Poll/Cancel`), naprawiono stabilność mostka Lua na macOS i Windows (`loadfile` retry, `SavePrefs()` check, pojedyncze ponowienie w `resolve_bridge.py`, brak dublowanego `GetTimelineInfo`), `export_source_drt` w Bridge i ścisłą izolację trybu plikowego. Ten punkt rozbija ponad 4400-linijkowy `resolve_handler.py` na czysty transport (Native vs Bridge) i operacje na osi.
 - **Co obejmuje:** Automatyczne wykrywanie wersji i edycji DaVinci Resolve (Free przed 21.1, Free 21.1+, Studio, wersja z Mac App Store), wdrażanie skryptów startowych do Resolve, działanie mostka komunikacyjnego (skrypt Lua + skrzynka wymiany plików) dla zablokowanego darmowego Resolve 21.1+ (zgłoszenie `#5`), płynne kolejkowanie skoków odtwarzacza oraz czyste działanie w trybie samodzielnym bez zainstalowanego Resolve.
-- **Dlaczego to ważne:** To najbardziej wrażliwy na zmiany zewnętrzne element aplikacji (aktualizacje DaVinci Resolve potrafią zmieniać blokady i ścieżki). Sam moduł obsługi Resolve ma ponad 3,7 tys. linijek i obsługuje dwa różne sposoby komunikacji (bezpośredni i przez mostek Lua) z osobnymi obejściami dla Windows, macOS i Linuksa.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Moduł łącznika z Resolve trzyma naraz obsługę połączenia, czytanie osi czasu, renderowanie dźwięku i wideo, a nawet ręczne składanie XML na osi. Rozdzielenie samej komunikacji (bezpośrednia vs mostek Lua) od operacji na osiach ułatwi w przyszłości dodanie np. integracji z innymi programami montażowymi.
+- **Dlaczego to ważne:** To najbardziej wrażliwy na zmiany zewnętrzne element aplikacji (aktualizacje DaVinci Resolve potrafią zmieniać blokady i ścieżki).
+- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Rozdzielenie samej komunikacji (bezpośrednia vs mostek Lua) od operacji na osiach ułatwi w przyszłości dodanie integracji z innymi programami montażowymi.
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 16 planu cementowania: Wykrywanie i łączność z DaVinci Resolve, mostek Lua dla darmowej wersji 21.1+ oraz pełna izolacja w trybie bez Resolve.
+Przeanalizuj punkt 16 planu cementowania (przekalibrowany po stabilizacji S5 i Sekcji 11/12): Wykrywanie i łączność z DaVinci Resolve, mostek Lua dla darmowej wersji 21.1+ oraz pełna izolacja w trybie bez Resolve.
 
 ZASADY PRACY:
 1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
@@ -680,73 +697,74 @@ ZASADY PRACY:
    - src/api/resolve_bridge.py
    - setupfiles/BadWords Bridge.lua
    - wykrywanie i wdrażanie skryptów Resolve w src/osdoc.py oraz sprawdzenie wywołań w installer/src/engine.rs
-   - testy odizolowania od Resolve w tests/test_host_env_fixes.py
-   - historyczne zgłoszenie GitHub #5 (`gh issue view 5`) oraz sprawdź otwarte zgłoszenia (`gh issue list --state open`), czy pojawiły się nowe problemy z łącznością Resolve.
+   - testy odizolowania i mostka w tests/test_host_env_fixes.py, tests/test_macos_bridge_search_fixes.py, tests/test_pre420_resolve_and_ui_fixes.py
+   - historyczne zgłoszenie GitHub #5 (`gh issue view 5`) oraz otwarte zgłoszenia (`gh issue list --state open`).
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej plikami w pozostałych częściach projektu (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów; sprawdź też, czy w src/bridge/ nie zostały jakieś puste/stare ślady).
-3. Sprawdź OBOWIĄZKOWO aktualną dokumentację oraz najświeższe zmiany DaVinci Resolve (21.1+, 21.2+, 22+ - lokalne README SDK jeśli jest na dysku oraz aktualne informacje z sieci) oraz spójność między Windows, Linux i macOS (w tym brak Python API i zewnętrznego socketa w darmowym Resolve 21.1+, ograniczenia piaskownicy Lua bez io/ffi/require, współdzielona paczka na macOS dla Free/Studio i wersja z Mac App Store, polskie znaki między Lua a Pythonem, jednoczesny dostęp do pliku na Windowsie).
+3. Sprawdź OBOWIĄZKOWO aktualną dokumentację oraz najświeższe zmiany DaVinci Resolve (21.1+, 21.2+, 22+ - lokalne README SDK jeśli jest na dysku oraz aktualne informacje z sieci) oraz spójność między Windows, Linux i macOS (brak Python API i zewnętrznego socketa w darmowym Resolve 21.1+, ograniczenia piaskownicy Lua bez io/ffi/require, współdzielona paczka na macOS dla Free/Studio i wersja z Mac App Store, polskie znaki między Lua a Pythonem, jednoczesny dostęp do pliku na Windowsie).
 4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
-   (A) Co wygląda dziwnie lub podejrzanie (dlaczego w darmowym Resolve 21.1+ potrzebny jest cały mechanizm skrzynki Lua i odczyt współdzielony na Windowsie - opisz, co użytkownik zobaczyłby na ekranie bez tych obejść)?
-   (B) Co obecnie może się psuć w oczach użytkownika (konkretne scenariusze: np. użytkownik zaktualizował darmowe Resolve do 21.1+/22, w menu ma i BadWords i BadWords Bridge i nie wie co kliknąć; albo podczas długiego renderowania/skoku na osi traci połączenie z mostkiem; na Macu program błędnie zgaduje wersję Free dla Studio i omija szybkie połączenie; albo nazwy klipów z polskimi znakami zniekształcają się w komunikacji)?
-   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji opisz jasno doświadczenie użytkownika (co widzi w menu, jakie okienko podpowiada uruchomienie mostka, co robi program gdy Resolve zostanie zamknięte w trakcie pracy).
+   (A) Co zostało już naprawione w v4.1.2 i stabilizacji S5, a jak najlepiej rozdzielić monolit `resolve_handler.py` na czysty transport i operacje na osi?
+   (B) Co obecnie może się jeszcze psuć w oczach użytkownika (aktualizacja Resolve, menu skryptów, zamknięcie Resolve w trakcie pracy, polskie znaki w nazwach klipów)?
+   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji opisz jasno doświadczenie użytkownika.
 
 Po mojej akceptacji i wdrożeniu: napisz testy symulujące wszystkie tryby (brak Resolve, Free 21.1+, Studio) oraz przetestuj na żywo komunikację mostka (prawdziwy zapis/odczyt pliku request.lua i odpowiedź w stylu Fusion.prefs), wygeneruj i obejrzyj zrzuty ekranu ewentualnych komunikatów połączenia, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 16 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 ```
 
 ---
 
-### 17. Dokładność klatkowa i montaż osi czasu w DaVinci Resolve (XML vs natywny DRT)
+### 17. `[WYMAGA ADAPTACJI]` Dokładność klatkowa i montaż osi czasu w DaVinci Resolve (XML 2.0 Stereo vs natywny DRT)
 
-- **Co obejmuje:** Przeliczanie oznaczonych wycięć na dokładne przedziały co do klatki (w tym ułamkowe klatkaże 23.976, 29.97, 59.94), składanie nowej osi czasu w Resolve domyślną metodą XML (utrzymującą złączone audio i wideo), alternatywną metodą natywnego pliku DRT (dla zachowania kolorów i efektów w Studio), przenoszenie kolorowych markerów na oś czasu oraz bezpieczne sprzątanie duplikatów w Media Pool.
-- **Dlaczego to ważne:** Tutaj każda pomyłka o jedną klatkę albo zły punkt startowy z metadanych nagrania (Broadcast Wave) potrafi rozsynchronizować dźwięk z obrazem pod koniec długiego filmu albo rozciąć niewłaściwy klip na wielościeżkowej osi czasu.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Logika składania osi czasu w Resolve jest rozrzucona między modułem montażowym, silnikiem audio a końcówką dużego pliku łącznika z Resolve. Zgromadzenie matematyki klatek i reguł składania osi w jednym, czystym miejscu zabezpieczy przed rozjazdem między trybami XML i DRT.
+- **Status po 4.2.0:** `[WYMAGA ADAPTACJI]` - Doszły: zapytanie `GetTrackSubType` (prawdziwe 2.0 Stereo w Resolve XML), precyzja `0.0s` z ASR v2 (przy zachowaniu `+133 ms` dla starych `.bws` z 4.1.x), ręczne nadpisania ciszy `meta_silence_overrides`, poszanowanie jawnego wyboru `DRT` (poza Free 21.1+), reguła sąsiedztwa ciszy i `meta_audio_duration` z Sesji `S4`.
+- **Co obejmuje:** Przeliczanie oznaczonych wycięć na dokładne przedziały co do klatki (w tym ułamkowe klatkaże 23.976, 29.97, 59.94), składanie nowej osi czasu w Resolve metodą XML (z 2.0 Stereo i linkowaniem A/V) oraz alternatywną metodą natywnego pliku DRT (dla Studio i Free `< 21.1`), przenoszenie kolorowych markerów na oś czasu oraz bezpieczne sprzątanie duplikatów w Media Pool.
+- **Dlaczego to ważne:** Tutaj każda pomyłka o jedną klatkę albo zły punkt startowy z metadanych nagrania (Broadcast Wave) potrafi rozsynchronizować dźwięk z obrazem albo zniszczyć układ stereo.
+- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Zgromadzenie matematyki klatek i reguł składania osi w jednym czystym miejscu zabezpieczy przed rozjazdem między trybami XML i DRT.
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 17 planu cementowania: Matematyka klatkowa oraz montaż osi czasu w DaVinci Resolve (tryb XML vs tryb DRT, wielościeżkowość, markery, łączenie audio-wideo i Media Pool).
+Przeanalizuj punkt 17 planu cementowania (przekalibrowany po ASR v2, 2.0 Stereo XML i stabilizacji S4/S5): Matematyka klatkowa oraz montaż osi czasu w DaVinci Resolve (tryb XML 2.0 Stereo vs tryb DRT, wielościeżkowość, precyzja 0.0s ASR v2 + 4.1.x compat, `meta_silence_overrides`, markery, łączenie audio-wideo i Media Pool).
 
 ZASADY PRACY:
 1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
 2. Przeanalizuj dokładnie te pliki i testy:
    - src/assembler.py (część DRT, czyszczenie Media Pool, dokładne wyliczanie klatkaży i metadanych startowych)
-   - obliczanie operacji cięć i uruchamianie montażu w src/engine/audio_engine.py
-   - budowanie i importowanie osi czasu przez XML w src/api/resolve_handler.py
+   - obliczanie operacji cięć (z `meta_asr_version == 2`, `meta_silence_overrides`, `meta_audio_duration` i regułą sąsiedztwa ciszy) oraz uruchamianie montażu w src/engine/audio_engine.py
+   - budowanie i importowanie osi czasu przez XML (`GetTrackSubType` 2.0 Stereo) w src/api/resolve_handler.py
    - src/gui/panels/assembly_panel.py oraz panel legendy i montażu w src/gui/main_window.py
-   - testy w tests/test_timeline_cuts.py i tests/test_assembler_xml.py
-   - raport/raport.md (uwaga o rozjechanych cięciach na osi subframowej)
+   - testy w tests/test_timeline_cuts.py, tests/test_assembler_xml.py, tests/test_pre420_resolve_and_ui_fixes.py oraz docs/PO_STANDARDS.md (niezmiennik 2.0 Stereo XML w Resolve 21!).
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej plikami w pozostałych częściach projektu (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
 3. Zweryfikuj aktualną dokumentację DaVinci Resolve 21.1+ / 22+ (wymuszone ominięcie DRT na korzyść XML w darmowym Resolve 21.1+, ograniczenia ImportTimelineFromFile dla DRT vs XML) oraz sprawdź spójność między Windows, Linux i macOS dla skrajnych osi czasu (ułamkowe klatkaże 23.976/29.97/59.94, przesunięcia kodu czasowego np. 01:00:00:00, wiele ścieżek audio i wideo, klipy złożone / napisy / przejścia, polskie znaki w nazwach klipów).
 4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
-   (A) Co wygląda dziwnie lub podejrzanie (jakie obejścia przy łataniu plików DRT, ukrywaniu migotania Resolve przy imporcie czy sprzątaniu Media Pool są używane i co zepsułoby się w montażu użytkownika bez nich)?
-   (B) Co obecnie może się psuć w gotowym montażu użytkownika (konkretne scenariusze z raportów i praktyki: np. użytkownik montuje godzinny wywiad 29.97 fps i pod koniec filmu dźwięk wyprzedza ruch ust; w darmowym Resolve 21.1+ czeka 30 sekund zanim program przejdzie z DRT na XML; na wielościeżkowej osi znika lub przycina mu ścieżkę z muzyką w tle; albo po montażu w Media Pool zostają dziesiątki zduplikowanych klipów)?
-   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji wyjaśnij dokładnie, jak będzie wyglądać zmontowana oś czasu w DaVinci Resolve (puste luki, ścieżki z muzyką, klipy złożone, markery).
+   (A) Co wygląda dziwnie lub podejrzanie (jakie obejścia przy łataniu plików DRT, ukrywaniu migotania Resolve przy imporcie, 2.0 Stereo XML czy sprzątaniu Media Pool są używane i co zepsułoby się w montażu użytkownika bez nich)?
+   (B) Co obecnie może się psuć w gotowym montażu użytkownika (godzinny wywiad 29.97 fps, darmowe Resolve 21.1+, ścieżka muzyki w tle, duplikaty w Media Pool)?
+   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji wyjaśnij dokładnie, jak będzie wyglądać zmontowana oś czasu w DaVinci Resolve.
 
 Po mojej akceptacji i wdrożeniu: rozbuduj testy dokładności klatkowej i wygenerowanych osi (tests/ + run_tests.py), zweryfikuj na żywo strukturę realnie wygenerowanych plików XML/DRT i przejść na osi czasu, jeśli zmienisz panel montażu - wygeneruj i obejrzyj zrzuty ekranu, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 17 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 ```
 
 ---
 
-### 18. Eksport dla innych programów montażowych w trybie niezależnym (XML, FCPXML, OTIO, EDL i cięcie pliku)
+### 18. `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Eksport dla innych programów montażowych w trybie niezależnym (XML, FCPXML, OTIO, EDL i cięcie pliku)
 
-- **Co obejmuje:** Okno eksportu w trybie bez DaVinci Resolve: wykrywanie domyślnego klatkażu i rozdzielczości wrzuconych plików, generowanie osi czasu dla Premiere Pro, Final Cut Pro, Resolve i innych programów (FCP7 XML, FCPXML, OTIO, EDL) wskazujących zawsze oryginalne pliki (nigdy lekkie wideo podglądu 360p) oraz opcjonalne bezpośrednie wycinanie do gotowego pliku audio/wideo bez programu montażowego.
-- **Dlaczego to ważne:** Tryb niezależny to główna nowość wersji 4.0. Każdy z tych formatów ma własne wymagania dotyczące ścieżek dyskowych, czasu startowego nagrania i zgodności z innymi programami montażowymi (szczególnie na Windowsie vs macOS ze względu na format adresów plików). Dodatkowo w oknie eksportu została awaryjna emotka tekstu i powielony mechanizm podpowiedzi „(i)”.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Cztery różne formaty eksportu w jednym długim pliku dzielą wspólną logikę klatek i czasu startowego, którą warto wyraźnie ujednolicić, aby dodanie w przyszłości kolejnego formatu eksportu (np. napisów SRT) było proste i bez powielania obliczeń.
+- **Status po 4.2.0:** `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` - W 4.2.0 i Sesji `S4` wdrożono FCPXML `1.8`, BWF `tc_frames` w OTIO, `* SOURCE FILE:` w EDL, auto-konwersję `.ogg`/`.opus`/`.wma` -> `.wav` w `QThread` oraz poprawne rozdzielanie Stereo -> 2x Mono przy `Preserve original audio tracks` (bez psucia 2.0 Stereo). Punkt 18 ujednolica wspólną matematykę między 4 formatami oraz cementuje bezpośrednie cięcie pliku FFmpeg (w tym mieszane FPS/rozdzielczości).
+- **Co obejmuje:** Okno eksportu w trybie bez DaVinci Resolve: wykrywanie domyślnego klatkażu i rozdzielczości wrzuconych plików, generowanie osi czasu dla Premiere Pro, Final Cut Pro, Resolve i innych programów (FCP7 XML, FCPXML, OTIO, EDL) wskazujących zawsze oryginalne pliki (nigdy lekkie wideo podglądu 360p), konwersja nieobsługiwanego audio oraz bezpośrednie wycinanie do gotowego pliku audio/wideo bez programu montażowego.
+- **Dlaczego to ważne:** Tryb niezależny musi gwarantować bezbłędne ścieżki dyskowe, kod czasowy i zgodność z każdym dużym programem NLE na Windows, macOS i Linux.
+- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Ujednolicenie wspólnej logiki klatek i czasu startowego dla 4 formatów ułatwi w przyszłości dodanie kolejnych formatów eksportu (np. napisów SRT).
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 18 planu cementowania: Eksport w trybie samodzielnym (FCP7 XML, FCPXML, OTIO, EDL), bezpośrednie cięcie pliku medialnego oraz okno dialogowe eksportu.
+Przeanalizuj punkt 18 planu cementowania (przekalibrowany po stabilizacji S4): Eksport w trybie samodzielnym (FCP7 XML Stereo/Mono, FCPXML 1.8, OTIO BWF, EDL, auto-konwersja .ogg/.opus/.wma -> .wav), bezpośrednie cięcie pliku medialnego oraz okno dialogowe eksportu.
 
 ZASADY PRACY:
 1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
 2. Przeanalizuj dokładnie te pliki:
    - src/gui/dialogs/export_dialog.py
-   - generatory formatów FCP7 XML, OTIO, FCPXML, EDL oraz bezpośrednie cięcie bezstratne/FFmpeg w src/assembler.py
+   - generatory formatów FCP7 XML, OTIO, FCPXML, EDL, `convert_nle_incompatible_clips_to_wav` oraz bezpośrednie cięcie bezstratne/FFmpeg w src/assembler.py
    - przygotowanie przepisu cięcia i wykonanie w src/engine/audio_engine.py
    - wywołanie okna eksportu i montażu w trybie plikowym w src/gui/main_window.py
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej plikami w pozostałych częściach projektu (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Sprawdź spójność między Windows, Linux i macOS oraz zgodność wygenerowanych plików z aktualnym DaVinci Resolve 21.1+, Premiere Pro i Final Cut Pro (ścieżki ze spacjami, polskimi znakami i literami dysków Windowsa, wieloklipowa kolejka o różnych parametrach, przypadek braku biblioteki OTIO).
+3. Sprawdź spójność między Windows, Linux i macOS oraz zgodność wygenerowanych plików z aktualnym DaVinci Resolve 21.1+, Premiere Pro i Final Cut Pro (ścieżki ze spacjami, polskimi znakami i literami dysków Windowsa, wieloklipowa kolejka o różnych parametrach, przypadek braku biblioteki OTIO, wielostrumieniowe pliki OBS).
 4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
-   (A) Co wygląda dziwnie lub podejrzanie (dlaczego w formatach eksportu są obejścia ścieżek, powielone fragmenty podpowiedzi czy zapasowa emotka w oknie eksportu - i gdzie na ekranie widać te pozostałości)?
-   (B) Co obecnie może się psuć dla użytkownika (konkretne scenariusze: np. użytkownik na Windowsie eksportuje montaż z folderu o polskiej nazwie, otwiera XML w DaVinci Resolve albo Premiere i program widzi „Media Offline” lub co gorsza podpina lekkie wideo podglądu 360p zamiast oryginału; albo wrzuca klipy 30 fps i 60 fps do kolejki i bezpośrednie cięcie wywala się w połowie)?
+   (A) Co zostało już załatane w S4, a jakie obejścia/duplikaty w 4 generatorach eksportu warto teraz ujednolicić?
+   (B) Co obecnie może się jeszcze psuć dla użytkownika (polskie nazwy folderów w URL XML, kolejka klipów 30 fps + 60 fps przy bezpośrednim cięciu, brak biblioteki OTIO)?
    (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji wskaż wprost, co zobaczy użytkownik w oknie eksportu i co otworzy potem w swoim programie montażowym.
 
 Po mojej akceptacji i wdrożeniu: napisz testy dla wszystkich formatów (XML, FCPXML, OTIO, EDL) w tests/ + run_tests.py, przetestuj na żywo generowanie realnych plików eksportu i cięcie FFmpeg na próbce wideo, wygeneruj i obejrzyj zrzuty ekranu okna eksportu, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 18 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
@@ -754,15 +772,16 @@ Po mojej akceptacji i wdrożeniu: napisz testy dla wszystkich formatów (XML, FC
 
 ---
 
-### 19. Zapis projektu (`.bws`), autozapis, odzyskiwanie po awarii i okno niezapisanych zmian
+### 19. `[WYMAGA ADAPTACJI]` Zapis projektu (`.bws`), autozapis, odzyskiwanie po awarii i okno niezapisanych zmian
 
-- **Co obejmuje:** Zapisywanie i otwieranie plików projektu BadWords (`.bws` zawierających transkrypcję, kolory, ustawienia i opcjonalnie zapakowane audio lub kopię osi), działanie automatycznego zapisu w tle, odtwarzanie sesji po niespodziewanym zamknięciu programu oraz pytanie o niezapisane zmiany przy zamykaniu lub czyszczeniu projektu.
-- **Dlaczego to ważne:** Użytkownik po godzinie pracy nad montażem absolutnie nie może stracić oznaczonych cięć przy awarii prądu albo przypadkowym zamknięciu. Z drugiej strony przestarzałe pliki autozapisu albo zbyt wolne wczytywanie wielkich projektów z dysku potrafią zablokować ekran albo pytać o odzyskanie już po zwykłym, czystym zamknięciu aplikacji.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Otwieranie i zapisywanie projektu wisi w trzech miejscach naraz (menedżer autozapisu, moduł preferencji i spory fragment okna głównego do wczytywania w tle). Zebranie formatu projektu `.bws` i reguł „czy projekt ma niezapisane zmiany” w jednym czystym miejscu ułatwi dodawanie kolejnych informacji do pliku projektu w przyszłości.
+- **Status po 4.2.0:** `[WYMAGA ADAPTACJI]` - Format `.bws` przenosi teraz nowe pola ASR v2 i osi NLE (`meta_asr_version`, `meta_audio_duration`, `meta_silence_overrides`, `manual_locked_*`, `manual_edited_*`, `manual_text_edited`, `orig_start`/`orig_end`). Sesje `S2`/`S3`/`S5` załatały cache FLAC w autozapisie, przecieki sesji przy otwieraniu `.bws`, zachowanie `clips_info`/`_is_hallucination` i `export_source_drt` w Bridge; Punkt 19 ujednolica format `.bws`, czyste odzyskiwanie i przenoszenie projektów między komputerami.
+- **Co obejmuje:** Zapisywanie i otwieranie plików projektu BadWords (`.bws` zawierających transkrypcję, kolory, kłódki, ręczne bloki ciszy, ustawienia i opcjonalnie zapakowane audio lub kopię osi), działanie automatycznego zapisu w tle, odtwarzanie sesji po niespodziewanym zamknięciu programu oraz pytanie o niezapisane zmiany.
+- **Dlaczego to ważne:** Użytkownik po godzinie pracy nad montażem absolutnie nie może stracić oznaczonych cięć ani kłódek, a stare `.bws` z `4.1.x` muszą otwierać się bez rozjazdu czasowego.
+- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Zebranie schematu `.bws` i reguł „czy projekt ma niezapisane zmiany” w jedno miejsce ułatwi dodawanie kolejnych metadanych w przyszłości.
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 19 planu cementowania: Zapis i otwieranie projektów (.bws), autozapis w tle, odzyskiwanie po awarii oraz wykrywanie niezapisanych zmian.
+Przeanalizuj punkt 19 planu cementowania (przekalibrowany po ASR v2 i stabilizacji S2/S3/S5): Zapis i otwieranie projektów (.bws z nowymi polami ASR v2/kłódek/ciszy oraz pełną kompatybilnością wsteczną 4.1.x), autozapis w tle (z cache FLAC), odzyskiwanie po awarii oraz wykrywanie niezapisanych zmian.
 
 ZASADY PRACY:
 1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
@@ -775,7 +794,7 @@ ZASADY PRACY:
 3. Sprawdź spójność między Windows, Linux i macOS (duże archiwa `.bws` z osadzonym audio, bezpieczne atomowe zapisywanie żeby awaria prądu w połowie nie zniszczyła starego pliku, przenoszenie `.bws` na inny komputer, działanie w trybie lokalnym vs w Resolve - w tym zapasowe `source.xml` dla darmowego Resolve 21.1+ zamiast DRT).
 4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
    (A) Co wygląda dziwnie lub podejrzanie (jakie skróty siedzą przy pakowaniu plików `.bws`, rozpoznawaniu czystego zamknięcia programu czy ratowaniu osi z darmowego Resolve 21.1+)?
-   (B) Co obecnie może się psuć w oczach użytkownika (konkretne scenariusze: np. użytkownik kończy godzinny montaż, zamyka czysto program, otwiera następnego dnia i znów dostaje pytanie o odzyskanie starej sesji; albo pokolorował 50 słów, zamyka krzyżykiem i program nie ostrzega przed utratą zmian; albo wysyła `.bws` koledze na inny komputer i po otwarciu program nie potrafi odnaleźć wideo)?
+   (B) Co obecnie może się psuć w oczach użytkownika (fałszywe okno odzyskiwania po czystym zamknięciu, brak ostrzeżenia po ręcznym przesunięciu granicy słowa/ciszy, przenoszenie `.bws` na inny komputer)?
    (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji opisz jasno, kiedy program zapyta o zapis, co trafi do `.bws` i kiedy pokaże okno odzyskiwania.
 
 Po mojej akceptacji i wdrożeniu: napisz testy zapisu/odczytu/odzyskiwania (tests/ + run_tests.py), przetestuj na żywo pełny zapis, rozpakowanie i symulację nagłego przerwania na realnym pliku `.bws`, wygeneruj i obejrzyj zrzuty ekranu okna niezapisanych zmian oraz odzyskiwania sesji, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 19 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
@@ -789,45 +808,47 @@ Po mojej akceptacji i wdrożeniu: napisz testy zapisu/odczytu/odzyskiwania (test
 
 ---
 
-### 20. Nowoczesny instalator, uruchamiacze (launchery) i porządek ze starym instalatorem
+### 20. `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Nowoczesny instalator, uruchamiacze (launchery) i porządek ze starym instalatorem
 
-- **Co obejmuje:** Cała ścieżka instalacji, naprawy, przenoszenia, resetowania i odinstalowywania BadWords na Windowsie, Linuksie i macOS: skrypty startowe wklejane do terminala, graficzny/terminalowy instalator w Rust, pobieranie FFmpeg i Pythona, budowanie skrótów systemowych i własnych uruchamiaczy aplikacji (w tym obsługa spacji i znaków narodowych w ścieżkach ze zgłoszenia `#18`) oraz relacja do ogromnego starego instalatora w Pythonie, który wciąż leży w repozytorium.
-- **Dlaczego to ważne:** Obecnie w repozytorium istnieją równolegle **dwa** ponad 4-tysięczne systemy instalacyjne (nowy w Rust oraz stary w Pythonie). Utrzymywanie dwóch niezależnych kopii tej samej logiki powoduje rozjazdy, jak choćby problemy z pobieraniem FFmpeg na macOS lub różne zachowanie przy przenoszeniu folderu.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Wymaga jasnej decyzji, czy stary instalator w Pythonie jest jeszcze w ogóle potrzebny jako zapas, czy można go bezpiecznie wycofać/zarchiwizować, a sam kod instalatora w Rust podzielić na mniejsze, czytelne części.
+- **Status po 4.2.0:** `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` - W Sesjach `S6A`/`S6B` wdrożono spójną migrację ASR v2 (`HardwareTier::VulkanGpu`, `whisper-server`), weryfikację VC++ `>= 14.40`, pin `PySide6` na macOS `< 14.4`, wsparcie Intel Mac `x86_64`, czyszczenie starych pakietów/modeli, białą listę w `setup.py`, pre-download modeli oraz etykiety Beta/Latest. Punkt 20 domyka strategiczną decyzję o wycofaniu/archiwizacji starego `setup.py`, rozbicie ogromnego `installer/src/engine.rs`, buildy Universal macOS i Gatekeeper/SmartScreen.
+- **Co obejmuje:** Cała ścieżka instalacji, naprawy, przenoszenia, resetowania i odinstalowywania BadWords na Windows, Linux i macOS: skrypty rozruchowe, graficzny/terminalowy instalator w Rust, pobieranie FFmpeg i Pythona, budowanie skrótów systemowych i własnych uruchamiaczy (`#18`) oraz przyszłość starego `setup.py`.
+- **Dlaczego to ważne:** Utrzymywanie dwóch ponad 4-tysięcznych instalatorów (Rust + `setup.py`) mnoży koszty i ryzyko rozjazdów przy kolejnych zmianach zależności.
+- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Podział `installer/src/engine.rs` na mniejsze moduły oraz jasna rola (lub wycofanie) starego instalatora Python.
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 20 planu cementowania: Proces instalacji, naprawy, przenoszenia i odinstalowania BadWords, uruchamiacze aplikacji oraz kwestia współistnienia nowego instalatora i starego skryptu instalacyjnego.
+Przeanalizuj punkt 20 planu cementowania (przekalibrowany po stabilizacji S6A/S6B): Proces instalacji, naprawy, przenoszenia i odinstalowania BadWords (ASR v2, pre-download, VC++ >= 14.40, macOS < 14.4 i Intel Mac), uruchamiacze aplikacji oraz kwestia współistnienia nowego instalatora w Rust i starego `setupfiles/setup.py`.
 
 ZASADY PRACY:
 1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
 2. Przeanalizuj dokładnie te obszary:
    - installer/src/ (main.rs, engine.rs, state.rs, dialogs.rs, i18n.rs, os/windows.rs, os/linux.rs, os/macos.rs, os/mod.rs)
-   - setupfiles/setup.py (sprawdź, kto i kiedy jeszcze z niego korzysta!)
+   - setupfiles/setup.py (sprawdź, kto i kiedy jeszcze z niego korzysta po S6A/S6B!)
    - skrypty rozruchowe: setupfiles/windows-setup.ps1, setupfiles/linux-setup.sh, setupfiles/mac-setup.sh
    - natywne uruchamiacze i ikony: setupfiles/windows/, setupfiles/linux/, setupfiles/macos/, setupfiles/pe_patcher.py
-   - raport/logi_macOS_prawdopodobnie_blad_pobierania_ffmpega.log oraz zgłoszenie GitHub #18 (`gh issue view 18` - uruchamianie `BadWords.exe` i błąd ścieżki)
+   - raport/logi_macOS_prawdopodobnie_blad_pobierania_ffmpega.log oraz zgłoszenie GitHub #18 (`gh issue view 18`).
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej plikami w pozostałych częściach projektu (zwłaszcza w .github/workflows/, README.md i src/ - nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Sprawdź spójność między Windows, Linux i macOS (blokady SmartScreen/Smart App Control i Apple Gatekeeper, zamykanie okna terminala po uruchomieniu instalatora, pobieranie FFmpeg na wszystkie architektury w tym Apple Silicon, wdrażanie skryptów do aktualnego DaVinci Resolve 21.1+ - `BadWords Bridge.lua` + nieszkodliwe `BadWords.py` przy współdzielonej paczce na macOS, skróty na pulpicie/w menu oraz bezpieczne usuwanie bez kasowania cudzych folderów).
+3. Sprawdź spójność między Windows, Linux i macOS (blokady SmartScreen/Smart App Control i Apple Gatekeeper, zamykanie okna terminala po uruchomieniu instalatora, pobieranie FFmpeg na wszystkie architektury, wdrażanie skryptów do aktualnego DaVinci Resolve 21.1+, skróty na pulpicie/w menu oraz bezpieczne usuwanie bez kasowania cudzych folderów).
 4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
-   (A) Co wygląda dziwnie lub podejrzanie (dlaczego w repozytorium nadal siedzą dwa osobne instalatory, ręczne łaty programów startowych czy ścieżki awaryjne i czy usunięcie starego instalatora komukolwiek dziś zaszkodzi)?
-   (B) Co obecnie może się psuć dla nowego użytkownika (konkretne scenariusze: np. użytkownik na Macu odpala instalator i dostaje błąd pobierania FFmpeg z logów; na Linuksie wkleja komendę z README i zostaje wiszące czarne okno terminala; po aktualizacji ze starej wersji v3 skrót nadal odpala popsute ścieżki; albo instalator w Rust robi coś inaczej niż sam program przy wykrywaniu Resolve 21.1+)?
-   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji wskaż konkretną różnicę w doświadczeniu instalującego użytkownika (stary instalator, przenoszenie folderu, pobieranie Pythona).
+   (A) Co zostało już wyprostowane w S6A/S6B, a co nadal jest zdublowane między Rust i `setup.py` - czy usunięcie/zarchiwizowanie starego instalatora komukolwiek dziś zaszkodzi?
+   (B) Co obecnie może się jeszcze psuć dla nowego użytkownika (przenoszenie folderu, naprawa, odinstalowanie, Gatekeeper/SmartScreen)?
+   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji wskaż konkretną różnicę w doświadczeniu instalującego użytkownika.
 
 Po mojej akceptacji i wdrożeniu: sprawdź budowanie i testy instalatora (`cargo check && cargo test` w installer/ + `run_tests.py`), przetestuj na żywo działanie binarnego instalatora/uruchamiaczy na bezpiecznym folderze testowym (i sprawdź wizualnie okno instalatora na zrzucie ekranu jeśli zmienisz GUI), wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 20 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 ```
 
 ---
 
-### 21. Jedna, spójna ścieżka aktualizacji aplikacji i usunięcie powielonych skryptów
+### 21. `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Jedna, spójna ścieżka aktualizacji aplikacji i usunięcie powielonych skryptów
 
-- **Co obejmuje:** Cały mechanizm sprawdzania nowych wersji i aktualizowania BadWords: ciche aktualizacje w tle z okna głównego i przy starcie, ręczne aktualizowanie z okna powiadomienia o nowej wersji, osobny przycisk aktualizacji w karcie Ustawień, okno informacji po przejściu z wersji 3.x na 4.0, a także sprawdzenie powielonych skryptów aktualizacji leżących w kilku różnych folderach repozytorium.
-- **Dlaczego to ważne:** W tej chwili ścieżka aktualizacji jest rozproszona po aż 5 miejscach w aplikacji i przynajmniej 3 miejscach wśród skryptów aktualizacji (w głównym folderze skryptów, w podfolderze ze starszymi plikami oraz w osobnym folderze aktualizatorów). Taki układ bardzo łatwo prowadzi do sytuacji z raportu testera, gdzie aktualizacja ze starszej wersji zostawiła zepsute środowisko lub stare pliki.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Sprowadzenie pobierania i odpalania aktualizacji do jednego wspólnego mechanizmu (zamiast osobnych kopii przy starcie, w oknie aktualizacji i w oknie Ustawień) radykalnie zmniejszy ryzyko zepsucia działania po wydaniu kolejnej wersji.
+- **Status po 4.2.0:** `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` - Cały blok obsługi wersji **Beta / Pre-release** (punkty a-e: opt-in w Ustawieniach, osobne okno bety, etykiety w instalatorze Rust/CLI, sortowanie wersji, blokada prerelease w GitHub Actions i `sync-website.yml`) oraz migracja ASR v2/pre-download w `updater.py` zostały wdrożone w Sesjach `S6A`/`S6B`. Punkt 21 domyka scalenie 5 rozproszonych ścieżek aktualizacji w aplikacji w jeden wspólny mechanizm, usunięcie martwych skryptów (`updaters/`, `setupfiles/legacy/`, `setupfiles/update-*.{bat,sh}`) oraz całkowite wyeliminowanie ryzyka podmiany plików w locie na działającym Windows.
+- **Co obejmuje:** Ujednolicenie sprawdzania nowych wersji i aktualizowania BadWords (ciche aktualizacje w tle, okno powiadomienia, przycisk w Ustawieniach, migracja 3.x -> 4.x) oraz posprzątanie powielonych historycznych skryptów aktualizujących.
+- **Dlaczego to ważne:** Jedna wspólna ścieżka aktualizacji eliminuje ryzyko, że aktualizacja z Ustawień zadziała inaczej niż okienko przy starcie lub przerwie podmianę plików przy zamknięciu okna.
+- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Sprowadzenie pobierania i odpalania aktualizacji do jednego modułu oraz usunięcie `updaters/` i `setupfiles/legacy/`.
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 21 planu cementowania: Ujednolicenie całego systemu aktualizacji aplikacji oraz posprzątanie powielonych skryptów aktualizujących.
+Przeanalizuj punkt 21 planu cementowania (przekalibrowany po stabilizacji S6A/S6B, w której wdrożono już obsługę Beta/Pre-release i migrację ASR v2): Ujednolicenie całego systemu aktualizacji aplikacji w jeden mechanizm, bezpieczna podmiana plików na działającym Windows oraz posprzątanie powielonych skryptów aktualizujących.
 
 ZASADY PRACY:
 1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
@@ -838,35 +859,29 @@ ZASADY PRACY:
    - automatyczne sprawdzanie i ciche aktualizacje w src/main.py oraz src/gui/main_window.py
    - wbudowany przycisk i kod aktualizacji w src/gui/dialogs/settings_dialog.py
    - setupfiles/update-windows.bat, setupfiles/update-linux.sh, setupfiles/update-mac.sh, setupfiles/legacy/, oraz cały folder updaters/
-   - raport/raport.md (zgłoszenie testera po aktualizacji z wersji 3 do 4)
+   - raport/raport.md (zgłoszenie testera po aktualizacji z wersji 3 do 4).
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej plikami w pozostałych częściach projektu oraz w .github/workflows/ (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Sprawdź spójność między Windows, Linux i macOS (zabezpieczenie przy wyłączonej samoaktualizacji, brak certyfikatów na starszych maszynach, uprawnienia plików po podmianie, odświeżenie skryptów dla aktualnego DaVinci Resolve 21.1+ po aktualizacji oraz przejście z wersji 3.x do 4.x).
+3. Sprawdź spójność między Windows, Linux i macOS (zachowując w 100% obsługę kanału Beta/Pre-release z S6B, zabezpieczenie przy wyłączonej samoaktualizacji z Punktu 4, odświeżenie skryptów Resolve 21.1+ oraz bezpieczną podmianę bez blokad DLL na Windows).
 4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
-   (A) Co wygląda dziwnie lub podejrzanie (w ilu miejscach dziś siedzą osobne kopie aktualizacji i stare skrypty - i który użytkownik wciąż mógłby przez przypadek w nie trafić)?
-   (B) Co obecnie może się psuć u użytkownika (konkretne scenariusze z raportu testera: np. użytkownik klika Aktualizuj na wersji v3 zamiast świeżej instalacji i po restarcie ma mieszankę starych plików z nowymi oraz nieuruchamiającą się aplikację; zamyka okno a aktualizacja w tle przerywa pliki w połowie; albo klika Sprawdź aktualizacje w Ustawieniach i zachowuje się to inaczej niż okienko przy starcie)?
-   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji wskaż wprost, jak ma wyglądać aktualizacja dla użytkownika (automatyczna vs ręczna, usuwanie starych folderów aktualizacji, okno powitalne po przejściu z v3).
-
-DODATKOWO - obsługa wersji BETA / PRERELEASE (pomysł po wydaniu 4.2.0 BETA; dziś GitHub `/releases/latest` pomija prerelease, więc aplikacja i Python CLI w ogóle nie widzą bety, a instalator Rust pokazuje betę jako zielone LATEST):
-   (a) W aplikacji (src/gui/dialogs/update_dialog.py) i w fallbacku Python CLI (setupfiles/updater.py) dodaj wykrywanie bety (np. osobne zapytanie do `/releases` z flagą `prerelease`), ale tylko dla użytkowników, którzy sami to włączą w Ustawieniach (opcja typu "Powiadamiaj też o wersjach beta"); domyślnie nadal tylko stabilne wydania.
-   (b) Okno aktualizacji dla bety ma wyglądać inaczej (wyraźna plakietka BETA, ostrzeżenie że wersja nie jest stabilna) i mieć link do release notes na GitHubie.
-   (c) Instalator Rust (installer/src/engine.rs, fetch_git_versions): oznaczaj prerelease etykietą PRERELEASE/BETA, a zielone LATEST i domyślne zaznaczenie ma dostawać zawsze najnowsze STABILNE wydanie, nawet jeśli beta jest nowsza.
-   (d) Test: wersje `4.1.2 < 4.2.0-beta < 4.2.0` (sortowanie już działa w update_dialog._parse_version; sprawdź też setupfiles/updater.py i Rust).
-   (e) Workflow GitHub: jedno wydanie powinno dawać jeden build i jedną synchronizację strony (usunąć `created` z typów release, dodać `concurrency` w build-installer.yml i sync-website.yml); sprawdzić, czy sync-website nie ustawia wersji bety na stronie pobierania.
+   (A) Ile osobnych kopii logiki aktualizacji i starych skryptów nadal zostało w repozytorium po S6A/S6B i kto mógłby w nie jeszcze trafić?
+   (B) Co obecnie może się psuć u użytkownika (zamykanie okna podczas cichej aktualizacji, rozbieżność między Ustawieniami a oknem startowym, blokady plików na Windows)?
+   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji wskaż wprost, jak ma wyglądać aktualizacja dla użytkownika.
 
 Po mojej akceptacji i wdrożeniu: napisz testy sprawdzania wersji i aktualizacji (tests/ + run_tests.py), przetestuj na żywo ścieżkę sprawdzania nowej wersji i dialogów aktualizacji/migracji, wygeneruj i obejrzyj zrzuty ekranu okien aktualizacji i migracji v4, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 21 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 ```
 
 ---
 
-### 22. Telemetria, zgłaszanie błędów z logami oraz automatyczne testy i kontrola wydań
+### 22. `[BEZ ZMIAN]` Telemetria, zgłaszanie błędów z logami oraz automatyczne testy i kontrola wydań
 
-- **Co obejmuje:** Okno pytania o zgodę na anonimową telemetrię, wysyłanie jednorazowego sygnału wersji i systemu, zakładka wsparcia i zgłaszania błędów (wysyłanie opisu, zrzutów i paczki logów bez zewnętrznych ciężkich bibliotek), a także główny zestaw testów automatycznych i automatyczne sprawdzanie instalatora w chmurze (GitHub Actions).
+- **Status po 4.2.0:** `[BEZ ZMIAN]` - Założenia bez zmian, z dopięciem pełnej bramki CI obejmującej testy aplikacji (w tym ASR v2, pre-download, blokadę prerelease) obok testów instalatora.
+- **Co obejmuje:** Okno pytania o zgodę na anonimową telemetrię, wysyłanie jednorazowego sygnału wersji i systemu, zakładka wsparcia i zgłaszania błędów (wysyłanie opisu, zrzutów i paczki logów bez zewnętrznych ciężkich bibliotek), a także główny zestaw testów automatycznych i automatyczne sprawdzanie aplikacji oraz instalatora w chmurze (GitHub Actions).
 - **Dlaczego to ważne:** Dzięki dobremu zbieraniu zgłoszeń od użytkowników i automatycznym testom na wszystkich trzech systemach od razu wyłapiesz problem po każdej zmianie, zanim trafi on do ludzi. Dodatkowo automatyczne testy instalatora i aplikacji są Twoją „polisą ubezpieczeniową” dla wszystkich zacementowanych modułów.
 - **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Formularz zgłaszania błędów leży głęboko w pliku okna Ustawień, a zasady działania telemetrii w silniku preferencji. Wydzielenie formularza kontaktu oraz pilnowanie, by automatyczne testy w chmurze obejmowały też najważniejsze testy całej aplikacji (a nie tylko instalator), domknie cały proces cementowania.
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 22 planu cementowania: Zgoda na telemetrię, wysyłanie zgłoszeń błędów, główny system testów oraz automatyczne testy na GitHubie.
+Przeanalizuj punkt 22 planu cementowania: Zgoda na telemetrię, wysyłanie zgłoszeń błędów, główny system testów oraz automatyczne testy na GitHubie (w tym testy aplikacji, ASR v2 i kontrola wydań).
 
 ZASADY PRACY:
 1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
@@ -875,13 +890,13 @@ ZASADY PRACY:
    - wysyłanie telemetrii w src/engine/preferences.py i wywołanie w src/gui/main_window.py
    - zakładka wsparcia i zgłaszania błędów (w tym pakowanie logów i zrzutów ekranu) w src/gui/dialogs/settings_dialog.py
    - run_tests.py i cały folder tests/
-   - .github/workflows/build-installer.yml oraz .github/workflows/installer_test.yml
+   - .github/workflows/build-installer.yml, .github/workflows/installer_test.yml oraz .github/workflows/sync-website.yml
    - przejrzyj przez `gh issue list --state open`, czy zostały jeszcze jakiekolwiek otwarte zgłoszenia wymagające podpięcia do automatyzacji testów lub zamknięcia.
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej plikami w pozostałych częściach projektu (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
 3. Sprawdź spójność między Windows, Linux i macOS (otwieranie folderu z logami na każdym systemie, działanie bez dodatkowych bibliotek sieciowych i certyfikatów, zgodność komunikatów telemetrii we wszystkich językach bez emoji).
 4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA I WŁAŚCICIELA PRODUKTU:
    (A) Co wygląda dziwnie lub podejrzanie (jakie obejścia sieciowe, limity wysyłania albo luki w automatach testowych na GitHubie tu występują)?
-   (B) Co obecnie może się psuć w praktyce (konkretne scenariusze: np. użytkownik ma problem, otwiera Kontakt, wysyła zgłoszenie i paczka przekracza limit serwera lub zawiera wrażliwe nazwy ścieżek; na Linuksie klika Otwórz folder logów i nic się nie otwiera; albo ktoś wprowadza zmianę w kodzie, testy instalatora przechodzą, a zepsucie aplikacji nie blokuje wydania)?
+   (B) Co obecnie może się psuć w praktyce (konkretne scenariusze: np. paczka logów przekracza limit serwera lub zawiera wrażliwe ścieżki; przycisk Otwórz folder logów na Linuksie; zepsucie aplikacji nie blokuje wydania w CI)?
    (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji opisz jasno, co użytkownik widzi przy wysyłaniu zgłoszenia/telemetrii i co blokuje automat na GitHubie.
 
 Po mojej akceptacji i wdrożeniu: uzupełnij testy (tests/ + run_tests.py), przetestuj na żywo pakowanie raportu i jego format wysyłki (oraz otwieranie logów), wygeneruj i obejrzyj zrzuty ekranu okna telemetrii i wsparcia, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 22 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
@@ -891,7 +906,15 @@ Po mojej akceptacji i wdrożeniu: uzupełnij testy (tests/ + run_tests.py), prze
 
 ## Wskazówka końcowa dotycząca kolejności pracy
 
-- **Kolejność ma znaczenie:** Zacznij od Etapu 1 i 2 (fundamenty startu, pliki danych, silnik audio/AI) oraz Punktu 10A-10C (odchudzenie głównego okna) przed głębokim grzebaniem w ekranach edytora i montażu - dzięki temu kolejne sesje będą znacznie szybsze i bezpieczniejsze.
+- **Zatwierdzona kolejność prac (po audycie `4.2.0-beta`):**
+  1. **Najpierw pełna stabilizacja i zacementowanie `4.2.0`** według [docs/STABILIZATION_420_PLAN.md](docs/STABILIZATION_420_PLAN.md):
+     `S0 -> S1A -> S1B -> S2 -> S3 -> S4 -> S5 -> S6A -> S6B -> S8`
+  2. **Po wydaniu stabilnego `4.2.0` - wznowienie cementowania w zatwierdzonej kolejności:**
+     - **Szybkie odchudzenie rdzenia i zamknięcie `#20`:** `10A -> 12B -> 10B -> 10C`
+     - **Etap 2 (audio, AI, tekst):** `5 -> 6 -> 7 -> 8 -> 9`
+     - **Etap 3 (ekrany, edytor, odtwarzacz, ustawienia):** `11 -> 12A -> 13 -> 14 -> 15`
+     - **Etap 4 (DaVinci Resolve, montaż, eksport, zapis `.bws`):** `16 -> 17 -> 18 -> 19`
+     - **Etap 5 (instalator, aktualizacje, telemetria i CI):** `20 -> 21 -> 22`
 - **Zasada jednego punktu na sesję:** Nie łącz dwóch punktów w jednej rozmowie. Po skończonej sesji upewnij się, że agent:
   1. przetestował zmienione mechanizmy **na żywo** (nie tylko testy jednostkowe) oraz wygenerował i obejrzał **zrzuty ekranu** zmian widocznych dla użytkownika,
   2. przy zmianach wymagających sprawdzenia na Windowsie 11 lub czystym Linuksie/Waylandzie uruchomił najpierw testy automatyczne w lokalnych maszynach wirtualnych (`badwords-win11`, `badwords-linux-kde`), a dla ręcznego przeklikania / oceny wizualnej / testów z DaVinci Resolve podał krótką instrukcję krok po kroku po polsku,
