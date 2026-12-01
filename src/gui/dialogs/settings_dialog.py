@@ -3130,6 +3130,17 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         l_ai.addWidget(SettingsSectionLabel(self.txt("sec_ai_hardware"), page_ai))
         card_hw = SettingsCard(parent=page_ai)
 
+        self._model_manually_selected = bool(prefs.get('model_manually_selected', False))
+        recommended_model = 'large-v3'
+        try:
+            rec_fn = getattr(self.engine, 'get_recommended_whisper_model', None)
+            if callable(rec_fn):
+                rec_val = rec_fn()
+                if isinstance(rec_val, str) and rec_val.strip():
+                    recommended_model = self._normalize_model_key(rec_val)
+        except Exception:
+            recommended_model = 'large-v3'
+
         _model_specs = [
             ("large-v3", "opt_model_large_v3", "Large v3 (Recommended)"),
             ("large-v3-turbo", "opt_model_turbo", "Large v3 Turbo (Faster)"),
@@ -3141,21 +3152,33 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         _model_labels = [self.txt(ik, fb) for _mk, ik, fb in _model_specs]
         self.dropdown_model = CustomDropdown(_model_labels, parent=card_hw)
         self.dropdown_model.setFixedHeight(config.S(30))
-        saved_model_key = self._normalize_model_key(prefs.get('model', 'large-v3'))
+        if self._model_manually_selected:
+            saved_model_key = self._normalize_model_key(prefs.get('model', recommended_model))
+        else:
+            saved_model_key = recommended_model
         self.dropdown_model.setProperty("model_key", saved_model_key)
         self.dropdown_model.setText(self._model_display_text(saved_model_key))
+        if (
+            not self._model_manually_selected
+            and hasattr(self, '_initial_state')
+            and isinstance(self._initial_state, dict)
+        ):
+            self._initial_state['model'] = saved_model_key
+            self._initial_state['model_manually_selected'] = False
 
         def _on_model_dropdown_changed(val_txt: str):
+            self._model_manually_selected = True
             self.dropdown_model.setProperty("model_key", self._normalize_model_key(val_txt))
 
         def _revert_model(def_key: str):
+            self._model_manually_selected = False
             norm = self._normalize_model_key(def_key)
             self.dropdown_model.setProperty("model_key", norm)
             self.dropdown_model.setText(self._model_display_text(norm))
 
         self.dropdown_model.valueChanged.connect(_on_model_dropdown_changed)
         self._add_card_row(
-            card_hw, "lbl_ai_model", self.dropdown_model, 'large-v3', _revert_model,
+            card_hw, "lbl_ai_model", self.dropdown_model, recommended_model, _revert_model,
             info_key="tt_ai_model", is_advanced=False, add_divider_above=False,
             section_key="sec_ai_hardware", tab_key="tab_ai_engine",
             options_keys=[ik for _mk, ik, _fb in _model_specs],
@@ -4831,6 +4854,7 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             'auto_update_on_start':   self._safe_get('tgl_auto_update_on_start', old_prefs.get('auto_update_on_start', False), 'isChecked'),
             'always_on_top':          self._safe_get('chk_ontop', old_prefs.get('always_on_top', False), 'isChecked'),
             'model':                  (self.dropdown_model.property("model_key") if hasattr(self, 'dropdown_model') and self.dropdown_model else None) or self._normalize_model_key(old_prefs.get('model', 'large-v3')),
+            'model_manually_selected': bool(getattr(self, '_model_manually_selected', old_prefs.get('model_manually_selected', False))),
             'device':                 self._safe_get('dropdown_device', old_prefs.get('device', 'auto'), 'currentText').lower(),
         }
 
@@ -5011,7 +5035,17 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             if (not auto_chk) or (cur_st in (self.txt("msg_updates_disabled"), "...")):
                 self._sync_ver_card_state(auto_chk)
 
+        self._model_manually_selected = bool(_g('model_manually_selected', False))
         model_val = self._normalize_model_key(_g('model', 'large-v3'))
+        if not self._model_manually_selected:
+            try:
+                rec_fn = getattr(self.engine, 'get_recommended_whisper_model', None)
+                if callable(rec_fn):
+                    rec_val = rec_fn()
+                    if isinstance(rec_val, str) and rec_val.strip():
+                        model_val = self._normalize_model_key(rec_val)
+            except Exception:
+                pass
         if hasattr(self, 'dropdown_model') and self.dropdown_model is not None:
             self.dropdown_model.setProperty("model_key", model_val)
             self._safe_set('dropdown_model', self._model_display_text(model_val), 'setText')
@@ -5172,7 +5206,7 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         new_prefs = self._get_current_state_dict()
         diff = {}
         for k, new_val in new_prefs.items():
-            if k in ('ui_scale_mode', 'ui_scale_pct'):
+            if k in ('ui_scale_mode', 'ui_scale_pct', 'model_manually_selected'):
                 continue
             old_val = old_prefs.get(k)
             if old_val is None:

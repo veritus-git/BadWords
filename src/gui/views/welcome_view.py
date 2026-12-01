@@ -1666,9 +1666,9 @@ def build_welcome_view(win) -> QWidget:
     win.settings_layout.addLayout(_row(win.txt("lbl_lang"), win._combo_lang))
     win.settings_layout.addSpacing(config.S(14))
 
-    # Model selection moved to Settings -> AI Engine (defaults to large-v3 for maximum word precision)
+    # Model selection moved to Settings -> AI Engine (defaults dynamically by hardware/RAM via Decision 1A)
     if not str(prefs.get("model", "") or "").strip():
-        win.engine.save_preferences({"model": "large-v3"})
+        win.engine.save_preferences({"model": "large-v3", "model_manually_selected": False})
 
     # ── 4. More Accurate Mode Toggle ──────────────────────────────────────────
     win.tgl_more_accurate = ToggleSwitch()

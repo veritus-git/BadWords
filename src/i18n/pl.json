@@ -692,5 +692,6 @@
     "tt_export_convert_nle_wav": "Programy montażowe takie jak DaVinci Resolve i Premiere Pro odrzucają pliki .ogg, .opus i .wma albo pokazują je jako Offline. Gdy ta opcja jest włączona, BadWords zapisuje obok wyeksportowanej osi kopie .wav (48 kHz, 24-bit PCM) i automatycznie podpina je w pliku osi czasu.",
     "lbl_audio_output_device": "Urządzenie wyjściowe audio",
     "opt_audio_device_auto": "Auto (Domyślne systemowe)",
-    "tt_audio_output_device": "Wybierz głośniki lub słuchawki do odtwarzania podglądu audio w BadWords. Tryb Auto przełącza się automatycznie po podłączeniu nowego urządzenia."
+    "tt_audio_output_device": "Wybierz głośniki lub słuchawki do odtwarzania podglądu audio w BadWords. Tryb Auto przełącza się automatycznie po podłączeniu nowego urządzenia.",
+    "msg_low_ram_for_model": "Za mało wolnej pamięci RAM (dostępne {avail_gb} GB), aby bezpiecznie załadować model Whisper '{model}'. Zamknij inne ciężkie programy (np. przeglądarkę lub inne osie DaVinci Resolve) albo wybierz lżejszy model (Small / Medium) w Ustawieniach -> Silnik AI."
 }

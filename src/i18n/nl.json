@@ -692,5 +692,6 @@
     "tt_export_convert_nle_wav": "NLE-editors zoals DaVinci Resolve en Premiere Pro weigeren .ogg-, .opus- en .wma-audio of tonen deze offline. Indien ingeschakeld slaat BadWords 48 kHz 24-bit PCM .wav-kopieën op naast de geëxporteerde tijdlijn en koppelt ze automatisch.",
     "lbl_audio_output_device": "Audio-uitvoerapparaat",
     "opt_audio_device_auto": "Auto (Systeemstandaard)",
-    "tt_audio_output_device": "Kies welke luidsprekers of koptelefoon de audiovoorvertoning in BadWords afspeelt. Auto schakelt automatisch over bij het aansluiten van nieuwe apparaten."
+    "tt_audio_output_device": "Kies welke luidsprekers of koptelefoon de audiovoorvertoning in BadWords afspeelt. Auto schakelt automatisch over bij het aansluiten van nieuwe apparaten.",
+    "msg_low_ram_for_model": "Onvoldoende vrij RAM-geheugen ({avail_gb} GB beschikbaar) om Whisper-model '{model}' veilig te laden. Sluit andere zware apps of kies een lichter model (Small / Medium) via Instellingen -> AI-engine."
 }

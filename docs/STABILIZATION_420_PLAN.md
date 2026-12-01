@@ -29,7 +29,7 @@ Licensed under the MIT License. See LICENSE file in the project root for full li
 
 - [x] **S0** - Higiena plików kontekstowych agenta (`DEV_STATE.md`, `PO_STANDARDS.md`, korekta statusu Sekcji 12 w `CEMENTED.md`)
 - [x] **S1A** - Krytyczne crashe ASR v2, UTF-8/charmap, `.lock`, deadlock `stdout`, nazwy języków, non-ASCII `cwd`, sonda ONNX, procesy zombie *(`#007`, `#010`, `#011`, `#012`)*
-- [ ] **S1B** - Wydajność CPU (`-t` bez `psutil`, `-nlp`), Vulkan->CPU fallback i stare iGPU (`4A`), domyślny model `large-v3` vs `large-v3-turbo` (`1A`), strumieniowy Silero VAD, 100% ciszy, `O(N^2)`
+- [x] **S1B** - Wydajność CPU (`-t` bez `psutil`, `-nlp`), Vulkan->CPU fallback i stare iGPU (`4A`), domyślny model `large-v3` vs `large-v3-turbo` (`1A`), strumieniowy Silero VAD, 100% ciszy, `O(N^2)`
 - [ ] **S2** - Responsywność aplikacji (start, ~6 FPS fali -> 60-144 FPS, cache SVG, 10x sortowanie, ukryty podgląd wideo, FLAC cache, atomowe `.npz`), wyśrodkowanie/skalowanie dolnego paska odtwarzania (Video/Timeline na prawo), miękkie `Keep centered` na transkrypcie, CSS `#ObjectName`, `Cmd`/`Option` macOS *(`.npz` z `#008`/`#009`)*
 - [ ] **S3** - Edytor tekstu, `Analyze (Standalone & Compare)`, Undo/Redo, kompatybilność `.bws` z `4.1.x` i izolacja sesji
 - [ ] **S4** - Logika cięcia ciszy (końcówka osi + edge-case sąsiedztwa z ochroną kłódek) i Eksport plikowy (Stereo -> 2x Mono + `.ogg -> .wav` w `QThread`)

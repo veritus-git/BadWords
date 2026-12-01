@@ -32,7 +32,7 @@ from osdoc import log_info, log_warn, log_error
 from config.runtime_data import discover_sibling_installed_dir
 from .preferences import PreferencesMixin
 from .audio_extraction import AudioExtractionMixin
-from .transcription import TranscriptionMixin, ModelDownloadError
+from .transcription import TranscriptionMixin, ModelDownloadError, LowMemoryError
 
 class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
     def __init__(self, os_doctor, resolve_handler):
@@ -735,23 +735,35 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             # Whisper expects None for auto-detection, not the string "auto"
             if isinstance(lang, str) and lang.lower() == "auto":
                 lang = None
-            _raw_model = str(settings.get('model', 'medium'))
-            if "turbo" in _raw_model.lower():
-                model = "large-v3-turbo"
-            elif _raw_model.lower() == "large":
-                model = "large-v3"
-            else:
-                model = _raw_model.split()[0].lower()
-            
             # --- ASR v2 BACKEND RESOLUTION & COMPUTE TYPE ---
             raw_device = settings.get('device', 'Auto')
             asr_backend, device_mode = self.resolve_transcription_backend(raw_device)
             use_mlx = (asr_backend == "mlx")
             log_info(f"[ASRv2] Backend resolved: {asr_backend} (device_mode={device_mode}, raw_device={raw_device!r}).")
 
-            # Determine Compute Type based on detected device
-            # Stage 6A: Prefer user-saved ai_compute_type from settings; auto-detect as fallback
-            saved_prefs        = self.os_doc.get_all_prefs()
+            saved_prefs = self.os_doc.get_all_prefs()
+            manual_model_flag = settings.get("model_manually_selected")
+            if manual_model_flag is None:
+                # Direct pipeline callers that pass an explicit non-default model keep it;
+                # callers without manual flag honor saved_prefs['model_manually_selected'].
+                if "model" in settings and str(settings.get("model") or "").strip().lower() not in ("", "auto"):
+                    manual_model_flag = True
+                else:
+                    manual_model_flag = bool(saved_prefs.get("model_manually_selected", False))
+
+            _raw_model = str(settings.get('model') or saved_prefs.get('model') or '').strip()
+            if not manual_model_flag or _raw_model.lower() in ("", "auto"):
+                model = self.get_recommended_whisper_model(asr_backend)
+                log_info(f"[ASRv2] Decision 1A auto-selected model '{model}' for backend={asr_backend}.")
+            elif "turbo" in _raw_model.lower():
+                model = "large-v3-turbo"
+            elif _raw_model.lower() == "large":
+                model = "large-v3"
+            else:
+                model = _raw_model.split()[0].lower()
+
+            # Determine Compute Type based on resolved ASR backend
+            # Stage 6A: Prefer user-saved ai_compute_type from settings; auto-detect for CUDA only
             saved_compute      = saved_prefs.get('ai_compute_type', '')
             user_custom_prompt = saved_prefs.get('ai_initial_prompt', '').strip()
 
@@ -775,15 +787,22 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             # Store so GUI-triggered compare calls can reuse them
             self._last_algo_settings = algo_settings
 
-            fw_compute = "int8"  # universal CPU fallback
-            if "GPU" in device_mode.upper():
+            fw_compute = "int8"  # universal CPU / non-CUDA default
+            if asr_backend == "cuda_fw":
                 if saved_compute and saved_compute.lower() not in ("auto", ""):
                     # User explicitly chose float16 or float32 — respect it unconditionally
                     fw_compute = saved_compute
-                    log_info(f"[Compute] User override (GPU): {fw_compute}")
+                    log_info(f"[Compute] User override (CUDA): {fw_compute}")
                 else:
                     fw_compute = self._get_optimal_compute_type(device="cuda")
-                    log_info(f"[Compute] Auto-detected (GPU cc-based): {fw_compute}")
+                    log_info(f"[Compute] Auto-detected (CUDA cc-based): {fw_compute}")
+            elif "GPU" in device_mode.upper():
+                if saved_compute and saved_compute.lower() not in ("auto", ""):
+                    fw_compute = saved_compute
+                    log_info(f"[Compute] User override ({asr_backend}): {fw_compute}")
+                else:
+                    fw_compute = "int8"
+                    log_info(f"[Compute] {asr_backend} ({device_mode}): {fw_compute}")
             else:
                 if saved_compute and saved_compute.lower() not in ("auto", ""):
                     fw_compute = saved_compute
@@ -800,6 +819,23 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     fw_compute = "int8"
             except Exception:
                 pass
+
+            if "large" in model.lower():
+                avail_ram_gb = self._get_available_ram_gb()
+                min_free_gb = 1.2 if asr_backend == "cuda_fw" else 1.5
+                if avail_ram_gb is not None and avail_ram_gb < min_free_gb:
+                    log_error(
+                        f"[LowMemory] Critically low free RAM ({avail_ram_gb:.2f} GB < {min_free_gb:.1f} GB) "
+                        f"before loading '{model}' on backend={asr_backend}."
+                    )
+                    raise LowMemoryError(
+                        self.txt(
+                            "msg_low_ram_for_model",
+                            model=model,
+                            avail_gb=f"{avail_ram_gb:.1f}",
+                            min_gb=f"{min_free_gb:.1f}",
+                        )
+                    )
 
 
             filler_words = settings.get('filler_words', [])
@@ -1015,9 +1051,23 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             # Chunking is now always enabled by default if len(islands) > 1
             
             accumulated_chunks = {}
+            committed_words = []
+            pending_raw_tail = []
+            expected_stream_idx = 0
             _silence_prefs = self.os_doc.get_all_prefs()
+            _lang_code = normalize_language_code(lang) or ""
+            _align_meta = "wav2vec2_onnx_int8" if (_lang_code == "en" or not _lang_code) else "mms_fa_onnx_int8"
+
+            def _attach_stream_meta(words_list):
+                if words_list and "meta_asr_version" not in words_list[0]:
+                    words_list[0]["meta_asr_version"] = 2
+                    words_list[0]["meta_asr_backend"] = asr_backend
+                    if silence_ranges and "meta_global_silence" not in words_list[0]:
+                        words_list[0]["meta_global_silence"] = silence_ranges
+                    words_list[0]["meta_exp_align"] = _align_meta
 
             def on_whisper_chunk(chunk_data):
+                nonlocal pending_raw_tail, expected_stream_idx
                 if not callback_chunk:
                     return
                 c_idx = chunk_data.get("idx", 0)
@@ -1025,31 +1075,36 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 pct = chunk_data.get("percent", -1)
                 st = chunk_data.get("start", 0.0)
                 en = chunk_data.get("end", 0.0)
-                
+
                 chunk_words = []
                 for seg in chunk_data.get("segments", []):
                     for w in seg.get("words", []):
                         chunk_words.append(w)
                 accumulated_chunks[c_idx] = chunk_words
 
-                all_words = []
-                for idx in sorted(accumulated_chunks.keys()):
-                    all_words.extend(accumulated_chunks[idx])
-                
-                chunked_words = self._chunk_raw_words(
-                    all_words, filler_words, _silence_prefs, quick=True, safe_sanitizer=True
-                )
-                if chunked_words:
-                    chunked_words[0]["meta_asr_version"] = 2
-                    chunked_words[0]["meta_asr_backend"] = asr_backend
-                    if silence_ranges and "meta_global_silence" not in chunked_words[0]:
-                        chunked_words[0]["meta_global_silence"] = silence_ranges
-                    _lang_code = normalize_language_code(lang) or ""
-                    if _lang_code == "en":
-                        chunked_words[0]["meta_exp_align"] = "wav2vec2_onnx_int8"
-                    else:
-                        chunked_words[0]["meta_exp_align"] = "mms_fa_onnx_int8" if _lang_code else "wav2vec2_onnx_int8"
-                
+                if c_idx == expected_stream_idx:
+                    expected_stream_idx += 1
+                    buf_raw = pending_raw_tail + chunk_words
+                    committed_part, tail_objs, new_tail_raw = self._chunk_raw_words_incremental(
+                        buf_raw, filler_words, _silence_prefs,
+                        start_word_id=len(committed_words),
+                        safe_sanitizer=True,
+                    )
+                    if committed_part:
+                        committed_words.extend(committed_part)
+                    pending_raw_tail = new_tail_raw
+                    chunked_words = committed_words + tail_objs
+                else:
+                    # Fallback only if chunks ever arrive out of sequence
+                    all_words = []
+                    for idx in sorted(accumulated_chunks.keys()):
+                        all_words.extend(accumulated_chunks[idx])
+                    chunked_words = self._chunk_raw_words(
+                        all_words, filler_words, _silence_prefs, quick=True, safe_sanitizer=True
+                    )
+
+                _attach_stream_meta(chunked_words)
+
                 callback_chunk({
                     "idx": c_idx,
                     "total": tot,
@@ -1223,10 +1278,18 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
         return sorted(list(set(final_list)), key=str.casefold)
 
 
-    def _chunk_raw_words(self, all_raw_words, filler_words, prefs, quick=False, safe_sanitizer=True):
-        """Pass 1 (hallucination compressor), Pass 2 (smart chunking with lookahead),
-        and Pass 3 (word structures with segment boundaries) used for both
-        dynamic live streaming and final transcript creation.
+    def _run_chunk_passes(
+        self,
+        all_raw_words,
+        filler_words,
+        prefs,
+        quick=False,
+        safe_sanitizer=True,
+        start_word_id=0,
+    ):
+        """
+        Shared Pass 1 (hallucination compressor), Pass 2 (Z-Lookahead chunking),
+        and Pass 3 (word dict builder). Returns (segment_word_lists, raw_chunks).
         """
         import re
 
@@ -1251,10 +1314,10 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     i = start_i
                     while i <= len(raw_words) - n * 2:
                         ngram = [clean_for_match(w.get('word', '')) for w in raw_words[i:i+n]]
-                        if not any(ngram): 
+                        if not any(ngram):
                             i += 1
                             continue
-                        
+
                         repeats = 1
                         curr_idx = i + n
                         while curr_idx <= len(raw_words) - n:
@@ -1264,7 +1327,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                                 curr_idx += n
                             else:
                                 break
-                                
+
                         threshold = 4 if n > 1 else 5
                         if repeats >= threshold:
                             merged_word_text = " ".join(w.get('word', '').strip() for w in raw_words[i : i+n])
@@ -1273,7 +1336,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                             merged['end'] = raw_words[curr_idx - 1].get('end', merged.get('end', 0))
                             merged['_is_hallucination'] = True
                             raw_words[i : curr_idx] = [merged]
-                        
+
                         i += 1
 
         compressed_words = raw_words
@@ -1291,7 +1354,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             last_word_text = w.get('word', '').strip()
             has_punct = last_word_text.endswith(('.', '?', '!'))
             should_break = False
-            
+
             if len(curr_chunk) >= c_hard_limit:
                 should_break = True
             elif len(curr_chunk) >= c_max:
@@ -1310,34 +1373,37 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                         should_break = True
             elif len(curr_chunk) >= c_min and has_punct:
                 should_break = True
-                
+
             if should_break:
                 chunks.append(curr_chunk)
                 curr_chunk = []
-                
+
         if curr_chunk:
             chunks.append(curr_chunk)
 
-        # Pass 3: Raw Data & Word Objects
-        temp_words = []
-        word_id = 0
+        # Pass 3: Raw Data & Word Objects per segment
+        seg_word_lists = []
+        word_id = start_word_id
         for chunk in chunks:
-            if not chunk: continue
-            
+            if not chunk:
+                seg_word_lists.append([])
+                continue
+
             seg_start = chunk[0].get('start', 0)
             seg_end = chunk[-1].get('end', 0)
             is_first = True
-            
+            seg_objs = []
+
             for w in chunk:
                 raw_txt = w.get('word', '').strip()
                 cleaned = clean_word(raw_txt)
                 is_hallucination = w.get('_is_hallucination', False)
-                
+
                 if cleaned or is_hallucination:
                     is_bad = cleaned in dynamic_bad
                     real_start = w.get('start', 0)
                     real_end = w.get('end', 0)
-                    
+
                     status = "bad" if is_bad else None
                     if is_hallucination:
                         status = "bad"
@@ -1354,7 +1420,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                         "seg_end": seg_end,
                         "is_segment_start": is_first,
                         "type": "word",
-                        "id": word_id
+                        "id": word_id,
                     }
                     word_id += 1
 
@@ -1366,11 +1432,58 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                         w_obj['is_auto'] = True
                         w_obj['algo_status'] = 'bad'
                         w_obj['manual_status'] = 'bad'
-                        
+
                     if is_first:
                         is_first = False
-                    temp_words.append(w_obj)
+                    seg_objs.append(w_obj)
 
+            seg_word_lists.append(seg_objs)
+
+        return seg_word_lists, chunks
+
+    def _chunk_raw_words_incremental(
+        self,
+        tail_plus_new_raw,
+        filler_words,
+        prefs,
+        start_word_id=0,
+        safe_sanitizer=True,
+    ):
+        """
+        O(M) incremental chunker for live streaming: processes only the uncommitted
+        tail segment + newest chunk words, commits all completed segments, and returns
+        (committed_objs, tail_objs, new_tail_raw).
+        """
+        if not tail_plus_new_raw:
+            return [], [], []
+        seg_word_lists, chunks = self._run_chunk_passes(
+            tail_plus_new_raw,
+            filler_words,
+            prefs,
+            quick=False,
+            safe_sanitizer=safe_sanitizer,
+            start_word_id=start_word_id,
+        )
+        if not chunks:
+            return [], [], []
+        if len(chunks) == 1:
+            return [], seg_word_lists[0], list(chunks[0])
+        committed_objs = []
+        for seg_objs in seg_word_lists[:-1]:
+            committed_objs.extend(seg_objs)
+        return committed_objs, seg_word_lists[-1], list(chunks[-1])
+
+    def _chunk_raw_words(self, all_raw_words, filler_words, prefs, quick=False, safe_sanitizer=True):
+        """Pass 1 (hallucination compressor), Pass 2 (smart chunking with lookahead),
+        and Pass 3 (word structures with segment boundaries) used for both
+        dynamic live streaming and final transcript creation.
+        """
+        seg_word_lists, _ = self._run_chunk_passes(
+            all_raw_words, filler_words, prefs, quick=quick, safe_sanitizer=safe_sanitizer, start_word_id=0
+        )
+        temp_words = []
+        for seg_objs in seg_word_lists:
+            temp_words.extend(seg_objs)
         return temp_words
 
     def _build_data_structure(self, json_data, silence_ranges, filler_words, fps, 

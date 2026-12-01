@@ -4672,6 +4672,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             settings = {
                 "lang": lang_code,
                 "model": model,
+                "model_manually_selected": bool(_current_prefs.get("model_manually_selected", False)),
                 "device": _device_val,
                 "filler_words": _active_fillers,
                 "timeline_name": selected_tl_name or None,

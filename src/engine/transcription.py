@@ -40,6 +40,13 @@ class ModelDownloadError(RuntimeError):
         self.detail = str(detail or "")
 
 
+class LowMemoryError(ModelDownloadError):
+    """Raised before loading a large Whisper model when free RAM is critically low."""
+
+    def __init__(self, message: str):
+        super().__init__(message, technical=False)
+
+
 _HF_WIN_NO_SYMLINK_SNIPPET = """
 if sys.platform == 'win32':
     try:
@@ -148,6 +155,83 @@ class TranscriptionMixin:
         except Exception:
             pass
         return 8.0 # fallback
+
+    def _get_available_ram_gb(self):
+        """Returns free/available physical RAM in GB without requiring psutil (or None if unknown)."""
+        try:
+            import psutil
+            return psutil.virtual_memory().available / (1024**3)
+        except ImportError:
+            pass
+
+        try:
+            sys_name = platform.system()
+            if sys_name == "Windows":
+                import ctypes
+                class MEMORYSTATUSEX(ctypes.Structure):
+                    _fields_ = [
+                        ("dwLength", ctypes.c_ulong),
+                        ("dwMemoryLoad", ctypes.c_ulong),
+                        ("ullTotalPhys", ctypes.c_ulonglong),
+                        ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong),
+                        ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong),
+                        ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                    ]
+                stat = MEMORYSTATUSEX()
+                stat.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+                if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+                    return int(stat.ullAvailPhys) / (1024**3)
+            elif sys_name == "Linux":
+                mem_avail = None
+                mem_free = None
+                with open("/proc/meminfo", "r", encoding="utf-8", errors="ignore") as f:
+                    for line in f:
+                        if line.startswith("MemAvailable:"):
+                            mem_avail = int(line.split()[1]) / (1024**2)
+                            break
+                        if line.startswith("MemFree:"):
+                            mem_free = int(line.split()[1]) / (1024**2)
+                return mem_avail if mem_avail is not None else mem_free
+            elif sys_name == "Darwin":
+                ps_res = subprocess.run(["sysctl", "-n", "hw.pagesize"], capture_output=True, text=True, timeout=2)
+                page_size = int(ps_res.stdout.strip()) if ps_res.returncode == 0 and ps_res.stdout.strip().isdigit() else 4096
+                vm_res = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=2)
+                if vm_res.returncode == 0:
+                    avail_pages = 0
+                    for line in vm_res.stdout.splitlines():
+                        low = line.lower()
+                        if low.startswith(("pages free:", "pages inactive:", "pages speculative:")):
+                            nums = re.findall(r"(\d+)", line)
+                            if nums:
+                                avail_pages += int(nums[-1])
+                    if avail_pages > 0:
+                        return (avail_pages * page_size) / (1024**3)
+        except Exception:
+            pass
+        return None
+
+    def get_recommended_whisper_model(self, backend: str = None) -> str:
+        """
+        Decision 1A: Selects the recommended default Whisper model for current hardware/RAM
+        when the user has not manually overridden the model in Settings.
+        """
+        from config.settings_defaults import select_recommended_whisper_model
+        from engine.wcpp_backend import get_vulkan_device_info
+
+        if not backend:
+            backend, _ = self.resolve_transcription_backend("Auto")
+        ram_gb = self._get_system_ram_gb()
+        is_legacy_igpu = False
+        if backend in ("wcpp_cpu", "cpu_fw", "wcpp_vulkan"):
+            try:
+                vk_info = get_vulkan_device_info()
+                is_legacy_igpu = bool(vk_info.get("is_legacy_igpu", False))
+            except Exception:
+                is_legacy_igpu = False
+        return select_recommended_whisper_model(backend, total_ram_gb=ram_gb, is_legacy_igpu=is_legacy_igpu)
 
     def _get_optimal_compute_type(self, device="cpu"):
         """
@@ -905,7 +989,8 @@ elif sys.platform.startswith("linux"):
             base_prompt = initial_prompt if initial_prompt else config.DEFAULT_WHISPER_PROMPT
             initial_prompt_str = base_prompt
 
-        threading_info = self.os_doc.get_optimal_whisper_threading(device=fw_device)
+        is_single_wcpp = backend in ("wcpp_cpu", "wcpp_vulkan")
+        threading_info = self.os_doc.get_optimal_whisper_threading(device=fw_device, single_worker=is_single_wcpp)
         optimal_cpu_threads = threading_info["env_threads"]
         model_cpu_threads = threading_info["cpu_threads"]
         worker_cnt = threading_info["workers"]
@@ -946,6 +1031,18 @@ elif sys.platform.startswith("linux"):
                     env["LD_LIBRARY_PATH"] = f"{new_ld_paths}:{current_ld}" if current_ld else new_ld_paths
 
         from engine.asr_v2 import build_asr_v2_runner_script
+        from engine.wcpp_backend import is_vulkan_igpu
+
+        is_dedicated_gpu = None
+        if backend in ("cuda_fw", "mlx"):
+            is_dedicated_gpu = True
+        elif backend == "wcpp_vulkan":
+            try:
+                is_dedicated_gpu = not is_vulkan_igpu()
+            except Exception:
+                is_dedicated_gpu = False
+        else:
+            is_dedicated_gpu = False
 
         ffmpeg_cmd = (
             getattr(self, "ffmpeg_cmd", None)
@@ -980,6 +1077,7 @@ elif sys.platform.startswith("linux"):
             hf_win_snippet=_HF_WIN_NO_SYMLINK_SNIPPET,
             ffmpeg_cmd=ffmpeg_cmd,
             mlx_repo=MLX_MODEL_REPOS.get(model, MLX_MODEL_REPOS["large-v3"]),
+            is_dedicated_gpu=is_dedicated_gpu,
         )
         with open(runner_script_path, "w", encoding="utf-8") as f:
             f.write(script_content)
@@ -992,6 +1090,29 @@ elif sys.platform.startswith("linux"):
         env["BADWORDS_PARENT_PID"] = str(os.getpid())
 
         log_info(f"Running Whisper Runner (ASR v2, backend={backend}). Script: {runner_script_path}")
+
+        def _retry_on_cpu_fallback(reason_msg: str):
+            if self._is_analysis_cancelled():
+                return None
+            if backend not in ("cuda_fw", "wcpp_vulkan", "mlx"):
+                return None
+            fb_override = "wcpp_cpu" if backend in ("wcpp_vulkan", "mlx") else None
+            log_warn(f"[GPU Fallback] {reason_msg} Retrying transcription automatically on CPU ({fb_override or 'cpu'})...")
+            if progress_callback:
+                try:
+                    progress_callback(-1)
+                except Exception:
+                    pass
+            return self.run_whisper(
+                audio_path, model, lang, verbatim, "CPU", "int8",
+                filler_words_list=filler_words_list,
+                initial_prompt=initial_prompt,
+                progress_callback=progress_callback,
+                islands=islands,
+                chunk_callback=chunk_callback,
+                backend_override=fb_override,
+                hotwords_str=hotwords_str,
+            )
 
         process = None
         try:
@@ -1057,50 +1178,17 @@ elif sys.platform.startswith("linux"):
 
             if process.returncode != 0:
                 log_error(f"Subprocess Failed. Return Code: {process.returncode}")
-                if fw_device == "cuda" and not self._is_analysis_cancelled():
-                    log_warn("[CUDA Fallback] GPU runner process failed. Retrying transcription automatically in CPU mode...")
-                    if progress_callback:
-                        try:
-                            progress_callback(-1)
-                        except Exception:
-                            pass
-                    return self.run_whisper(
-                        audio_path, model, lang, verbatim, "CPU", "int8",
-                        filler_words_list=filler_words_list,
-                        initial_prompt=initial_prompt,
-                        progress_callback=progress_callback,
-                        islands=islands,
-                        chunk_callback=chunk_callback,
-                        hotwords_str=hotwords_str,
-                    )
-                return None
+                return _retry_on_cpu_fallback(f"{backend} runner failed (exit code {process.returncode}).")
 
             json_target = safe_json_path if os.path.exists(safe_json_path) else json_output_path
             if os.path.exists(json_target):
                 return json_target
-            else:
-                log_error("JSON output missing after execution.")
-                return None
+            log_error("JSON output missing after execution.")
+            return _retry_on_cpu_fallback(f"{backend} runner finished without JSON output.")
 
         except Exception as e:
             log_error(f"Exception in run_whisper: {e}")
-            if fw_device == "cuda" and not self._is_analysis_cancelled():
-                log_warn("[CUDA Fallback] Exception during GPU execution. Retrying automatically in CPU mode...")
-                if progress_callback:
-                    try:
-                        progress_callback(-1)
-                    except Exception:
-                        pass
-                return self.run_whisper(
-                    audio_path, model, lang, verbatim, "CPU", "int8",
-                    filler_words_list=filler_words_list,
-                    initial_prompt=initial_prompt,
-                    progress_callback=progress_callback,
-                    islands=islands,
-                    chunk_callback=chunk_callback,
-                    hotwords_str=hotwords_str,
-                )
-            return None
+            return _retry_on_cpu_fallback(f"Exception during {backend} execution ({e}).")
         finally:
             self._terminate_subprocess(process)
             for p in (runner_script_path, safe_runner_path):

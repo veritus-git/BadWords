@@ -425,43 +425,196 @@ def find_whisper_server_binary(install_dir: str = "", bin_dir: str = "") -> Opti
     return None
 
 
-def has_vulkan_gpu_support(bin_path: Optional[str] = None) -> bool:
-    """
-    Checks whether a non-NVIDIA Vulkan GPU accelerator is likely available.
-    Checks for libggml-vulkan next to whisper-server (if supplied) and OS Vulkan
-    runtime / hardware adapter presence.
-    """
-    sys_name = platform.system()
-    if sys_name == "Darwin":
-        return False
+_VULKAN_PROBE_LOCK = threading.Lock()
+_VULKAN_PROBE_CACHE: Optional[Dict[str, Any]] = None
 
-    if bin_path:
-        bdir = os.path.dirname(os.path.abspath(bin_path))
-        vk_lib = "ggml-vulkan.dll" if sys_name == "Windows" else "libggml-vulkan.so"
-        if not os.path.isfile(os.path.join(bdir, vk_lib)):
-            return False
+_LEGACY_INTEL_HD_RE = re.compile(
+    r"\bintel(?:\(r\)|\(tm\))?\s+(?:"
+    r"hd\s+graphics(?:\s+\d{3,4})?"
+    r"|uhd\s+graphics\s+6\d{2}"
+    r"|iris(?:\(r\)|\(tm\))?(?:\s+(?:pro|plus))?\s+graphics\s+(?:5\d{2}|6\d{3}|6[45]\d)"
+    r")\b",
+    re.IGNORECASE,
+)
+_LEGACY_AMD_GCN_RE = re.compile(
+    r"\b(?:"
+    r"(?:amd\s+)?radeon(?:\(tm\)|\(r\))?\s+hd\b"
+    r"|(?:amd\s+)?radeon(?:\(tm\)|\(r\))?\s+r[234579]\b"
+    r"|(?:amd\s+)?radeon(?:\(tm\)|\(r\))?\s+(?:kaveri|kabini|mullins|carrizo|stoney|bonaire|hawaii|tahiti|pitcairn|cape\s+verde|oland)\b"
+    r")\b",
+    re.IGNORECASE,
+)
+_SOFTWARE_VK_RE = re.compile(
+    r"\b(?:llvmpipe|lavapipe|swiftshader|microsoft\s+basic\s+render|softpipe)\b",
+    re.IGNORECASE,
+)
+
+
+def is_legacy_vulkan_igpu(adapter_name: str) -> bool:
+    """
+    Decision 4A: Returns True for old integrated GPUs and legacy pre-RDNA GCN GPUs
+    whose Vulkan drivers/compute throughput are slower or more crash-prone than wcpp_cpu
+    (e.g. Intel HD Graphics 400-630, Intel UHD 600-630, old AMD Radeon HD / R5 / R7 / R9).
+    Modern Intel Iris Xe / Arc and AMD Radeon Vega / RDNA / RX stay allowed.
+    """
+    name = str(adapter_name or "").strip()
+    if not name:
+        return False
+    low = name.lower()
+    if _SOFTWARE_VK_RE.search(low):
+        return True
+    if "iris" in low and "xe" in low:
+        return False
+    if "arc" in low and "intel" in low:
+        return False
+    if _LEGACY_INTEL_HD_RE.search(low):
+        return True
+    if _LEGACY_AMD_GCN_RE.search(low):
+        return True
+    return False
+
+
+def reset_vulkan_probe_cache() -> None:
+    """Clears cached Vulkan GPU probe result (used in tests)."""
+    global _VULKAN_PROBE_CACHE
+    with _VULKAN_PROBE_LOCK:
+        _VULKAN_PROBE_CACHE = None
+
+
+def _run_vulkan_ctypes_probe(timeout_s: float = 5.0) -> Tuple[bool, List[Tuple[int, str]], str]:
+    """
+    Runs a short out-of-process Vulkan enumeration via ctypes (vkCreateInstance +
+    vkEnumeratePhysicalDevices + vkGetPhysicalDeviceProperties) so broken ICD drivers
+    cannot crash the main process.
+    Returns (probe_ran_ok, [(device_type, device_name), ...], detail_msg).
+    """
+    import sys
+
+    py_exe = sys.executable or ""
+    exe_low = os.path.basename(py_exe).lower()
+    if not py_exe or exe_low.startswith(("resolve", "fuscript")) or not ("python" in exe_low or "py" in exe_low):
+        py_exe = shutil.which("python3") or shutil.which("python") or ""
+    if not py_exe:
+        return False, [], "no python executable for Vulkan probe"
+
+    probe_code = (
+        "import ctypes, json, platform\n"
+        "sys_name = platform.system()\n"
+        "lib_name = 'vulkan-1.dll' if sys_name == 'Windows' else 'libvulkan.so.1'\n"
+        "vk = ctypes.CDLL(lib_name)\n"
+        "class VkAppInfo(ctypes.Structure):\n"
+        "    _fields_ = [\n"
+        "        ('sType', ctypes.c_uint32), ('pNext', ctypes.c_void_p),\n"
+        "        ('pApplicationName', ctypes.c_char_p), ('applicationVersion', ctypes.c_uint32),\n"
+        "        ('pEngineName', ctypes.c_char_p), ('engineVersion', ctypes.c_uint32),\n"
+        "        ('apiVersion', ctypes.c_uint32),\n"
+        "    ]\n"
+        "class VkCreateInfo(ctypes.Structure):\n"
+        "    _fields_ = [\n"
+        "        ('sType', ctypes.c_uint32), ('pNext', ctypes.c_void_p),\n"
+        "        ('flags', ctypes.c_uint32), ('pApplicationInfo', ctypes.c_void_p),\n"
+        "        ('enabledLayerCount', ctypes.c_uint32), ('ppEnabledLayerNames', ctypes.c_void_p),\n"
+        "        ('enabledExtensionCount', ctypes.c_uint32), ('ppEnabledExtensionNames', ctypes.c_void_p),\n"
+        "    ]\n"
+        "vk.vkCreateInstance.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]\n"
+        "vk.vkCreateInstance.restype = ctypes.c_int32\n"
+        "vk.vkDestroyInstance.argtypes = [ctypes.c_void_p, ctypes.c_void_p]\n"
+        "vk.vkEnumeratePhysicalDevices.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p]\n"
+        "vk.vkEnumeratePhysicalDevices.restype = ctypes.c_int32\n"
+        "vk.vkGetPhysicalDeviceProperties.argtypes = [ctypes.c_void_p, ctypes.c_void_p]\n"
+        "app = VkAppInfo(0, None, b'BadWords', 1, None, 1, (1 << 22))\n"
+        "ci = VkCreateInfo(1, None, 0, ctypes.addressof(app), 0, None, 0, None)\n"
+        "inst = ctypes.c_void_p()\n"
+        "rc = vk.vkCreateInstance(ctypes.byref(ci), None, ctypes.byref(inst))\n"
+        "if rc != 0 or not inst.value:\n"
+        "    print('VK_ERR:' + str(rc)); raise SystemExit(2)\n"
+        "try:\n"
+        "    cnt = ctypes.c_uint32(0)\n"
+        "    vk.vkEnumeratePhysicalDevices(inst, ctypes.byref(cnt), None)\n"
+        "    devs = []\n"
+        "    if cnt.value > 0:\n"
+        "        arr = (ctypes.c_void_p * cnt.value)()\n"
+        "        rc2 = vk.vkEnumeratePhysicalDevices(inst, ctypes.byref(cnt), arr)\n"
+        "        if rc2 in (0, 5):\n"
+        "            buf = (ctypes.c_ubyte * 2048)()\n"
+        "            for i in range(cnt.value):\n"
+        "                vk.vkGetPhysicalDeviceProperties(arr[i], buf)\n"
+        "                dt = ctypes.c_uint32.from_buffer(buf, 16).value\n"
+        "                dn = bytes(buf[20:276]).split(b'\\x00', 1)[0].decode('utf-8', 'replace').strip()\n"
+        "                devs.append([int(dt), dn])\n"
+        "    print('VK_OK:' + json.dumps(devs))\n"
+        "finally:\n"
+        "    vk.vkDestroyInstance(inst, None)\n"
+    )
+    sp_kwargs: Dict[str, Any] = {}
+    if os.name == "nt":
+        si = subprocess.STARTUPINFO()
+        si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 1)
+        si.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
+        sp_kwargs = {
+            "startupinfo": si,
+            "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+        }
+    try:
+        res = subprocess.run(
+            [py_exe, "-c", probe_code],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout_s,
+            **sp_kwargs,
+        )
+        out_s = (res.stdout or "").strip()
+        if res.returncode == 0 and "VK_OK:" in out_s:
+            payload = out_s.split("VK_OK:", 1)[1].splitlines()[0].strip()
+            parsed = json.loads(payload)
+            return True, [(int(item[0]), str(item[1])) for item in parsed], "ok"
+        detail = (out_s or res.stderr or f"exit={res.returncode}").strip()[-240:]
+        return False, [], detail
+    except Exception as exc:
+        return False, [], str(exc)
+
+
+def _detect_os_gpu_adapters(sys_name: str) -> List[Tuple[int, str]]:
+    """Lightweight fallback adapter discovery via vulkaninfo / registry / Linux DRM."""
+    adapters: List[Tuple[int, str]] = []
+    vinfo = shutil.which("vulkaninfo")
+    if vinfo:
+        try:
+            kwargs: Dict[str, Any] = {}
+            if os.name == "nt":
+                si = subprocess.STARTUPINFO()
+                si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 1)
+                si.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
+                kwargs = {"startupinfo": si, "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)}
+            res = subprocess.run([vinfo, "--summary"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=4, **kwargs)
+            if res.returncode == 0 and res.stdout:
+                cur_type = 0
+                cur_name = ""
+                for line in res.stdout.splitlines():
+                    low = line.strip().lower()
+                    if low.startswith("devicetype"):
+                        if "discrete_gpu" in low:
+                            cur_type = 2
+                        elif "integrated_gpu" in low:
+                            cur_type = 1
+                        elif "cpu" in low:
+                            cur_type = 4
+                    elif low.startswith("devicename"):
+                        cur_name = line.split("=", 1)[1].strip() if "=" in line else ""
+                        if cur_name:
+                            adapters.append((cur_type, cur_name))
+                            cur_type = 0
+                            cur_name = ""
+        except Exception:
+            pass
+    if adapters:
+        return adapters
 
     if sys_name == "Windows":
-        sys32 = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
-        if not os.path.isfile(os.path.join(sys32, "vulkan-1.dll")):
-            return False
-        # Check for AMD / Intel / non-software adapter via registry or vulkaninfo
-        vinfo = shutil.which("vulkaninfo")
-        if vinfo:
-            try:
-                kwargs: Dict[str, Any] = {}
-                if os.name == "nt":
-                    si = subprocess.STARTUPINFO()
-                    si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 1)
-                    si.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
-                    kwargs = {"startupinfo": si, "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)}
-                res = subprocess.run([vinfo, "--summary"], capture_output=True, text=True, timeout=4, **kwargs)
-                out = (res.stdout or "").lower()
-                if res.returncode == 0 and any(k in out for k in ("amd", "radeon", "intel", "arc", "nvidia", "discrete_gpu", "integrated_gpu")):
-                    if "llvmpipe" not in out or ("discrete_gpu" in out or "integrated_gpu" in out):
-                        return True
-            except Exception:
-                pass
         try:
             import winreg
             with winreg.OpenKey(
@@ -474,62 +627,181 @@ def has_vulkan_gpu_support(bin_path: Optional[str] = None) -> bool:
                         sub_name = winreg.EnumKey(key, i)
                         with winreg.OpenKey(key, sub_name) as sk:
                             desc, _ = winreg.QueryValueEx(sk, "DriverDesc")
-                            low = str(desc).lower()
-                            if any(v in low for v in ("amd", "radeon", "intel", "arc", "iris", "uhd")):
-                                return True
+                            name_s = str(desc).strip()
+                            low = name_s.lower()
+                            if any(v in low for v in ("amd", "radeon", "intel", "arc", "iris", "uhd", "hd graphics")):
+                                dtype = 1 if ("intel" in low and "arc" not in low) else 0
+                                adapters.append((dtype, name_s))
                     except OSError:
                         continue
         except Exception:
             pass
-        return False
+    return adapters
 
-    # Linux Vulkan detection
-    has_libvk = any(
-        os.path.isfile(p)
-        for p in (
-            "/usr/lib/x86_64-linux-gnu/libvulkan.so.1",
-            "/usr/lib64/libvulkan.so.1",
-            "/usr/lib/libvulkan.so.1",
-            "/lib/x86_64-linux-gnu/libvulkan.so.1",
-        )
-    )
-    if not has_libvk:
-        try:
-            import ctypes.util
-            has_libvk = bool(ctypes.util.find_library("vulkan"))
-        except Exception:
-            has_libvk = False
-    if not has_libvk:
-        return False
 
-    # Check DRM vendor PCI IDs (0x1002 = AMD, 0x8086 = Intel) and Vulkan ICD JSONs
-    icd_dirs = ("/usr/share/vulkan/icd.d", "/etc/vulkan/icd.d")
-    has_hw_icd = False
-    for idir in icd_dirs:
-        if os.path.isdir(idir):
-            for fn in os.listdir(idir):
-                low = fn.lower()
-                if any(v in low for v in ("radeon", "amd", "intel", "anv", "radv", "nvidia")) and "lvp" not in low:
-                    has_hw_icd = True
+def probe_vulkan_gpu_info(force: bool = False, timeout_s: float = 5.0) -> Dict[str, Any]:
+    """
+    Decision 4A: Cached Vulkan hardware probe + legacy iGPU blacklist.
+    Returns dict:
+      available (bool): True when a modern, non-blacklisted Vulkan GPU responds cleanly
+      is_igpu (bool): True when the chosen Vulkan GPU is an integrated GPU
+      is_legacy_igpu (bool): True when only blacklisted legacy iGPU(s) were found
+      device_name (str): Active GPU device name (or blacklisted name)
+      reason (str): Diagnostic summary
+    """
+    global _VULKAN_PROBE_CACHE
+    with _VULKAN_PROBE_LOCK:
+        if _VULKAN_PROBE_CACHE is not None and not force:
+            return dict(_VULKAN_PROBE_CACHE)
+
+        sys_name = platform.system()
+        if sys_name == "Darwin":
+            _VULKAN_PROBE_CACHE = {
+                "available": False, "is_igpu": False, "is_legacy_igpu": False,
+                "device_name": "", "reason": "macOS uses MLX/Metal instead of Vulkan",
+            }
+            return dict(_VULKAN_PROBE_CACHE)
+
+        has_loader = False
+        if sys_name == "Windows":
+            sys32 = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+            has_loader = os.path.isfile(os.path.join(sys32, "vulkan-1.dll"))
+        else:
+            has_loader = any(
+                os.path.isfile(p)
+                for p in (
+                    "/usr/lib/x86_64-linux-gnu/libvulkan.so.1",
+                    "/usr/lib64/libvulkan.so.1",
+                    "/usr/lib/libvulkan.so.1",
+                    "/lib/x86_64-linux-gnu/libvulkan.so.1",
+                )
+            )
+            if not has_loader:
+                try:
+                    import ctypes.util
+                    has_loader = bool(ctypes.util.find_library("vulkan"))
+                except Exception:
+                    has_loader = False
+
+        if not has_loader:
+            _VULKAN_PROBE_CACHE = {
+                "available": False, "is_igpu": False, "is_legacy_igpu": False,
+                "device_name": "", "reason": "Vulkan loader library missing",
+            }
+            return dict(_VULKAN_PROBE_CACHE)
+
+        # Check Linux hardware ICD presence before spawning probe
+        if sys_name != "Windows":
+            icd_dirs = ("/usr/share/vulkan/icd.d", "/etc/vulkan/icd.d")
+            has_hw_icd = False
+            for idir in icd_dirs:
+                if os.path.isdir(idir):
+                    for fn in os.listdir(idir):
+                        low = fn.lower()
+                        if any(v in low for v in ("radeon", "amd", "intel", "anv", "radv", "nvidia")) and "lvp" not in low:
+                            has_hw_icd = True
+                            break
+                if has_hw_icd:
                     break
-        if has_hw_icd:
-            break
-    if not has_hw_icd:
+            if not has_hw_icd:
+                _VULKAN_PROBE_CACHE = {
+                    "available": False, "is_igpu": False, "is_legacy_igpu": False,
+                    "device_name": "", "reason": "No hardware Vulkan ICD found",
+                }
+                return dict(_VULKAN_PROBE_CACHE)
+
+        probe_ok, devices, probe_detail = _run_vulkan_ctypes_probe(timeout_s=timeout_s)
+        if not probe_ok:
+            _VULKAN_PROBE_CACHE = {
+                "available": False, "is_igpu": False, "is_legacy_igpu": False,
+                "device_name": "", "reason": f"Vulkan probe failed: {probe_detail}",
+            }
+            return dict(_VULKAN_PROBE_CACHE)
+
+        if not devices:
+            devices = _detect_os_gpu_adapters(sys_name)
+
+        good_discrete: List[str] = []
+        good_igpu: List[str] = []
+        good_other: List[str] = []
+        legacy_names: List[str] = []
+
+        for dev_type, dev_name in devices:
+            low = dev_name.lower()
+            if dev_type == 4 or _SOFTWARE_VK_RE.search(low):
+                continue
+            if is_legacy_vulkan_igpu(dev_name):
+                legacy_names.append(dev_name)
+                continue
+            if dev_type == 2:
+                good_discrete.append(dev_name)
+            elif dev_type == 1 or any(k in low for k in ("intel", "uhd", "iris", "integrated")):
+                good_igpu.append(dev_name)
+            else:
+                good_other.append(dev_name)
+
+        if good_discrete:
+            chosen = good_discrete[0]
+            _VULKAN_PROBE_CACHE = {
+                "available": True, "is_igpu": False, "is_legacy_igpu": False,
+                "device_name": chosen, "reason": f"Dedicated Vulkan GPU: {chosen}",
+            }
+        elif good_other:
+            chosen = good_other[0]
+            _VULKAN_PROBE_CACHE = {
+                "available": True, "is_igpu": False, "is_legacy_igpu": False,
+                "device_name": chosen, "reason": f"Vulkan GPU: {chosen}",
+            }
+        elif good_igpu:
+            chosen = good_igpu[0]
+            _VULKAN_PROBE_CACHE = {
+                "available": True, "is_igpu": True, "is_legacy_igpu": False,
+                "device_name": chosen, "reason": f"Modern integrated Vulkan GPU: {chosen}",
+            }
+        elif legacy_names:
+            chosen = legacy_names[0]
+            print(f"[WCPP] Legacy iGPU '{chosen}' blacklisted for Vulkan; routing to wcpp_cpu.", flush=True)
+            _VULKAN_PROBE_CACHE = {
+                "available": False, "is_igpu": True, "is_legacy_igpu": True,
+                "device_name": chosen, "reason": f"Legacy iGPU blacklisted: {chosen}",
+            }
+        else:
+            _VULKAN_PROBE_CACHE = {
+                "available": False, "is_igpu": False, "is_legacy_igpu": False,
+                "device_name": "", "reason": "No hardware Vulkan GPU devices found",
+            }
+        return dict(_VULKAN_PROBE_CACHE)
+
+
+def get_vulkan_device_info() -> Dict[str, Any]:
+    """Returns cached Vulkan probe metadata (available, is_igpu, is_legacy_igpu, device_name)."""
+    return probe_vulkan_gpu_info(force=False)
+
+
+def is_vulkan_igpu() -> bool:
+    """True when the active Vulkan adapter is an integrated GPU (shares RAM/L3 with CPU)."""
+    info = probe_vulkan_gpu_info(force=False)
+    return bool(info.get("is_igpu", False))
+
+
+def has_vulkan_gpu_support(bin_path: Optional[str] = None) -> bool:
+    """
+    Checks whether a non-NVIDIA, non-blacklisted Vulkan GPU accelerator is available.
+    Verifies ggml-vulkan next to whisper-server (if supplied) and runs the short cached
+    Vulkan hardware probe + legacy iGPU blacklist.
+    """
+    sys_name = platform.system()
+    if sys_name == "Darwin":
         return False
 
-    try:
-        drm_dir = "/sys/class/drm"
-        if os.path.isdir(drm_dir):
-            for card in os.listdir(drm_dir):
-                vpath = os.path.join(drm_dir, card, "device", "vendor")
-                if os.path.isfile(vpath):
-                    with open(vpath, "r", encoding="utf-8", errors="ignore") as vf:
-                        vid = vf.read().strip().lower()
-                    if vid in ("0x1002", "0x8086", "0x10de"):
-                        return True
-    except Exception:
-        pass
-    return has_hw_icd
+    if bin_path:
+        bdir = os.path.dirname(os.path.abspath(bin_path))
+        vk_lib = "ggml-vulkan.dll" if sys_name == "Windows" else "libggml-vulkan.so"
+        if not os.path.isfile(os.path.join(bdir, vk_lib)):
+            return False
+
+    info = probe_vulkan_gpu_info(force=False)
+    return bool(info.get("available", False))
 
 
 def float32_to_wav_bytes(audio_f32: np.ndarray, sr: int = 16000) -> bytes:
@@ -669,6 +941,8 @@ class WhisperCppServer:
         threads: int = 4,
         use_dtw: bool = False,
         startup_timeout_s: float = 45.0,
+        lang: Optional[str] = None,
+        no_language_probabilities: Optional[bool] = None,
     ):
         self.server_bin = server_bin
         self.model_path = model_path
@@ -677,6 +951,11 @@ class WhisperCppServer:
         self.threads = max(1, int(threads))
         self.use_dtw = bool(use_dtw)
         self.startup_timeout_s = float(startup_timeout_s)
+        self.default_lang = normalize_language_code(lang)
+        if no_language_probabilities is None:
+            self.no_language_probabilities = bool(self.default_lang)
+        else:
+            self.no_language_probabilities = bool(no_language_probabilities)
         self.port: int = 0
         self.proc: Optional[subprocess.Popen] = None
         self.startup_log: str = ""
@@ -750,6 +1029,10 @@ class WhisperCppServer:
         ]
         if not self.use_gpu:
             cmd.append("-ng")
+        if self.default_lang:
+            cmd.extend(["-l", self.default_lang])
+        if self.no_language_probabilities:
+            cmd.append("-nlp")
         if self.use_dtw:
             dtw_tag = WCPP_DTW_NAMES.get(self.model_name, "large.v3")
             cmd.extend(["-dtw", dtw_tag])
@@ -834,6 +1117,7 @@ class WhisperCppServer:
         }
         if norm_req_lang:
             fields["language"] = norm_req_lang
+            fields["no_language_probabilities"] = "true"
         else:
             fields["language"] = "auto"
         if prompt_str:

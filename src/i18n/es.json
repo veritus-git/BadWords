@@ -692,5 +692,6 @@
     "tt_export_convert_nle_wav": "Editores como DaVinci Resolve y Premiere Pro rechazan o muestran sin conexión los archivos .ogg, .opus y .wma. Al activarlo, BadWords guarda copias PCM .wav de 48 kHz y 24 bits junto a la línea de tiempo exportada y las reenlaza automáticamente.",
     "lbl_audio_output_device": "Dispositivo de salida de audio",
     "opt_audio_device_auto": "Auto (Predeterminado del sistema)",
-    "tt_audio_output_device": "Elige qué altavoces o auriculares reproducen la vista previa de audio de BadWords. Auto cambia automáticamente al conectar nuevos dispositivos."
+    "tt_audio_output_device": "Elige qué altavoces o auriculares reproducen la vista previa de audio de BadWords. Auto cambia automáticamente al conectar nuevos dispositivos.",
+    "msg_low_ram_for_model": "No hay suficiente memoria RAM libre ({avail_gb} GB disponibles) para cargar de forma segura el modelo Whisper '{model}'. Cierra otras aplicaciones pesadas o elige un modelo más ligero (Small / Medium) en Ajustes -> Motor de IA."
 }

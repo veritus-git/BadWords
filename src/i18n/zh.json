@@ -692,5 +692,6 @@
     "tt_export_convert_nle_wav": "DaVinci Resolve 和 Premiere Pro 等非编软件会拒绝导入或将 .ogg、.opus 和 .wma 音频显示为离线媒体。开启后，BadWords 会在导出目录旁生成 48 kHz 24-bit PCM .wav 副本并自动重新链接时间线。",
     "lbl_audio_output_device": "音频输出设备",
     "opt_audio_device_auto": "自动 (系统默认)",
-    "tt_audio_output_device": "选择用于在 BadWords 中播放音频预览的扬声器或耳机。选择自动将在插入新设备时自动切换。"
+    "tt_audio_output_device": "选择用于在 BadWords 中播放音频预览的扬声器或耳机。选择自动将在插入新设备时自动切换。",
+    "msg_low_ram_for_model": "可用内存不足（当前可用 {avail_gb} GB），无法安全加载 Whisper 模型 '{model}'。请关闭其他占用大量内存的程序，或在 设置 -> AI 引擎 中选择更轻量的模型（Small / Medium）。"
 }

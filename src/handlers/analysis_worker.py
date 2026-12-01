@@ -24,7 +24,7 @@ def is_technical_analysis_error(exc: Exception, msg: str = "") -> bool:
     cancellations are filtered out so user noise never pollutes telemetry.
     """
     text = f"{exc} {msg}".lower()
-    if exc.__class__.__name__ == "ModelDownloadError":
+    if exc.__class__.__name__ in ("ModelDownloadError", "LowMemoryError"):
         if "no space left" in text or "errno 28" in text:
             return False
         return bool(getattr(exc, "technical", False))

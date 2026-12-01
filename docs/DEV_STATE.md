@@ -10,7 +10,7 @@
 ## 0. Current Focus & Roadmap Position
 
 - **Release Track**: `4.2.0-beta` -> stable `4.2.0` via `docs/STABILIZATION_420_PLAN.md` (sessions `S0` -> `S1A` -> `S1B` -> `S2` -> `S3` -> `S4` -> `S5` -> `S6A` -> `S6B` -> `S8`).
-- **Stabilization Position**: `S1A` (ASR v2 stability, UTF-8/locks, stdout drain, language normalization, non-ASCII `cwd`, ONNX probe, zombie cleanup) DONE 2026-12-01 -> next: **`S1B`** (see the plan for its micro-prompt). Open crash reports `#007`-`#014` in `raport/open/` stay open until `S8`.
+- **Stabilization Position**: `S1B` (CPU `-t`/`-nlp`, Vulkan->CPU fallback & legacy iGPU `4A`, default model `1A` & low-RAM guard, streaming Silero VAD, 100% silence, `O(N^2)`) DONE 2026-12-01 -> next: **`S2`** (see the plan for its micro-prompt). Open crash reports `#007`-`#014` in `raport/open/` stay open until `S8`.
 - **Cementing Roadmap (`ROADMAP_CEMENTING.md`)**: Stage 1 (v4.1) COMPLETED 4/4 (Points 1-4, see `docs/CEMENTED.md` Sec. 2, 4, 6, 7, 8, 9, 10, 11). Next pending: **Point 5** (FFmpeg discovery, audio extraction, loudness normalization, silence detection & speech islands); updater replacement tracked in **Point 21**.
 - **Independent Productionized Work (`main`, 2026-11-29, `docs/CEMENTED.md` Sec. 12 - now BETA until `S8`)**:
   - ASR v2 (`src/engine/asr_v2.py`, `src/engine/wcpp_backend.py`): backends `cuda_fw` / `wcpp_vulkan` / `wcpp_cpu` / `mlx` (+ `cpu_fw` if preinstalled), Silero VAD v6, hybrid ONNX CTC alignment, `VADGuard`, `Internal-Silence Guard`, `LoopGuard`, `meta_asr_version=2`; installer/updater/self-heal wired for Vulkan whisper.cpp.
@@ -37,7 +37,7 @@
 
 ## 3. Automated Test Suite (`python3 run_tests.py`)
 
-**180 Python tests** across 20 modules (`unittest`) + **25 Cargo tests** (`installer/`). Last known baseline: 178/180 Python PASS (2 pre-existing unrelated failures outside S1A in `test_macos_bridge_search_fixes.py` version parity and `test_pre420_resolve_and_ui_fixes.py` host Resolve mailbox) + 25/25 Cargo PASS. Per-module detail: archive Sec. 3.
+**192 Python tests** across 21 modules (`unittest`) + **25 Cargo tests** (`installer/`). Last known baseline: 190/192 Python PASS (2 pre-existing unrelated failures outside S1A/S1B in `test_macos_bridge_search_fixes.py` version parity and `test_pre420_resolve_and_ui_fixes.py` host Resolve mailbox) + 25/25 Cargo PASS. Per-module detail: archive Sec. 3.
 
 | Area | Test Modules | Status |
 | :--- | :--- | :--- |
@@ -50,7 +50,7 @@
 | Startup guard, host env, progress bar visual | `test_startup_guard.py`, `test_host_env_fixes.py`, `test_visual_progress_bar.py` | **PASS** |
 | Core algorithms, timeline cuts, XML, data contracts | `test_timeline_cuts.py`, `test_algorithms.py`, `test_assembler_xml.py`, `test_data_contracts.py` | **PASS** |
 
-(`tests/test_s1a_asr_stability.py`, `tests/test_asr_v2_pipeline.py`, and `tests/test_waveform_word_editing.py` cover Sec. 12 ASR v2 / S1A stability / waveform editing.)
+(`tests/test_s1b_perf_fallback_and_extremes.py`, `tests/test_s1a_asr_stability.py`, `tests/test_asr_v2_pipeline.py`, and `tests/test_waveform_word_editing.py` cover Sec. 12 ASR v2 / S1A-S1B / waveform editing.)
 
 ---
 
@@ -61,12 +61,13 @@ Items 1-22 (repo cleanup -> `4.1.0` / `4.1.1` / `4.1.2` releases, Points 1-4 cem
 - `2026-12-01` **S0**: agent context hygiene (DEV_STATE archived, PO_STANDARDS condensed with verbatim detail in `docs/archive/PO_STANDARDS_DETAIL_2026-11.md`, `docs/CEMENTED.md` Sec. 12 status -> BETA). Documentation only, no code or test changes.
 - `2026-12-01` **S0 follow-up**: `.agents` optimized: rules deduplicated (6.3 KB always-on, was 7.6 KB) with a context map; new skills `crash-reports`, `session-closeout` (commit + push always), `cementing`.
 - `2026-12-01` **S1A**: Fixed ASR v2 download/startup crashes (`utf-8` pipe decoding + no `FakeTTY`, `.lock` child cleanup, `self.ffmpeg_cmd`), `WhisperCppServer` >16 KB `stdout` drain + non-ASCII `cwd` + `-m` filename, Whisper language -> ISO-639-1 normalization, `certifi` HTTPS fallback + `.part` cleanup, cached ONNX Runtime health probe (fallback to energy VAD + `+133 ms`), `decode_audio` `ImportError` guard, `AnalysisWorker` real cancel + Windows Job Object/watchdog + `closeEvent` worker teardown; verified in `tests/test_s1a_asr_stability.py` and `badwords-win11` VM.
+- `2026-12-01` **S1B**: Added psutil-free physical CPU core detection (Win32 `GetLogicalProcessorInformationEx`, Linux sysfs `core_id`, macOS `sysctl`) with full thread pool for single-worker `whisper-server` (e.g. `-t 4` on 4c/4t i5-6500); added `-nlp` / Auto-mode language lock in `wcpp_backend.py`/`asr_v2.py`; implemented Decision 4A legacy iGPU blacklist (Intel HD 400-630, old GCN) + cached Vulkan probe + runner-level `wcpp_vulkan`/`mlx` -> `wcpp_cpu` retry (`use_dtw_flag` preserved, no ONNX pool on iGPU, no `nvidia-smi` outside `cuda_fw`); implemented Decision 1A default model helper (`large-v3` on GPU > 8 GB RAM vs `large-v3-turbo` on CPU/legacy iGPU/`<= 8 GB` RAM) + `LowMemoryError` pre-check; batched `SileroVadOnnx.speech_probs`, returned empty chunks on 100% silence, and replaced `O(N^2)` streaming chunking with incremental tail chunking; verified in `tests/test_s1b_perf_fallback_and_extremes.py` (190/192 suite PASS).
 
 ---
 
 ## 5. Next Steps for Incoming Reviewer / Developer
 
-1. **Stabilization**: take the next open `[ ]` session in `docs/STABILIZATION_420_PLAN.md` (now `S1B`) and paste its micro-prompt into a fresh conversation.
+1. **Stabilization**: take the next open `[ ]` session in `docs/STABILIZATION_420_PLAN.md` (now `S2`) and paste its micro-prompt into a fresh conversation.
 2. **Baseline Verification Commands**:
    - `python3 run_tests.py` (180 tests)
    - `python3 -m compileall src`

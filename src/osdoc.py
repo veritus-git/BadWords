@@ -1977,11 +1977,90 @@ class OSDoctor:
         """
         return True
 
+    @staticmethod
+    def _detect_physical_cores_win32() -> int:
+        """Detects physical CPU cores on Windows via GetLogicalProcessorInformationEx (no psutil)."""
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            k32 = ctypes.windll.kernel32
+            k32.GetLogicalProcessorInformationEx.argtypes = [
+                ctypes.c_int,
+                ctypes.c_void_p,
+                ctypes.POINTER(wintypes.DWORD),
+            ]
+            k32.GetLogicalProcessorInformationEx.restype = wintypes.BOOL
+
+            RelationProcessorCore = 0
+            buf_len = wintypes.DWORD(0)
+            k32.GetLogicalProcessorInformationEx(RelationProcessorCore, None, ctypes.byref(buf_len))
+            if buf_len.value < 8:
+                return 0
+            buf = (ctypes.c_ubyte * buf_len.value)()
+            if not k32.GetLogicalProcessorInformationEx(RelationProcessorCore, buf, ctypes.byref(buf_len)):
+                return 0
+
+            cores = 0
+            offset = 0
+            total = int(buf_len.value)
+            while offset + 8 <= total:
+                rel = ctypes.c_uint32.from_buffer(buf, offset).value
+                size = ctypes.c_uint32.from_buffer(buf, offset + 4).value
+                if size < 8 or offset + size > total:
+                    break
+                if rel == RelationProcessorCore:
+                    cores += 1
+                offset += size
+            return cores
+        except Exception:
+            return 0
+
+    @staticmethod
+    def _detect_physical_cores_linux(sys_cpu_dir: str = "/sys/devices/system/cpu") -> int:
+        """Detects physical CPU cores on Linux via /sys/devices/system/cpu/cpu*/topology/core_id."""
+        try:
+            if not os.path.isdir(sys_cpu_dir):
+                return 0
+            unique_cores = set()
+            for entry in os.listdir(sys_cpu_dir):
+                if not re.match(r"^cpu\d+$", entry):
+                    continue
+                cpu_path = os.path.join(sys_cpu_dir, entry)
+                online_path = os.path.join(cpu_path, "online")
+                if os.path.isfile(online_path):
+                    try:
+                        with open(online_path, "r", encoding="utf-8", errors="ignore") as f:
+                            if f.read().strip() == "0":
+                                continue
+                    except Exception:
+                        pass
+                core_id_path = os.path.join(cpu_path, "topology", "core_id")
+                if not os.path.isfile(core_id_path):
+                    continue
+                try:
+                    with open(core_id_path, "r", encoding="utf-8", errors="ignore") as f:
+                        core_id = int(f.read().strip())
+                except Exception:
+                    continue
+                pkg_id = 0
+                pkg_path = os.path.join(cpu_path, "topology", "physical_package_id")
+                if os.path.isfile(pkg_path):
+                    try:
+                        with open(pkg_path, "r", encoding="utf-8", errors="ignore") as f:
+                            pkg_id = int(f.read().strip())
+                    except Exception:
+                        pkg_id = 0
+                unique_cores.add((pkg_id, core_id))
+            return len(unique_cores)
+        except Exception:
+            return 0
+
     def get_cpu_topology(self) -> dict:
         """
         Detects CPU topology, specifically handling Apple Silicon asymmetric cores
         (Performance P-cores vs Efficiency E-cores across M1, M2, M3, M4, M5, Pro/Max/Ultra),
-        legacy Intel Macs (x86_64), Linux, and Windows.
+        legacy Intel Macs (x86_64), Linux, and Windows without requiring psutil.
         """
         import multiprocessing
         logical = multiprocessing.cpu_count() or 1
@@ -2043,35 +2122,47 @@ class OSDoctor:
                 topo["p_cores"] = max(2, min(4, logical // 2))
                 topo["e_cores"] = max(0, logical - topo["p_cores"])
             else:
-                # Intel Mac (x86_64)
+                # Intel Mac (x86_64): fall back to logical without blind // 2 on small non-HT CPUs
                 topo["is_apple_silicon"] = False
-                topo["physical_cores"] = phys if phys > 0 else max(1, logical // 2)
+                topo["physical_cores"] = phys if phys > 0 else logical
                 topo["p_cores"] = topo["physical_cores"]
                 topo["e_cores"] = 0
         else:
-            # Linux / Windows
-            try:
-                import psutil
-                phys = psutil.cpu_count(logical=False)
-                if phys and phys > 0:
-                    topo["physical_cores"] = phys
-                    topo["p_cores"] = phys
-            except Exception:
-                topo["physical_cores"] = max(1, logical // 2 if logical > 2 else logical)
-                topo["p_cores"] = topo["physical_cores"]
+            # Windows / Linux: native OS physical-core detection first (zero psutil required)
+            phys = 0
+            if self.is_win:
+                phys = self._detect_physical_cores_win32()
+            elif self.is_linux:
+                phys = self._detect_physical_cores_linux()
+
+            if not phys or phys <= 0:
+                try:
+                    import psutil
+                    ps_phys = psutil.cpu_count(logical=False)
+                    if ps_phys and ps_phys > 0:
+                        phys = int(ps_phys)
+                except Exception:
+                    phys = 0
+
+            # Fallback to logical cores without blindly halving (protects 4c/4t CPUs like i5-6500)
+            resolved_phys = phys if (phys and phys > 0) else logical
+            topo["physical_cores"] = max(1, min(logical, int(resolved_phys)))
+            topo["p_cores"] = topo["physical_cores"]
 
         return topo
 
-    def get_optimal_whisper_threading(self, device: str = "cpu") -> dict:
+    def get_optimal_whisper_threading(self, device: str = "cpu", single_worker: bool = False) -> dict:
         """
-        Computes optimal thread count and worker count for Faster-Whisper / CTranslate2.
+        Computes optimal thread count and worker count for Faster-Whisper / whisper.cpp.
         Prevents thread thrashing, barrier stalls on asymmetric Apple Silicon cores (M1-M5),
-        and leaves enough headroom for the OS, DaVinci Resolve, and BadWords GUI.
+        and passes the full effective thread pool to single-worker whisper-server backends.
         """
         topo = self.get_cpu_topology()
+        dev_low = str(device or "cpu").lower()
+        is_single_wcpp = bool(single_worker) or ("wcpp" in dev_low)
 
         # 1. GPU (CUDA on Linux / Windows)
-        if "cuda" in device.lower() or "gpu" in device.lower():
+        if "cuda" in dev_low or "gpu" in dev_low:
             return {
                 "cpu_threads": 2,
                 "workers": 2,
@@ -2083,6 +2174,13 @@ class OSDoctor:
         if topo.get("is_apple_silicon"):
             p_cores = max(1, topo.get("p_cores", 4))
             e_cores = topo.get("e_cores", 4)
+            if is_single_wcpp:
+                return {
+                    "cpu_threads": p_cores,
+                    "workers": 1,
+                    "env_threads": str(p_cores),
+                    "reason": f"Apple Silicon single-worker ({topo.get('chip_name', 'ARM64')}): {p_cores} P-core threads ({e_cores} E-cores reserved for OS/UI)"
+                }
             # CRITICAL ARCHITECTURAL RULE FOR APPLE SILICON (M1-M5):
             # In matrix multiplication (CTranslate2/OpenMP), if thread count exceeds P-cores,
             # threads spill onto E-cores. Fast P-cores finish in 1.5ms and wait on slow E-cores (barrier stall).
@@ -2117,6 +2215,14 @@ class OSDoctor:
         # 3. Intel Mac (x86_64)
         if self.is_mac:
             phys = max(1, topo.get("physical_cores", 4))
+            if is_single_wcpp:
+                threads = max(1, min(16, phys))
+                return {
+                    "cpu_threads": threads,
+                    "workers": 1,
+                    "env_threads": str(threads),
+                    "reason": f"Intel Mac single-worker: {threads} threads on {phys} physical cores"
+                }
             threads = max(1, phys - 1)
             workers = 1 if phys <= 4 else 2
             return {
@@ -2127,10 +2233,20 @@ class OSDoctor:
             }
 
         # 4. Linux / Windows on CPU
-        # Avoid thread oversubscription! CTranslate2 already parallelizes matrix multiplication with OpenMP.
-        # Spawning too many workers duplicates model memory and causes severe cache thrashing on CPU.
         logical = topo.get("logical_cores", 4)
         phys = max(1, topo.get("physical_cores", logical))
+        if is_single_wcpp:
+            # Single-worker whisper-server (wcpp_cpu/wcpp_vulkan) receives the full physical thread pool
+            # (e.g. 4 threads on 4c/4t i5-6500 instead of 1).
+            threads = max(1, min(16, phys))
+            return {
+                "cpu_threads": threads,
+                "workers": 1,
+                "env_threads": str(threads),
+                "reason": f"whisper-server single-worker: {threads} threads across {phys} physical cores"
+            }
+
+        # Multi-worker CTranslate2: avoid thread oversubscription across workers
         if phys <= 4:
             workers = 1
             threads = max(1, phys - 1)

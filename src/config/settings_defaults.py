@@ -69,6 +69,7 @@ DEFAULT_SETTINGS = {
     "sync_davinci_chapter": True,
     # ── AI / Whisper ────────────────────────────────────────────────────────
     "model":                "large-v3",
+    "model_manually_selected": False,
     "compute_type":         "int8",
     "ai_compute_type":      "Auto",
     "device":               "auto",
@@ -181,4 +182,28 @@ DEFAULT_SETTINGS = {
 
 # Keys in DEFAULT_SETTINGS whose change requires an application restart.
 RESTART_REQUIRED_KEYS = ["compute_type", "device", "gui_lang", "ai_compute_type", "app_icon"]
+
+
+def select_recommended_whisper_model(
+    backend: str,
+    total_ram_gb: float = 16.0,
+    is_legacy_igpu: bool = False,
+) -> str:
+    """
+    Decision 1A: Shared hardware-aware default Whisper model policy (reused by ASR v2 & S6A):
+      - `large-v3` on dedicated/modern GPU (`cuda_fw`, `mlx`, modern `wcpp_vulkan`) when RAM > 8 GB
+      - `large-v3-turbo` on CPU (`wcpp_cpu`, `cpu_fw`), legacy blacklisted iGPU, or `<= 8 GB` RAM
+    """
+    if is_legacy_igpu:
+        return "large-v3-turbo"
+    try:
+        ram_val = float(total_ram_gb)
+    except (TypeError, ValueError):
+        ram_val = 8.0
+    if ram_val <= 8.0:
+        return "large-v3-turbo"
+    b = str(backend or "").strip().lower()
+    if b in ("cuda_fw", "mlx", "wcpp_vulkan"):
+        return "large-v3"
+    return "large-v3-turbo"
 

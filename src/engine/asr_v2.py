@@ -42,6 +42,24 @@ import numpy as np
 
 from engine.wcpp_backend import normalize_language_code
 
+try:
+    from config.settings_defaults import select_recommended_whisper_model
+except Exception:
+    def select_recommended_whisper_model(
+        backend: str, total_ram_gb: float = 16.0, is_legacy_igpu: bool = False
+    ) -> str:
+        if is_legacy_igpu:
+            return "large-v3-turbo"
+        try:
+            ram_val = float(total_ram_gb)
+        except (TypeError, ValueError):
+            ram_val = 8.0
+        if ram_val <= 8.0:
+            return "large-v3-turbo"
+        if str(backend or "").strip().lower() in ("cuda_fw", "mlx", "wcpp_vulkan"):
+            return "large-v3"
+        return "large-v3-turbo"
+
 
 # =============================================================================
 # 1. CLEAN PER-LANGUAGE VERBATIM PROMPTS & HOTWORDS V2
@@ -848,31 +866,58 @@ class SileroVadOnnx:
         opts.log_severity_level = 4
         self.sess = ort.InferenceSession(onnx_path, sess_options=opts, providers=["CPUExecutionProvider"])
 
-    def speech_probs(self, audio_16k: np.ndarray, num_samples: int = 512, context_size: int = 64) -> np.ndarray:
+    def speech_probs(
+        self,
+        audio_16k: np.ndarray,
+        num_samples: int = 512,
+        context_size: int = 64,
+        batch_sz: int = 4096,
+    ) -> np.ndarray:
+        """
+        Streams audio in bounded batches so even 4h+ recordings (450k+ frames)
+        never copy/pad the full array or allocate a giant (450000, 576) buffer (~1 GB).
+        """
         audio_f = np.asarray(audio_16k, dtype=np.float32).reshape(-1)
-        rem = len(audio_f) % num_samples
-        if rem != 0:
-            audio_f = np.pad(audio_f, (0, num_samples - rem))
-        if len(audio_f) == 0:
+        n_samples = len(audio_f)
+        if n_samples == 0:
             return np.zeros((0,), dtype=np.float32)
 
-        batched = audio_f.reshape(-1, num_samples)
-        context = batched[..., -context_size:].copy()
-        context[-1] = 0
-        context = np.roll(context, 1, axis=0)
-        batched_ctx = np.concatenate([context, batched], axis=1).astype(np.float32)
+        total_frames = (n_samples + num_samples - 1) // num_samples
+        batch_sz = max(1, int(batch_sz))
 
         h = np.zeros((1, 1, 128), dtype=np.float32)
         c = np.zeros((1, 1, 128), dtype=np.float32)
-        outputs = []
-        batch_sz = 10000
-        for i in range(0, batched_ctx.shape[0], batch_sz):
-            out, h, c = self.sess.run(
-                None,
-                {"input": batched_ctx[i : i + batch_sz], "h": h, "c": c},
-            )
-            outputs.append(np.asarray(out).reshape(-1))
-        return np.concatenate(outputs, axis=0)
+        prev_tail = np.zeros((context_size,), dtype=np.float32)
+        outputs: List[np.ndarray] = []
+
+        for start_f in range(0, total_frames, batch_sz):
+            end_f = min(total_frames, start_f + batch_sz)
+            n_b = end_f - start_f
+            s0 = start_f * num_samples
+            s1 = min(n_samples, end_f * num_samples)
+            raw_slice = audio_f[s0:s1]
+
+            needed = n_b * num_samples
+            if len(raw_slice) == needed:
+                frames_b = raw_slice.reshape(n_b, num_samples)
+            else:
+                buf = np.zeros((needed,), dtype=np.float32)
+                buf[: len(raw_slice)] = raw_slice
+                frames_b = buf.reshape(n_b, num_samples)
+
+            ctx_b = np.empty((n_b, context_size), dtype=np.float32)
+            ctx_b[0] = prev_tail
+            if n_b > 1:
+                ctx_b[1:] = frames_b[:-1, -context_size:]
+            prev_tail = frames_b[-1, -context_size:].copy()
+
+            batch_in = np.concatenate([ctx_b, frames_b], axis=1)
+            if batch_in.dtype != np.float32:
+                batch_in = batch_in.astype(np.float32)
+            out, h, c = self.sess.run(None, {"input": batch_in, "h": h, "c": c})
+            outputs.append(np.asarray(out, dtype=np.float32).reshape(-1))
+
+        return np.concatenate(outputs, axis=0) if len(outputs) > 1 else outputs[0]
 
 
 def _speech_timestamps_from_probs(
@@ -937,6 +982,10 @@ def _speech_timestamps_from_probs(
 
 def _energy_vad_timestamps(audio_16k: np.ndarray, sr: int = 16000) -> List[Tuple[float, float]]:
     """Offline fallback adaptive RMS VAD when Silero ONNX is unavailable."""
+    if audio_16k is None or len(audio_16k) == 0:
+        return []
+    if float(np.max(np.abs(audio_16k))) < 1e-6:
+        return []
     win = 512
     n_f = len(audio_16k) // win
     if n_f < 4:
@@ -947,6 +996,22 @@ def _energy_vad_timestamps(audio_16k: np.ndarray, sr: int = 16000) -> List[Tuple
     thr = adaptive_vad_rms_threshold(p85)
     probs = np.where(rms_db > thr, 0.85, 0.02).astype(np.float32)
     return _speech_timestamps_from_probs(probs, len(audio_16k), sr=sr)
+
+
+def _split_oversized_cluster(cs: float, ce: float, max_dur: float) -> List[Tuple[float, float]]:
+    """Splits a single continuous > max_dur island into <= max_dur slices to avoid OOM/hangs."""
+    if (ce - cs) <= max_dur:
+        return [(cs, ce)]
+    parts: List[Tuple[float, float]] = []
+    cur = cs
+    step = max(8.0, float(max_dur))
+    while cur < ce:
+        nxt = min(ce, cur + step)
+        if (ce - nxt) < 4.0 and (nxt - cur) > 8.0 and (ce - cur) <= step + 4.0:
+            nxt = ce
+        parts.append((cur, nxt))
+        cur = nxt
+    return parts
 
 
 def build_silero_vad_chunks(
@@ -960,9 +1025,15 @@ def build_silero_vad_chunks(
     Splits audio into zero-overlap smart 8-22s chunks at natural Silero VAD speech pauses,
     merging < 4.0s orphan islands up to 26.5s and bounding slices strictly at midpoints
     between speech clusters so seam duplicates never happen.
+    For 100% silence (zero speech islands), returns ([], []) instead of one multi-hour chunk.
     """
+    if audio_16k is None or len(audio_16k) == 0:
+        return [], []
     total_s = len(audio_16k) / float(sr)
+    if total_s <= 0.0:
+        return [], []
     islands: List[Tuple[float, float]] = []
+    silero_ran_ok = False
 
     vad_path = ensure_silero_vad_onnx(models_dir, download_if_missing=bool(models_dir))
     if vad_path:
@@ -982,14 +1053,16 @@ def build_silero_vad_chunks(
                     min_silence_duration_ms=250,
                     speech_pad_ms=200,
                 )
+                silero_ran_ok = True
             except Exception:
                 islands = []
+                silero_ran_ok = False
 
-    if not islands:
+    if not silero_ran_ok:
         islands = _energy_vad_timestamps(audio_16k, sr=sr)
 
     if not islands:
-        return [(0.0, total_s, 0.0, total_s)], [(0.0, total_s)]
+        return [], []
 
     if total_s <= max_dur:
         return [(0.0, total_s, 0.0, total_s)], islands
@@ -1029,7 +1102,16 @@ def build_silero_vad_chunks(
             merged_clusters[-1] = (merged_clusters[-1][0], ce)
         else:
             merged_clusters.append((cs, ce))
-    clusters = merged_clusters
+
+    # Subdivide any single oversized island > max(max_dur, 26.5) so chunks stay <= max_dur
+    bounded_clusters: List[Tuple[float, float]] = []
+    hard_cap = max(float(max_dur), 26.5)
+    for cs, ce in merged_clusters:
+        if (ce - cs) > hard_cap:
+            bounded_clusters.extend(_split_oversized_cluster(cs, ce, max_dur))
+        else:
+            bounded_clusters.append((cs, ce))
+    clusters = bounded_clusters
 
     out: List[Tuple[float, float, float, float]] = []
     for idx, (cs, ce) in enumerate(clusters):
@@ -2132,16 +2214,30 @@ def build_asr_v2_runner_script(
     hf_win_snippet: str,
     ffmpeg_cmd: str = "ffmpeg",
     mlx_repo: str = "",
+    is_dedicated_gpu: Optional[bool] = None,
 ) -> str:
     """
     Generates the unified ASR v2 subprocess runner across all 4 production backends:
       - `cuda_fw`:     NVIDIA GPU via faster-whisper CUDA + async CPU ONNX aligner
       - `cpu_fw`:      CPU fallback via faster-whisper CPU + synchronous CPU ONNX aligner
-      - `wcpp_vulkan`: AMD/Intel GPU via whisper-server Vulkan + async CPU ONNX aligner (with -ng fallback)
+      - `wcpp_vulkan`: AMD/Intel GPU via whisper-server Vulkan + async CPU ONNX aligner only on dedicated GPU
       - `wcpp_cpu`:    CPU-only via whisper-server -ng + synchronous CPU ONNX aligner
       - `mlx`:         Apple Silicon M1-M5 via mlx-whisper + async CPU ONNX aligner
     """
     is_gpu_backend = backend in ("cuda_fw", "wcpp_vulkan", "mlx")
+    if is_dedicated_gpu is None:
+        if backend in ("cuda_fw", "mlx"):
+            use_async_align = True
+        elif backend == "wcpp_vulkan":
+            try:
+                from engine.wcpp_backend import is_vulkan_igpu
+                use_async_align = not is_vulkan_igpu()
+            except Exception:
+                use_async_align = False
+        else:
+            use_async_align = False
+    else:
+        use_async_align = bool(is_dedicated_gpu) and is_gpu_backend
 
     return f"""# -*- coding: utf-8 -*-
 import sys, os, json, time, signal, atexit, threading
@@ -2211,6 +2307,7 @@ try:
     ffmpeg_cmd = {repr(ffmpeg_cmd)}
     mlx_repo = {repr(mlx_repo)}
     is_gpu_mode = {repr(is_gpu_backend)}
+    use_async_align = {repr(use_async_align)}
 
     t_start_all = time.perf_counter()
     print(f"[ASRv2] Decoding raw 16kHz audio...", flush=True)
@@ -2239,6 +2336,7 @@ try:
         "srv": None,
         "backend": backend,
         "is_gpu": is_gpu_mode,
+        "use_async_align": use_async_align,
     }}
 
     def _stop_active_server():
@@ -2346,6 +2444,8 @@ try:
             use_gpu=use_vk,
             threads={model_cpu_threads},
             use_dtw=use_dtw_flag,
+            lang=lang_arg,
+            no_language_probabilities=bool(lang_arg),
         )
         try:
             load_dt = wcpp_srv.start()
@@ -2362,11 +2462,14 @@ try:
                     use_gpu=False,
                     threads={model_cpu_threads},
                     use_dtw=use_dtw_flag,
+                    lang=lang_arg,
+                    no_language_probabilities=bool(lang_arg),
                 )
                 wcpp_srv.start()
                 srv_state["srv"] = wcpp_srv
                 srv_state["backend"] = "wcpp_cpu"
                 srv_state["is_gpu"] = False
+                srv_state["use_async_align"] = False
             else:
                 raise
 
@@ -2475,12 +2578,15 @@ try:
                     model_name=model_size,
                     use_gpu=False,
                     threads={model_cpu_threads},
-                    use_dtw=False,
+                    use_dtw=use_dtw_flag,
+                    lang=lang_arg,
+                    no_language_probabilities=bool(lang_arg),
                 )
                 wcpp_cpu_srv.start()
                 srv_state["srv"] = wcpp_cpu_srv
                 srv_state["backend"] = "wcpp_cpu"
                 srv_state["is_gpu"] = False
+                srv_state["use_async_align"] = False
                 raw_words, det_l = wcpp_cpu_srv.transcribe_chunk(
                     chunk_audio, offset_s=s_t, lang=cur_lang, prompt_str=combined_prompt,
                     filter_fn=filter_phantom_and_unintelligible_segment,
@@ -2553,8 +2659,9 @@ try:
             print(f"CHUNK_STREAM: {{json.dumps(chunk_payload)}}", flush=True)
 
     recovered_gaps_total = 0
+    effective_lang = lang_arg
     try:
-        align_pool = ThreadPoolExecutor(max_workers=1) if srv_state["is_gpu"] else None
+        align_pool = ThreadPoolExecutor(max_workers=1) if srv_state["use_async_align"] else None
         pending_futures = []
         try:
             for c_idx, (pad_s, pad_e, keep_s, keep_e) in enumerate(chunks):
@@ -2563,11 +2670,14 @@ try:
 
                 chunk_words, det_l = _run_slice(
                     pad_s, pad_e, keep_s, keep_e, is_last,
-                    lang_arg, initial_prompt_str, hotwords_str
+                    effective_lang, initial_prompt_str, hotwords_str
                 )
-                if c_idx == 0 and det_l:
-                    detected_lang = normalize_language_code(det_l) or det_l
-                    # In Auto mode, ensure aligner is resolved on chunk 0 before GPU starts chunk 1
+                if effective_lang is None and det_l and (chunk_words or c_idx == 0):
+                    norm_det = normalize_language_code(det_l) or det_l
+                    detected_lang = norm_det
+                    if chunk_words:
+                        effective_lang = norm_det
+                    # In Auto mode, ensure aligner is resolved on first speech chunk
                     if align_state["aligner"] is None:
                         ensure_onnx_aligner_model(detected_lang, models_dir)
                         align_state["aligner"] = Wav2Vec2OnnxAligner(
@@ -2643,7 +2753,7 @@ try:
                             chunk_words.extend(rec_words)
                             recovered_gaps_total += 1
 
-                if align_pool is not None and srv_state["is_gpu"]:
+                if align_pool is not None and srv_state["use_async_align"]:
                     pending_futures.append(
                         align_pool.submit(_align_and_emit_chunk, chunk_words, detected_lang, keep_e)
                     )

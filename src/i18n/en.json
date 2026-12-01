@@ -692,5 +692,6 @@
     "tt_export_convert_nle_wav": "NLEs such as DaVinci Resolve and Premiere Pro reject or show Offline clips for .ogg, .opus, and .wma audio. When enabled, BadWords saves 48 kHz 24-bit PCM .wav copies next to your exported timeline and relinks the timeline file to them automatically.",
     "lbl_audio_output_device": "Audio Output Device",
     "opt_audio_device_auto": "Auto (System Default)",
-    "tt_audio_output_device": "Choose which speakers or headphones play BadWords preview audio. Auto switches automatically when you plug in new devices."
+    "tt_audio_output_device": "Choose which speakers or headphones play BadWords preview audio. Auto switches automatically when you plug in new devices.",
+    "msg_low_ram_for_model": "Not enough free RAM ({avail_gb} GB available) to load Whisper model '{model}' safely. Close other heavy apps (such as browsers or DaVinci Resolve timelines) or choose a lighter model (Small / Medium) in Settings -> AI Engine."
 }
