@@ -276,7 +276,7 @@ Licensed under the MIT License. See LICENSE file in the project root for full li
 ---
 
 ## 12. ASR v2 Engine, Universal GPU/CPU Backends, Interactive Waveform Boundaries & Word Editing (`2026-11-29`)
-- **Status:** CEMENTED INDEPENDENTLY OF `ROADMAP_CEMENTING.md` (2026-11-29)
+- **Status:** BETA (STABILIZATION IN PROGRESS - see docs/STABILIZATION_420_PLAN.md) (previously CEMENTED independently of `ROADMAP_CEMENTING.md` on 2026-11-29; invariants below remain in force)
 - **Files:** `src/engine/asr_v2.py`, `src/engine/wcpp_backend.py`, `src/engine/transcription.py`, `src/engine/audio_engine.py`, `src/engine/preferences.py`, `src/algorithms.py`, `src/config/settings_defaults.py`, `src/config/analysis_params.py`, `src/handlers/undo_manager.py`, `src/startup/env_guard.py`, `src/startup/self_heal.py`, `src/startup/i18n_lite.py`, `src/osdoc.py`, `src/gui/utils.py`, `src/gui/components/audio_preview.py`, `src/gui/components/waveform_timeline.py`, `src/gui/components/transcription_canvas.py`, `src/gui/views/welcome_view.py`, `src/gui/dialogs/settings_dialog.py`, `src/gui/main_window.py`, `src/i18n/*.json`, `installer/src/engine.rs`, `setupfiles/setup.py`, `setupfiles/updater.py`, `assets/layout/word-cuts.svg`, `README.md`, `website/*.html`
 - **What It Solves:**
   1. **Unified ASR v2 Pipeline & 4 Backends (`asr_v2.py`, `wcpp_backend.py`, `transcription.py`, `audio_engine.py`)**:

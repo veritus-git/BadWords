@@ -19,8 +19,8 @@ description: Architecture zones, cementing rules, UI quality, crash-report workf
 - **Green (DECOUPLED)**: `src/gui/`, `src/handlers/` - Pure PySide6; never block GUI >15ms (`QThread`).
 
 ## 2. Environment Isolation
-- **Dev (`.git` or `BADWORDS_DEV=1`)**: Route `settings.json`, `user.json`, `saves/`, `temp/`, `*.log` to `.dev_workspace/`; never pollute `src/`.
-- **Installed**: Runtime data stays inside/next to install dir.
+- **Dev (`.git` or `BADWORDS_DEV=1`)**: Route `settings.json`, `user.json`, `saves/`, `temp/`, `*.log` to `.dev_workspace/`.
+- **Installed**: Runtime data stays in install dir.
 
 ## 3. Cemented Modules Index (Details: `docs/CEMENTED.md`)
 1. Startup & runtime guard
@@ -38,8 +38,8 @@ description: Architecture zones, cementing rules, UI quality, crash-report workf
 ## 4. Coding & Verification Rules
 1. **No Monoliths**: Keep subpackages focused; do not bloat `main_window.py`.
 2. **License Header**: New `.py`, `.rs`, `.cpp`, `.sh` start with `#Copyright (c) 2026 Szymon Wolarz` + MIT license line.
-3. **GitHub CLI**: `gh` is authenticated for issues, PRs, releases.
-4. **UI & Animation**: App QSS/themes; **ZERO system emojis** (SVG/Qt icons only); dim disabled controls (`200-250ms`, `1.0 <-> 0.35`, `Qt.WA_TransparentForMouseEvents`).
+3. **GitHub CLI**: `gh` is authenticated (issues, PRs, releases).
+4. **UI & Animation**: QSS/themes; **ZERO system emojis** (SVG/Qt icons only); dim disabled controls (`200-250ms`, `1.0 <-> 0.35`, `Qt.WA_TransparentForMouseEvents`).
 5. **State & Releases**: Read `docs/DEV_STATE.md` at start; update after changes; update `src/config/release_notes.json` on releases.
 6. **Empirical, Resolve & Git**: Test live. Check Resolve 21.1+ limits (`davinci-resolve-current`). Never commit `.dev_workspace/`, `settings.json`, `user.json`, `*.log`, `saves/`, `temp/`, `models/`, `venv/`, `__pycache__/`, `raport/`, `devlogs/`.
 7. **Checks**: Run `python3 run_tests.py`, `python3 -m compileall src`, `_BW_AUTO_HEAL_ATTEMPTED=1 PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -c "import gui; print('GUI OK')"`, and `cd installer && cargo check && cargo test`.
