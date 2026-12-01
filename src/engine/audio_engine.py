@@ -27,7 +27,7 @@ import difflib  # Essential for on-the-fly fuzzy matching
 
 import config
 import algorithms
-from osdoc import log_info, log_error
+from osdoc import log_info, log_warn, log_error
 
 from config.runtime_data import discover_sibling_installed_dir
 from .preferences import PreferencesMixin
@@ -96,7 +96,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 "-of", "default=noprint_wrappers=1:nokey=1", file_path
             ]
             sp_kwargs = self.os_doc.get_subprocess_kwargs() if hasattr(self.os_doc, 'get_subprocess_kwargs') else {}
-            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=3, **sp_kwargs)
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding='utf-8', errors='replace', timeout=3, **sp_kwargs)
             if res.returncode == 0 and res.stdout.strip():
                 val = res.stdout.strip()
                 if "/" in val:
@@ -134,7 +134,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     "-show_entries", "format=duration:format_tags=time_reference,timecode:stream=codec_type,width,height,r_frame_rate,channels,sample_rate:stream_tags=timecode",
                     "-of", "json", fp
                 ]
-                res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=3, **sp_kwargs)
+                res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding='utf-8', errors='replace', timeout=3, **sp_kwargs)
                 start_tc_sec = 0.0
                 if res.returncode == 0 and res.stdout.strip():
                     p_data = json.loads(res.stdout.strip())
@@ -196,7 +196,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 "-c:a", "pcm_s16le",
                 output_wav
             ]
-            res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, **sp_kwargs)
+            res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', **sp_kwargs)
             return res.returncode == 0 and os.path.isfile(output_wav) and os.path.getsize(output_wav) > 0
 
         temp_dir = os.path.dirname(output_wav)
@@ -216,7 +216,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     "-c:a", "pcm_s16le",
                     part_path
                 ]
-                res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, **sp_kwargs)
+                res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', **sp_kwargs)
                 if res.returncode != 0 or not os.path.isfile(part_path) or os.path.getsize(part_path) == 0:
                     log_error(f"Failed to extract audio part for {clip['path']}")
                     return False
@@ -237,7 +237,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 "-c", "copy",
                 output_wav
             ]
-            res_c = subprocess.run(cmd_c, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, **sp_kwargs)
+            res_c = subprocess.run(cmd_c, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', **sp_kwargs)
             return res_c.returncode == 0 and os.path.isfile(output_wav) and os.path.getsize(output_wav) > 0
         finally:
             for pw in part_wavs:
@@ -359,7 +359,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                         "-shortest",
                         part_path
                     ]
-                res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, **sp_kwargs)
+                res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', **sp_kwargs)
                 if res.returncode == 0 and os.path.isfile(part_path) and os.path.getsize(part_path) > 0:
                     part_proxies.append(part_path)
                 else:
@@ -386,7 +386,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 "-c", "copy",
                 output_proxy_mp4
             ]
-            res_c = subprocess.run(cmd_c, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, **sp_kwargs)
+            res_c = subprocess.run(cmd_c, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', **sp_kwargs)
             return res_c.returncode == 0 and os.path.isfile(output_proxy_mp4)
         finally:
             for pp in part_proxies:
@@ -436,7 +436,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     "-movflags", "+faststart",
                     tmp_muxed,
                 ]
-                res = subprocess.run(cmd_copy, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, **sp_kwargs)
+                res = subprocess.run(cmd_copy, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', **sp_kwargs)
                 if res.returncode == 0 and os.path.isfile(tmp_muxed) and os.path.getsize(tmp_muxed) > 0:
                     os.replace(tmp_muxed, final_mp4)
                     return final_mp4
@@ -457,7 +457,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 "-movflags", "+faststart",
                 tmp_muxed,
             ]
-            res2 = subprocess.run(cmd_transcode, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, **sp_kwargs)
+            res2 = subprocess.run(cmd_transcode, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', **sp_kwargs)
             if res2.returncode == 0 and os.path.isfile(tmp_muxed) and os.path.getsize(tmp_muxed) > 0:
                 os.replace(tmp_muxed, final_mp4)
                 if os.path.abspath(proxy_video_path) != os.path.abspath(final_mp4):
@@ -629,6 +629,8 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 log_error("Fast Silence: render failed.")
                 return None, None
 
+            if self._is_analysis_cancelled():
+                return None, None
             self.current_analysis_audio_path = wav_path
             self.last_audio_path = wav_path
             if hasattr(self.os_doc, "register_active_temp_path"):
@@ -650,6 +652,8 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             # can tune them from the GUI without touching engine code.
             min_silence_dur = settings.get('silence_min_dur', 0.2)
             raw_silences = self.detect_silence(target_wav, threshold_db, min_silence_dur)
+            if self._is_analysis_cancelled():
+                return None, None
 
             update_progress(75)
             update_status(self.txt("status_process"))
@@ -920,6 +924,9 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             # Switch to Indeterminate during model check phase
             update_progress(-1)
 
+            if self._is_analysis_cancelled():
+                return None, None
+
             # Check/Download logic (ASR v2: faster-whisper / whisper.cpp ggml / mlx-whisper + Silero VAD + CTC aligner)
             if not self.check_model_exists(model, use_mlx, backend=asr_backend):
                 update_status(self.txt("status_downloading_model"))
@@ -930,6 +937,8 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     use_mlx=use_mlx,
                     backend=asr_backend,
                 )
+                if self._is_analysis_cancelled():
+                    return None, None
                 if not dl_ok:
                     err_detail = str(getattr(self, "last_download_error", "") or "").strip()
                     err_kind = getattr(self, "last_download_error_kind", None) or "network"
@@ -943,13 +952,35 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                         detail=err_detail,
                     )
 
-            from engine.asr_v2 import ensure_silero_vad_onnx, is_aligner_cached, ensure_onnx_aligner_model
+            if self._is_analysis_cancelled():
+                return None, None
+
+            from engine.asr_v2 import (
+                ensure_silero_vad_onnx,
+                is_aligner_cached,
+                ensure_onnx_aligner_model,
+                normalize_language_code,
+            )
             ensure_silero_vad_onnx(self.models_dir, download_if_missing=True)
             if lang and str(lang).lower() not in ("auto", "none", ""):
                 if not is_aligner_cached(lang, self.models_dir):
                     update_status(self.txt("status_downloading_aligner"))
                     update_progress(-1)
-                    al_dir = ensure_onnx_aligner_model(lang, self.models_dir)
+                    prev_hf_pb = os.environ.get("HF_HUB_DISABLE_PROGRESS_BARS")
+                    prev_tqdm = os.environ.get("TQDM_DISABLE")
+                    os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
+                    os.environ["TQDM_DISABLE"] = "1"
+                    try:
+                        al_dir = ensure_onnx_aligner_model(lang, self.models_dir)
+                    finally:
+                        if prev_hf_pb is None:
+                            os.environ.pop("HF_HUB_DISABLE_PROGRESS_BARS", None)
+                        else:
+                            os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = prev_hf_pb
+                        if prev_tqdm is None:
+                            os.environ.pop("TQDM_DISABLE", None)
+                        else:
+                            os.environ["TQDM_DISABLE"] = prev_tqdm
                     if not al_dir:
                         log_warn(f"[ASRv2] ONNX aligner unavailable for lang={lang!r}; continuing with +133 ms Whisper fallback.")
             
@@ -1013,11 +1044,11 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     chunked_words[0]["meta_asr_backend"] = asr_backend
                     if silence_ranges and "meta_global_silence" not in chunked_words[0]:
                         chunked_words[0]["meta_global_silence"] = silence_ranges
-                    _lang_code = str(lang or "").strip().lower()
-                    if _lang_code in ("en",) or _lang_code.startswith(("en-", "en_")):
+                    _lang_code = normalize_language_code(lang) or ""
+                    if _lang_code == "en":
                         chunked_words[0]["meta_exp_align"] = "wav2vec2_onnx_int8"
                     else:
-                        chunked_words[0]["meta_exp_align"] = "mms_fa_onnx_int8" if _lang_code not in ("", "auto", "none") else "wav2vec2_onnx_int8"
+                        chunked_words[0]["meta_exp_align"] = "mms_fa_onnx_int8" if _lang_code else "wav2vec2_onnx_int8"
                 
                 callback_chunk({
                     "idx": c_idx,
@@ -1046,6 +1077,8 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 hotwords_str=hotwords_str_native,
             )
             
+            if self._is_analysis_cancelled():
+                return None, None
             if not json_path:
                 log_error("Whisper failed.")
                 return None, None
@@ -1475,7 +1508,9 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
         if final_words:
             final_words[0]['meta_global_silence'] = raw_global_silence
             if 'language' in json_data:
-                final_words[0]['meta_language'] = json_data.get('language')
+                from engine.wcpp_backend import normalize_language_code
+                raw_lang = json_data.get('language')
+                final_words[0]['meta_language'] = normalize_language_code(raw_lang) or raw_lang
 
         segments = []
         current_seg = []

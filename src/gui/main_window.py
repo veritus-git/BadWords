@@ -3178,6 +3178,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
     def _on_fs_finished(self, words_data, segments_data):
         """Called when run_fast_silence_pipeline completes."""
+        if getattr(self, '_is_closing', False):
+            return
         from gui.dialogs.msgbox import CustomMsgBox
         from gui.widgets.buttons import SidebarButton
 
@@ -5013,6 +5015,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 self.top_island.show_progress(self.txt("status_transcribing", "Transkrybowanie..."), percent=pct)
 
     def _on_analysis_chunk_ready(self, chunk_info):
+        if getattr(self, '_is_closing', False):
+            return
         pct = chunk_info.get("percent", -1)
         words = chunk_info.get("words", [])
         chunk_audio = chunk_info.get("audio_path")
@@ -5085,6 +5089,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             self.top_island.set_status(msg)
 
     def _on_analysis_error(self, err):
+        if getattr(self, '_is_closing', False):
+            return
         wf_tl = getattr(self, 'waveform_timeline', None) or getattr(getattr(self, 'audio_preview', None), 'waveform_timeline', None)
         slider = getattr(self, 'slider_seek', None) or getattr(getattr(self, 'audio_preview', None), 'slider_seek', None)
         if wf_tl:
@@ -5128,6 +5134,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         dlg.exec()
 
     def _on_analysis_finished(self, words_data, segments_data):
+        if getattr(self, '_is_closing', False):
+            return
         # Stop hint rotation
         if hasattr(self, '_hint_timer') and self._hint_timer is not None:
             try: self._hint_timer.stop()
@@ -6164,6 +6172,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
         msg_box = CustomMsgBox(self, self.txt('msg_quit_title'), self.txt('msg_quit_desc'), self.txt('btn_yes'), self.txt('btn_no'))
         if msg_box.exec() == QDialog.Accepted:
+            self._is_closing = True
             # Persist macOS window fullscreen / maximized / normal geometry for next launch
             if sys.platform == "darwin" and hasattr(self, 'engine') and self.engine:
                 try:
@@ -6203,8 +6212,20 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 except Exception:
                     pass
 
-            # Cleanly cancel and join background QThreads so Qt never aborts on teardown
-            for _th_attr in ('_resolve_proxy_worker', '_timeline_worker', '_ref_worker', '_assembly_thread'):
+            # Cancel any active engine subprocesses (fw_downloader / fw_runner / whisper-server) first
+            if hasattr(self, 'engine') and self.engine is not None:
+                _cancel_eng = getattr(self.engine, 'request_cancel_analysis', None)
+                if callable(_cancel_eng):
+                    try:
+                        _cancel_eng()
+                    except Exception:
+                        pass
+
+            # Cleanly cancel and join background QThreads so Qt never aborts on teardown (0xC0000409)
+            for _th_attr in (
+                '_analysis_worker', '_proxy_worker', '_clips_probe_worker',
+                '_resolve_proxy_worker', '_timeline_worker', '_ref_worker', '_assembly_thread'
+            ):
                 _th = getattr(self, _th_attr, None)
                 if _th is not None:
                     try:
@@ -6212,7 +6233,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                             if hasattr(_th, 'cancel'):
                                 _th.cancel()
                             _th.requestInterruption()
-                            if not _th.wait(1500):
+                            if not _th.wait(2000):
                                 _th.terminate()
                                 _th.wait(300)
                     except Exception:

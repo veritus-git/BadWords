@@ -89,25 +89,56 @@ class AnalysisWorker(QThread):
         self.engine = engine
         self.pipeline_func_name = pipeline_func_name
         self.settings = settings
+        self._is_cancelled = False
+
+    def cancel(self):
+        self._is_cancelled = True
+        self.requestInterruption()
+        cancel_fn = getattr(self.engine, "request_cancel_analysis", None)
+        if callable(cancel_fn):
+            try:
+                cancel_fn()
+            except Exception:
+                pass
 
     def run(self):
+        if self._is_cancelled or self.isInterruptionRequested():
+            return
         captured_tb = ""
         try:
+            reset_fn = getattr(self.engine, "reset_analysis_cancel", None)
+            if callable(reset_fn):
+                reset_fn()
             if hasattr(self.engine, "last_pipeline_error"):
                 self.engine.last_pipeline_error = None
             func = getattr(self.engine, self.pipeline_func_name)
             sig = inspect.signature(func)
+
+            def _emit_status(msg):
+                if not self._is_cancelled and not self.isInterruptionRequested():
+                    self.status.emit(msg)
+
+            def _emit_progress(val):
+                if not self._is_cancelled and not self.isInterruptionRequested():
+                    self.progress.emit(val)
+
+            def _emit_chunk(data):
+                if not self._is_cancelled and not self.isInterruptionRequested():
+                    self.chunk_ready.emit(data)
+
             kwargs = {
-                'callback_status': self.status.emit,
-                'callback_progress': self.progress.emit,
+                'callback_status': _emit_status,
+                'callback_progress': _emit_progress,
             }
             if 'callback_chunk' in sig.parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
-                kwargs['callback_chunk'] = self.chunk_ready.emit
+                kwargs['callback_chunk'] = _emit_chunk
 
             words_data, segments_data = func(
                 self.settings,
                 **kwargs
             )
+            if self._is_cancelled or self.isInterruptionRequested():
+                return
             if words_data is None and segments_data is None:
                 pipe_err = getattr(self.engine, "last_pipeline_error", None)
                 if isinstance(pipe_err, tuple) and len(pipe_err) == 2 and isinstance(pipe_err[0], Exception):
@@ -116,6 +147,8 @@ class AnalysisWorker(QThread):
                 raise RuntimeError("Analysis pipeline failed to produce results.")
             self.finished_ok.emit(words_data, segments_data)
         except Exception as e:
+            if self._is_cancelled or self.isInterruptionRequested():
+                return
             from osdoc import log_error
             tb_text = captured_tb or traceback.format_exc()
             log_error(f"AnalysisWorker error: {e}\n{tb_text}")

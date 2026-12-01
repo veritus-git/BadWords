@@ -15,6 +15,7 @@ server lifecycle, BPE subword token gluing, and clean process shutdown.
 
 from __future__ import annotations
 
+import collections
 import io
 import json
 import os
@@ -22,13 +23,211 @@ import platform
 import re
 import shutil
 import socket
+import ssl
 import subprocess
+import threading
 import time
 import urllib.request
 import wave
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
+
+
+# Full Whisper language name -> ISO-639-1 mapping (plus common aliases & ISO-639-2/3 codes).
+WHISPER_LANG_NAME_TO_ISO: Dict[str, str] = {
+    "afrikaans": "af", "albanian": "sq", "amharic": "am", "arabic": "ar",
+    "armenian": "hy", "assamese": "as", "azerbaijani": "az", "bashkir": "ba",
+    "basque": "eu", "belarusian": "be", "bengali": "bn", "bosnian": "bs",
+    "breton": "br", "bulgarian": "bg", "burmese": "my", "myanmar": "my",
+    "catalan": "ca", "valencian": "ca", "chinese": "zh", "mandarin": "zh",
+    "cantonese": "yue", "croatian": "hr", "czech": "cs", "danish": "da",
+    "dutch": "nl", "flemish": "nl", "english": "en", "estonian": "et",
+    "faroese": "fo", "finnish": "fi", "french": "fr", "galician": "gl",
+    "georgian": "ka", "german": "de", "greek": "el", "gujarati": "gu",
+    "haitian": "ht", "haitian creole": "ht", "hausa": "ha", "hawaiian": "haw",
+    "hebrew": "he", "hindi": "hi", "hungarian": "hu", "icelandic": "is",
+    "indonesian": "id", "italian": "it", "japanese": "ja", "javanese": "jw",
+    "kannada": "kn", "kazakh": "kk", "khmer": "km", "korean": "ko",
+    "lao": "lo", "latin": "la", "latvian": "lv", "lingala": "ln",
+    "lithuanian": "lt", "luxembourgish": "lb", "letzeburgesch": "lb",
+    "macedonian": "mk", "malagasy": "mg", "malay": "ms", "malayalam": "ml",
+    "maltese": "mt", "maori": "mi", "marathi": "mr", "mongolian": "mn",
+    "nepali": "ne", "norwegian": "no", "norwegian bokmal": "no", "bokmal": "no",
+    "nynorsk": "nn", "norwegian nynorsk": "nn", "occitan": "oc",
+    "pashto": "ps", "pushto": "ps", "persian": "fa", "farsi": "fa",
+    "polish": "pl", "portuguese": "pt", "brazilian": "pt",
+    "punjabi": "pa", "panjabi": "pa", "romanian": "ro", "moldavian": "ro",
+    "moldovan": "ro", "russian": "ru", "sanskrit": "sa", "serbian": "sr",
+    "shona": "sn", "sindhi": "sd", "sinhala": "si", "sinhalese": "si",
+    "slovak": "sk", "slovenian": "sl", "somali": "so", "spanish": "es",
+    "castilian": "es", "sundanese": "su", "swahili": "sw", "swedish": "sv",
+    "tagalog": "tl", "tajik": "tg", "tamil": "ta", "tatar": "tt",
+    "telugu": "te", "thai": "th", "tibetan": "bo", "turkish": "tr",
+    "turkmen": "tk", "ukrainian": "uk", "urdu": "ur", "uzbek": "uz",
+    "vietnamese": "vi", "welsh": "cy", "yiddish": "yi", "yoruba": "yo",
+    # Common 3-letter ISO-639-2/3 aliases
+    "eng": "en", "pol": "pl", "deu": "de", "ger": "de", "fra": "fr",
+    "fre": "fr", "spa": "es", "ita": "it", "por": "pt", "nld": "nl",
+    "dut": "nl", "ukr": "uk", "rus": "ru", "zho": "zh", "chi": "zh",
+    "jpn": "ja", "kor": "ko",
+}
+
+
+def normalize_language_code(lang: Optional[str]) -> Optional[str]:
+    """
+    Normalizes full Whisper language names and locale tags (e.g. 'english', 'Polish',
+    'en-US', 'pt_BR') to canonical ISO-639-1 codes ('en', 'pl', 'pt').
+    Returns None for empty / 'auto' / 'none'.
+    """
+    if lang is None:
+        return None
+    raw = str(lang).strip().lower()
+    if not raw or raw in ("auto", "none", "unknown"):
+        return None
+    if raw in WHISPER_LANG_NAME_TO_ISO:
+        return WHISPER_LANG_NAME_TO_ISO[raw]
+    # Handle BCP-47 / locale tags like "en-us", "pt_br", "zh-cn"
+    if "-" in raw or "_" in raw:
+        prefix = re.split(r"[-_]", raw, maxsplit=1)[0].strip()
+        if prefix in WHISPER_LANG_NAME_TO_ISO:
+            return WHISPER_LANG_NAME_TO_ISO[prefix]
+        if prefix and prefix.isalpha() and 2 <= len(prefix) <= 3:
+            return prefix
+    if raw.isalpha() and 2 <= len(raw) <= 3:
+        return raw
+    return raw
+
+
+def _build_ssl_context() -> ssl.SSLContext:
+    """Returns an SSLContext backed by certifi CA bundle when available."""
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
+def _get_short_path_safe(path: str) -> str:
+    """
+    Best-effort Windows 8.3 short path helper for auxiliary paths (bin_dir, exe).
+    Returns original path unchanged on non-Windows or when 8.3 short names are disabled.
+    """
+    if not path or not (os.name == "nt" or platform.system() == "Windows"):
+        return path
+    try:
+        import ctypes
+        from ctypes import wintypes
+        norm_path = os.path.normpath(path)
+        _GetShortPathNameW = ctypes.windll.kernel32.GetShortPathNameW
+        _GetShortPathNameW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+        _GetShortPathNameW.restype = wintypes.DWORD
+        buf = ctypes.create_unicode_buffer(1024)
+        length = _GetShortPathNameW(norm_path, buf, 1024)
+        if length > 1024:
+            buf = ctypes.create_unicode_buffer(length)
+            length = _GetShortPathNameW(norm_path, buf, length)
+        if length > 0 and buf.value:
+            return buf.value
+    except Exception:
+        pass
+    return path
+
+
+def _create_kill_on_close_job(proc: subprocess.Popen) -> Optional[int]:
+    """
+    On Windows, assigns `proc` to an anonymous Job Object with
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE so the child tree terminates automatically
+    if the parent exits, crashes, or closes the handle.
+    """
+    if not (os.name == "nt" or platform.system() == "Windows"):
+        return None
+    handle_val = getattr(proc, "_handle", None)
+    if not handle_val:
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.windll.kernel32
+        kernel32.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
+        kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+        kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD]
+        kernel32.SetInformationJobObject.restype = wintypes.BOOL
+        kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+
+        class _IO_COUNTERS(ctypes.Structure):
+            _fields_ = [
+                ("ReadOperationCount", ctypes.c_uint64),
+                ("WriteOperationCount", ctypes.c_uint64),
+                ("OtherOperationCount", ctypes.c_uint64),
+                ("ReadTransferCount", ctypes.c_uint64),
+                ("WriteTransferCount", ctypes.c_uint64),
+                ("OtherTransferCount", ctypes.c_uint64),
+            ]
+
+        class _JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+            _fields_ = [
+                ("PerProcessUserTimeLimit", ctypes.c_int64),
+                ("PerJobUserTimeLimit", ctypes.c_int64),
+                ("LimitFlags", wintypes.DWORD),
+                ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t),
+                ("ActiveProcessLimit", wintypes.DWORD),
+                ("Affinity", ctypes.c_size_t),
+                ("PriorityClass", wintypes.DWORD),
+                ("SchedulingClass", wintypes.DWORD),
+            ]
+
+        class _JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+            _fields_ = [
+                ("BasicLimitInformation", _JOBOBJECT_BASIC_LIMIT_INFORMATION),
+                ("IoInfo", _IO_COUNTERS),
+                ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t),
+                ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                ("PeakJobMemoryUsed", ctypes.c_size_t),
+            ]
+
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+        JobObjectExtendedLimitInformation = 9
+
+        job = kernel32.CreateJobObjectW(None, None)
+        if not job:
+            return None
+
+        info = _JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        ok_set = kernel32.SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            ctypes.byref(info),
+            ctypes.sizeof(info),
+        )
+        if not ok_set or not kernel32.AssignProcessToJobObject(job, wintypes.HANDLE(int(handle_val))):
+            kernel32.CloseHandle(job)
+            return None
+        return int(job)
+    except Exception:
+        return None
+
+
+def _close_job_handle(job_handle: Optional[int]) -> None:
+    """Closes a Windows Job Object handle (killing all processes inside it)."""
+    if not job_handle or not (os.name == "nt" or platform.system() == "Windows"):
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.windll.kernel32
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        kernel32.CloseHandle(wintypes.HANDLE(int(job_handle)))
+    except Exception:
+        pass
 
 
 # Official GGML/GGUF quantized weights in HuggingFace repo `ggerganov/whisper.cpp`.
@@ -110,7 +309,16 @@ def ensure_wcpp_model_file(model_name: str, primary_models_dir: str) -> Optional
         except Exception:
             pass
 
+    prev_hf_pb = os.environ.get("HF_HUB_DISABLE_PROGRESS_BARS")
+    prev_tqdm = os.environ.get("TQDM_DISABLE")
+    os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
+    os.environ["TQDM_DISABLE"] = "1"
     try:
+        try:
+            from huggingface_hub.utils import disable_progress_bars as _hf_disable_pb
+            _hf_disable_pb()
+        except Exception:
+            pass
         from huggingface_hub import hf_hub_download
         downloaded = hf_hub_download(
             repo_id=WCPP_HF_REPO,
@@ -119,31 +327,62 @@ def ensure_wcpp_model_file(model_name: str, primary_models_dir: str) -> Optional
         )
         if downloaded and os.path.isfile(downloaded) and os.path.getsize(downloaded) > 1024 * 1024:
             return downloaded
-    except ImportError:
-        pass
+    except Exception as hf_err:
+        print(f"[WCPP] huggingface_hub download failed ({hf_err}); trying direct HTTPS fallback...", flush=True)
+    finally:
+        if prev_hf_pb is None:
+            os.environ.pop("HF_HUB_DISABLE_PROGRESS_BARS", None)
+        else:
+            os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = prev_hf_pb
+        if prev_tqdm is None:
+            os.environ.pop("TQDM_DISABLE", None)
+        else:
+            os.environ["TQDM_DISABLE"] = prev_tqdm
 
-    # Pure-stdlib HTTPS fallback when huggingface_hub is absent in minimal installs
-    import urllib.request
+    # Pure-stdlib HTTPS fallback (with certifi SSL context and guaranteed .part cleanup)
     dest_path = os.path.join(target_dir, fname)
     tmp_path = dest_path + ".part"
     url = f"https://huggingface.co/{WCPP_HF_REPO}/resolve/main/{fname}"
-    req = urllib.request.Request(url, headers={"User-Agent": "BadWords/4.2"})
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        with open(tmp_path, "wb") as out_f:
-            while True:
-                blk = resp.read(1024 * 512)
-                if not blk:
-                    break
-                out_f.write(blk)
-    if os.path.isfile(tmp_path) and os.path.getsize(tmp_path) > 1024 * 1024:
-        os.replace(tmp_path, dest_path)
-        return dest_path
+    ctx = _build_ssl_context()
+    replaced = False
     try:
-        if os.path.exists(tmp_path):
-            os.remove(tmp_path)
-    except Exception:
-        pass
-    return None
+        req = urllib.request.Request(url, headers={"User-Agent": "BadWords/4.2"})
+        with urllib.request.urlopen(req, timeout=60, context=ctx) as resp:
+            total_bytes = 0
+            try:
+                total_bytes = int(resp.headers.get("Content-Length") or 0)
+            except Exception:
+                total_bytes = 0
+            downloaded_bytes = 0
+            last_pct = -1
+            with open(tmp_path, "wb") as out_f:
+                while True:
+                    blk = resp.read(1024 * 512)
+                    if not blk:
+                        break
+                    out_f.write(blk)
+                    downloaded_bytes += len(blk)
+                    if total_bytes > 0:
+                        pct = min(99, int((downloaded_bytes * 100) / total_bytes))
+                        if pct >= last_pct + 5:
+                            last_pct = pct
+                            print(f"DL_PROGRESS: {pct}", flush=True)
+        if os.path.isfile(tmp_path) and os.path.getsize(tmp_path) > 1024 * 1024:
+            os.replace(tmp_path, dest_path)
+            replaced = True
+            print("DL_PROGRESS: 100", flush=True)
+            return dest_path
+        return None
+    except Exception as https_err:
+        print(f"[WCPP] HTTPS fallback failed: {https_err}", flush=True)
+        return None
+    finally:
+        if not replaced:
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except Exception:
+                pass
 
 
 def find_whisper_server_binary(install_dir: str = "", bin_dir: str = "") -> Optional[str]:
@@ -441,13 +680,54 @@ class WhisperCppServer:
         self.port: int = 0
         self.proc: Optional[subprocess.Popen] = None
         self.startup_log: str = ""
+        self._stdout_tail: collections.deque = collections.deque(maxlen=250)
+        self._stdout_lock = threading.Lock()
+        self._drain_thread: Optional[threading.Thread] = None
+        self._job_handle: Optional[int] = None
+
+    def _get_stdout_tail(self) -> str:
+        with self._stdout_lock:
+            return "\n".join(self._stdout_tail)
+
+    def _start_stdout_drain(self) -> None:
+        pipe = getattr(self.proc, "stdout", None) if self.proc is not None else None
+        if pipe is None:
+            return
+        buf = self._stdout_tail
+        lock = self._stdout_lock
+        with lock:
+            buf.clear()
+
+        def _drain_stdout():
+            try:
+                for line in iter(pipe.readline, ""):
+                    s = line.rstrip("\r\n")
+                    if s:
+                        with lock:
+                            buf.append(s)
+            except Exception:
+                pass
+
+        t = threading.Thread(target=_drain_stdout, name="wcpp-stdout-drain", daemon=True)
+        t.start()
+        self._drain_thread = t
 
     def start(self) -> float:
         self.port = find_free_loopback_port()
         bin_dir = os.path.dirname(os.path.abspath(self.server_bin))
+        safe_bin_dir = _get_short_path_safe(bin_dir)
+        safe_server_bin = _get_short_path_safe(self.server_bin)
+
+        # Launch from model's directory with bare ASCII filename to bypass whisper.cpp's
+        # std::codecvt_utf8 non-ASCII path bug on Windows drives with 8.3 names disabled.
+        model_abs = os.path.abspath(self.model_path)
+        model_dir = os.path.dirname(model_abs) or bin_dir
+        model_fname = os.path.basename(model_abs)
+
         env = os.environ.copy()
         if os.name == "nt" or platform.system() == "Windows":
-            env["PATH"] = bin_dir + os.pathsep + env.get("PATH", "")
+            path_entries = [p for p in (safe_bin_dir, bin_dir) if p]
+            env["PATH"] = os.pathsep.join(dict.fromkeys(path_entries)) + os.pathsep + env.get("PATH", "")
         elif platform.system() == "Darwin":
             cur = env.get("DYLD_LIBRARY_PATH", "")
             env["DYLD_LIBRARY_PATH"] = bin_dir + (":" + cur if cur else "")
@@ -456,8 +736,8 @@ class WhisperCppServer:
             env["LD_LIBRARY_PATH"] = bin_dir + (":" + cur if cur else "")
 
         cmd = [
-            self.server_bin,
-            "-m", self.model_path,
+            safe_server_bin,
+            "-m", model_fname,
             "--host", "127.0.0.1",
             "--port", str(self.port),
             "-t", str(self.threads),
@@ -494,18 +774,25 @@ class WhisperCppServer:
             text=True,
             encoding="utf-8",
             errors="replace",
-            cwd=bin_dir,
+            bufsize=1,
+            cwd=model_dir,
             **sp_kwargs,
         )
+        self._job_handle = _create_kill_on_close_job(self.proc)
+        self._start_stdout_drain()
 
         deadline = t0 + self.startup_timeout_s
         ready = False
         while time.perf_counter() < deadline:
             if self.proc.poll() is not None:
-                out = self.proc.stdout.read() if self.proc.stdout else ""
+                rc = self.proc.returncode
+                if self._drain_thread is not None:
+                    self._drain_thread.join(timeout=0.5)
+                out = self._get_stdout_tail()
                 self.startup_log = out
+                self.stop()
                 raise RuntimeError(
-                    f"whisper-server exited early (code={self.proc.returncode}): {out[-1200:]}"
+                    f"whisper-server exited early (code={rc}): {out[-1200:]}"
                 )
             try:
                 with socket.create_connection(("127.0.0.1", self.port), timeout=0.4):
@@ -515,8 +802,13 @@ class WhisperCppServer:
                 time.sleep(0.15)
 
         if not ready:
+            if self._drain_thread is not None:
+                self._drain_thread.join(timeout=0.3)
+            out = self._get_stdout_tail()
+            self.startup_log = out
             self.stop()
-            raise RuntimeError("whisper-server timed out waiting for loopback port")
+            tail_msg = f": {out[-1200:]}" if out else ""
+            raise RuntimeError(f"whisper-server timed out waiting for loopback port{tail_msg}")
 
         return time.perf_counter() - t0
 
@@ -530,8 +822,9 @@ class WhisperCppServer:
     ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
         if self.proc is None or self.proc.poll() is not None:
             raise RuntimeError("whisper-server process is not running")
+        norm_req_lang = normalize_language_code(lang)
         if len(chunk_audio_16k) < 400:
-            return [], lang
+            return [], norm_req_lang or lang
 
         wav_bytes = float32_to_wav_bytes(chunk_audio_16k, sr=16000)
         fields: Dict[str, str] = {
@@ -539,8 +832,8 @@ class WhisperCppServer:
             "temperature_inc": "0.0",
             "response_format": "verbose_json",
         }
-        if lang and str(lang).lower() not in ("auto", "none"):
-            fields["language"] = str(lang).lower()
+        if norm_req_lang:
+            fields["language"] = norm_req_lang
         else:
             fields["language"] = "auto"
         if prompt_str:
@@ -548,32 +841,44 @@ class WhisperCppServer:
 
         url = f"http://127.0.0.1:{self.port}/inference"
         resp = _multipart_post_json(url, fields, "file", "chunk.wav", wav_bytes)
-        det_lang = resp.get("language") or lang
+        raw_det = resp.get("language")
+        det_lang = normalize_language_code(raw_det) or norm_req_lang or (raw_det if raw_det else lang)
         words = parse_wcpp_verbose_words(resp, offset_s=offset_s, filter_fn=filter_fn)
         return words, det_lang
 
     def stop(self) -> None:
-        if self.proc is None:
+        proc = self.proc
+        job = self._job_handle
+        self._job_handle = None
+        if proc is None:
+            _close_job_handle(job)
             return
         try:
-            if self.proc.poll() is None:
-                self.proc.terminate()
+            if proc.poll() is None:
+                proc.terminate()
                 try:
-                    self.proc.wait(timeout=4)
+                    proc.wait(timeout=4)
                 except Exception:
-                    self.proc.kill()
+                    proc.kill()
                     try:
-                        self.proc.wait(timeout=2)
+                        proc.wait(timeout=2)
                     except Exception:
                         pass
         except Exception:
             pass
         finally:
+            _close_job_handle(job)
             try:
-                if self.proc.stdout:
-                    self.proc.stdout.close()
+                if proc.stdout:
+                    proc.stdout.close()
             except Exception:
                 pass
+            if self._drain_thread is not None and self._drain_thread.is_alive():
+                try:
+                    self._drain_thread.join(timeout=1.0)
+                except Exception:
+                    pass
+            self._drain_thread = None
             self.proc = None
 
     def __enter__(self) -> "WhisperCppServer":

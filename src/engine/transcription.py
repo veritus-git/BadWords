@@ -396,7 +396,92 @@ except Exception as e:
 
         return ("wcpp_cpu", "CPU") if (srv_bin or not has_fw) else ("cpu_fw", "CPU")
 
+    def _ensure_proc_tracking(self):
+        if not hasattr(self, "_proc_lock") or self._proc_lock is None:
+            self._proc_lock = threading.Lock()
+        if not hasattr(self, "_active_subprocesses") or self._active_subprocesses is None:
+            self._active_subprocesses = set()
+        if not hasattr(self, "_active_job_handles") or self._active_job_handles is None:
+            self._active_job_handles = {}
+        if not hasattr(self, "_analysis_cancelled"):
+            self._analysis_cancelled = False
+
+    def reset_analysis_cancel(self):
+        self._ensure_proc_tracking()
+        self._analysis_cancelled = False
+
+    def _is_analysis_cancelled(self) -> bool:
+        return bool(getattr(self, "_analysis_cancelled", False))
+
+    def _register_subprocess(self, proc):
+        if proc is None:
+            return
+        self._ensure_proc_tracking()
+        job = None
+        try:
+            from engine.wcpp_backend import _create_kill_on_close_job
+            job = _create_kill_on_close_job(proc)
+        except Exception:
+            job = None
+        with self._proc_lock:
+            self._active_subprocesses.add(proc)
+            if job:
+                self._active_job_handles[id(proc)] = job
+
+    def _unregister_subprocess(self, proc):
+        if proc is None:
+            return
+        self._ensure_proc_tracking()
+        job = None
+        with self._proc_lock:
+            self._active_subprocesses.discard(proc)
+            job = self._active_job_handles.pop(id(proc), None)
+        if job:
+            try:
+                from engine.wcpp_backend import _close_job_handle
+                _close_job_handle(job)
+            except Exception:
+                pass
+
+    def _terminate_subprocess(self, proc, close_stdout: bool = True):
+        if proc is None:
+            return
+        try:
+            # Terminate/kill the child BEFORE closing stdout so any thread blocked in
+            # proc.stdout.readline() gets EOF cleanly instead of deadlocking on TextIOWrapper lock.
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3)
+                except Exception:
+                    proc.kill()
+                    try:
+                        proc.wait(timeout=2)
+                    except Exception:
+                        pass
+            if close_stdout and getattr(proc, "stdout", None) is not None:
+                try:
+                    proc.stdout.close()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        finally:
+            self._unregister_subprocess(proc)
+
+    def request_cancel_analysis(self):
+        self._ensure_proc_tracking()
+        self._analysis_cancelled = True
+        with self._proc_lock:
+            procs = list(self._active_subprocesses)
+        for p in procs:
+            self._terminate_subprocess(p, close_stdout=False)
+
     def download_whisper_model_interactive(self, model_name, progress_callback=None, status_callback=None, use_mlx=False, backend=None):
+        if self._is_analysis_cancelled():
+            self.last_download_error = "Cancelled"
+            self.last_download_error_kind = "cancelled"
+            return False
         is_wcpp = backend in ("wcpp_vulkan", "wcpp_cpu")
         label = "Whisper.cpp q5" if is_wcpp else ("MLX" if use_mlx else "Faster-Whisper")
         log_info(f"Starting interactive download for {label} model: {model_name}")
@@ -426,7 +511,6 @@ except Exception as e:
         script_content = f"""# -*- coding: utf-8 -*-
 import sys
 import os
-import re
 import traceback
 
 if sys.platform == 'win32':
@@ -443,31 +527,13 @@ if sys.platform == 'win32':
     except Exception:
         pass
 
-# Force tqdm to render progress bar even if not in terminal
-class FakeTTY:
-    def __init__(self, stream):
-        self.stream = stream
-    def __getattr__(self, attr):
-        if self.stream is not None:
-            return getattr(self.stream, attr)
-        return lambda *args, **kwargs: None
-    def isatty(self):
-        return True
-    def write(self, *args, **kwargs):
-        if self.stream is not None:
-            self.stream.write(*args, **kwargs)
-            self.stream.flush()
-
-if sys.stderr is not None:
-    sys.stderr = FakeTTY(sys.stderr)
-if sys.stdout is not None:
-    sys.stdout = FakeTTY(sys.stdout)
 os.environ["PYTHONUNBUFFERED"] = "1"
 os.environ["PYTHONIOENCODING"] = "utf-8"
 os.environ["PYTHONUTF8"] = "1"
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
-os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "0"
-os.environ["TQDM_DISABLE"] = "0"
+# Keep tqdm/HF progress bars disabled so raw block glyphs and \\r never corrupt stdout pipes
+os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
+os.environ["TQDM_DISABLE"] = "1"
 
 # SUPPRESS HF WARNINGS
 os.environ["HF_HUB_DISABLE_IMPLICIT_TOKEN"] = "1"
@@ -492,11 +558,16 @@ if os.path.exists(src_dir) and src_dir not in sys.path:
 {_HF_WIN_NO_SYMLINK_SNIPPET}
 
 try:
-    print("DL-START: Target dir " + {repr(safe_models_dir)})
+    try:
+        from huggingface_hub.utils import disable_progress_bars as _hf_disable_pb
+        _hf_disable_pb()
+    except Exception:
+        pass
+    print("DL-START: Target dir " + {repr(safe_models_dir)}, flush=True)
     {dl_code}
-    print("Download Complete.")
+    print("Download Complete.", flush=True)
 except Exception as e:
-    print(f"Error: {{e}}")
+    print(f"Error: {{e}}", flush=True)
     traceback.print_exc()
     sys.exit(1)
 """
@@ -517,30 +588,53 @@ except Exception as e:
         env["PYTHONUTF8"] = "1"
         env["KMP_DUPLICATE_LIB_OK"] = "TRUE"
         env["OMP_WAIT_POLICY"] = "PASSIVE"
-        
+        env["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
+        env["TQDM_DISABLE"] = "1"
+        env["BADWORDS_PARENT_PID"] = str(os.getpid())
+
+        process = None
         try:
-            # Disable tqdm in huggingface_hub so it doesn't pollute stdout with \r
-            env["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
-            
             process = subprocess.Popen(
-                cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
                 text=True,
-                env=env, **self.os_doc.get_subprocess_kwargs()
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+                env=env,
+                **self.os_doc.get_subprocess_kwargs()
             )
-            
+            self._register_subprocess(process)
+
             if status_callback:
                 status_callback(self.txt("status_downloading_model"))
             if progress_callback:
                 progress_callback(-1)
 
             captured_lines = []
-            for line in process.stdout:
-                line_s = line.strip()
-                if line_s:
+            if process.stdout is not None:
+                for line in iter(process.stdout.readline, ""):
+                    if self._is_analysis_cancelled():
+                        break
+                    line_s = line.strip()
+                    if not line_s:
+                        continue
+                    prog_match = re.match(r"^DL_PROGRESS:\s*(\d+)$", line_s)
+                    if prog_match:
+                        if progress_callback:
+                            progress_callback(max(0, min(100, int(prog_match.group(1)))))
+                        continue
                     log_info(f"[FW-DL] {line_s}")
                     captured_lines.append(line_s)
                     if status_callback and ("downloading" in line_s.lower() or "dl-start" in line_s.lower()):
                         status_callback(self.txt("status_downloading_model"))
+
+            if self._is_analysis_cancelled():
+                self._terminate_subprocess(process)
+                self.last_download_error = "Cancelled"
+                self.last_download_error_kind = "cancelled"
+                return False
 
             process.wait()
             if process.returncode == 0:
@@ -553,13 +647,16 @@ except Exception as e:
                 log_error(f"Model download failed (return code {process.returncode}, kind={kind}): {detail}")
                 return False
         except Exception as e:
+            self._terminate_subprocess(process)
             self.last_download_error = str(e)
             self.last_download_error_kind = "technical"
             log_error(f"Download execution failed: {e}")
             return False
         finally:
+            self._terminate_subprocess(process)
             if os.path.exists(runner_path):
-                try: os.remove(runner_path)
+                try:
+                    os.remove(runner_path)
                 except Exception as e:
                     log_error(f"download_whisper_model_interactive: cleanup failed: {e}")
 
@@ -851,11 +948,13 @@ elif sys.platform.startswith("linux"):
         from engine.asr_v2 import build_asr_v2_runner_script
 
         ffmpeg_cmd = (
-            getattr(self, "ffmpeg_path", None)
-            or getattr(self.os_doc, "ffmpeg_path", None)
+            getattr(self, "ffmpeg_cmd", None)
+            or getattr(self, "ffmpeg_path", None)
+            or (self.os_doc.get_ffmpeg_cmd() if hasattr(self, "os_doc") and hasattr(self.os_doc, "get_ffmpeg_cmd") else None)
             or "ffmpeg"
         )
-        install_dir = getattr(self.os_doc, "install_dir", "") or ""
+        raw_install_dir = getattr(self.os_doc, "install_dir", "") or ""
+        install_dir = self.os_doc.get_short_path(raw_install_dir) if raw_install_dir else ""
         log_info(f"[ASRv2] Launching backend={backend} (model={model}, device={fw_device}, compute={compute_type}).")
         script_content = build_asr_v2_runner_script(
             backend=backend,
@@ -890,10 +989,14 @@ elif sys.platform.startswith("linux"):
         safe_runner_path = self.os_doc.get_short_path(runner_script_path)
         cmd = [safe_python_exec, "-u", safe_runner_path]
         env["PYTHONUNBUFFERED"] = "1"
+        env["BADWORDS_PARENT_PID"] = str(os.getpid())
 
         log_info(f"Running Whisper Runner (ASR v2, backend={backend}). Script: {runner_script_path}")
 
+        process = None
         try:
+            if self._is_analysis_cancelled():
+                return None
             whisper_start = time.time()
             process = subprocess.Popen(
                 cmd,
@@ -907,6 +1010,7 @@ elif sys.platform.startswith("linux"):
                 env=env,
                 **self.os_doc.get_subprocess_kwargs()
             )
+            self._register_subprocess(process)
 
             segments_count = 0
             # Lines that are filtered from [RUNNER] log but still parsed for progress signals
@@ -914,29 +1018,36 @@ elif sys.platform.startswith("linux"):
                 "Transcribe:", "Adjustment:", "Segment processed:",
                 "CHUNK_PROGRESS:", "CHUNK_STREAM:", "[Chunked]",
                 "[ASRv2] Chunk ", "Transcribing with faster-whisper",
-                "Detected language:", "Detected Language:",
+                "Detected language:", "Detected Language:", "DL_PROGRESS:",
             ]
-            for line in iter(process.stdout.readline, ''):
-                if line.startswith("CHUNK_STREAM:"):
-                    try:
-                        raw_json = line[len("CHUNK_STREAM:"):].strip()
-                        chunk_data = json.loads(raw_json)
-                        if chunk_callback:
-                            chunk_callback(chunk_data)
-                    except Exception as e:
-                        log_error(f"Failed parsing CHUNK_STREAM: {e}")
-                    continue
+            if process.stdout is not None:
+                for line in iter(process.stdout.readline, ''):
+                    if self._is_analysis_cancelled():
+                        break
+                    if line.startswith("CHUNK_STREAM:"):
+                        try:
+                            raw_json = line[len("CHUNK_STREAM:"):].strip()
+                            chunk_data = json.loads(raw_json)
+                            if chunk_callback:
+                                chunk_callback(chunk_data)
+                        except Exception as e:
+                            log_error(f"Failed parsing CHUNK_STREAM: {e}")
+                        continue
 
-                if any(marker in line for marker in spam_markers):
-                    chunk_match = re.search(r'CHUNK_PROGRESS:\s*(\d+)', line)
-                    if chunk_match and progress_callback:
-                        progress_callback(int(chunk_match.group(1)))
-                    if "Segment processed:" in line or "[Chunked] Island " in line or "[ASRv2] Chunk " in line:
-                        segments_count += 1
-                else:
-                    line_stripped = line.strip()
-                    if line_stripped:
-                        log_info(f"[RUNNER] {line_stripped}")
+                    if any(marker in line for marker in spam_markers):
+                        chunk_match = re.search(r'CHUNK_PROGRESS:\s*(\d+)', line)
+                        if chunk_match and progress_callback:
+                            progress_callback(int(chunk_match.group(1)))
+                        if "Segment processed:" in line or "[Chunked] Island " in line or "[ASRv2] Chunk " in line:
+                            segments_count += 1
+                    else:
+                        line_stripped = line.strip()
+                        if line_stripped:
+                            log_info(f"[RUNNER] {line_stripped}")
+
+            if self._is_analysis_cancelled():
+                self._terminate_subprocess(process)
+                return None
 
             process.wait()
             whisper_sec = int(time.time() - whisper_start)
@@ -946,7 +1057,7 @@ elif sys.platform.startswith("linux"):
 
             if process.returncode != 0:
                 log_error(f"Subprocess Failed. Return Code: {process.returncode}")
-                if fw_device == "cuda":
+                if fw_device == "cuda" and not self._is_analysis_cancelled():
                     log_warn("[CUDA Fallback] GPU runner process failed. Retrying transcription automatically in CPU mode...")
                     if progress_callback:
                         try:
@@ -973,7 +1084,7 @@ elif sys.platform.startswith("linux"):
 
         except Exception as e:
             log_error(f"Exception in run_whisper: {e}")
-            if fw_device == "cuda":
+            if fw_device == "cuda" and not self._is_analysis_cancelled():
                 log_warn("[CUDA Fallback] Exception during GPU execution. Retrying automatically in CPU mode...")
                 if progress_callback:
                     try:
@@ -991,6 +1102,7 @@ elif sys.platform.startswith("linux"):
                 )
             return None
         finally:
+            self._terminate_subprocess(process)
             for p in (runner_script_path, safe_runner_path):
                 if p and os.path.exists(p):
                     try: os.remove(p)

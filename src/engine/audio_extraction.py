@@ -200,6 +200,7 @@ class AudioExtractionMixin:
                 cmd = [ffprobe, "-v", "error", "-show_entries", "format=duration",
                        "-of", "default=noprint_wrappers=1:nokey=1", wav_path]
                 res = subprocess.run(cmd, capture_output=True, text=True,
+                                     encoding='utf-8', errors='replace',
                                      **self.os_doc.get_subprocess_kwargs())
                 return float(res.stdout.strip())
         except Exception:
@@ -209,6 +210,7 @@ class AudioExtractionMixin:
             import re
             cmd = [self.ffmpeg_cmd, "-i", wav_path]
             res = subprocess.run(cmd, capture_output=True, text=True,
+                                 encoding='utf-8', errors='replace',
                                  **self.os_doc.get_subprocess_kwargs())
             match = re.search(r'Duration:\s*(\d+):(\d+):(\d+\.\d+)', res.stderr)
             if match:

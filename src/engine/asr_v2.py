@@ -28,14 +28,19 @@ from __future__ import annotations
 import importlib.util
 import os
 import re
+import shutil
 import ssl
 import subprocess
+import sys
+import threading
 import unicodedata
 import urllib.request
 import wave
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
+
+from engine.wcpp_backend import normalize_language_code
 
 
 # =============================================================================
@@ -651,8 +656,114 @@ def decode_audio_16k(audio_path: str, ffmpeg_cmd: Optional[str] = None) -> np.nd
         pass
 
     # 4. Last-resort faster_whisper.audio fallback if installed
-    from faster_whisper.audio import decode_audio
+    try:
+        from faster_whisper.audio import decode_audio
+    except ImportError as exc:
+        raise RuntimeError(
+            f"Unable to decode audio '{audio_path}': FFmpeg failed or is unavailable and faster-whisper is not installed."
+        ) from exc
     return decode_audio(audio_path, sampling_rate=16000)
+
+
+_ORT_HEALTH_LOCK = threading.Lock()
+_ORT_HEALTH_CACHE: Optional[Tuple[bool, str]] = None
+
+
+def reset_onnxruntime_health_cache() -> None:
+    """Clears the cached ONNX Runtime health probe result (used in tests)."""
+    global _ORT_HEALTH_CACHE
+    with _ORT_HEALTH_LOCK:
+        _ORT_HEALTH_CACHE = None
+
+
+def probe_onnxruntime_health(force: bool = False, timeout_s: float = 10.0) -> Tuple[bool, str]:
+    """
+    Runs a fast, cached out-of-process health probe for `onnxruntime` before the
+    main/runner process loads Silero VAD or ONNX CTC aligners.
+    Protects against native 0xC0000005 access violations (e.g. outdated msvcp140.dll
+    < 14.40 / missing VC++ 2015-2022 Redistributable on Windows) and enables clean
+    fallback to energy VAD + +133 ms Whisper alignment.
+    """
+    global _ORT_HEALTH_CACHE
+    with _ORT_HEALTH_LOCK:
+        if _ORT_HEALTH_CACHE is not None and not force:
+            return _ORT_HEALTH_CACHE
+
+        if importlib.util.find_spec("onnxruntime") is None:
+            _ORT_HEALTH_CACHE = (False, "onnxruntime is not installed")
+            return _ORT_HEALTH_CACHE
+
+        py_exe = sys.executable or ""
+        exe_low = os.path.basename(py_exe).lower()
+        if not py_exe or exe_low.startswith(("resolve", "fuscript")) or not ("python" in exe_low or "py" in exe_low):
+            py_exe = shutil.which("python3") or shutil.which("python") or ""
+        if not py_exe:
+            _ORT_HEALTH_CACHE = (False, "no Python executable available for onnxruntime probe")
+            return _ORT_HEALTH_CACHE
+
+        probe_code = (
+            "import onnxruntime as ort; "
+            "opts = ort.SessionOptions(); "
+            "opts.log_severity_level = 4; "
+            "_ = ort.get_available_providers(); "
+            "print('ORT_OK:' + str(getattr(ort, '__version__', 'unknown')))"
+        )
+        env = os.environ.copy()
+        py_paths = [os.fspath(p) for p in sys.path if isinstance(p, (str, os.PathLike)) and p]
+        if py_paths:
+            cur_pp = env.get("PYTHONPATH", "")
+            env["PYTHONPATH"] = os.pathsep.join(py_paths) + (os.pathsep + cur_pp if cur_pp else "")
+        env["KMP_DUPLICATE_LIB_OK"] = "TRUE"
+
+        sp_kwargs: Dict[str, Any] = {}
+        if os.name == "nt":
+            si = subprocess.STARTUPINFO()
+            si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 1)
+            si.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
+            sp_kwargs = {
+                "startupinfo": si,
+                "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+            }
+
+        try:
+            res = subprocess.run(
+                [py_exe, "-c", probe_code],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout_s,
+                env=env,
+                **sp_kwargs,
+            )
+            out_s = (res.stdout or "").strip()
+            err_s = (res.stderr or "").strip()
+            if res.returncode == 0 and "ORT_OK:" in out_s:
+                _ORT_HEALTH_CACHE = (True, out_s)
+                return _ORT_HEALTH_CACHE
+
+            rc_hex = f"0x{res.returncode & 0xFFFFFFFF:08X}" if res.returncode is not None else "unknown"
+            detail = (err_s or out_s or f"exit={res.returncode} ({rc_hex})")[-400:]
+            is_vcpp_hint = (
+                res.returncode in (3221225477, -1073741819, 3221225781, -1073741515)
+                or "msvcp140" in detail.lower()
+                or "vcruntime" in detail.lower()
+                or "dll" in detail.lower()
+            )
+            if is_vcpp_hint:
+                msg = (
+                    f"ONNX Runtime probe crashed ({rc_hex}: {detail}). "
+                    "Please install/update Microsoft Visual C++ 2015-2022 Redistributable (x64 >= 14.40 / msvcp140.dll)."
+                )
+            else:
+                msg = f"ONNX Runtime probe failed ({rc_hex}: {detail})."
+            _ORT_HEALTH_CACHE = (False, msg)
+            return _ORT_HEALTH_CACHE
+        except Exception as exc:
+            _ORT_HEALTH_CACHE = (False, f"ONNX Runtime probe exception: {exc}")
+            return _ORT_HEALTH_CACHE
 
 
 def get_aligner_cache_dir(primary_models_dir: str) -> str:
@@ -855,20 +966,24 @@ def build_silero_vad_chunks(
 
     vad_path = ensure_silero_vad_onnx(models_dir, download_if_missing=bool(models_dir))
     if vad_path:
-        try:
-            vad_model = SileroVadOnnx(vad_path)
-            probs = vad_model.speech_probs(audio_16k)
-            islands = _speech_timestamps_from_probs(
-                probs,
-                len(audio_16k),
-                sr=sr,
-                threshold=0.25,
-                min_speech_duration_ms=120,
-                min_silence_duration_ms=250,
-                speech_pad_ms=200,
-            )
-        except Exception:
-            islands = []
+        ort_ok, ort_reason = probe_onnxruntime_health()
+        if not ort_ok:
+            print(f"[ASRv2] {ort_reason} Falling back to energy VAD.", flush=True)
+        else:
+            try:
+                vad_model = SileroVadOnnx(vad_path)
+                probs = vad_model.speech_probs(audio_16k)
+                islands = _speech_timestamps_from_probs(
+                    probs,
+                    len(audio_16k),
+                    sr=sr,
+                    threshold=0.25,
+                    min_speech_duration_ms=120,
+                    min_silence_duration_ms=250,
+                    speech_pad_ms=200,
+                )
+            except Exception:
+                islands = []
 
     if not islands:
         islands = _energy_vad_timestamps(audio_16k, sr=sr)
@@ -934,8 +1049,8 @@ def build_silero_vad_chunks(
 
 def resolve_aligner_spec(lang: Optional[str]) -> Dict[str, Any]:
     """Selects EN wav2vec2-base-960h-ONNX (MIT) for English, MMS-FA-ONNX for all other languages."""
-    code = str(lang or "en").strip().lower()
-    if code in ("", "auto", "none") or code == "en" or code.startswith("en-") or code.startswith("en_"):
+    code = normalize_language_code(lang) or "en"
+    if code == "en":
         return ALIGNER_SPECS["en"]
     return ALIGNER_SPECS["mms_fa"]
 
@@ -998,8 +1113,18 @@ def ensure_onnx_aligner_model(
         except Exception:
             pass
 
+    prev_hf_pb = os.environ.get("HF_HUB_DISABLE_PROGRESS_BARS")
+    prev_tqdm = os.environ.get("TQDM_DISABLE")
+    os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
+    os.environ["TQDM_DISABLE"] = "1"
+
     downloaded_ok = False
     try:
+        try:
+            from huggingface_hub.utils import disable_progress_bars as _hf_disable_pb
+            _hf_disable_pb()
+        except Exception:
+            pass
         from huggingface_hub import hf_hub_download
         for rel in spec["required_files"]:
             hf_hub_download(
@@ -1008,14 +1133,26 @@ def ensure_onnx_aligner_model(
                 local_dir=target_dir,
             )
         downloaded_ok = True
-    except ImportError:
-        downloaded_ok = False
     except Exception:
-        return None
+        downloaded_ok = False
+    finally:
+        if prev_hf_pb is None:
+            os.environ.pop("HF_HUB_DISABLE_PROGRESS_BARS", None)
+        else:
+            os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = prev_hf_pb
+        if prev_tqdm is None:
+            os.environ.pop("TQDM_DISABLE", None)
+        else:
+            os.environ["TQDM_DISABLE"] = prev_tqdm
 
     if not downloaded_ok:
-        # Pure-stdlib HTTPS fallback when huggingface_hub is absent in minimal CPU installs
-        import urllib.request
+        # Pure-stdlib HTTPS fallback (with certifi SSL context and guaranteed .part cleanup)
+        try:
+            import certifi
+            ctx = ssl.create_default_context(cafile=certifi.where())
+        except Exception:
+            ctx = ssl.create_default_context()
+
         for rel in spec["required_files"]:
             dest_fp = os.path.join(target_dir, rel.replace("/", os.sep))
             os.makedirs(os.path.dirname(dest_fp), exist_ok=True)
@@ -1023,9 +1160,10 @@ def ensure_onnx_aligner_model(
                 continue
             tmp_fp = dest_fp + ".part"
             url = f"https://huggingface.co/{spec['repo_id']}/resolve/main/{rel}"
+            replaced = False
             try:
                 req = urllib.request.Request(url, headers={"User-Agent": "BadWords/4.2"})
-                with urllib.request.urlopen(req, timeout=60) as resp:
+                with urllib.request.urlopen(req, timeout=60, context=ctx) as resp:
                     with open(tmp_fp, "wb") as out_f:
                         while True:
                             blk = resp.read(1024 * 512)
@@ -1033,13 +1171,16 @@ def ensure_onnx_aligner_model(
                                 break
                             out_f.write(blk)
                 os.replace(tmp_fp, dest_fp)
-            except Exception:
-                try:
-                    if os.path.exists(tmp_fp):
-                        os.remove(tmp_fp)
-                except Exception:
-                    pass
+                replaced = True
+            except BaseException:
                 return None
+            finally:
+                if not replaced:
+                    try:
+                        if os.path.exists(tmp_fp):
+                            os.remove(tmp_fp)
+                    except Exception:
+                        pass
 
     return target_dir if is_aligner_cached(lang, primary_models_dir) else None
 
@@ -1155,7 +1296,7 @@ def romanize_for_ctc(text: str) -> str:
 def expand_digits_and_romanize_for_ctc(word_text: str, lang: str) -> str:
     """Expands integer tokens using num2words (or EN/PL fallback) and romanizes to CTC characters."""
     txt = re.sub(r"[/\\._+-]+", " ", str(word_text or ""))
-    short_lang = str(lang or "en").split("-")[0].split("_")[0].lower()
+    short_lang = normalize_language_code(lang) or "en"
 
     try:
         from num2words import num2words as _n2w
@@ -1622,8 +1763,9 @@ class Wav2Vec2OnnxAligner:
     ):
         import json
 
-        self.lang_raw = str(lang or "en").strip().lower() or "en"
-        self.lang_key = self.lang_raw.split("-")[0].split("_")[0]
+        norm_lang = normalize_language_code(lang) or "en"
+        self.lang_raw = norm_lang
+        self.lang_key = norm_lang
         self.preroll_s = float(preroll_s)
         self.available = False
         self.sess = None
@@ -1634,6 +1776,11 @@ class Wav2Vec2OnnxAligner:
         self.do_normalize = True
         self.is_upper_vocab = False
         self.is_mms_fa = (resolve_aligner_spec(self.lang_raw)["is_mms_fa"])
+
+        ort_ok, ort_reason = probe_onnxruntime_health()
+        if not ort_ok:
+            print(f"[ASRv2] {ort_reason} Falling back to +133 ms Whisper alignment.", flush=True)
+            return
 
         model_dir = explicit_dir
         if not model_dir and models_dir:
@@ -1997,7 +2144,7 @@ def build_asr_v2_runner_script(
     is_gpu_backend = backend in ("cuda_fw", "wcpp_vulkan", "mlx")
 
     return f"""# -*- coding: utf-8 -*-
-import sys, os, json, time
+import sys, os, json, time, signal, atexit, threading
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 
@@ -2047,13 +2194,15 @@ try:
         detect_hallucination_loop_spans,
         filter_phantom_and_unintelligible_segment,
         dedup_phantom_echo_words,
+        normalize_language_code,
     )
 
     backend = {repr(backend)}
     model_size = {repr(model_size)}
     target_device = {repr(fw_device)}
     target_compute = {repr(compute_type)}
-    lang_arg = {repr(lang) if lang and str(lang).lower() not in ('auto', 'none') else 'None'}
+    _raw_lang = {repr(lang) if lang and str(lang).lower() not in ('auto', 'none') else 'None'}
+    lang_arg = normalize_language_code(_raw_lang) if _raw_lang else None
     initial_prompt_str = {repr(initial_prompt_str)}
     hotwords_str = {repr(hotwords_str)}
     models_dir = {repr(safe_models_dir)}
@@ -2091,6 +2240,74 @@ try:
         "backend": backend,
         "is_gpu": is_gpu_mode,
     }}
+
+    def _stop_active_server():
+        _s = srv_state.get("srv")
+        if _s is not None:
+            srv_state["srv"] = None
+            try:
+                _s.stop()
+            except Exception:
+                pass
+
+    atexit.register(_stop_active_server)
+
+    def _on_term_signal(_signum, _frame):
+        _stop_active_server()
+        raise SystemExit(1)
+
+    for _sig_name in ("SIGTERM", "SIGINT"):
+        _sig_val = getattr(signal, _sig_name, None)
+        if _sig_val is not None:
+            try:
+                signal.signal(_sig_val, _on_term_signal)
+            except Exception:
+                pass
+
+    def _start_parent_watchdog():
+        ppid_raw = os.environ.get("BADWORDS_PARENT_PID", "").strip()
+        if not ppid_raw.isdigit():
+            return
+        ppid = int(ppid_raw)
+        if ppid <= 1:
+            return
+
+        def _watch(parent_pid):
+            if os.name == "nt":
+                try:
+                    import ctypes
+                    from ctypes import wintypes
+                    k32 = ctypes.windll.kernel32
+                    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+                    k32.OpenProcess.restype = wintypes.HANDLE
+                    k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+                    k32.WaitForSingleObject.restype = wintypes.DWORD
+                    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+                    k32.CloseHandle.restype = wintypes.BOOL
+                    h_parent = k32.OpenProcess(0x00100000, False, parent_pid)
+                    if h_parent:
+                        try:
+                            # Wait infinitely for parent process termination
+                            rc_w = k32.WaitForSingleObject(h_parent, 0xFFFFFFFF)
+                            if rc_w == 0:
+                                _stop_active_server()
+                                os._exit(1)
+                        finally:
+                            k32.CloseHandle(h_parent)
+                        return
+                except Exception:
+                    pass
+            while True:
+                time.sleep(1.0)
+                if os.name != "nt":
+                    if os.getppid() != parent_pid:
+                        _stop_active_server()
+                        os._exit(1)
+
+        t = threading.Thread(target=_watch, args=(ppid,), name="bw-parent-watchdog", daemon=True)
+        t.start()
+
+    _start_parent_watchdog()
 
     if backend in ("cuda_fw", "cpu_fw"):
         from faster_whisper import WhisperModel
@@ -2180,6 +2397,7 @@ try:
                 tx_kwargs["hotwords"] = hot_s
             segs_gen, info = fw_model.transcribe(chunk_audio, **tx_kwargs)
             det_l = getattr(info, "language", None) or cur_lang
+            det_l = normalize_language_code(det_l) or det_l
             words_out = []
             for seg in segs_gen:
                 if not seg.words:
@@ -2218,6 +2436,7 @@ try:
                 verbose=None,
             )
             det_l = res.get("language") or cur_lang
+            det_l = normalize_language_code(det_l) or det_l
             words_out = []
             for seg in res.get("segments", []):
                 raw_w = seg.get("words") or []
@@ -2273,6 +2492,7 @@ try:
             mid = 0.5 * (w["start"] + w["end"])
             if (keep_s <= mid < keep_e) or (is_last and mid >= keep_s):
                 kept.append(w)
+        det_l = normalize_language_code(det_l) or det_l
         return kept, det_l
 
     detected_lang = lang_arg or "en"
@@ -2346,7 +2566,7 @@ try:
                     lang_arg, initial_prompt_str, hotwords_str
                 )
                 if c_idx == 0 and det_l:
-                    detected_lang = det_l
+                    detected_lang = normalize_language_code(det_l) or det_l
                     # In Auto mode, ensure aligner is resolved on chunk 0 before GPU starts chunk 1
                     if align_state["aligner"] is None:
                         ensure_onnx_aligner_model(detected_lang, models_dir)
