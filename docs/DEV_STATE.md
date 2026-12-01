@@ -59,6 +59,7 @@
 Items 1-22 (repo cleanup -> `4.1.0` / `4.1.1` / `4.1.2` releases, Points 1-4 cementing, KVM VMs, crash reporting, installer fixes, website + SEO) are archived verbatim in `docs/archive/DEV_STATE_HISTORY_v4_1.md`. Add NEW milestones below, newest last; once more than ~10 accumulate, archive them again.
 
 - `2026-12-01` **S0**: agent context hygiene (DEV_STATE archived, PO_STANDARDS condensed with verbatim detail in `docs/archive/PO_STANDARDS_DETAIL_2026-11.md`, `docs/CEMENTED.md` Sec. 12 status -> BETA). Documentation only, no code or test changes.
+- `2026-12-01` **S0 follow-up**: `.agents` optimized: rules deduplicated (6.3 KB always-on, was 7.6 KB) with a context map; new skills `crash-reports`, `session-closeout` (commit + push always), `cementing`.
 
 ---
 

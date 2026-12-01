@@ -1,17 +1,16 @@
 ---
 trigger: always_on
-description: Architecture zones, cementing rules, UI quality, crash-report workflow, devlogs, and Product Owner rules.
+description: Architecture zones, environment isolation, cemented index, coding rules, context map and skill triggers.
 ---
 
 # BadWords Architecture & Rules
 
-## 0. Product Owner, Learning & Audit Workflow
-- **Language & Scenarios**: Reply in plain **Polish** using `-` only; code/docs/commits in **English** (`src/i18n/*.json` for UI). User is **Product Owner**, not a coder-explain via **real user scenarios** (clicks, screen symptoms), no dry slogans, code, or tracebacks unless asked.
-- **Audit-First**: Inspect **read-only** first. Never silently delete workarounds-explain failures prevented and ask numbered decisions first.
-- **Self-Learning**: Capture PO expectations in `.agents/rules/lessons_and_standards.md` + `docs/PO_STANDARDS.md`.
-- **Crash Reports (`raport/open/`)**: On code changes (unless PO opts out), check `raport/open/` (never edit `resolved/`; warn if unmounted), resolve bugs (`report.json` -> `resolved/`), and add a Polish section on open errors' symptoms, cause, and fix.
-- **Reddit Devlogs (`r/badwordsapp`)**: After changes (unless PO opts out), use `.agents/skills/reddit-devlog/SKILL.md` -> English `devlogs/YYYY-MM-DD_<slug>/post.md` (EN PNGs ONLY if visuals changed).
-- **Cementing**: Decouple modules. On closure: `# INVARIANT:`, tests, `docs/CEMENTED.md`, `[x]` in `ROADMAP_CEMENTING.md`, 3-4 word bullet in Sec. 3 (`<4,000` chars).
+## 0. Product Owner & Workflow
+- **Language & Scenarios**: Reply in plain **Polish** using `-` only; code/docs/commits in **English** (`src/i18n/*.json` for UI). User is **Product Owner**, not a coder: explain via **real user scenarios** (clicks, screen symptoms), no code or tracebacks unless asked.
+- **Audit-First**: Inspect **read-only** first. Never silently delete workarounds: explain what failure they prevent and ask numbered decisions first.
+- **Self-Learning**: Capture PO expectations in `lessons_and_standards.md` + `docs/PO_STANDARDS.md`.
+- **Context Map**: Always read `docs/DEV_STATE.md` first. Read `docs/CEMENTED.md` only for the module you touch, `docs/PO_STANDARDS.md` for UI/verification detail, `docs/archive/` only on demand.
+- **Skills (load when relevant)**: `crash-reports` (every code change), `session-closeout` (before reporting ANY finished task), `cementing` (closing a module), `reddit-devlog`, `davinci-resolve-current` (any Resolve work).
 
 ## 1. 3-Zone Architecture
 - **Red (LOCKED)**: `src/osdoc.py`, `src/gui/components/mixins.py`, `src/api/resolve_bridge.py` - OS paths, stream buffering, hidden subprocesses, Resolve IPC.
@@ -33,16 +32,13 @@ description: Architecture zones, cementing rules, UI quality, crash-report workf
 8. Unified UI scaling
 9. i18n, vector UI & theme
 10. macOS UX, Bridge & search
-11. ASR v2 & word edits
+11. ASR v2 & word edits (BETA)
 
 ## 4. Coding & Verification Rules
 1. **No Monoliths**: Keep subpackages focused; do not bloat `main_window.py`.
 2. **License Header**: New `.py`, `.rs`, `.cpp`, `.sh` start with `#Copyright (c) 2026 Szymon Wolarz` + MIT license line.
 3. **GitHub CLI**: `gh` is authenticated (issues, PRs, releases).
 4. **UI & Animation**: QSS/themes; **ZERO system emojis** (SVG/Qt icons only); dim disabled controls (`200-250ms`, `1.0 <-> 0.35`, `Qt.WA_TransparentForMouseEvents`).
-5. **State & Releases**: Read `docs/DEV_STATE.md` at start; update after changes; update `src/config/release_notes.json` on releases.
-6. **Empirical, Resolve & Git**: Test live. Check Resolve 21.1+ limits (`davinci-resolve-current`). Never commit `.dev_workspace/`, `settings.json`, `user.json`, `*.log`, `saves/`, `temp/`, `models/`, `venv/`, `__pycache__/`, `raport/`, `devlogs/`.
-7. **Checks**: Run `python3 run_tests.py`, `python3 -m compileall src`, `_BW_AUTO_HEAL_ATTEMPTED=1 PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -c "import gui; print('GUI OK')"`, and `cd installer && cargo check && cargo test`.
-8. **Proactive UX**: Render PNGs (`tests/artifacts/`), inspect every PNG, polish UI first.
-9. **VM Verification**: Verify Win11/clean-Linux changes in KVM VMs (`badwords-win11`, `badwords-linux-kde`), then give PO a short Polish checklist.
-10. **Sync & Push**: Sync `src/`, `installer/`, `setupfiles/` to `/mnt/dump/BadWords FILES/`, conventional commit, `git push all <branch>`.
+5. **Cementing**: new `# INVARIANT:` guards, tests, docs: see `cementing` skill.
+6. **Empirical, Resolve & Git**: Test live. Check Resolve 21.1+ limits. Never commit `.dev_workspace/`, `settings.json`, `user.json`, `*.log`, `saves/`, `temp/`, `models/`, `venv/`, `__pycache__/`, `raport/`, `devlogs/`.
+7. **Closeout (always, also docs-only)**: checks, PNGs, VMs, DEV_STATE, sync to `/mnt/dump/BadWords FILES/`, conventional commit, `git push all <branch>`: see `session-closeout` skill.

@@ -34,11 +34,13 @@ On-demand detailed verification standards and Product Owner engineering preferen
 - **Verbatim detail:** full original wording of the three 2026-11-29 entries above is preserved in `docs/archive/PO_STANDARDS_DETAIL_2026-11.md`.
 
 ## 3. Crash Report Folder Workflow (`raport/`)
+- **Procedure now lives in `.agents/skills/crash-reports/SKILL.md`** (rules below kept as the PO-level contract).
 - **Mandatory Inspection (Unless PO Opts Out):** At the start of / during every code change, feature, or bugfix task, inspect `raport/open/` (never edit or reprocess `raport/resolved/` unless explicitly asked to review history). If `raport/open/` is missing or not mounted, report the gap explicitly instead of assuming zero reports.
 - **Resolution Sync:** Whenever an agent fixes a crash from `raport/open/`, update that report's `report.json` (`"status": "resolved"`, `"resolved_at"` in RFC3339, `"resolved_by": "Agent AI"`, `"fix_note"` describing root cause, changed files, and tests) and move the entire report folder from `raport/open/<folder>` into `raport/resolved/<folder>`.
 - **Dedicated Polish Report Section:** In the final response to the PO (unless told otherwise), include a separate Polish section explaining all currently open reports in `raport/open/`: what the user clicks/sees on screen, why and where the crash originates, and how to fix it (plus noting which ones were fixed and moved to `resolved/` in the current session).
 
 ## 4. Reddit Devlog (`r/BadWordsApp`) Standards
+- **Closeout checklist (commit + push always):** `.agents/skills/session-closeout/SKILL.md`; module closure: `.agents/skills/cementing/SKILL.md`.
 - **Skill & Output Location:** Follow `.agents/skills/reddit-devlog/SKILL.md`. Save each draft after every change inside gitignored `devlogs/YYYY-MM-DD_<slug>/post.md` (alongside PNG screenshots when applicable) and link it in the final reply.
 - **Released vs Unreleased Accuracy:** Check `git describe --tags --exact-match HEAD` / latest tag before drafting. If the commit is NOT yet released in a downloadable version, explicitly say the changes are **coming in the next update** / **upcoming patch** - never imply users already have them.
 - **Language, Length & Voice:** Write strictly in **English** (and capture screenshots strictly in English UI `gui_lang="en"`). Keep regular change devlogs **short, non-technical, and clutter-free** (~70-160 words); save longer bulleted `-` summaries for actual version releases (`vX.Y.Z`). Sound like a real, chill indie developer talking to video editors - NO corporate buzzwords, NO exaggerated hype, NO fabricated claims, NO internal implementation details/symbol names/tracebacks, and **NEVER** force cringey self-labeling/sign-offs like `"18yo solo dev"`.
