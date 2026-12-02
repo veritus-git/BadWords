@@ -127,11 +127,12 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             width = 1920
             height = 1080
             audio_channels = 2
+            audio_streams = []
 
             try:
                 cmd = [
                     "ffprobe", "-v", "error",
-                    "-show_entries", "format=duration:format_tags=time_reference,timecode:stream=codec_type,width,height,r_frame_rate,channels,sample_rate:stream_tags=timecode",
+                    "-show_entries", "format=duration:format_tags=time_reference,timecode:stream=index,codec_type,codec_name,width,height,r_frame_rate,channels,channel_layout,sample_rate:stream_tags=timecode",
                     "-of", "json", fp
                 ]
                 res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding='utf-8', errors='replace', timeout=3, **sp_kwargs)
@@ -154,10 +155,24 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                             elif rf.replace(".", "").isdigit():
                                 fps = float(rf)
                         elif s.get("codec_type") == "audio":
-                            audio_channels = max(1, int(s.get("channels", 2)))
+                            s_ch = max(1, int(s.get("channels", 2)))
+                            s_sr = 48000
                             if s.get("sample_rate"):
-                                try: sr = int(s["sample_rate"])
-                                except Exception: pass
+                                try:
+                                    s_sr = int(s["sample_rate"])
+                                    sr = s_sr
+                                except Exception:
+                                    pass
+                            audio_streams.append({
+                                "stream_index": len(audio_streams),
+                                "ffprobe_index": s.get("index"),
+                                "channels": s_ch,
+                                "sample_rate": s_sr,
+                                "channel_layout": s.get("channel_layout") or "",
+                                "codec_name": s.get("codec_name") or "",
+                            })
+                    if audio_streams:
+                        audio_channels = sum(st["channels"] for st in audio_streams)
 
             except Exception:
                 pass
@@ -171,7 +186,8 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 "fps": fps,
                 "width": width,
                 "height": height,
-                "audio_channels": audio_channels
+                "audio_channels": audio_channels,
+                "audio_streams": audio_streams,
             })
             accum_offset += dur
 
@@ -675,6 +691,16 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             # --- Compute audio duration from the physical WAV file ---
             duration_s = self._get_audio_duration(wav_path)
 
+            # Clamp trailing 999999.0 markers to real audio duration before padding
+            if duration_s and duration_s > 0:
+                clamped_bridged = []
+                for s in bridged:
+                    ss = max(0.0, float(s['s']))
+                    ee = min(float(s['e']), float(duration_s))
+                    if ee > ss:
+                        clamped_bridged.append({'s': ss, 'e': ee})
+                bridged = clamped_bridged
+
             # Apply padding to each detected silence
             padded_silences = []
             for s in bridged:
@@ -697,6 +723,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 'is_segment_start': True,
                 'id':               0,
                 'meta_global_silence': padded_silences,
+                'meta_audio_duration': float(duration_s) if duration_s and duration_s > 0 else 0.0,
                 'clips_info':       clips_info,
                 'proxy_video_path': proxy_video_path,
             }]
@@ -1064,7 +1091,18 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     words_list[0]["meta_asr_version"] = 2
                     words_list[0]["meta_asr_backend"] = asr_backend
                     if silence_ranges and "meta_global_silence" not in words_list[0]:
-                        words_list[0]["meta_global_silence"] = silence_ranges
+                        if total_dur and total_dur > 0:
+                            clamped_sr = []
+                            for _sr in silence_ranges:
+                                _ss = max(0.0, float(_sr.get("s", 0.0)))
+                                _ee = min(float(_sr.get("e", 0.0)), float(total_dur))
+                                if _ee > _ss:
+                                    clamped_sr.append({"s": _ss, "e": _ee})
+                            words_list[0]["meta_global_silence"] = clamped_sr
+                        else:
+                            words_list[0]["meta_global_silence"] = silence_ranges
+                    if total_dur and total_dur > 0 and "meta_audio_duration" not in words_list[0]:
+                        words_list[0]["meta_audio_duration"] = float(total_dur)
                     words_list[0]["meta_exp_align"] = _align_meta
 
             def on_whisper_chunk(chunk_data):
@@ -1506,7 +1544,12 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
         scaled_silence = []
         if silence_ranges:
             for s in silence_ranges:
-                scaled_silence.append({'s': s['s'], 'e': s['e']})
+                s_s = max(0.0, float(s['s']))
+                s_e = float(s['e'])
+                if audio_duration is not None and float(audio_duration) > 0:
+                    s_e = min(s_e, float(audio_duration))
+                if s_e > s_s:
+                    scaled_silence.append({'s': s_s, 'e': s_e})
         
         if scaled_silence:
             bridged = []
@@ -1622,6 +1665,8 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
         for i, w in enumerate(final_words): w['id'] = i
         if final_words:
             final_words[0]['meta_global_silence'] = raw_global_silence
+            if audio_duration is not None and float(audio_duration) > 0:
+                final_words[0]['meta_audio_duration'] = float(audio_duration)
             if 'language' in json_data:
                 from engine.wcpp_backend import normalize_language_code
                 raw_lang = json_data.get('language')
@@ -1895,9 +1940,24 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
         pad_f = int(round(pad_s * eff_fps))
 
         raw_silence = words_data[0].get('meta_global_silence', None)
-        _audio_end_s = words_data[-1].get('end', 0.0)
+        _audio_end_s = float(words_data[-1].get('end', 0.0) or 0.0)
+        for _dur_cand in (head_meta.get('meta_audio_duration'), settings.get('audio_duration_s')):
+            try:
+                if _dur_cand is not None and float(_dur_cand) > 0:
+                    _audio_end_s = max(_audio_end_s, float(_dur_cand))
+            except (TypeError, ValueError):
+                pass
         if raw_silence:
-            _audio_end_s = max(_audio_end_s, raw_silence[-1]['e'])
+            _last_sil_e = float(raw_silence[-1].get('e', 0.0) or 0.0)
+            # Guard against legacy unclamped 999999.0 markers when real audio duration is known
+            if _last_sil_e < 900000.0 or _audio_end_s <= 0.0:
+                _audio_end_s = max(_audio_end_s, _last_sil_e)
+            elif _audio_end_s > 0.0:
+                raw_silence = [
+                    {'s': float(s['s']), 'e': min(float(s['e']), _audio_end_s)}
+                    for s in raw_silence
+                    if min(float(s['e']), _audio_end_s) > float(s['s'])
+                ]
         audio_end_f = t2f(_audio_end_s)
 
         # ── CAP to selected track duration ──
@@ -1953,11 +2013,18 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
         ops_raw = []
         current_time_f = 0
         current_time_s = 0.0
+        running_spoken_end_s = 0.0
         
         for i, chunk in enumerate(chunks):
             chunk_end_w = chunk['words'][-1]['end']
             block_start_f = current_time_f
             block_start_s = current_time_s
+            w0 = chunk['words'][0]
+            w0_locked = bool(
+                w0.get('manual_locked_start')
+                or w0.get('manual_edited_start')
+                or (w0.get('manual_time_edited') and 'manual_edited_start' not in w0 and 'orig_end' not in w0)
+            )
             
             if i < len(chunks) - 1:
                 next_w0 = chunks[i+1]['words'][0]
@@ -1984,10 +2051,25 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 'e': block_end_f,
                 'start_s_exact': block_start_s,
                 'end_s_exact': block_end_s,
-                'type': chunk['status']
+                'type': chunk['status'],
+                'is_chunk_head': True,
+                'chunk_start_locked': w0_locked,
+                'prev_spoken_end_s': running_spoken_end_s,
             })
             current_time_f = block_end_f
             current_time_s = block_end_s
+            for _cw in chunk['words']:
+                _cw_end = float(_cw.get('end', 0.0) or 0.0)
+                if not is_asr_v2 and offset_s > 0:
+                    _end_moved = bool(
+                        _cw.get('manual_locked_end')
+                        or _cw.get('manual_edited_end')
+                        or (_cw.get('manual_time_edited') and 'manual_edited_end' not in _cw and 'orig_end' not in _cw)
+                    )
+                    if not _end_moved:
+                        _cw_end += offset_s
+                if _cw_end > running_spoken_end_s:
+                    running_spoken_end_s = _cw_end
 
         cut_ops = []
 
@@ -1997,6 +2079,8 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             and any(isinstance(o, dict) and o.get('mode') == 'manual' for o in raw_overrides)
         )
         _audio_end_s_eff = audio_end_f / eff_fps if eff_fps > 0 else _audio_end_s
+        effective_silences = []
+        silence_as_mark = bool(do_silence_mark and not do_silence_cut)
 
         if do_silence_cut or do_silence_mark or has_manual_silences:
             final_ops = []
@@ -2017,6 +2101,25 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     for s in silence_blocks:
                         if (s['end'] - s['start']) < min_sil_s: continue
                         s_ranges.append((t2f(s['start']), t2f(s['end'])))
+
+                # Snap trailing silence ending within (pad_s + keep_s) / ~0.15s of EOF to audio_end_f
+                # when it starts after the last spoken word (or on a Fast Silence track) so no untouchable tail remains.
+                if s_ranges and audio_end_f > 0:
+                    is_fast_silence_track = (
+                        len(processed_words) == 1
+                        and processed_words[0].get('text') == '[FAST_SILENCE_TRACK]'
+                    )
+                    last_word_end_f = 0 if is_fast_silence_track else t2f(float(processed_words[-1].get('end', 0.0) or 0.0))
+                    try:
+                        _keep_s_cfg = max(0.0, float(settings.get('silence_keep', 0.1)))
+                    except (TypeError, ValueError):
+                        _keep_s_cfg = 0.1
+                    _tail_snap_f = max(2, t2f(max(0.15, float(pad_s) + _keep_s_cfg)))
+                    last_s, last_e = s_ranges[-1]
+                    if last_e < audio_end_f and (audio_end_f - last_e) <= _tail_snap_f:
+                        if is_fast_silence_track or last_s >= max(0, last_word_end_f - 1):
+                            s_ranges[-1] = (last_s, audio_end_f)
+
                 s_ranges = self.tune_silence_ranges(s_ranges, settings, fps, audio_end_f)
 
             effective_silences = self._apply_silence_overrides(
@@ -2027,7 +2130,6 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 _audio_end_s_eff,
                 include_auto_overrides=(do_silence_cut or do_silence_mark),
             )
-            silence_as_mark = bool(do_silence_mark and not do_silence_cut)
 
             ops_raw.sort(key=lambda x: x['s'])
             
@@ -2057,12 +2159,17 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                                 })
                         else:
                             if s_s > sub['s']:
-                                new_sub.append({
+                                left_seg = {
                                     's': sub['s'], 'e': s_s,
                                     'start_s_exact': sub.get('start_s_exact', sub['s'] / eff_fps),
                                     'end_s_exact': s_start_exact,
                                     'type': sub['type'],
-                                })
+                                }
+                                if sub.get('is_chunk_head'):
+                                    left_seg['is_chunk_head'] = True
+                                    left_seg['chunk_start_locked'] = sub.get('chunk_start_locked', False)
+                                    left_seg['prev_spoken_end_s'] = sub.get('prev_spoken_end_s', 0.0)
+                                new_sub.append(left_seg)
                             
                             if silence_as_mark:
                                 overlap_s = max(sub['s'], s_s)
@@ -2163,6 +2270,43 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
         auto_cut_set = set()
         for c in auto_cut_colors:
             auto_cut_set.update(normalize_color_aliases(c))
+
+        # Silence-cut neighbor edge trimming (silence_cut ONLY, never silence_mark):
+        # If an auto-cut word block immediately follows an unlocked/unmodified silence_cut block
+        # with only a dead non-speech tail in between, pull the cut block start left to sil.end
+        # and trim the dead tail, while keeping [Word1.end .. sil.start] and manual locks untouched.
+        if do_silence_cut and not silence_as_mark and effective_silences:
+            for idx, op in enumerate(merged_ops):
+                if not op.get('is_chunk_head') or op.get('chunk_start_locked'):
+                    continue
+                op_aliases = normalize_color_aliases(op['type'])
+                if not (op_aliases & auto_cut_set) or 'silence_mark' in op_aliases:
+                    continue
+                adj_sil = None
+                for sil in effective_silences:
+                    if sil['e'] < op['s']:
+                        adj_sil = sil
+                    else:
+                        break
+                if adj_sil is None:
+                    continue
+                if adj_sil.get('override_id') or adj_sil.get('locked'):
+                    continue
+                prev_spoken_end = float(op.get('prev_spoken_end_s', 0.0) or 0.0)
+                if prev_spoken_end > float(adj_sil['end_s']) + 1e-4 or t2f(prev_spoken_end) > adj_sil['e']:
+                    continue
+                if idx > 0:
+                    prev_op = merged_ops[idx - 1]
+                    if prev_op['e'] > adj_sil['e']:
+                        if prev_op['s'] != adj_sil['e']:
+                            continue
+                        if normalize_color_aliases(prev_op['type']) & auto_cut_set:
+                            continue
+                        prev_op['e'] = adj_sil['e']
+                        prev_op['end_s_exact'] = adj_sil['end_s']
+                op['s'] = adj_sil['e']
+                op['start_s_exact'] = adj_sil['end_s']
+            merged_ops = [m for m in merged_ops if m['e'] > m['s']]
 
         final_result = []
         for op in merged_ops:

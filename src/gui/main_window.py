@@ -3750,6 +3750,12 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                         bridged.append(curr)
 
                     dur = self.engine._get_audio_duration(self.wav)
+                    if dur and dur > 0:
+                        bridged = [
+                            {'s': max(0.0, float(s['s'])), 'e': min(float(s['e']), float(dur))}
+                            for s in bridged
+                            if min(float(s['e']), float(dur)) > max(0.0, float(s['s']))
+                        ]
                     padded = []
                     for s in bridged:
                         ns = s['s'] if s['s'] < 0.01 else s['s'] + self.pad

@@ -110,7 +110,9 @@ def convert_nle_incompatible_clips_to_wav(
             wav_path,
         ]
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300, **kw)
+            proc = subprocess.run(
+                cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300, **kw
+            )
             if proc.returncode != 0 or not os.path.isfile(wav_path) or os.path.getsize(wav_path) <= 0:
                 err_txt = (proc.stderr or proc.stdout or "").strip() or f"FFmpeg exit code {proc.returncode}"
                 log_error(f"convert_nle_incompatible_clips_to_wav failed for '{src_path}': {err_txt}")
@@ -1281,6 +1283,13 @@ def build_standalone_fcp7_xml(clips_info: list, ops: list, output_path: str,
         for c in clips_info:
             start_f = int(round(float(c.get("offset", 0.0)) * eff_fps))
             dur_f = max(1, int(round(float(c.get("duration", 0.0)) * eff_fps)))
+            raw_streams = list(c.get("audio_streams") or [])
+            if c.get("audio_channels") is not None:
+                ch_count = max(1, int(c.get("audio_channels")))
+            elif raw_streams:
+                ch_count = max(1, sum(max(1, int(st.get("channels", 1))) for st in raw_streams))
+            else:
+                ch_count = 2
 
             processed_clips.append({
                 "path": c["path"],
@@ -1291,7 +1300,8 @@ def build_standalone_fcp7_xml(clips_info: list, ops: list, output_path: str,
                 "src_out": dur_f,
                 "total_frames": dur_f,
                 "has_video": bool(c.get("has_video", False)),
-                "audio_channels": max(1, int(c.get("audio_channels", 2))),
+                "audio_channels": ch_count,
+                "audio_streams": raw_streams,
             })
 
         audio_exts = {
@@ -1347,11 +1357,13 @@ def build_standalone_fcp7_xml(clips_info: list, ops: list, output_path: str,
                 match_dur = 0
                 clip_has_vid = False
                 clip_ch = 2
+                clip_audio_streams = []
                 for pc in processed_clips:
                     if pc["path"] == fp:
                         match_dur = max(match_dur, pc["total_frames"])
                         clip_has_vid = pc.get("has_video", False)
                         clip_ch = pc.get("audio_channels", 2)
+                        clip_audio_streams = pc.get("audio_streams") or []
                 if match_dur > 0:
                     ET.SubElement(file_el, "duration").text = str(match_dur)
 
@@ -1372,11 +1384,25 @@ def build_standalone_fcp7_xml(clips_info: list, ops: list, output_path: str,
                     sc_v = ET.SubElement(v_sub, "samplecharacteristics")
                     ET.SubElement(sc_v, "width").text = str(width)
                     ET.SubElement(sc_v, "height").text = str(height)
-                a_sub = ET.SubElement(media_sub, "audio")
-                sc_a = ET.SubElement(a_sub, "samplecharacteristics")
-                ET.SubElement(sc_a, "depth").text = "24" if not clip_has_vid else "16"
-                ET.SubElement(sc_a, "samplerate").text = "48000"
-                ET.SubElement(a_sub, "channelcount").text = str(clip_ch)
+                if preserve_audio_tracks:
+                    stream_srs = []
+                    for st in clip_audio_streams:
+                        st_ch = max(1, int(st.get("channels", 1)))
+                        st_sr = int(st.get("sample_rate", 48000) or 48000)
+                        stream_srs.extend([st_sr] * st_ch)
+                    for ch_i in range(max(1, clip_ch)):
+                        a_sub = ET.SubElement(media_sub, "audio")
+                        sc_a = ET.SubElement(a_sub, "samplecharacteristics")
+                        ET.SubElement(sc_a, "depth").text = "24" if not clip_has_vid else "16"
+                        sr_val = stream_srs[ch_i] if ch_i < len(stream_srs) else 48000
+                        ET.SubElement(sc_a, "samplerate").text = str(sr_val)
+                        ET.SubElement(a_sub, "channelcount").text = "1"
+                else:
+                    a_sub = ET.SubElement(media_sub, "audio")
+                    sc_a = ET.SubElement(a_sub, "samplecharacteristics")
+                    ET.SubElement(sc_a, "depth").text = "24" if not clip_has_vid else "16"
+                    ET.SubElement(sc_a, "samplerate").text = "48000"
+                    ET.SubElement(a_sub, "channelcount").text = str(clip_ch)
 
         from collections import defaultdict
         links_by_key = defaultdict(list)
@@ -1475,8 +1501,6 @@ def build_standalone_fcp7_xml(clips_info: list, ops: list, output_path: str,
             if preserve_audio_tracks:
                 a_track = ET.SubElement(
                     audio_el, "track",
-                    currentExplodedTrackIndex=str(t_idx - 1),
-                    totalExplodedTrackCount=str(num_audio_tracks),
                     premiereTrackType="Mono"
                 )
             elif is_stereo_pair_mode:
@@ -1555,7 +1579,7 @@ def build_standalone_fcp7_xml(clips_info: list, ops: list, output_path: str,
                         if is_stereo_pair_mode:
                             stereo_pair_by_key[(op_idx, clip_idx)].append(item_rec)
 
-                        if link_all_tracks or link_av_clips:
+                        if (link_all_tracks and (not preserve_audio_tracks or any_video)) or (link_av_clips and clip["has_video"]):
                             l_key = op_idx if link_all_tracks else (op_idx, clip_idx)
                             links_by_key[l_key].append(item_rec)
 

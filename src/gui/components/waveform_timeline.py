@@ -566,8 +566,10 @@ class WaveformTimelineWidget(QWidget):
                     (float(w.get("end", 0.0)) for w in self._words_data if isinstance(w, dict)),
                     default=0.0,
                 )
-                if max_end > 0.0:
-                    self._duration = max_end
+                meta_dur = float(self._words_data[0].get("meta_audio_duration", 0.0) or 0.0) if isinstance(self._words_data[0], dict) else 0.0
+                cand_dur = max(max_end, meta_dur)
+                if cand_dur > 0.0:
+                    self._duration = cand_dur
             except Exception:
                 pass
         head_asr_ver = (
@@ -675,6 +677,8 @@ class WaveformTimelineWidget(QWidget):
         fps = 60.0
         if hasattr(self.main_window.engine, 'resolve_handler') and self.main_window.engine.resolve_handler:
             fps = getattr(self.main_window.engine.resolve_handler, 'fps', 60.0) or 60.0
+        if total_dur > 0:
+            prefs['audio_duration_s'] = float(total_dur)
 
         self._silence_mark_mode = bool(prefs.get('silence_mark', False) and not prefs.get('silence_cut', False))
         self._silence_active_mode = bool(prefs.get('silence_cut', False) or prefs.get('silence_mark', False))
@@ -755,7 +759,8 @@ class WaveformTimelineWidget(QWidget):
             filled.append(seg)
             cur_pos = max(cur_pos, seg["end_s"])
 
-        if total_dur > cur_pos + 0.001:
+        subframe_tol = max(0.001, 0.55 / max(1.0, float(fps)))
+        if total_dur > cur_pos + subframe_tol:
             filled.append({
                 "start_s": cur_pos,
                 "end_s": total_dur,
@@ -763,6 +768,8 @@ class WaveformTimelineWidget(QWidget):
                 "is_cut": False,
                 "color": RESOLVE_CLIP_COLORS["normal"],
             })
+        elif total_dur > cur_pos and filled:
+            filled[-1]["end_s"] = total_dur
 
         self._timeline_segments = filled
         self._cuts_version += 1

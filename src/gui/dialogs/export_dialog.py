@@ -16,9 +16,9 @@ All generated XML/OTIO files strictly reference original media files on disk (ne
 
 import os
 import time
-from PySide6.QtCore import Qt, QUrl, QSize
+from PySide6.QtCore import Qt, QUrl, QSize, QThread, Signal
 from PySide6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QWidget,
+    QApplication, QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QWidget,
     QFrame, QLineEdit, QFileDialog, QSizePolicy, QScrollArea
 )
 from PySide6.QtGui import QDesktopServices, QCursor, QPixmap, QPainter
@@ -37,6 +37,110 @@ from gui.utils import (
 import assembler
 
 
+class _ExportWorker(QThread):
+    """Runs NLE audio conversion and timeline serialization off the GUI thread."""
+    finished_signal = Signal(bool, str)
+
+    def __init__(
+        self,
+        fmt_id: str,
+        clips_info: list,
+        ops: list,
+        out_path: str,
+        dest_dir: str,
+        seq_name: str,
+        target_fps: float,
+        width: int,
+        height: int,
+        preserve_audio: bool,
+        link_all: bool,
+        link_av: bool,
+        convert_nle: bool,
+        ffmpeg_bin: str,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.fmt_id = fmt_id
+        self.clips_info = clips_info
+        self.ops = ops
+        self.out_path = out_path
+        self.dest_dir = dest_dir
+        self.seq_name = seq_name
+        self.target_fps = target_fps
+        self.width = width
+        self.height = height
+        self.preserve_audio = preserve_audio
+        self.link_all = link_all
+        self.link_av = link_av
+        self.convert_nle = convert_nle
+        self.ffmpeg_bin = ffmpeg_bin
+
+    def run(self):
+        ok = False
+        msg = ""
+        try:
+            export_clips_info = self.clips_info
+            if self.convert_nle:
+                conv_ok, conv_clips, conv_err = assembler.convert_nle_incompatible_clips_to_wav(
+                    self.clips_info,
+                    self.dest_dir,
+                    ffmpeg_bin=self.ffmpeg_bin,
+                    media_folder_name=self.seq_name,
+                )
+                if not conv_ok:
+                    self.finished_signal.emit(False, str(conv_err or "Audio conversion failed."))
+                    return
+                export_clips_info = conv_clips
+
+            if self.fmt_id == "fcp7_xml":
+                ok, msg = assembler.build_standalone_fcp7_xml(
+                    export_clips_info,
+                    self.ops,
+                    self.out_path,
+                    fps=self.target_fps,
+                    width=self.width,
+                    height=self.height,
+                    preserve_audio_tracks=self.preserve_audio,
+                    timeline_name=self.seq_name,
+                    link_all_tracks=self.link_all,
+                    link_av_clips=self.link_av,
+                )
+            elif self.fmt_id == "otio":
+                ok, msg = assembler.build_standalone_otio(
+                    export_clips_info,
+                    self.ops,
+                    self.out_path,
+                    fps=self.target_fps,
+                    width=self.width,
+                    height=self.height,
+                    preserve_audio_tracks=self.preserve_audio,
+                    timeline_name=self.seq_name,
+                )
+            elif self.fmt_id == "fcpxml":
+                ok, msg = assembler.build_standalone_fcpxml(
+                    export_clips_info,
+                    self.ops,
+                    self.out_path,
+                    fps=self.target_fps,
+                    width=self.width,
+                    height=self.height,
+                    preserve_audio_tracks=self.preserve_audio,
+                    timeline_name=self.seq_name,
+                )
+            elif self.fmt_id == "edl":
+                ok, msg = assembler.build_standalone_edl(
+                    export_clips_info,
+                    self.ops,
+                    self.out_path,
+                    fps=self.target_fps,
+                    preserve_audio_tracks=self.preserve_audio,
+                    timeline_name=self.seq_name,
+                )
+            self.finished_signal.emit(bool(ok), str(msg or ""))
+        except Exception as exc:
+            self.finished_signal.emit(False, str(exc))
+
+
 class ExportDialog(FramelessWindowMixin, _BaseDialog):
     """
     Modal export dialog for Standalone (File) Mode in BadWords.
@@ -48,6 +152,7 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
         self.clips_info = clips_info or []
         self.ops = ops or []
         self.words_data = words_data or []
+        self._export_worker = None
 
         prefs = engine.load_preferences() if engine else {}
         self._lang = prefs.get("gui_lang", "en") if prefs else "en"
@@ -319,7 +424,8 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
 
         # ── 5. Audio Track Preservation (with Info Icon) ──────────────────────
         self.w_audio_container = QWidget()
-        self.w_audio_container.setStyleSheet("background: transparent;")
+        self.w_audio_container.setObjectName("w_audio_container")
+        self.w_audio_container.setStyleSheet("#w_audio_container { background: transparent; border: none; }")
         r_audio = QHBoxLayout(self.w_audio_container)
         r_audio.setContentsMargins(0, 0, 0, 0)
         r_audio.setSpacing(config.S(6))
@@ -379,7 +485,9 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
             c_lay.addWidget(self.nle_notice_banner)
 
             w_nle_conv = QWidget()
-            w_nle_conv.setStyleSheet("background: transparent;")
+            w_nle_conv.setObjectName("w_nle_conv")
+            w_nle_conv.setStyleSheet("#w_nle_conv { background: transparent; border: none; }")
+            self.w_nle_conv = w_nle_conv
             r_conv = QHBoxLayout(w_nle_conv)
             r_conv.setContentsMargins(0, 0, 0, 0)
             r_conv.setSpacing(config.S(6))
@@ -432,7 +540,8 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
         h_actions.setSpacing(config.S(10))
         h_actions.addStretch()
 
-        btn_cancel = QPushButton(self._t("btn_cancel", "Cancel"))
+        self.btn_cancel = QPushButton(self._t("btn_cancel", "Cancel"))
+        btn_cancel = self.btn_cancel
         btn_cancel.setCursor(Qt.PointingHandCursor)
         btn_cancel.setFixedHeight(config.S(32))
         btn_cancel.setStyleSheet(f"""
@@ -590,8 +699,22 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
         except Exception:
             return self.default_width, self.default_height
 
+    def _restore_export_button(self):
+        """Restores Export and Cancel button states after worker completion or error."""
+        if hasattr(self, "btn_export") and self.btn_export:
+            self.btn_export.setEnabled(True)
+        if hasattr(self, "lbl_btn_export_text") and self.lbl_btn_export_text:
+            self.lbl_btn_export_text.setText(self._t("btn_export", "Export"))
+        if hasattr(self, "lbl_btn_export_icon") and self.lbl_btn_export_icon:
+            self.lbl_btn_export_icon.show()
+        if hasattr(self, "btn_cancel") and self.btn_cancel:
+            self.btn_cancel.setEnabled(True)
+
     def _on_execute_export(self):
-        """Builds and writes the selected timeline file."""
+        """Builds and writes the selected timeline file in a background QThread."""
+        if self._export_worker is not None and self._export_worker.isRunning():
+            return
+
         selected_text = self.combo_fmt.text()
         fmt_id = "fcp7_xml"
         for fid, fname in self.format_items:
@@ -643,106 +766,118 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
         width, height = self._parse_resolution()
         preserve_audio = self.tgl_audio.isChecked() and (fmt_id == "fcp7_xml")
 
+        prefs = self.engine.load_preferences() if self.engine else {}
+        prefs = dict(prefs or {})
+        if self.clips_info and not prefs.get("audio_duration_s"):
+            total_clips_dur = sum(float(c.get("duration", 0.0) or 0.0) for c in self.clips_info)
+            if total_clips_dur > 0:
+                prefs["audio_duration_s"] = total_clips_dur
+
         # Recalculate or adapt ops for target_fps if needed
         ops = self.ops
         if hasattr(self.engine, 'calculate_timeline_structure') and self.words_data:
-            prefs = self.engine.load_preferences() or {}
             ops = self.engine.calculate_timeline_structure(self.words_data, target_fps, prefs)
 
-        self.btn_export.setEnabled(False)
-        self.lbl_btn_export_text.setText(self._t("btn_exporting", "Exporting..."))
-        self.lbl_btn_export_icon.hide()
-
-        ok = False
-        msg = ""
-
-        prefs = self.engine.load_preferences() if self.engine else {}
         link_all = prefs.get("link_all_cut_tracks", False)
         link_av = prefs.get("link_av_clips", True)
 
-        export_clips_info = self.clips_info
-        if self._has_nle_incompat_audio and hasattr(self, "tgl_convert_nle_wav") and self.tgl_convert_nle_wav.isChecked():
-            QApplication.processEvents()
-            ffmpeg_bin = "ffmpeg"
-            os_doc = getattr(self.engine, "os_doc", None) if self.engine else None
-            if os_doc and hasattr(os_doc, "get_ffmpeg_cmd"):
-                ffmpeg_bin = os_doc.get_ffmpeg_cmd() or "ffmpeg"
-            conv_ok, conv_clips, conv_err = assembler.convert_nle_incompatible_clips_to_wav(
-                self.clips_info, dest_dir, ffmpeg_bin=ffmpeg_bin, media_folder_name=seq_name
-            )
-            if not conv_ok:
-                self.btn_export.setEnabled(True)
-                self.lbl_btn_export_text.setText(self._t("btn_export", "Export"))
-                self.lbl_btn_export_icon.show()
-                err_dlg = CustomMsgBox(
-                    self,
-                    self._t("dlg_export_error", "Export Error"),
-                    f"{self._t('msg_export_failed', 'Failed to export timeline:')}\n{conv_err}",
-                    self._t("btn_ok", "OK")
-                )
-                err_dlg.exec()
-                return
-            export_clips_info = conv_clips
+        convert_nle = bool(
+            self._has_nle_incompat_audio
+            and hasattr(self, "tgl_convert_nle_wav")
+            and self.tgl_convert_nle_wav.isChecked()
+        )
+        ffmpeg_bin = "ffmpeg"
+        os_doc = getattr(self.engine, "os_doc", None) if self.engine else None
+        if os_doc and hasattr(os_doc, "get_ffmpeg_cmd"):
+            ffmpeg_bin = os_doc.get_ffmpeg_cmd() or "ffmpeg"
 
-        if fmt_id == "fcp7_xml":
-            ok, msg = assembler.build_standalone_fcp7_xml(
-                export_clips_info, ops, out_path,
-                fps=target_fps, width=width, height=height,
-                preserve_audio_tracks=preserve_audio, timeline_name=seq_name,
-                link_all_tracks=link_all,
-                link_av_clips=link_av
-            )
-        elif fmt_id == "otio":
-            ok, msg = assembler.build_standalone_otio(
-                export_clips_info, ops, out_path,
-                fps=target_fps, width=width, height=height,
-                preserve_audio_tracks=preserve_audio, timeline_name=seq_name
-            )
-        elif fmt_id == "fcpxml":
-            ok, msg = assembler.build_standalone_fcpxml(
-                export_clips_info, ops, out_path,
-                fps=target_fps, width=width, height=height,
-                preserve_audio_tracks=preserve_audio, timeline_name=seq_name
-            )
-        elif fmt_id == "edl":
-            ok, msg = assembler.build_standalone_edl(
-                export_clips_info, ops, out_path,
-                fps=target_fps, preserve_audio_tracks=preserve_audio, timeline_name=seq_name
-            )
+        self.btn_export.setEnabled(False)
+        if hasattr(self, "btn_cancel") and self.btn_cancel:
+            self.btn_cancel.setEnabled(False)
+        self.lbl_btn_export_text.setText(self._t("btn_exporting", "Exporting..."))
+        self.lbl_btn_export_icon.hide()
+        QApplication.processEvents()
 
-        self.btn_export.setEnabled(True)
-        self.lbl_btn_export_text.setText(self._t("btn_export", "Export"))
-        self.lbl_btn_export_icon.show()
-
-        if ok:
-            if self.engine:
-                try:
-                    prefs = self.engine.load_preferences() or {}
-                    prefs["export_fps"] = target_fps
-                    self.engine.save_preferences(prefs)
-                except Exception:
-                    pass
-
-            succ_dlg = CustomMsgBox(
-                self,
-                self._t("dlg_export_title", "Export Complete"),
-                f"{self._t('msg_export_success', 'Timeline successfully exported!')}\n\n{out_path}",
-                self._t("btn_open_folder", "Open Folder"),
-                btn_no_text=self._t("btn_close", "Close")
+        try:
+            worker = _ExportWorker(
+                fmt_id=fmt_id,
+                clips_info=self.clips_info,
+                ops=ops,
+                out_path=out_path,
+                dest_dir=dest_dir,
+                seq_name=seq_name,
+                target_fps=target_fps,
+                width=width,
+                height=height,
+                preserve_audio=preserve_audio,
+                link_all=link_all,
+                link_av=link_av,
+                convert_nle=convert_nle,
+                ffmpeg_bin=ffmpeg_bin,
+                parent=self,
             )
-            if succ_dlg.exec():
-                QDesktopServices.openUrl(QUrl.fromLocalFile(dest_dir))
-            self.accept()
-        else:
+            self._export_worker = worker
+            self._active_export_ctx = (out_path, dest_dir, target_fps)
+            worker.finished_signal.connect(self._on_export_finished)
+            worker.start()
+        except Exception as exc:
+            self._export_worker = None
+            self._restore_export_button()
             err_dlg = CustomMsgBox(
                 self,
                 self._t("dlg_export_error", "Export Error"),
-                f"{self._t('msg_export_failed', 'Failed to export timeline:')}\n{msg}",
+                f"{self._t('msg_export_failed', 'Failed to export timeline:')}\n{exc}",
                 self._t("btn_ok", "OK")
             )
             err_dlg.exec()
 
+    def _on_export_finished(self, ok: bool, msg: str):
+        worker = self._export_worker
+        out_path, dest_dir, target_fps = getattr(self, "_active_export_ctx", ("", "", self.default_fps))
+        accepted = False
+        try:
+            if worker is not None:
+                worker.wait(2000)
+                worker.deleteLater()
+            self._export_worker = None
+            self._restore_export_button()
+
+            if ok:
+                if self.engine:
+                    try:
+                        prefs = self.engine.load_preferences() or {}
+                        prefs["export_fps"] = target_fps
+                        self.engine.save_preferences(prefs)
+                    except Exception:
+                        pass
+
+                succ_dlg = CustomMsgBox(
+                    self,
+                    self._t("dlg_export_title", "Export Complete"),
+                    f"{self._t('msg_export_success', 'Timeline successfully exported!')}\n\n{out_path}",
+                    self._t("btn_open_folder", "Open Folder"),
+                    btn_no_text=self._t("btn_close", "Close")
+                )
+                if succ_dlg.exec():
+                    QDesktopServices.openUrl(QUrl.fromLocalFile(dest_dir))
+                accepted = True
+                self.accept()
+            else:
+                err_dlg = CustomMsgBox(
+                    self,
+                    self._t("dlg_export_error", "Export Error"),
+                    f"{self._t('msg_export_failed', 'Failed to export timeline:')}\n{msg}",
+                    self._t("btn_ok", "OK")
+                )
+                err_dlg.exec()
+        finally:
+            if not accepted:
+                self._restore_export_button()
+                self._export_worker = None
+
     def reject(self):
+        if self._export_worker is not None and self._export_worker.isRunning():
+            return
         tip = getattr(self.parent_gui, 'shared_tooltip', None) or getattr(self, '_local_tooltip', None)
         if tip:
             tip.hide()
@@ -755,6 +890,8 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
         super().accept()
 
     def closeEvent(self, event):
+        if self._export_worker is not None and self._export_worker.isRunning():
+            self._export_worker.wait(5000)
         tip = getattr(self.parent_gui, 'shared_tooltip', None) or getattr(self, '_local_tooltip', None)
         if tip:
             tip.hide()
