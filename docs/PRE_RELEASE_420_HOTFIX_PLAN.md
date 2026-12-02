@@ -15,39 +15,37 @@ Licensed under the MIT License. See LICENSE file in the project root for full li
 
 ---
 
-## Decyzje Product Ownera do zatwierdzenia przed startem Etapu 3 (`D1` - `D7`)
+## Zatwierdzone decyzje Product Ownera (`D1` - `D7`)
 
-> Status: **OCZEKUJA NA ZATWIERDZENIE PO** (po zatwierdzeniu zamien status na `ZATWIERDZONE` przed startem odpowiedniej sesji).
+> Status: **ZATWIERDZONE PRZEZ PO (2026-12-02): `1A, 2A, 3A, 4A, 5A, 6A, 7A`** (z dodatkowymi twardymi warunkami bezpieczenstwa dla `D2-A` i `D5-A` wpisanymi ponizej oraz w mikro-promptach `H3` i `H4`).
 
-1. **Decyzja D1 (`HF-01` - DaVinci Resolve z Mac App Store, sesje `H1` + `H5`):**
-   - **Co da sie zrobic:** Wdrazanie `BadWords Bridge.lua` do kontenera MAS (`~/Library/Containers/com.blackmagic-design.DaVinciResolve*/Data/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Utility`), publikacja aktywnej sciezki skrzynki `MailboxDir` w `Fusion.prefs` i przekierowanie plikow wymiany (render audio / XML / proxy) do wnetrza kontenera MAS, aby **BadWords Bridge dzialal rowniez z wersja z Mac App Store** (wymaga klikniecia "Zezwol", jesli macOS 14/15 zapyta o dostep do danych innej aplikacji).
-   - **Czego sandbox Apple NIE przepusci:** Bezposredniego uruchamiania `BadWords.py` ze srodka MAS Resolve (sandbox blokuje uruchamianie zewnetrznych aplikacji i gniazd IPC, a Free 21.1+ dodatkowo usunelo Pythona) oraz natywnego polaczenia `Studio API`.
-   - **Proponowany wybor (`D1-A`, zalecane):** Pelne wsparcie **BadWords Bridge** w kontenerze MAS + czytelna informacja w UI/logach o ograniczeniach sandboxa MAS (dla pelnego trybu natywnego zalecana jest wersja bezposrednio ze strony Blackmagic Design). Alternatywa (`D1-B`): tylko wykrywanie MAS i komunikat z instrukcja pobrania wersji ze strony Blackmagic Design.
+1. **Decyzja D1 (`D1-A`, zatwierdzona - `HF-01` DaVinci Resolve z Mac App Store, sesje `H1` + `H5`):**
+   - Pelne wsparcie **BadWords Bridge** w kontenerze MAS (`~/Library/Containers/com.blackmagic-design.DaVinciResolve*/Data/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Utility`), publikacja aktywnej sciezki skrzynki `MailboxDir` w `Fusion.prefs` i przekierowanie plikow wymiany (render audio / XML / proxy) do wnetrza kontenera MAS + czytelna informacja w UI/logach o ograniczeniach sandboxa MAS (dla pelnego trybu natywnego bez sandboxa zalecana jest wersja ze strony Blackmagic Design).
+   - Granice sandboxa Apple: bezposrednie uruchamianie `BadWords.py` ze srodka MAS Resolve i natywne `Studio API` pozostaja zablokowane przez sandbox Apple (oraz usuniecie Pythona w Free 21.1+).
 
-2. **Decyzja D2 (`HF-09` - Wzmocnienie glosnosci 0-200%, 50% paska = 100%, sesja `H3`):**
-   - **Fakt techniczny:** W Qt 6 metoda `QAudioOutput.setVolume()` twardo ucina wartosci powyzej `1.0` (`100%`) na Windows, macOS i Linux. Aby `101%-200%` faktycznie poglasnialo na wszystkich 3 systemach, powyzej `100%` trzeba przelaczyc dzwiek na `QAudioBufferOutput` + programowe wzmocnienie `numpy` (z miekkim ogranicznikiem przeciw przesterowi) -> `QAudioSink`, przy zachowaniu natywnego `QAudioOutput` w zakresie `0%-100%` (zero opoznien).
-   - **Proponowany wybor (`D2-A`, zalecane):** Pelne `0-200%` z automatycznym przelaczaniem na programowe wzmocnienie powyzej `100%`, srodkowa podzialka `100%`, podpowiedz `%` przy przesuwaniu i zapamietywanie poziomu w `settings.json` (domyslnie `100`). Alternatywa (`D2-B`): pozostanie przy `0-100%` bez dodawania drugiej sciezki `QAudioSink` tuz przed `4.2.0`.
+2. **Decyzja D2 (`D2-A`, zatwierdzona WARUNKOWO - `HF-09` Wzmocnienie glosnosci 0-200%, 50% paska = 100%, sesja `H3`):**
+   - Pelne `0-200%` z automatycznym przelaczaniem na programowe wzmocnienie powyzej `100%` (`QAudioBufferOutput` + `numpy` z miekkim ogranicznikiem przeciw przesterowi -> `QAudioSink`, przy natywnym `QAudioOutput` dla `0%-100%`), srodkowa podzialka `100%`, podpowiedz `%` przy przesuwaniu i zapamietywanie poziomu w `settings.json` (domyslnie `100`).
+   - **TWARDY WARUNEK PO (ZERO DESYNC):** Wzmocnienie `101%-200%` **NIE MOZE** rozjezdzac dzwieku z playheadem ani z efektem karaoke na transkrypcie (w tym przy predkosci `0.5x-2.0x`, seeku, `Skip cuts` i zmianie urzadzenia audio). Wymagany maly bufor `QAudioSink` (`<= 40-50 ms`), natychmiastowy `sink.reset()` przy pauzie/seeku/`Skip cuts` oraz empiryczny test synchronizacji; jesli sciezka `QAudioBufferOutput + QAudioSink` wykaze opozniony dzwiek lub rozjazd z karaoke/playheadem (np. na `playbackRate != 1.0`), agent w `H3` ma najpierw zglosic to PO lub zastosowac w pelni zsynchronizowana alternatywe (np. bezposredni `QAudioSink` albo kompensacje opoznienia / rezygnacje z rozjezdzajacej sie sciezki) zanim wysle kod.
 
-3. **Decyzja D3 (`HF-14` - Zakres pre-loadingu `SettingsDialog` w tle, sesja `H4`):**
-   - **Fakt techniczny:** `BootSplash` nie moze ladowac `MainWindow`/`SettingsDialog` (niezmiennik Sekcji 6 `CEMENTED.md`), a preload nie moze wywolywac `winId()` ani `show()` (niezmiennik Sekcji 4 - zero mikro-okienek na Windows 11).
-   - **Proponowany wybor (`D3-A`, zalecane):** Cichy pre-loading w tle ~1 s po wyswietleniu okna glownego: ukryta konstrukcja `SettingsDialog` (bez `winId()`/`show()` i bez wczesnego `UpdateCheck` / importu `faster_whisper`) + przyrostowe dobudowywanie zakladek `1..8` po jednej co `60-80 ms` w chwilach bezczynnosci (z pauza podczas analizy AI). Efekt: otwarcie zebatki w `< 15 ms` kosztem ~15 MB RAM. Alternatywa (`D3-B`): preload wylacznie szkieletu + zakladki General (pozostale budowane po kliknieciu jak w S8).
+3. **Decyzja D3 (`D3-A`, zatwierdzona - `HF-14` Pre-loading `SettingsDialog` w tle, sesja `H4`):**
+   - Cichy, bezblyskowy pre-loading w tle ~1 s po wyswietleniu okna glownego (NIGDY podczas `BootSplash`, bez `winId()`/`show()`, bez wczesnego `UpdateCheck` / importu `faster_whisper`): ukryta konstrukcja `SettingsDialog` + przyrostowe dobudowywanie zakladek `1..8` po jednej co `60-80 ms` w chwilach bezczynnosci (z pauza podczas analizy AI). Efekt: otwarcie zebatki w `< 15 ms` kosztem ~15 MB RAM.
 
-4. **Decyzja D4 (`HF-07` i `HF-08` - Migracja istniejacych uzytkownikow dla skrotu `C` i `Keep centered`, sesja `H3`):**
-   - `Keep centered` nie bylo dotychczas w ogole zapisywane w `settings.json`, a skrot `timeline_playhead_to_cursor` u testerow zapisal sie jako pusty `""`.
-   - **Proponowany wybor (`D4-A`, zalecane):**
-     - `HF-07`: Jednorazowa migracja przy aktualizacji: jesli `timeline_playhead_to_cursor == ""` i klawisz `C` nie jest zajety przez inny skrot, ustawiamy `"C"`.
-     - `HF-08`: Zapisujemy nowy klucz `preview_keep_centered` (domyslnie `True`). Jesli plik `settings.json` juz istnial bez tego klucza, ustawiamy jednorazowo `True` (bo wczesniej opcja nie byla zapisywana), a kazde reczne wylaczenie przez uzytkownika od tej pory jest trwale pamietane. (Alternatywa `D4-B`: dla istniejacych `settings.json` seedowac `False`, a `True` dawac tylko calkiem nowym instalacjom; i skrot `C` tylko dla nowych instalacji / po Reset.)
+4. **Decyzja D4 (`D4-A`, zatwierdzona - `HF-07` i `HF-08` Migracja istniejacych uzytkownikow dla skrotu `C` i `Keep centered`, sesja `H3`):**
+   - `HF-07`: Jednorazowa migracja przy aktualizacji: jesli `timeline_playhead_to_cursor == ""` i klawisz `C` nie jest zajety przez inny skrot, ustawiamy `"C"`.
+   - `HF-08`: Zapisujemy nowy klucz `preview_keep_centered` (domyslnie `True`); dla istniejacych plikow `settings.json` bez tego klucza ustawiamy jednorazowo `True`, a kazde reczne wylaczenie przez uzytkownika od tej pory jest trwale pamietane.
 
-5. **Decyzja D5 (`HF-17` - Odswiezenie przypietej ikony w Docku macOS, sesja `H4`):**
-   - Po podmianie `BadWords.app/Contents/Resources/icon.icns` i ponownym podpisaniu ad-hoc (`codesign --force --deep --sign -`), Finder i LaunchServices (`lsregister -f`) odswiezaja ikone po cichu, ale **przypieta ikona w Docku macOS** trzyma cache w RAM procesu `Dock` do jego restartu lub ponownego logowania.
-   - **Proponowany wybor (`D5-A`, zalecane):** Ciche odswiezenie (`codesign` + `lsregister -f` + `noteFileSystemChanged` + odswiezenie dzialajacej ikony na glownym watku) bez restartowania Docka uzytkownika. Alternatywa (`D5-B`): dodatkowo `killall Dock` po zmianie ikony (natychmiastowa zmiana przypietej ikony, ale powoduje ~1-sekundowe migniecie calego Docka).
+5. **Decyzja D5 (`D5-A`, zatwierdzona z TWARDYM ZABEZPIECZENIEM - `HF-17` Odswiezenie ikony `BadWords.app` na macOS, sesja `H4`):**
+   - Ciche odswiezenie Findera i dzialajacej ikony BEZ restartowania Docka uzytkownika (nigdy `killall Dock`).
+   - **TWARDY WARUNEK PO (ZERO BLEDOW / ZERO PSUCIA PODPISU):**
+     * Odswiezenie dzialajacej ikony (`set_macos_runtime_icon` / AppKit) wykonuje sie WYLACZNIE na glownym watku Qt (naprawa obecnego bledu watkowania!).
+     * Wszystkie operacje w tle na `.app` (atomowy zapis `icon.icns` przez `.tmp` + `os.replace`, `touch`, `codesign`, `lsregister`, `noteFileSystemChanged`) sa w osobnych blokach `try/except` z krotkim timeoutem (`<= 5 s`) i nigdy nie moga przerwac zapisu ustawien ani wyrzucic bledu w UI (np. gdy `/Applications/BadWords.app` jest tylko do odczytu albo brak narzedzia).
+     * **Ochrona podpisu:** PRZED ewentualnym `codesign --force --deep --sign -` sprawdzamy podpis paczki (`codesign -dvv`); re-sign ad-hoc uruchamiamy WYLACZNIE gdy paczka jest lokalnie podpisana ad-hoc (`Signature=adhoc`) lub niepodpisana (tak buduje ja nasz instalator w `installer/src/os/macos.rs:219`) - NIGDY nie nadpisujemy prawdziwego podpisu Apple Developer ID!
 
-6. **Decyzja D6 (`HF-20` - 10 vs 11 jezykow w instalatorze Rust, w tym chinski `zh`, sesja `H5`):**
-   - Aplikacja BadWords ma **11 jezykow** (w tym `zh`), a instalator Rust (`installer/src/i18n.rs`) ma obecnie **10 jezykow** (brak `zh`, poniewaz domyslna czcionka `egui` nie ma znakow CJK i wyswietlilaby puste kwadraty).
-   - **Proponowany wybor (`D6-A`, zalecane):** Dodac `zh` jako 11. jezyk w instalatorze Rust z lekkim ladowaniem systemowej czcionki CJK w locie (Win `msyh.ttc`, macOS `PingFang.ttc`, Linux `NotoSansCJK` - bez powiekszania binarki o 15 MB; przy braku czcionki CJK w systemie jezyk spada bezpiecznie na EN). Alternatywa (`D6-B`): zostac w instalatorze Rust przy obecnych 10 jezykach.
+6. **Decyzja D6 (`D6-A`, zatwierdzona - `HF-20` 11 jezykow w instalatorze Rust, w tym chinski `zh`, sesja `H5`):**
+   - Dodac `zh` jako 11. jezyk w instalatorze Rust z lekkim ladowaniem systemowej czcionki CJK w locie (Win `msyh.ttc`, macOS `PingFang.ttc`, Linux `NotoSansCJK` - bez powiekszania binarki o 15 MB; przy braku czcionki CJK w systemie jezyk bezpiecznie spada na EN).
 
-7. **Decyzja D7 (`HF-18` - Zapamietywanie FPS/rozdzielczosci w `ExportDialog`, sesja `H2`):**
-   - **Proponowany wybor (`D7-A`, zalecane):** Zapisywac i przywracac w `settings.json` wszystkie ustawienia eksportu (`export_dest_dir` jesli katalog istnieje, `export_format`, `export_preserve_audio`, `export_convert_nle_wav`, `export_resolution`, `export_fps`) przy kliknieciu `Export`. Dla klipow **audio-only** przywracamy zapisane `export_fps` i `export_resolution`; dla klipow **wideo** nadal domyslnie wykrywamy FPS zrodlowego wideo (zeby nie przestawiac przypadkowo 30 fps wideo na 60 fps z poprzedniego projektu audio), a rozdzielczosc trzymamy na `original` lub wybranym presecie. Alternatywa (`D7-B`): zawsze twardo przywracac zapisane FPS/rozdzielczosc rowniez na klipach wideo.
+7. **Decyzja D7 (`D7-A`, zatwierdzona - `HF-18` Zapamietywanie ustawien w `ExportDialog`, sesja `H2`):**
+   - Zapisywac i przywracac w `settings.json` wszystkie ustawienia eksportu (`export_dest_dir` jesli katalog istnieje, `export_format`, `export_preserve_audio`, `export_convert_nle_wav`, `export_resolution`, `export_fps`) przy kliknieciu `Export`. Dla klipow **audio-only** przywracamy zapisane `export_fps` i `export_resolution`; dla klipow **wideo** domyslnie nadal wykrywamy FPS zrodlowego wideo (zeby nie przestawiac przypadkowo 30 fps wideo na 60 fps z projektu audio), a rozdzielczosc trzymamy na `original` lub wybranym presecie.
 
 ---
 
@@ -244,9 +242,10 @@ DO WDROZENIA:
    - W `src/gui/main_window.py` (`eventFilter`) i `src/gui/components/waveform_timeline.py`: obsluz skonfigurowany skrot dynamicznie (tap = skok, przytrzymanie = ciagle podazanie playheada za kursorem nad osia czasu z throttlingiem `setPosition` do ~16 ms, filtrem `isAutoRepeat()` na `KeyPress`/`KeyRelease`, blokada w polach tekstowych/dialogach/poza strona edytora, zawieszeniem `Keep centered` podczas hold-`C` oraz czyszczeniem na `WindowDeactivate`/zmianie strony).
 3. HF-08 (Domyslne `Keep centered = True` + persystencja):
    - Dodaj `"preview_keep_centered": True` w `settings_defaults.py`, wczytuj przed podpieciem sygnalu w `audio_preview.py:519`, zapisuj w `_on_tgl_centered_changed` i zaktualizuj `export_state_for_rebuild`/`restore_state_after_rebuild` (wg `D4`).
-4. HF-09 (Suwak glosnosci 0-200%, srodek = 100% - wg Decyzji D2):
-   - Zakres `0..200`, domyslna wartosc `100` (dokladny srodek paska, szerokosc `<= config.S(76)`), opcjonalna subtelna kreska srodka `100%` + `IDETooltip` z procentami podczas najechania/przeciagania.
-   - Zaimplementuj realne wzmocnienie `> 100%` zgodnie z zatwierdzona Decyzja `D2` (zweryfikuj empirycznie na prawdziwym `QMediaPlayer` + `QAudioBufferOutput`/`QAudioSink`, czy dziala `playbackRate`, seek, zmiana urzadzenia i `setMuted(True)` bez podwojnego wzmocnienia na Linux!) oraz usun/zdebouncuj spam watkow `pactl` z `_force_system_volume`.
+4. HF-09 (Suwak glosnosci 0-200%, srodek = 100% - wg zatwierdzonej Decyzji D2-A):
+   - Zakres `0..200`, domyslna wartosc `100` (dokladny srodek paska, szerokosc `<= config.S(76)`), opcjonalna subtelna kreska srodka `100%` + `IDETooltip` z procentami podczas najechania/przeciagania + zapamietywanie `preview_audio_volume` w `settings.json`.
+   - Zaimplementuj realne wzmocnienie `> 100%` (`QAudioBufferOutput` + `numpy` z miekkim ogranicznikiem -> `QAudioSink`, przy natywnym `QAudioOutput` dla `0..100%`) ORAZ usun/zdebouncuj spam watkow `pactl` z `_force_system_volume`.
+   - **TWARDY WARUNEK PO (ZERO DESYNC):** Ustaw maly bufor `QAudioSink` (`<= 40-50 ms`), wolaj natychmiastowy `sink.reset()` przy pauzie / seeku / `Skip cuts` / zmianie urzadzenia i empirycznie zweryfikuj brak rozjazdu miedzy slyszalnym dzwiekiem, playheadem i karaoke na transkrypcie (w tym dla `playbackRate` `0.5x-2.0x` i bez podwojnego wzmocnienia na Linux!). Jesli `QAudioBufferOutput` wprowadza wyczuwalny lag/desync z playheadem lub karaoke, NIE wypuszczaj rozjechanej sciezki - zatrzymaj sie i skonsultuj alternatywe z PO!
 5. HF-10 (Uklad dolnego paska):
    - W `src/gui/components/audio_preview.py:638-726`: przenies odrebna pigulke `view_pill` (przyciski Video i Timeline) pomiedzy `zoom_pill` (`- / Fit / +`) a `cb_speed` (`1.0x`), zachowujac ja jako osobna pigulke i idealne wycentrowanie srodka.
 6. HF-11 (Scalanie wieloczesciowych blokow `(...)` na osi czasu):
@@ -310,11 +309,11 @@ DO WDROZENIA:
    - W `src/gui/dialogs/settings_dialog.py` i `src/gui/main_window.py`:
      * Odroczenie przebudowy `MainWindow` (`_pending_scale_rebuild`) stosuj WYLACZNIE gdy `SettingsDialog` lub `MainWindow` jest w prawdziwym macOS Fullscreen Space (`isFullScreen()`), nigdy w zwyklym oknie desktopowym / zmaksymalizowanym.
      * Napraw przedwczesne `setUpdatesEnabled(True)` w `_build_ui():1470` podczas `rebuild_ui_for_scale()`, wymus `layout().activate()`, odswiezenie marginesow `_CenteredPageHost` oraz pelna post-layout synchronizacje i `repaint()` na obu oknach (`SettingsDialog` + nieaktywnym w tle `MainWindow` na macOS).
-6. HF-17 (Aktualizacja ikony `BadWords.app` na macOS - wg Decyzji D5):
+6. HF-17 (Aktualizacja ikony `BadWords.app` na macOS - wg zatwierdzonej Decyzji D5-A):
    - W `src/gui/utils.py` (`update_macos_bundle_icon`) i `src/gui/dialogs/settings_dialog.py`:
      * Napraw blad watkowania (AppKit `set_macos_runtime_icon` WYLACZNIE na watku glownym!).
-     * Rozszerz wykrywanie sciezki `.app` (biezacy bundle + `~/Applications/BadWords.app` + `/Applications/BadWords.app`).
-     * Po skopiowaniu `icon_<name>.icns` -> `Contents/Resources/icon.icns` wykonaj w watku w tle: `touch` (`Info.plist` + `.app`), `codesign --force --deep --sign - <bundle>`, `lsregister -f <bundle>`, `noteFileSystemChanged` (plus `killall Dock` tylko jesli PO wybral `D5-B`).
+     * Rozszerz wykrywanie sciezki `.app` (biezacy bundle + `~/Applications/BadWords.app` + `/Applications/BadWords.app`), pomijajac katalogi tylko do odczytu bez zadnego bledu.
+     * W watku w tle kazdy krok owin osobnym `try/except` z krotkim timeoutem (`<= 5 s`) i bez zadnych okien bledu: atomowa kopia `icon_<name>.icns` -> `Contents/Resources/icon.icns` (`.tmp` + `os.replace`), `touch` (`Info.plist` + `.app`), re-sign `codesign --force --deep --sign - <bundle>` **WYLACZNIE gdy paczka jest ad-hoc (`Signature=adhoc`) lub niepodpisana** (NIGDY nie nadpisuj prawdziwego podpisu Apple Developer ID!), `lsregister -f <bundle>`, `noteFileSystemChanged`. NIGDY nie wywoluj `killall Dock` (`D5-A`).
      * Na macOS wywoluj aktualizacje natychmiast przy `Apply` (a na Windows nadal zachowaj wymog restartu bez dotykania `setWindowIcon` na widocznym oknie!).
 
 WERYFIKACJA:
