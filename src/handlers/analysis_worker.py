@@ -114,6 +114,25 @@ class AnalysisWorker(QThread):
             func = getattr(self.engine, self.pipeline_func_name)
             sig = inspect.signature(func)
 
+            # Resolve custom Resolve track names off the GUI thread if needed
+            unresolved_names = self.settings.get("_unresolved_track_names") if isinstance(self.settings, dict) else None
+            if unresolved_names and not self.settings.get("track_indices"):
+                rh = getattr(self.engine, "resolve_handler", None)
+                tl_name = self.settings.get("timeline_name")
+                if rh is not None and tl_name:
+                    try:
+                        a_tracks, _ = rh.get_timeline_tracks(tl_name)
+                        resolved_idx = []
+                        for name in unresolved_names:
+                            for idx, tname in (a_tracks or []):
+                                if name in (tname, f"A{idx}", f"Audio {idx}"):
+                                    resolved_idx.append(idx)
+                                    break
+                        if resolved_idx:
+                            self.settings["track_indices"] = sorted(set(resolved_idx))
+                    except Exception:
+                        pass
+
             def _emit_status(msg):
                 if not self._is_cancelled and not self.isInterruptionRequested():
                     self.status.emit(msg)
@@ -161,12 +180,13 @@ class BackgroundProxyWorker(QThread):
     proxy_ready = Signal(str)
     proxy_failed = Signal(str)
 
-    def __init__(self, engine, clips_info: list, output_proxy_mp4: str, target_fps: float = 30.0):
+    def __init__(self, engine, clips_info, output_proxy_mp4: str, target_fps: float = 30.0, source_files: list = None):
         super().__init__()
         self.engine = engine
         self.clips_info = clips_info
         self.output_proxy_mp4 = output_proxy_mp4
         self.target_fps = target_fps
+        self.source_files = list(source_files or [])
         self._is_cancelled = False
 
     def cancel(self):
@@ -175,8 +195,16 @@ class BackgroundProxyWorker(QThread):
     def run(self):
         try:
             import os
+            clips = self.clips_info
+            if not clips and self.source_files and hasattr(self.engine, "probe_media_files"):
+                clips = self.engine.probe_media_files(self.source_files)
+                self.engine.current_clips_info = clips
+                if clips and clips[0].get("fps"):
+                    self.target_fps = float(clips[0].get("fps") or self.target_fps)
+            if self._is_cancelled:
+                return
             ok = self.engine.generate_preview_proxy(
-                self.clips_info,
+                clips,
                 self.output_proxy_mp4,
                 target_fps=self.target_fps,
                 is_cancelled_cb=lambda: self._is_cancelled

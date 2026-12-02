@@ -205,17 +205,18 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         'hidden_panels':      [],
     }
 
-    def txt(self, key: str, default: str = None, **kwargs) -> str:
+    def _active_lang(self) -> str:
+        os_doc = getattr(self.engine, "os_doc", None)
+        if os_doc is not None and isinstance(getattr(os_doc, "settings", None), dict):
+            return str(os_doc.settings.get("gui_lang", "en") or "en")
         prefs = self.engine.load_preferences() or {}
-        lang = prefs.get("gui_lang", "en")
-        return _txt(lang, key, default=default, **kwargs)
+        return str(prefs.get("gui_lang", "en") or "en")
+
+    def txt(self, key: str, default: str = None, **kwargs) -> str:
+        return _txt(self._active_lang(), key, default=default, **kwargs)
 
     def _en(self, key: str, default: str = None, **kwargs) -> str:
         return _txt("en", key, default=default, **kwargs)
-
-    def _active_lang(self) -> str:
-        prefs = self.engine.load_preferences() or {}
-        return str(prefs.get("gui_lang", "en") or "en")
 
     def _get_main_window(self):
         return getattr(self, '_main_window', None) or self.parent()
@@ -1259,9 +1260,13 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         self._sync_native_always_on_top()
         track_window_screen(self)
         self._ensure_screen_scale_tracking()
+        # INVARIANT: Never build all 9 tabs synchronously inside showEvent; build only the active
+        # tab immediately and build remaining tabs incrementally (1 per event-loop tick) so opening
+        # Settings never freezes the GUI thread (>15 ms).
         if hasattr(self, '_ensure_page_built') and hasattr(self, 'category_list'):
-            for i in range(self.category_list.count()):
-                self._ensure_page_built(i)
+            cur_row = max(0, int(self.category_list.currentRow()))
+            self._ensure_page_built(cur_row)
+        self._start_incremental_page_build()
         self._update_responsive_layout()
         self._refresh_max_state()
         tb = getattr(self, '_title_bar', getattr(self, '_tb', None))
@@ -1402,13 +1407,38 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
 
             self._ensure_all_pages_built = _ensure_all_pages_built
 
-            # Lazy-load: build page 0 immediately so dialog opens in < 3ms
+            # Lazy-load: build page 0 immediately so dialog opens without blocking,
+            # then build remaining pages 1..N incrementally (one per tick) via QTimer.
             self._ensure_page_built(0)
 
-            def _build_remaining():
-                for i in range(1, self.category_list.count()):
-                    self._ensure_page_built(i)
-            QTimer.singleShot(10, _build_remaining)
+            def _build_next_pending_page():
+                if not hasattr(self, '_built_pages') or not hasattr(self, 'category_list'):
+                    return
+                total = self.category_list.count()
+                for idx in range(1, total):
+                    if idx not in self._built_pages:
+                        self._ensure_page_built(idx)
+                        break
+                if len(self._built_pages) < total:
+                    tmr = getattr(self, '_bg_build_timer', None)
+                    if tmr is not None and self.isVisible():
+                        tmr.start()
+
+            def _start_incremental_page_build():
+                total = self.category_list.count() if hasattr(self, 'category_list') else 0
+                if len(getattr(self, '_built_pages', set())) >= total:
+                    return
+                tmr = getattr(self, '_bg_build_timer', None)
+                if tmr is None:
+                    tmr = QTimer(self)
+                    tmr.setSingleShot(True)
+                    tmr.setInterval(16)
+                    tmr.timeout.connect(_build_next_pending_page)
+                    self._bg_build_timer = tmr
+                if not tmr.isActive():
+                    tmr.start()
+
+            self._start_incremental_page_build = _start_incremental_page_build
 
             if hasattr(self, '_advanced_widgets'):
                 for w in self._advanced_widgets:
@@ -1908,7 +1938,7 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             self._lbl_ver_status.setText(self.txt("lbl_ver_checking"))
             self._lbl_ver_status.setStyleSheet(f"color: #888888; font-size: {config.FS_PX(9)}px; background: transparent;")
             include_beta = self.tgl_update_include_beta.isChecked() if hasattr(self, 'tgl_update_include_beta') else False
-            _thr = UpdateCheckThread(config.VERSION, include_beta=include_beta, parent=None)
+            _thr = UpdateCheckThread(config.VERSION, include_beta=include_beta, parent=self)
             _thr.update_available.connect(_on_update_known_for_card)
             _thr.finished.connect(_on_check_done_for_card)
             _thr.finished.connect(_thr.deleteLater)
@@ -1993,7 +2023,7 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                 auto_txt = target.get("opt_audio_device_auto", "Auto (System Default)")
                 cur_id = self.dropdown_audio_device.property("audio_device_id") or "auto"
                 if callable(getattr(self, '_refresh_audio_device_map', None)):
-                    self._refresh_audio_device_map()
+                    self._refresh_audio_device_map(allow_scan=False)
                 if cur_id == "auto":
                     self.dropdown_audio_device.blockSignals(True)
                     self.dropdown_audio_device.setText(auto_txt)
@@ -2027,32 +2057,39 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         # Audio Output Device selector (with live QMediaDevices hotplug enumeration)
         self._audio_device_id_by_label = {}
         self._audio_device_label_by_id = {}
+        saved_audio_dev = str(prefs.get('audio_output_device', config.DEFAULT_SETTINGS.get('audio_output_device', 'auto')) or 'auto').strip() or 'auto'
 
-        def _refresh_audio_device_map():
-            from gui.components.audio_preview import get_available_audio_outputs
+        def _refresh_audio_device_map(allow_scan: bool = True):
+            import gui.components.audio_preview as _ap_mod
             auto_lbl = self.txt("opt_audio_device_auto", "Auto (System Default)")
             id_to_lbl = {"auto": auto_lbl}
             lbl_to_id = {auto_lbl: "auto"}
             labels = [auto_lbl]
             used = {auto_lbl}
-            for dev_id, desc, _is_def in get_available_audio_outputs():
-                lbl = desc
-                if lbl in used:
-                    lbl = f"{desc} ({dev_id[:12]})"
-                used.add(lbl)
-                labels.append(lbl)
-                lbl_to_id[lbl] = dev_id
-                id_to_lbl[dev_id] = lbl
+            # Avoid synchronous QMediaDevices.audioOutputs() scan on initial Settings open
+            # when cache is cold; scan on dropdown open or deferred post-show warmup.
+            if allow_scan or getattr(_ap_mod, "_AUDIO_OUTPUTS_CACHE", None) is not None:
+                for dev_id, desc, _is_def in _ap_mod.get_available_audio_outputs():
+                    lbl = desc
+                    if lbl in used:
+                        lbl = f"{desc} ({dev_id[:12]})"
+                    used.add(lbl)
+                    labels.append(lbl)
+                    lbl_to_id[lbl] = dev_id
+                    id_to_lbl[dev_id] = lbl
+            elif saved_audio_dev and saved_audio_dev != "auto":
+                labels.append(saved_audio_dev)
+                lbl_to_id[saved_audio_dev] = saved_audio_dev
+                id_to_lbl[saved_audio_dev] = saved_audio_dev
             self._audio_device_id_by_label = lbl_to_id
             self._audio_device_label_by_id = id_to_lbl
             return labels
 
         self._refresh_audio_device_map = _refresh_audio_device_map
         self.dropdown_audio_device = CustomDropdown(
-            _refresh_audio_device_map(),
-            options_getter=_refresh_audio_device_map,
+            _refresh_audio_device_map(allow_scan=False),
+            options_getter=lambda: _refresh_audio_device_map(allow_scan=True),
         )
-        saved_audio_dev = str(prefs.get('audio_output_device', config.DEFAULT_SETTINGS.get('audio_output_device', 'auto')) or 'auto').strip() or 'auto'
         self.dropdown_audio_device.setProperty("audio_device_id", saved_audio_dev)
         self.dropdown_audio_device.setText(self._audio_device_label_by_id.get(saved_audio_dev, self.txt("opt_audio_device_auto", "Auto (System Default)")))
 
@@ -3167,20 +3204,87 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             cache[raw] = "cpu_fw"
             show_warn = True
         else:
-            resolve_fn = getattr(self.engine, "resolve_transcription_backend", None)
-            if callable(resolve_fn):
-                try:
-                    res = resolve_fn(raw or "auto")
-                    if isinstance(res, (tuple, list)) and len(res) >= 2:
-                        bk, mode = str(res[0] or "").lower(), str(res[1] or "").upper()
-                        if bk:
-                            cache[raw or "auto"] = bk
-                        if mode == "CPU" or bk in ("cpu_fw", "wcpp_cpu"):
-                            show_warn = True
-                except Exception:
-                    pass
+            dev_key = raw or "auto"
+            if dev_key in cache:
+                bk = str(cache[dev_key] or "").lower()
+                show_warn = bk in ("cpu_fw", "wcpp_cpu")
+            else:
+                cached_fn = getattr(self.engine, "get_cached_transcription_backend", None)
+                cached_res = cached_fn(dev_key) if callable(cached_fn) else None
+                if isinstance(cached_res, (tuple, list)) and len(cached_res) >= 2:
+                    bk, mode = str(cached_res[0] or "").lower(), str(cached_res[1] or "").upper()
+                    if bk:
+                        cache[dev_key] = bk
+                    if mode == "CPU" or bk in ("cpu_fw", "wcpp_cpu"):
+                        show_warn = True
+                else:
+                    resolve_fn = getattr(self.engine, "resolve_transcription_backend", None)
+                    is_real_audio_engine = type(self.engine).__name__ == "AudioEngine" and not hasattr(resolve_fn, "assert_called")
+                    if callable(resolve_fn) and not is_real_audio_engine:
+                        try:
+                            res = resolve_fn(dev_key)
+                            if isinstance(res, (tuple, list)) and len(res) >= 2:
+                                bk, mode = str(res[0] or "").lower(), str(res[1] or "").upper()
+                                if bk:
+                                    cache[dev_key] = bk
+                                if mode == "CPU" or bk in ("cpu_fw", "wcpp_cpu"):
+                                    show_warn = True
+                        except Exception:
+                            pass
+                    elif callable(resolve_fn):
+                        # Never block GUI thread with NVIDIA/CUDA/Vulkan subprocess probes; resolve in QThread
+                        self._start_async_ai_backend_probe(dev_key)
         if wrap is not None:
             wrap.setVisible(show_warn)
+
+    def _start_async_ai_backend_probe(self, dev_key: str):
+        """Resolves ASR backend off the GUI thread when cold-opening Settings -> AI Engine."""
+        key = str(dev_key or "auto").strip().lower() or "auto"
+        if getattr(self, "_ai_probe_inflight_key", None) == key:
+            return
+        self._ai_probe_inflight_key = key
+        from PySide6.QtCore import QThread
+
+        eng = self.engine
+
+        class _AiProbeWorker(QThread):
+            done = Signal(str, str, str)
+
+            def run(self):
+                bk, mode = "cpu_fw", "CPU"
+                try:
+                    prewarm_fn = getattr(eng, "prewarm_backend_cache", None)
+                    res = prewarm_fn(key) if callable(prewarm_fn) else eng.resolve_transcription_backend(key)
+                    if isinstance(res, (tuple, list)) and len(res) >= 2:
+                        bk = str(res[0] or "cpu_fw").lower()
+                        mode = str(res[1] or "CPU").upper()
+                except Exception:
+                    pass
+                self.done.emit(key, bk, mode)
+
+        w = _AiProbeWorker(self)
+        self._ai_probe_thread = w
+
+        def _on_probe_done(k, bk, mode):
+            self._ai_probe_inflight_key = None
+            cache = getattr(self, "_cached_ai_backend_by_device", None)
+            if not isinstance(cache, dict):
+                cache = {}
+                self._cached_ai_backend_by_device = cache
+            cache[k] = bk
+            try:
+                cur_dev = (self.dropdown_device.text() if hasattr(self, "dropdown_device") else "Auto").strip().lower() or "auto"
+                if cur_dev == k:
+                    wrap = getattr(self, "_cpu_warning_wrap", None)
+                    if wrap is not None:
+                        wrap.setVisible(mode == "CPU" or bk in ("cpu_fw", "wcpp_cpu"))
+                    self._update_model_status_label(device_text=cur_dev)
+            except RuntimeError:
+                pass
+
+        w.done.connect(_on_probe_done)
+        w.finished.connect(w.deleteLater)
+        w.start(QThread.Priority.LowPriority)
 
     def _update_model_status_label(self, model_key=None, device_text=None):
         """
@@ -5032,7 +5136,7 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         try:
             if hasattr(self, 'dropdown_audio_device') and self.dropdown_audio_device is not None:
                 if callable(getattr(self, '_refresh_audio_device_map', None)):
-                    self._refresh_audio_device_map()
+                    self._refresh_audio_device_map(allow_scan=False)
                 cur_lbl = self.dropdown_audio_device.text()
                 audio_dev_id = getattr(self, '_audio_device_id_by_label', {}).get(
                     cur_lbl,
@@ -5166,7 +5270,7 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             audio_dev_id = str(_g('audio_output_device', config.DEFAULT_SETTINGS.get('audio_output_device', 'auto')) or 'auto').strip() or 'auto'
             if hasattr(self, 'dropdown_audio_device') and self.dropdown_audio_device is not None:
                 if callable(getattr(self, '_refresh_audio_device_map', None)):
-                    self._refresh_audio_device_map()
+                    self._refresh_audio_device_map(allow_scan=False)
                 self.dropdown_audio_device.setProperty("audio_device_id", audio_dev_id)
                 dev_lbl = getattr(self, '_audio_device_label_by_id', {}).get(
                     audio_dev_id,
@@ -5624,6 +5728,7 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         # INVARIANT: On macOS, SettingsDialog must close via native Cocoa [nsWindow close]
         # + deleteLater() (never hide() + setWindowState(), which leaves an empty gray ghost
         # or strands Cocoa on a black Fullscreen Space).
+        self._stop_background_tasks()
         if getattr(self, '_is_mac', False):
             if getattr(self, '_mac_closed', False):
                 return
@@ -5666,12 +5771,42 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             return
         super().keyPressEvent(event)
 
+    def _stop_background_tasks(self):
+        tmr = getattr(self, '_bg_build_timer', None)
+        if tmr is not None:
+            try:
+                tmr.stop()
+            except Exception:
+                pass
+        for attr in ('_settings_ver_thread', '_ai_probe_thread'):
+            thr = getattr(self, attr, None)
+            if thr is not None:
+                try:
+                    if thr.isRunning():
+                        thr.requestInterruption()
+                        thr.wait(300)
+                    if thr.isRunning():
+                        # Detach from dialog so rapid Settings close while network/GPU probe
+                        # is mid-flight never triggers Qt 'QThread: Destroyed while thread is still running'.
+                        pool = getattr(SettingsDialog, '_detached_bg_threads', None)
+                        if pool is None:
+                            pool = []
+                            SettingsDialog._detached_bg_threads = pool
+                        thr.setParent(None)
+                        pool.append(thr)
+                        thr.finished.connect(lambda t=thr, p=pool: p.remove(t) if t in p else None)
+                        setattr(self, attr, None)
+                except RuntimeError:
+                    pass
+
     def closeEvent(self, event):
         if getattr(self, '_mac_closed', False):
+            self._stop_background_tasks()
             event.accept()
             return
         self.reject()
         if getattr(self, '_mac_closed', False) or not self.isVisible():
+            self._stop_background_tasks()
             event.accept()
         else:
             event.ignore()

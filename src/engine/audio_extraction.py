@@ -441,7 +441,7 @@ class AudioExtractionMixin:
             ]
             result = subprocess.run(
                 cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                text=True, timeout=120,
+                text=True, encoding="utf-8", errors="replace", timeout=120,
                 **self.os_doc.get_subprocess_kwargs()
             )
             if result.returncode == 0 and os.path.exists(flac_path):

@@ -329,15 +329,19 @@ class TestPre420ResolveAndUIFixes(unittest.TestCase):
             parent_bridge = Path(td) / "app" / "bridge"
             parent_bridge.mkdir(parents=True)
 
-            client = ResolveBridgeClient(install_dir=inst)
-            # Initially picks inst / "bridge" since both exist and no bridge_status.json exists yet
-            self.assertEqual(client.mailbox_dir, inst / "bridge")
+            # Isolate unit test from any real host Resolve / fallback bridge_status.json on the dev machine
+            with patch.object(ResolveBridgeClient, "get_fusion_support_dirs", return_value=[]), \
+                 patch.object(ResolveBridgeClient, "_get_fallback_mailbox_dir", return_value=inst / "bridge_fallback"), \
+                 patch("api.resolve_bridge.discover_sibling_installed_dir", return_value=""):
+                client = ResolveBridgeClient(install_dir=inst)
+                # Initially picks inst / "bridge" since both exist and no bridge_status.json exists yet
+                self.assertEqual(client.mailbox_dir, inst / "bridge")
 
-            # Now simulate BadWords Bridge.lua starting AFTER BadWords and writing bridge_status.json in parent_bridge
-            (parent_bridge / "bridge_status.json").write_text('{"status":"online"}', encoding="utf-8")
-            refreshed = client.refresh_mailbox_dir()
-            self.assertEqual(refreshed, parent_bridge)
-            self.assertEqual(client.request_file, parent_bridge / "request.lua")
+                # Now simulate BadWords Bridge.lua starting AFTER BadWords and writing bridge_status.json in parent_bridge
+                (parent_bridge / "bridge_status.json").write_text('{"status":"online"}', encoding="utf-8")
+                refreshed = client.refresh_mailbox_dir()
+                self.assertEqual(refreshed, parent_bridge)
+                self.assertEqual(client.request_file, parent_bridge / "request.lua")
 
         # Non-blocking Start/Poll/Cancel proxy over Bridge (no deadlock on cancel!)
         rh = ResolveHandler.__new__(ResolveHandler)
@@ -398,7 +402,10 @@ class TestPre420ResolveAndUIFixes(unittest.TestCase):
             proj.SetCurrentRenderFormatAndCodec.assert_called_with("mov", "DNxHR_LB")
             proj.DeleteAllRenderJobs.assert_not_called()
             proj.DeleteRenderJob.assert_called_with("job-99")
-            rs_args = proj.SetRenderSettings.call_args_list[-1][0][0]
+            render_calls = [c[0][0] for c in proj.SetRenderSettings.call_args_list]
+            scaled_calls = [c for c in render_calls if "FormatWidth" in c]
+            self.assertTrue(scaled_calls)
+            rs_args = scaled_calls[-1]
             self.assertEqual(rs_args.get("FormatWidth"), 640)
             self.assertEqual(rs_args.get("FormatHeight"), 360)
 
@@ -757,6 +764,7 @@ class TestPre420ResolveAndUIFixes(unittest.TestCase):
             doc.install_dir = str(Path(td) / "app" / "src")
             Path(doc.install_dir).mkdir(parents=True, exist_ok=True)
             doc.get_resolve_edition_info = MagicMock(return_value={"edition": "Free", "version": "21.0"})
+            doc.get_resolve_installation_info = MagicMock(return_value={"installed": True, "edition": "Free", "version": "21.0"})
             doc.get_resolve_script_utility_dirs = MagicMock(return_value=[str(util_dir)])
             doc._find_setupfile = lambda name: str(ROOT / "setupfiles" / name)
             doc.generate_davinci_wrapper_content = lambda: ""

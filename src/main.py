@@ -111,8 +111,17 @@ class InitThread(QThread):
 
             osdoc.log_info("[BOOT] Initializing ResolveHandler...")
             resolve = self.api_mod.ResolveHandler(self.os_doc)
+            try:
+                self.os_doc.get_resolve_installation_info()
+            except Exception:
+                pass
             osdoc.log_info("[BOOT] Initializing AudioEngine...")
             audio_engine = self.engine_mod.AudioEngine(self.os_doc, resolve)
+            try:
+                if hasattr(audio_engine, "prewarm_backend_cache"):
+                    audio_engine.prewarm_backend_cache("auto")
+            except Exception:
+                pass
             osdoc.log_info("[BOOT] Background initialization finished.")
             self.loaded.emit(resolve, audio_engine)
         except Exception as e:
@@ -299,7 +308,13 @@ def main():
 
         QLoggingCategory.setFilterRules("qt.text.font.db.warning=false\nqt.text.font.db.debug=false")
 
-        app = QApplication(sys.argv)
+        # INVARIANT: Reuse an existing QApplication singleton if startup dialogs (e.g. self_heal)
+        # created one before main() ran (prevents libshiboken RuntimeError #015 on macOS/Win/Linux).
+        existing_app = QApplication.instance()
+        if existing_app is not None and isinstance(existing_app, QApplication):
+            app = existing_app
+        else:
+            app = QApplication(sys.argv)
         app.setQuitOnLastWindowClosed(False)
 
         import config

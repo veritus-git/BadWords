@@ -98,6 +98,8 @@ def nvidia_driver_major():
                 [nvsmi, "--query-gpu=driver_version", "--format=csv,noheader"],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=5,
                 **_hidden_sp_kwargs()
             )
@@ -294,10 +296,9 @@ def build_dark_progress_dialog(title, label):
 def _run_pip_with_qt_progress(cmd, title, label, log_path):
     from PySide6.QtCore import QThread, Signal
     from PySide6.QtWidgets import QApplication
+    from startup.native_dialogs import _ensure_qt_app
 
-    app = QApplication.instance()
-    if app is None:
-        app = QApplication(sys.argv if sys.argv else ["BadWords"])
+    _ensure_qt_app(QApplication)
 
     class _RepairWorker(QThread):
         finished_signal = Signal(int, str)
@@ -309,6 +310,7 @@ def _run_pip_with_qt_progress(cmd, title, label, log_path):
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,
+                    encoding="utf-8",
                     errors="replace",
                     **_hidden_sp_kwargs()
                 )
@@ -349,6 +351,7 @@ def _run_pip_repair(cmd, title, label, log_path):
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
+            encoding="utf-8",
             errors="replace",
             **_hidden_sp_kwargs()
         )
@@ -407,7 +410,7 @@ def _is_apple_silicon():
     try:
         r = subprocess.run(
             ["sysctl", "-n", "sysctl.proc_translated"],
-            capture_output=True, text=True, timeout=2,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2,
         )
         if r.returncode == 0 and r.stdout.strip() == "1":
             return True
@@ -416,7 +419,7 @@ def _is_apple_silicon():
     try:
         r2 = subprocess.run(
             ["sysctl", "-n", "machdep.cpu.brand_string"],
-            capture_output=True, text=True, timeout=2,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2,
         )
         if r2.returncode == 0 and "apple" in (r2.stdout or "").lower():
             return True
@@ -613,10 +616,9 @@ def _run_wcpp_download_with_progress(abs_src, title, label, log_path):
         import PySide6.QtWidgets  # noqa: F401
         from PySide6.QtCore import QThread, Signal
         from PySide6.QtWidgets import QApplication
+        from startup.native_dialogs import _ensure_qt_app
 
-        app = QApplication.instance()
-        if app is None:
-            app = QApplication(sys.argv if sys.argv else ["BadWords"])
+        _ensure_qt_app(QApplication)
 
         class _WcppWorker(QThread):
             finished_signal = Signal(bool, str)
@@ -810,7 +812,7 @@ def ensure_components(src_dir):
         try:
             subprocess.run(
                 [venv_py, "-m", "pip", "uninstall", "-y", "PySide6", "PySide6-Essentials", "PySide6-Addons", "shiboken6"],
-                capture_output=True, text=True, **_hidden_sp_kwargs()
+                capture_output=True, text=True, encoding="utf-8", errors="replace", **_hidden_sp_kwargs()
             )
         except Exception:
             pass

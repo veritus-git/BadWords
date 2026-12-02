@@ -800,6 +800,8 @@ class AudioPreviewWidget(QFrame):
 
         if self.player is not None:
             self.player.playbackStateChanged.connect(self.on_state_changed)
+            self.player.positionChanged.connect(self._on_player_position_changed)
+            self.player.mediaStatusChanged.connect(self._on_media_status_changed)
 
         # State Variables
         self.current_word_idx = -1
@@ -809,6 +811,15 @@ class AudioPreviewWidget(QFrame):
         self._source_video_path = None
         self._at_timeline_end = False
         self.clean_ops = None
+        self._clock_sync_active = False
+        self._clock_priming = False
+        self._clock_baseline_ms = -1
+        self._clock_anchor_pos_s = 0.0
+        self._clock_anchor_wall_t = 0.0
+        self._last_player_pos_ms = -1
+        self._seek_target_ms = -1
+        self._seek_pending_until = 0.0
+        self._seek_settling = False
         self._transcript_follow_paused = False
         self._transcript_left_view = False
         self._programmatic_scroll = False
@@ -1618,7 +1629,17 @@ class AudioPreviewWidget(QFrame):
         self.player.setSource(QUrl.fromLocalFile(proxy_path))
         if pos > 0:
             self.player.setPosition(pos)
+        self._start_pos_s = pos / 1000.0
+        self._clock_anchor_pos_s = self._start_pos_s
+        self._clock_anchor_wall_t = time.monotonic()
+        self._seek_target_ms = int(pos)
+        self._seek_pending_until = time.monotonic() + 0.50
+        self._seek_settling = True
+        self._clock_baseline_ms = int(pos)
+        self._last_player_pos_ms = int(pos)
         if was_playing and not (dur > 0 and pos >= int(round(dur * 1000))):
+            self._clock_sync_active = True
+            self._clock_priming = True
             self.player.play()
         self.video_preview_widget.show_placeholder(False)
         if getattr(self, "_is_audio_only_source", False):
@@ -1681,10 +1702,21 @@ class AudioPreviewWidget(QFrame):
         else:
             ms = max(0, int(ms))
 
-        if self.player is not None:
-            self.player.setPosition(ms)
+        now_mono = time.monotonic()
         self._start_pos_s = ms / 1000.0
         self._real_start_time = time.time()
+        self._clock_anchor_pos_s = self._start_pos_s
+        self._clock_anchor_wall_t = now_mono
+        self._seek_target_ms = int(ms)
+        self._seek_pending_until = now_mono + 0.50
+        self._seek_settling = True
+        self._clock_baseline_ms = int(ms)
+        self._last_player_pos_ms = int(ms)
+        if self.player is not None:
+            if self.player.playbackState() == QMediaPlayer.PlayingState:
+                self._clock_sync_active = True
+                self._clock_priming = True
+            self.player.setPosition(ms)
         self._at_timeline_end = bool(dur > 0 and self._start_pos_s >= max(0.0, dur - 0.05))
 
         if force_word_idx is not None and force_word_idx >= 0:
@@ -1713,12 +1745,87 @@ class AudioPreviewWidget(QFrame):
                 return dur / 1000.0
         return 0.0
 
+    def _on_media_status_changed(self, status) -> None:
+        if status in (QMediaPlayer.BufferingMedia, QMediaPlayer.StalledMedia):
+            self._clock_priming = True
+            self._clock_anchor_wall_t = time.monotonic()
+
+    def _on_player_position_changed(self, pos_ms: int) -> None:
+        """Anchors the VSync playhead clock to QMediaPlayer's real audio output position."""
+        if not getattr(self, "_clock_sync_active", False):
+            return
+        if self.player is None or self.player.playbackState() != QMediaPlayer.PlayingState:
+            return
+        try:
+            pos_ms = int(pos_ms)
+        except Exception:
+            return
+        if pos_ms < 0:
+            return
+
+        now_mono = time.monotonic()
+        seek_until = float(getattr(self, "_seek_pending_until", 0.0) or 0.0)
+        seek_target = int(getattr(self, "_seek_target_ms", -1))
+
+        if getattr(self, "_seek_settling", False):
+            if seek_target >= 0 and abs(pos_ms - seek_target) > 150:
+                if now_mono < seek_until:
+                    # Ignore stale pre-seek position reports while FFmpeg seek is still in flight
+                    return
+                # Seek timer expired; accept wherever the player actually landed
+                self._seek_settling = False
+                self._seek_pending_until = 0.0
+            else:
+                # Reached seek target region; wait until audio actually advances past landing ms
+                if pos_ms == getattr(self, "_clock_baseline_ms", -1) and now_mono < seek_until:
+                    self._clock_anchor_pos_s = pos_ms / 1000.0
+                    self._clock_anchor_wall_t = now_mono
+                    self._last_player_pos_ms = pos_ms
+                    return
+                self._seek_settling = False
+                self._seek_pending_until = 0.0
+
+        if getattr(self, "_clock_priming", False):
+            baseline = int(getattr(self, "_clock_baseline_ms", -1))
+            if baseline >= 0 and abs(pos_ms - baseline) < 5:
+                return
+            self._clock_priming = False
+
+        self._clock_anchor_pos_s = pos_ms / 1000.0
+        self._clock_anchor_wall_t = now_mono
+        self._last_player_pos_ms = pos_ms
+
     def _get_audio_t(self) -> float:
+        # INVARIANT: During active playback, playhead & transcript highlighting must stay anchored
+        # to QMediaPlayer.position() (never open-loop wall-clock time ahead of buffered audio).
         if self.player is None:
             return getattr(self, "_start_pos_s", 0.0)
         if self.player.playbackState() != QMediaPlayer.PlayingState:
             return getattr(self, "_start_pos_s", self.player.position() / 1000.0)
-        return getattr(self, "_start_pos_s", 0.0) + (time.time() - getattr(self, "_real_start_time", 0.0)) * self.player.playbackRate()
+        if not getattr(self, "_clock_sync_active", False):
+            return getattr(self, "_start_pos_s", 0.0) + (time.time() - getattr(self, "_real_start_time", 0.0)) * self.player.playbackRate()
+
+        try:
+            cur_ms = int(self.player.position())
+        except Exception:
+            cur_ms = -1
+        if cur_ms >= 0 and cur_ms != getattr(self, "_last_player_pos_ms", -1):
+            self._on_player_position_changed(cur_ms)
+
+        if getattr(self, "_clock_priming", False):
+            return float(getattr(self, "_clock_anchor_pos_s", 0.0))
+        try:
+            if self.player.mediaStatus() in (QMediaPlayer.BufferingMedia, QMediaPlayer.StalledMedia):
+                return float(getattr(self, "_clock_anchor_pos_s", 0.0))
+        except Exception:
+            pass
+
+        rate = float(self.player.playbackRate() or 1.0)
+        elapsed = max(0.0, time.monotonic() - float(getattr(self, "_clock_anchor_wall_t", 0.0)))
+        # Bounded VSync interpolation between positionChanged ticks so playhead stays 60-144 FPS
+        # without ever drifting ahead if audio output lags or stalls.
+        max_lead = max(0.045, 0.060 * rate)
+        return float(getattr(self, "_clock_anchor_pos_s", 0.0)) + min(max_lead, elapsed * rate)
 
     def _on_audio_outputs_changed(self) -> None:
         """Handles dynamic headphone/speaker plug-in or default-sink changes (especially on Linux Pulse/PipeWire)."""
@@ -1769,6 +1876,15 @@ class AudioPreviewWidget(QFrame):
             if was_playing:
                 if cur_pos_ms > 0:
                     self.player.setPosition(cur_pos_ms)
+                self._clock_sync_active = True
+                self._clock_priming = True
+                self._clock_baseline_ms = int(cur_pos_ms)
+                self._last_player_pos_ms = int(cur_pos_ms)
+                self._clock_anchor_pos_s = cur_pos_ms / 1000.0
+                self._clock_anchor_wall_t = time.monotonic()
+                self._seek_target_ms = int(cur_pos_ms)
+                self._seek_pending_until = time.monotonic() + 0.50
+                self._seek_settling = True
                 self.player.play()
             return True
         except Exception as e:
@@ -1819,6 +1935,15 @@ class AudioPreviewWidget(QFrame):
         # If playhead is outside the zoomed waveform viewport, ensure Page Scroll jumps cleanly to it
         if hasattr(self, "waveform_timeline") and self.waveform_timeline:
             self.waveform_timeline.ensure_playhead_visible_on_play()
+        cur_pos_ms = int(self.player.position() or 0)
+        self._clock_sync_active = True
+        self._clock_priming = True
+        self._clock_baseline_ms = cur_pos_ms
+        self._last_player_pos_ms = cur_pos_ms
+        self._clock_anchor_pos_s = float(self._start_pos_s)
+        self._clock_anchor_wall_t = time.monotonic()
+        self._seek_settling = False
+        self._seek_pending_until = 0.0
         self._real_start_time = time.time()
         self.player.play()
         self.update_timer.start()
@@ -1831,6 +1956,9 @@ class AudioPreviewWidget(QFrame):
         if dur > 0:
             cur_t = min(dur, cur_t)
         self._start_pos_s = max(0.0, cur_t)
+        self._clock_sync_active = False
+        self._clock_priming = False
+        self._seek_settling = False
         self._at_timeline_end = bool(dur > 0 and self._start_pos_s >= max(0.0, dur - 0.05))
         self.player.pause()
 
@@ -1913,6 +2041,9 @@ class AudioPreviewWidget(QFrame):
             if state == QMediaPlayer.StoppedState:
                 self._at_timeline_end = False
                 self._start_pos_s = 0.0
+                self._clock_sync_active = False
+                self._clock_priming = False
+                self._seek_settling = False
                 self._clear_highlights()
                 self.waveform_timeline.set_playhead_time(0.0)
                 self._refresh_seek_time_labels(0.0)
@@ -1960,8 +2091,11 @@ class AudioPreviewWidget(QFrame):
         except ValueError:
             return
         if self.player.playbackState() == QMediaPlayer.PlayingState:
-            self._start_pos_s = self._get_audio_t()
+            cur_t = self._get_audio_t()
+            self._start_pos_s = cur_t
             self._real_start_time = time.time()
+            self._clock_anchor_pos_s = cur_t
+            self._clock_anchor_wall_t = time.monotonic()
         self.player.setPlaybackRate(new_rate)
 
     def is_playing(self) -> bool:
@@ -2405,6 +2539,9 @@ class AudioPreviewWidget(QFrame):
             self.update_timer.stop()
         self._start_pos_s = dur
         self._real_start_time = time.time()
+        self._clock_sync_active = False
+        self._clock_priming = False
+        self._seek_settling = False
         self._at_timeline_end = True
         target_ms = int(round(dur * 1000))
         if self.player is not None and abs(self.player.position() - target_ms) > 20:
@@ -2438,7 +2575,8 @@ class AudioPreviewWidget(QFrame):
             audio_t = dur
 
         # Real-time skipping of cut sections during active playback
-        if getattr(self, "skip_cuts", False) and is_playing:
+        skip_seek_active = bool(getattr(self, "_seek_settling", False) and time.monotonic() < float(getattr(self, "_seek_pending_until", 0.0) or 0.0))
+        if getattr(self, "skip_cuts", False) and is_playing and not skip_seek_active:
             cut_intervals = self.get_cut_intervals()
             if cut_intervals:
                 for c_start, c_end in cut_intervals:
@@ -2600,7 +2738,7 @@ class AudioPreviewWidget(QFrame):
             try:
                 time.sleep(0.1)
                 script_name = os.path.basename(sys.argv[0])
-                out = subprocess.check_output(["pactl", "list", "sink-inputs"], text=True)
+                out = subprocess.check_output(["pactl", "list", "sink-inputs"], text=True, encoding="utf-8", errors="replace")
                 current_id = None
                 for line in out.splitlines():
                     if "Sink Input" in line or "odpływ wejścia" in line:

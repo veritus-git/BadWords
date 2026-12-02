@@ -518,12 +518,22 @@ def _read_saved_app_icon_name() -> str:
     return "default"
 
 
+# INVARIANT: Cache QIcon/titlebar icons in memory so opening dialogs/titlebars never decodes multi-res icons from disk repeatedly.
+_APP_ICON_CACHE: dict[str, QIcon] = {}
+_TITLEBAR_ICON_CACHE: dict[str, QIcon] = {}
+
+
 def _app_icon(icon_name: str = None) -> QIcon:
     try:
         name = icon_name or _read_saved_app_icon_name()
+        cached = _APP_ICON_CACHE.get(name)
+        if cached is not None:
+            return cached
         icon_path = get_icon_path(name)
         if icon_path and os.path.exists(icon_path):
-            return QIcon(icon_path)
+            ic = QIcon(icon_path)
+            _APP_ICON_CACHE[name] = ic
+            return ic
     except Exception:
         pass
     return QIcon()
@@ -533,6 +543,9 @@ def _titlebar_icon(icon_name: str = None) -> QIcon:
     """Returns the no-background icon for titlebars, falling back to app_icon if missing."""
     try:
         name = icon_name or _read_saved_app_icon_name()
+        cached = _TITLEBAR_ICON_CACHE.get(name)
+        if cached is not None:
+            return cached
         install_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
         candidates = [
             os.path.join(install_dir, "assets", "icons", f"icon_{name}_nobg.png"),
@@ -541,7 +554,9 @@ def _titlebar_icon(icon_name: str = None) -> QIcon:
         ]
         for p in candidates:
             if os.path.isfile(p):
-                return QIcon(p)
+                ic = QIcon(p)
+                _TITLEBAR_ICON_CACHE[name] = ic
+                return ic
         return _app_icon(name)
     except Exception:
         pass

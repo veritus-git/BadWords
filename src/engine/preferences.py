@@ -34,8 +34,12 @@ class PreferencesMixin:
     # PREFERENCES MANAGEMENT
     def txt(self, key: str, **kwargs) -> str:
         import config
-        prefs = self.load_preferences() or {}
-        lang = prefs.get("gui_lang", "en")
+        os_doc = getattr(self, "os_doc", None)
+        if os_doc is not None and isinstance(getattr(os_doc, "settings", None), dict):
+            lang = os_doc.settings.get("gui_lang", "en")
+        else:
+            prefs = self.load_preferences() or {}
+            lang = prefs.get("gui_lang", "en")
         text = config.TRANS.get(lang, config.TRANS["en"]).get(key, key)
         if kwargs: return text.format(**kwargs)
         return text

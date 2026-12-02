@@ -275,8 +275,19 @@ class CustomTitleBar(QWidget):
 
     def update_titlebar_icon(self, icon_name: str = None):
         if hasattr(self, '_icon_lbl'):
-            pix = _titlebar_icon(icon_name).pixmap(QSize(config.S(14), config.S(14)))
-            if not pix.isNull():
+            from ..utils import _read_saved_app_icon_name
+            name = icon_name or _read_saved_app_icon_name()
+            sz = config.S(14)
+            cache = getattr(CustomTitleBar, "_pix_cache", None)
+            if cache is None:
+                cache = {}
+                CustomTitleBar._pix_cache = cache
+            pix = cache.get((name, sz))
+            if pix is None:
+                pix = _titlebar_icon(name).pixmap(QSize(sz, sz))
+                if not pix.isNull():
+                    cache[(name, sz)] = pix
+            if pix is not None and not pix.isNull():
                 self._icon_lbl.setPixmap(pix)
 
     def _popup_flags_for_window(self):

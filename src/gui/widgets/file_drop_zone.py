@@ -15,7 +15,7 @@ Supports single-file and multi-file sequential queues, reordering, deletion, and
 
 import os
 import subprocess
-from PySide6.QtCore import Qt, Signal, QSize, QPoint
+from PySide6.QtCore import Qt, Signal, QSize, QPoint, QThread
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFileDialog, QSizePolicy, QScrollArea, QFrame
@@ -358,7 +358,7 @@ class FileDropZone(QWidget):
             ]
             res = subprocess.run(
                 cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                text=True, timeout=2, **get_subprocess_kwargs()
+                text=True, encoding="utf-8", errors="replace", timeout=2, **get_subprocess_kwargs()
             )
             if res.returncode == 0 and res.stdout.strip():
                 dur = float(res.stdout.strip())
@@ -439,8 +439,12 @@ class FileDropZone(QWidget):
             except Exception:
                 sz_str = _txt(self._lang, "lbl_unknown_size", "Unknown size")
 
-            dur_str = self._probe_duration_str(self._current_file)
-            self.lbl_file_info.setText(f"{dur_str} • {sz_str}" if dur_str else sz_str)
+            if self._current_file in self._durations_cache:
+                dur_str = self._durations_cache[self._current_file]
+                self.lbl_file_info.setText(f"{dur_str} • {sz_str}" if dur_str else sz_str)
+            else:
+                self.lbl_file_info.setText(sz_str)
+                self._start_async_duration_probe([self._current_file], single_sz_str=sz_str)
 
         else:
             # Multi-file queue mode
@@ -456,15 +460,19 @@ class FileDropZone(QWidget):
                 if w:
                     w.deleteLater()
 
-            total_sec = sum(self._probe_duration_sec(fp) for fp in self._files)
-            tm = int(total_sec // 60)
-            ts = int(total_sec % 60)
-            th = int(tm // 60)
-            tm = tm % 60
-            tot_str = f"{th:02d}:{tm:02d}:{ts:02d}" if th > 0 else f"{tm:02d}:{ts:02d}"
-
             q_lbl = getattr(self, '_queue_prefix', None) or _txt(self._lang, "lbl_queue", "Queue")
-            self.lbl_multi_summary.setText(f"{q_lbl}: {count} • {tot_str}")
+            missing_probe = [fp for fp in self._files if fp not in self._durations_sec_cache]
+            if not missing_probe:
+                total_sec = sum(self._durations_sec_cache.get(fp, 0.0) for fp in self._files)
+                tm = int(total_sec // 60)
+                ts = int(total_sec % 60)
+                th = int(tm // 60)
+                tm = tm % 60
+                tot_str = f"{th:02d}:{tm:02d}:{ts:02d}" if th > 0 else f"{tm:02d}:{ts:02d}"
+                self.lbl_multi_summary.setText(f"{q_lbl}: {count} • {tot_str}")
+            else:
+                self.lbl_multi_summary.setText(f"{q_lbl}: {count}")
+                self._start_async_duration_probe(list(self._files))
 
             for idx, fp in enumerate(self._files):
                 row = self._create_queue_row(idx, fp, count)
@@ -473,6 +481,70 @@ class FileDropZone(QWidget):
             self.items_layout.addStretch(1)
 
         self.update()
+
+    def _start_async_duration_probe(self, files_to_probe: list, single_sz_str: str = "") -> None:
+        """Probes media durations off the GUI thread so dropping large/multiple files never freezes UI."""
+        # INVARIANT: Never call blocking ffprobe (_probe_duration_sec) synchronously on the GUI thread when files are dropped.
+        if not files_to_probe:
+            return
+        self._probe_gen = int(getattr(self, "_probe_gen", 0)) + 1
+        cur_gen = self._probe_gen
+
+        zone = self
+
+        class _DurationProbeWorker(QThread):
+            done = Signal(int, dict)
+
+            def run(self):
+                res_map = {}
+                for fp in files_to_probe:
+                    if self.isInterruptionRequested():
+                        return
+                    try:
+                        res_map[fp] = float(zone._probe_duration_sec(fp))
+                    except Exception:
+                        res_map[fp] = 0.0
+                self.done.emit(cur_gen, res_map)
+
+        old_w = getattr(self, "_dur_probe_worker", None)
+        if old_w is not None and old_w.isRunning():
+            try:
+                old_w.requestInterruption()
+            except Exception:
+                pass
+        worker = _DurationProbeWorker(self)
+        self._dur_probe_worker = worker
+
+        def _on_done(gen: int, res_map: dict):
+            if gen != getattr(self, "_probe_gen", 0):
+                return
+            for fp, dur_s in (res_map or {}).items():
+                self._durations_sec_cache[fp] = dur_s
+                if dur_s > 0:
+                    m = int(dur_s // 60)
+                    s = int(dur_s % 60)
+                    h = int(m // 60)
+                    m = m % 60
+                    self._durations_cache[fp] = f"{h:02d}:{m:02d}:{s:02d}" if h > 0 else f"{m:02d}:{s:02d}"
+                else:
+                    self._durations_cache[fp] = ""
+            if len(self._files) == 1 and self._files[0] == self._current_file:
+                dur_str = self._durations_cache.get(self._current_file, "")
+                if single_sz_str:
+                    self.lbl_file_info.setText(f"{dur_str} • {single_sz_str}" if dur_str else single_sz_str)
+            elif len(self._files) > 1:
+                total_sec = sum(self._durations_sec_cache.get(fp, 0.0) for fp in self._files)
+                tm = int(total_sec // 60)
+                ts = int(total_sec % 60)
+                th = int(tm // 60)
+                tm = tm % 60
+                tot_str = f"{th:02d}:{tm:02d}:{ts:02d}" if th > 0 else f"{tm:02d}:{ts:02d}"
+                q_lbl = getattr(self, '_queue_prefix', None) or _txt(self._lang, "lbl_queue", "Queue")
+                self.lbl_multi_summary.setText(f"{q_lbl}: {len(self._files)} • {tot_str}")
+
+        worker.done.connect(_on_done)
+        worker.finished.connect(worker.deleteLater)
+        worker.start(QThread.Priority.LowPriority)
 
     def _create_queue_row(self, idx: int, file_path: str, total_count: int) -> QWidget:
         """Builds a single compact row inside the multi-file scroll queue."""

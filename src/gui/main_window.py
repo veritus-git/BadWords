@@ -2439,6 +2439,47 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             from osdoc import log_error as _le
             _le(f"_on_import_project initialization error: {e}")
 
+    def _retire_background_worker(self, worker) -> None:
+        """Cancels a background QThread without blocking the GUI thread on .wait()."""
+        if worker is None:
+            return
+        for sig_name in ("ready", "proxy_ready", "proxy_failed", "progress", "status", "chunk_ready", "finished_ok", "error"):
+            sig = getattr(worker, sig_name, None)
+            if sig is not None:
+                try:
+                    sig.disconnect()
+                except Exception:
+                    pass
+        try:
+            if hasattr(worker, "cancel"):
+                worker.cancel()
+            worker.requestInterruption()
+        except Exception:
+            pass
+        try:
+            if worker.isRunning():
+                pool = getattr(self, "_retiring_workers", None)
+                if not isinstance(pool, list):
+                    pool = []
+                    self._retiring_workers = pool
+                pool.append(worker)
+
+                def _cleanup(w=worker):
+                    try:
+                        p = getattr(self, "_retiring_workers", None)
+                        if isinstance(p, list) and w in p:
+                            p.remove(w)
+                    except Exception:
+                        pass
+                    try:
+                        w.deleteLater()
+                    except Exception:
+                        pass
+
+                worker.finished.connect(_cleanup)
+        except Exception:
+            pass
+
     def _reset_session_media_state(
         self,
         clear_clips_info: bool = True,
@@ -2449,13 +2490,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         for _w_attr in ('_resolve_proxy_worker', '_proxy_worker', '_clips_probe_worker'):
             _w = getattr(self, _w_attr, None)
             if _w is not None:
-                try:
-                    if hasattr(_w, 'cancel'):
-                        _w.cancel()
-                    if _w.isRunning():
-                        _w.wait(500)
-                except Exception:
-                    pass
+                self._retire_background_worker(_w)
                 setattr(self, _w_attr, None)
 
         if hasattr(self, 'engine') and self.engine is not None:
@@ -3206,21 +3241,32 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             from osdoc import log_error
             log_error(f"_on_timeline_selected error: {e}")
 
-    def _track_names_to_indices(self, tl_name, track_names):
+    def _track_names_to_indices(self, tl_name, track_names, allow_resolve_rpc: bool = True):
         """Converts track name labels (e.g. {'A1', 'A3', 'Audio 2', 'A2: Voice'}) to 1-based integer indices."""
         if not track_names:
             return []
         try:
             import re
             indices = []
+            unresolved = []
             for name in track_names:
                 # 1. Direct regex match on track numbers: A1, A2, A3, Audio 2, etc.
                 m = re.search(r'(?:A|Audio\s*)(\d+)', str(name), re.IGNORECASE)
                 if m:
                     indices.append(int(m.group(1)))
                 else:
-                    # 2. Check full timeline track metadata (index, name)
-                    a_tracks, _ = self.engine.resolve_handler.get_timeline_tracks(tl_name)
+                    unresolved.append(name)
+
+            if unresolved:
+                rh = getattr(self.engine, 'resolve_handler', None)
+                a_tracks = []
+                if rh is not None:
+                    cached = getattr(rh, '_cached_timeline_tracks', None)
+                    if isinstance(cached, dict) and tl_name in cached:
+                        a_tracks = cached[tl_name][0] or []
+                    elif allow_resolve_rpc:
+                        a_tracks, _ = rh.get_timeline_tracks(tl_name)
+                for name in unresolved:
                     matched = False
                     for idx, tname in a_tracks:
                         if name in (tname, f"A{idx}", f"Audio {idx}"):
@@ -3322,7 +3368,9 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
         selected_tracks_combo = getattr(self, 'combo_tr_1', None)
         selected_track_names = list(selected_tracks_combo.selected_items) if selected_tracks_combo else []
-        track_indices = [] if is_file_source else self._track_names_to_indices(selected_tl_name, selected_track_names)
+        track_indices = [] if is_file_source else self._track_names_to_indices(
+            selected_tl_name, selected_track_names, allow_resolve_rpc=False
+        )
 
         curr_tl_name = selected_tl_name
         if not curr_tl_name and not is_file_source:
@@ -3347,21 +3395,23 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             'silence_min_dur': min_dur_val,
             'timeline_name':   selected_tl_name or None,
             'track_indices':   track_indices or None,
+            '_unresolved_track_names': selected_track_names if (not is_file_source and selected_track_names and not track_indices) else None,
             'source_file':     source_file_path,
             'source_files':    source_files if is_file_source else None,
         }
         self._fs_settings = settings
 
-        self._detect_and_store_clips_layout(is_file_source, source_files, selected_tl_name, track_indices)
-        if is_file_source and source_files:
-            self._maybe_start_background_proxy(source_files)
-
+        from PySide6.QtCore import QThread as _QThread
         self._analysis_worker = AnalysisWorker(self.engine, 'run_fast_silence_pipeline', settings)
         self._analysis_worker.progress.connect(self._on_analysis_progress)
         self._analysis_worker.status.connect(self._on_analysis_status)
         self._analysis_worker.finished_ok.connect(self._on_fs_finished)
         self._analysis_worker.error.connect(self._on_analysis_error)
-        self._analysis_worker.start()
+        self._analysis_worker.start(_QThread.Priority.LowPriority)
+
+        self._start_async_clips_layout_and_proxy(
+            is_file_source, list(source_files or []), selected_tl_name, list(track_indices or [])
+        )
 
     def _on_fs_finished(self, words_data, segments_data):
         """Called when run_fast_silence_pipeline completes."""
@@ -4844,7 +4894,10 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         def _launch_analysis_async():
             import time
             self._transcription_start_time = time.time()
-            track_indices = self._track_names_to_indices(selected_tl_name, selected_track_names)
+            # INVARIANT: Never block the GUI thread with synchronous Resolve Bridge RPCs when Analyze starts.
+            track_indices = [] if is_file_source else self._track_names_to_indices(
+                selected_tl_name, selected_track_names, allow_resolve_rpc=False
+            )
             settings = {
                 "lang": lang_code,
                 "model": model,
@@ -4853,6 +4906,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 "filler_words": _active_fillers,
                 "timeline_name": selected_tl_name or None,
                 "track_indices": track_indices or None,
+                "_unresolved_track_names": selected_track_names if (not is_file_source and selected_track_names and not track_indices) else None,
                 "expected_script": _expected_script_txt,
                 "source_file": source_file_path,
                 "source_files": source_files if is_file_source else None,
@@ -4865,7 +4919,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             self._analysis_worker.chunk_ready.connect(self._on_analysis_chunk_ready)
             self._analysis_worker.finished_ok.connect(self._on_analysis_finished)
             self._analysis_worker.error.connect(self._on_analysis_error)
-            self._analysis_worker.start()
+            self._analysis_worker.start(QThread.Priority.LowPriority)
 
             # Probe multi-clip layout / proxy strictly off the GUI thread so Analyze never freezes UI
             self._start_async_clips_layout_and_proxy(
@@ -4973,28 +5027,23 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             return
 
         clips_info = getattr(self.engine, "current_clips_info", None)
-        if not clips_info:
-            clips_info = self.engine.probe_media_files(source_files)
-            self.engine.current_clips_info = clips_info
-
         temp_dir = self.engine.os_doc.get_temp_folder()
         os.makedirs(temp_dir, exist_ok=True)
         proxy_path = os.path.join(temp_dir, f"BW_proxy_{os.getpid()}_{len(source_files)}.mp4")
         if hasattr(self.engine.os_doc, "register_active_temp_path"):
             self.engine.os_doc.register_active_temp_path(proxy_path)
 
-        if hasattr(self, "_proxy_worker") and self._proxy_worker and self._proxy_worker.isRunning():
-            try:
-                self._proxy_worker.cancel()
-                self._proxy_worker.wait(300)
-            except Exception:
-                pass
+        if hasattr(self, "_proxy_worker") and self._proxy_worker is not None:
+            self._retire_background_worker(self._proxy_worker)
+            self._proxy_worker = None
 
         from handlers.analysis_worker import BackgroundProxyWorker
         fps = clips_info[0].get("fps", 30.0) if clips_info else 30.0
-        self._proxy_worker = BackgroundProxyWorker(self.engine, clips_info, proxy_path, target_fps=fps)
+        self._proxy_worker = BackgroundProxyWorker(
+            self.engine, clips_info, proxy_path, target_fps=fps, source_files=list(source_files)
+        )
         self._proxy_worker.proxy_ready.connect(self._on_bg_proxy_ready)
-        self._proxy_worker.start()
+        self._proxy_worker.start(QThread.Priority.LowPriority)
 
     def _on_bg_proxy_ready(self, proxy_path: str):
         snap = getattr(self, "_transcription_source", None) or {}
@@ -6431,6 +6480,20 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                                 _th.wait(300)
                     except Exception:
                         pass
+
+            for _rw in list(getattr(self, '_retiring_workers', []) or []):
+                try:
+                    if _rw is not None and _rw.isRunning():
+                        if hasattr(_rw, 'cancel'):
+                            _rw.cancel()
+                        _rw.requestInterruption()
+                        if not _rw.wait(800):
+                            _rw.terminate()
+                            _rw.wait(200)
+                except Exception:
+                    pass
+            if hasattr(self, '_retiring_workers'):
+                self._retiring_workers = []
 
             if getattr(self, '_settings_dialog', None) is not None:
                 try:

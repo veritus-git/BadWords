@@ -352,7 +352,7 @@ class OSDoctor:
                 # Does not trigger privacy prompts unlike MAC address
                 result = subprocess.run(
                     ['ioreg', '-rd1', '-c', 'IOPlatformExpertDevice'], 
-                    capture_output=True, text=True
+                    capture_output=True, text=True, encoding="utf-8", errors="replace"
                 )
                 for line in result.stdout.split('\n'):
                     if 'IOPlatformUUID' in line:
@@ -1061,7 +1061,7 @@ class OSDoctor:
                 if info["edition"] != "Studio":
                     if shutil.which("rpm"):
                         try:
-                            res = subprocess.run(["rpm", "-qa", "*resolve*", "*davinci*"], capture_output=True, text=True, timeout=2, **self.get_subprocess_kwargs())
+                            res = subprocess.run(["rpm", "-qa", "*resolve*", "*davinci*"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2, **self.get_subprocess_kwargs())
                             if "studio" in (res.stdout or "").lower():
                                 info["edition"] = "Studio"
                         except Exception:
@@ -1069,7 +1069,7 @@ class OSDoctor:
 
                     if info["edition"] != "Studio" and shutil.which("pacman"):
                         try:
-                            res = subprocess.run(["pacman", "-Qs", "resolve"], capture_output=True, text=True, timeout=2, **self.get_subprocess_kwargs())
+                            res = subprocess.run(["pacman", "-Qs", "resolve"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2, **self.get_subprocess_kwargs())
                             if res.returncode == 0 and "studio" in (res.stdout or "").lower():
                                 info["edition"] = "Studio"
                         except Exception:
@@ -1077,7 +1077,7 @@ class OSDoctor:
 
                     if info["edition"] != "Studio" and shutil.which("dpkg"):
                         try:
-                            res = subprocess.run(["dpkg", "-l", "*resolve*", "*davinci*"], capture_output=True, text=True, timeout=2, **self.get_subprocess_kwargs())
+                            res = subprocess.run(["dpkg", "-l", "*resolve*", "*davinci*"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2, **self.get_subprocess_kwargs())
                             if res.returncode == 0 and "studio" in (res.stdout or "").lower():
                                 info["edition"] = "Studio"
                         except Exception:
@@ -1086,7 +1086,7 @@ class OSDoctor:
                 # 4. Check resolve -v output (definitive CLI inspection)
                 if info["edition"] != "Studio" or not info["version"]:
                     try:
-                        res = subprocess.run([resolve_bin, "-v"], capture_output=True, text=True, timeout=2, **self.get_subprocess_kwargs())
+                        res = subprocess.run([resolve_bin, "-v"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2, **self.get_subprocess_kwargs())
                         out = (res.stdout or "") + " " + (res.stderr or "")
                         if "studio" in out.lower():
                             info["edition"] = "Studio"
@@ -1830,6 +1830,8 @@ class OSDoctor:
                 stdout=subprocess.PIPE, 
                 stderr=subprocess.PIPE, 
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 check=True,
                 **self.get_subprocess_kwargs()
             )
@@ -1850,6 +1852,8 @@ class OSDoctor:
                     stdout=subprocess.PIPE, 
                     stderr=subprocess.DEVNULL, 
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     check=True,
                     **self.get_subprocess_kwargs()
                 )
@@ -2007,7 +2011,7 @@ class OSDoctor:
                 import subprocess
                 out = subprocess.check_output(
                     ["ps", "-A", "-o", "comm="],
-                    stderr=subprocess.DEVNULL, text=True, errors="replace"
+                    stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace"
                 ).lower()
                 return any(n.lower() in out for n in proc_names)
             except Exception:
@@ -2125,7 +2129,7 @@ class OSDoctor:
             import subprocess
             def _sysctl_int(param):
                 try:
-                    out = subprocess.check_output(["sysctl", "-n", param], stderr=subprocess.DEVNULL, text=True).strip()
+                    out = subprocess.check_output(["sysctl", "-n", param], stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace").strip()
                     return int(out) if out.isdigit() else 0
                 except Exception:
                     return 0
@@ -2147,7 +2151,7 @@ class OSDoctor:
 
             # Brand string (e.g. "Apple M4", "Apple M3 Pro", "Intel(R) Core(TM) i9...")
             try:
-                brand = subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], stderr=subprocess.DEVNULL, text=True).strip()
+                brand = subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace").strip()
                 if brand:
                     topo["chip_name"] = brand
             except Exception:

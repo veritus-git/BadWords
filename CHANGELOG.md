@@ -3,6 +3,19 @@
 All notable changes to the **BadWords** project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [4.2.0] - 2026-12-02
+### Added
+- **ASR v2 Engine (`src/engine/asr_v2.py`, `src/engine/transcription.py`, `src/engine/wcpp_backend.py`)**: Hybrid ASR pipeline combining `faster-whisper` / Apple Silicon `mlx-whisper` with ONNX CTC forced word alignment (`ctc_forced_aligner` / Polish MMS + Wav2Vec2 fallback), Silero VAD chunking, and Hungarian script alignment.
+- **4-Tier Hardware & Installer Environment Sync (`setupfiles/asr_sync.py`, `installer/src/engine.rs`, `setupfiles/setup.py`, `setupfiles/updater.py`)**: Automatic environment classification (`NvidiaCuda`, `VulkanGpu`, `StandardCpu`, `AppleSilicon`) and optional AI model pre-download during install/update without extra Repair prompts when upgrading `4.1.2 -> 4.2.0`.
+- **Interactive Waveform Timeline & Padlocks (`src/gui/components/waveform_timeline.py`, `src/gui/components/audio_preview.py`, `src/gui/components/transcription_canvas.py`)**: Rebuilt 60-144 FPS timeline zoom/drag, waveform padlocks, word boundary drag isolation, soft `Keep centered` playhead tracking, and live Audio Output Device selection & hotplug rebinding in Settings.
+
+### Changed
+- **Playback Clock Synchronization (`src/gui/components/audio_preview.py`)**: Anchored playhead and transcript highlighting directly to real `QMediaPlayer.position()` with priming wait, seek-settling guard, buffering pause, and bounded VSync interpolation so visuals never outrun speaker audio.
+- **UI Responsiveness & Main Thread Latency (`src/gui/dialogs/settings_dialog.py`, `src/gui/main_window.py`, `src/gui/widgets/file_drop_zone.py`, `src/gui/components/titlebar.py`, `src/gui/utils.py`, `src/engine/preferences.py`)**: Incremental `SettingsDialog` tab building, async AI backend banner probing, lazy audio-device scanning, cached app/titlebar icons, zero-`deepcopy` `txt()` lookups, async `FileDropZone` duration probing, and non-blocking session worker retirement & `Analyze`/`Fast Silence` startup.
+
+### Fixed
+- **Crash Reports `#007`-`#016` & Startup Safety (`src/main.py`, `src/startup/self_heal.py`, `src/startup/native_dialogs.py`, `src/engine/audio_engine.py`, `setupfiles/`)**: Reused `QApplication.instance()` after early startup dialogs (`#015`), forced `encoding="utf-8", errors="replace"` across every `text=True` subprocess call in `src/` and `setupfiles/` (`#016`), restored macOS < 14.4 `PySide6<6.10` compatibility (`#014`), hardened Apple Silicon `mlx-whisper` / CUDA fallback (`#007`-`#011`), fixed Polish diacritic normalization, Standalone Eraser & Compare Undo, `.ogg -> .wav` export freeze, and Stereo -> 2x Mono NLE track separation.
+
 ## [4.1.2] - 2026-11-26
 ### Fixed
 - **macOS Windows, Fullscreen, Settings & Popups (`main_window.py`, `settings_dialog.py`, `titlebar.py`, `mixins.py`, `telemetry_popup.py`, `crash_report_dialog.py`, `export_dialog.py`, `osdoc.py`, `settings_defaults.py`, `welcome_view.py`)**:

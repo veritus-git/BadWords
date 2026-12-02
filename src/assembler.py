@@ -999,7 +999,7 @@ def assemble_via_seamless_cut(source_file: str, ops: list, output_path: str,
                 seg_path
             ]
 
-            res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, **get_subprocess_kwargs())
+            res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", **get_subprocess_kwargs())
             if res.returncode != 0 or not os.path.exists(seg_path) or os.path.getsize(seg_path) == 0:
                 log_error(f"assemble_via_seamless_cut: segment {idx} failed (rc={res.returncode}): {res.stderr[-300:]}")
                 return False, f"Failed to cut segment {idx + 1}."
@@ -1035,7 +1035,7 @@ def assemble_via_seamless_cut(source_file: str, ops: list, output_path: str,
             output_path
         ]
 
-        concat_res = subprocess.run(concat_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, **get_subprocess_kwargs())
+        concat_res = subprocess.run(concat_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", **get_subprocess_kwargs())
         if concat_res.returncode != 0 or not os.path.exists(output_path) or os.path.getsize(output_path) == 0:
             log_error(f"assemble_via_seamless_cut: concat failed (rc={concat_res.returncode}): {concat_res.stderr[-300:]}")
             return False, "Failed to concatenate segments."
@@ -1178,7 +1178,7 @@ def get_media_start_timecode_info(file_path: str, fps: float) -> tuple[int, str,
             "-show_entries", "format:stream",
             "-of", "json", file_path
         ]
-        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=8, **kwargs)
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", timeout=8, **kwargs)
         if res.returncode != 0:
             _MEDIA_TC_CACHE[cache_key] = default_res
             return default_res

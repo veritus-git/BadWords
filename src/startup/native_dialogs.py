@@ -405,7 +405,7 @@ def _macos_dialog(title, text, buttons, default=0):
     cmd.extend([str(text), str(title)])
     cmd.extend([str(b) for b in buttons])
 
-    res = subprocess.run(cmd, capture_output=True, text=True)
+    res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if res.returncode != 0:
         return None
     out = (res.stdout or "").strip()
@@ -432,7 +432,7 @@ def _linux_ask_choice(title, text, buttons, default=0, error=False):
         ]
         if len(buttons) >= 3:
             cmd.extend(["--extra-button", str(buttons[2])])
-        res = subprocess.run(cmd, capture_output=True, text=True)
+        res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
         out = (res.stdout or "").strip()
         if len(buttons) >= 3 and out == str(buttons[2]):
             return 2
@@ -461,7 +461,7 @@ def _linux_ask_choice(title, text, buttons, default=0, error=False):
                 "--yes-label", str(buttons[0]),
                 "--no-label", str(buttons[1]),
             ]
-        res = subprocess.run(cmd, capture_output=True, text=True)
+        res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if res.returncode == 0:
             return 0
         if res.returncode == 1:

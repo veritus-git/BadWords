@@ -212,6 +212,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 "-c:a", "pcm_s16le",
                 output_wav
             ]
+            # INVARIANT: Always decode FFmpeg stderr as UTF-8 with replacement (#016 Windows cp1252 crash).
             res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', **sp_kwargs)
             return res.returncode == 0 and os.path.isfile(output_wav) and os.path.getsize(output_wav) > 0
 
@@ -232,6 +233,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     "-c:a", "pcm_s16le",
                     part_path
                 ]
+                # INVARIANT: Always decode FFmpeg stderr as UTF-8 with replacement (#016 Windows cp1252 crash).
                 res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', **sp_kwargs)
                 if res.returncode != 0 or not os.path.isfile(part_path) or os.path.getsize(part_path) == 0:
                     log_error(f"Failed to extract audio part for {clip['path']}")
@@ -375,6 +377,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                         "-shortest",
                         part_path
                     ]
+                # INVARIANT: Always decode FFmpeg stderr as UTF-8 with replacement (#016 Windows cp1252 crash).
                 res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', **sp_kwargs)
                 if res.returncode == 0 and os.path.isfile(part_path) and os.path.getsize(part_path) > 0:
                     part_proxies.append(part_path)

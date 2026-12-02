@@ -1845,7 +1845,7 @@ def _detect_physical_cpu_cores() -> int:
         try:
             r = subprocess.run(
                 ["sysctl", "-n", "hw.physicalcpu"],
-                capture_output=True, text=True, timeout=2,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2,
             )
             if r.returncode == 0 and r.stdout.strip().isdigit():
                 phys = int(r.stdout.strip())

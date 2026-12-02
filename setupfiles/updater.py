@@ -257,7 +257,7 @@ def is_apple_silicon_host(sys_plat=None, machine=None, check_rosetta=True) -> bo
         try:
             r = subprocess.run(
                 ["sysctl", "-n", "sysctl.proc_translated"],
-                capture_output=True, text=True, timeout=2, **_sp_hidden_kwargs()
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2, **_sp_hidden_kwargs()
             )
             if r.returncode == 0 and r.stdout.strip() == "1":
                 return True
@@ -266,7 +266,7 @@ def is_apple_silicon_host(sys_plat=None, machine=None, check_rosetta=True) -> bo
         try:
             r2 = subprocess.run(
                 ["sysctl", "-n", "machdep.cpu.brand_string"],
-                capture_output=True, text=True, timeout=2, **_sp_hidden_kwargs()
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2, **_sp_hidden_kwargs()
             )
             if r2.returncode == 0 and "apple" in (r2.stdout or "").lower():
                 return True
@@ -1183,7 +1183,7 @@ def detect_nvidia_gpu():
                  "try{$g=Get-WmiObject Win32_VideoController -EA Stop "
                  "| Where-Object {$_.Name -like '*NVIDIA*'} "
                  "| Select-Object -First 1; if($g){'1'}else{'0'}}catch{'0'}"],
-                capture_output=True, text=True, timeout=10,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10,
                 **_sp_hidden_kwargs()
             )
             return r.stdout.strip() == "1"
@@ -1192,14 +1192,14 @@ def detect_nvidia_gpu():
     else:
         if shutil.which("lspci"):
             try:
-                r = subprocess.run(["lspci"], capture_output=True, text=True)
+                r = subprocess.run(["lspci"], capture_output=True, text=True, encoding="utf-8", errors="replace")
                 if "nvidia" in r.stdout.lower():
                     return True
             except Exception:
                 pass
         if shutil.which("lshw"):
             try:
-                r = subprocess.run(["lshw", "-C", "display"], capture_output=True, text=True)
+                r = subprocess.run(["lshw", "-C", "display"], capture_output=True, text=True, encoding="utf-8", errors="replace")
                 if "nvidia" in r.stdout.lower():
                     return True
             except Exception:
@@ -1225,7 +1225,7 @@ def _nvidia_driver_major():
     try:
         r = subprocess.run(
             [nvsmi, "--query-gpu=driver_version", "--format=csv,noheader"],
-            capture_output=True, text=True, timeout=6,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=6,
             **_sp_hidden_kwargs()
         )
         if r.returncode == 0 and r.stdout:
@@ -1789,7 +1789,7 @@ def main():
             info("No CUDA-capable NVIDIA GPU detected; removing legacy NVIDIA CUDA packages if present...")
             un = subprocess.run(
                 [venv_pip, "uninstall", "-y"] + remove_pkgs,
-                capture_output=True, text=True, **_sp_hidden_kwargs()
+                capture_output=True, text=True, encoding="utf-8", errors="replace", **_sp_hidden_kwargs()
             )
             if un.returncode != 0 and un.stderr:
                 warn(f"Non-fatal cleanup notice while removing legacy packages: {un.stderr.strip()[-240:]}")
@@ -1801,7 +1801,7 @@ def main():
 
         info(f"Checking/upgrading ASR v2 and core dependencies ({', '.join(upgrade_pkgs)})...")
         r = subprocess.run([venv_pip, "install", "--upgrade"] + upgrade_pkgs,
-                           capture_output=True, text=True, **_sp_hidden_kwargs())
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", **_sp_hidden_kwargs())
         for line in r.stdout.splitlines():
             if "Requirement already" not in line:
                 info(line)
@@ -1850,7 +1850,7 @@ def main():
                 if "symbol not found" in qt_err or "_os_sync_wait_on_address" in qt_err or "built for macos" in qt_err:
                     subprocess.run(
                         [venv_pip, "uninstall", "-y", "PySide6", "PySide6-Essentials", "PySide6-Addons", "shiboken6"],
-                        capture_output=True, text=True, **_sp_hidden_kwargs()
+                        capture_output=True, text=True, encoding="utf-8", errors="replace", **_sp_hidden_kwargs()
                     )
                     pyside_spec = "PySide6<6.10"
             pip_retry = [

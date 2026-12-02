@@ -133,7 +133,7 @@ class TranscriptionMixin:
         try:
             import platform, subprocess
             if platform.system() == "Darwin":
-                res = subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True)
+                res = subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, encoding="utf-8", errors="replace")
                 return int(res.stdout.strip()) / (1024**3)
             elif platform.system() == "Windows":
                 # Prefer in-process Win32 API to avoid any console window flash
@@ -167,7 +167,7 @@ class TranscriptionMixin:
                     }
                     sp_kwargs["startupinfo"].dwFlags |= getattr(subprocess, 'STARTF_USESHOWWINDOW', 1)
                     sp_kwargs["startupinfo"].wShowWindow = getattr(subprocess, 'SW_HIDE', 0)
-                res = subprocess.run(["wmic", "computersystem", "get", "TotalPhysicalMemory"], capture_output=True, text=True, **sp_kwargs)
+                res = subprocess.run(["wmic", "computersystem", "get", "TotalPhysicalMemory"], capture_output=True, text=True, encoding="utf-8", errors="replace", **sp_kwargs)
                 lines = res.stdout.strip().split('\n')
                 if len(lines) > 1:
                     return int(lines[1].strip()) / (1024**3)
@@ -220,9 +220,9 @@ class TranscriptionMixin:
                             mem_free = int(line.split()[1]) / (1024**2)
                 return mem_avail if mem_avail is not None else mem_free
             elif sys_name == "Darwin":
-                ps_res = subprocess.run(["sysctl", "-n", "hw.pagesize"], capture_output=True, text=True, timeout=2)
+                ps_res = subprocess.run(["sysctl", "-n", "hw.pagesize"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2)
                 page_size = int(ps_res.stdout.strip()) if ps_res.returncode == 0 and ps_res.stdout.strip().isdigit() else 4096
-                vm_res = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=2)
+                vm_res = subprocess.run(["vm_stat"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2)
                 if vm_res.returncode == 0:
                     avail_pages = 0
                     for line in vm_res.stdout.splitlines():
@@ -394,7 +394,7 @@ except Exception as e:
                 kwargs["startupinfo"].wShowWindow = getattr(subprocess, 'SW_HIDE', 0)
             res = subprocess.run(
                 [python_exe, "-c", probe_script],
-                capture_output=True, text=True, timeout=10,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10,
                 env=env,
                 **kwargs
             )
@@ -446,7 +446,7 @@ except Exception as e:
                 kwargs["startupinfo"].wShowWindow = getattr(subprocess, 'SW_HIDE', 0)
             result = subprocess.run(
                 [python_exe, "-c", probe_script],
-                capture_output=True, text=True, timeout=15,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15,
                 env=env,
                 **kwargs,
             )
@@ -506,6 +506,25 @@ except Exception as e:
             return cpu_choice
 
         return cpu_choice
+
+    def prewarm_backend_cache(self, raw_device: str = "auto") -> tuple:
+        """Resolves and caches ASR backend off the GUI thread (called by InitThread / background probe)."""
+        key = str(raw_device or "auto").strip().lower() or "auto"
+        res = self.resolve_transcription_backend(key)
+        cache = getattr(self, "_prewarmed_backend_cache", None)
+        if not isinstance(cache, dict):
+            cache = {}
+            self._prewarmed_backend_cache = cache
+        cache[key] = res
+        return res
+
+    def get_cached_transcription_backend(self, raw_device: str = "auto"):
+        """Returns cached (backend, mode) tuple if already prewarmed, else None (zero subprocesses)."""
+        key = str(raw_device or "auto").strip().lower() or "auto"
+        cache = getattr(self, "_prewarmed_backend_cache", None)
+        if isinstance(cache, dict) and key in cache:
+            return cache[key]
+        return None
 
     def _ensure_proc_tracking(self):
         if not hasattr(self, "_proc_lock") or self._proc_lock is None:

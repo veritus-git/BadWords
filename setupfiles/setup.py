@@ -359,7 +359,7 @@ def _find_compatible_system_python():
             for ver_flag in ["-3.12", "-3.11", "-3.10"]:
                 try:
                     r = subprocess.run([py_launcher, ver_flag, "-c", "import sys; print(sys.executable)"],
-                                       capture_output=True, text=True, timeout=3)
+                                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3)
                     if r.returncode == 0:
                         cand = r.stdout.strip()
                         if cand and os.path.isfile(cand) and _is_py_compatible(cand):
@@ -543,7 +543,7 @@ def _nvidia_driver_major_cli():
         try:
             r = subprocess.run(
                 [nvsmi, "--query-gpu=driver_version", "--format=csv,noheader"],
-                capture_output=True, text=True, timeout=6, **_sp_hidden_kwargs()
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=6, **_sp_hidden_kwargs()
             )
             if r.returncode == 0 and r.stdout:
                 first = r.stdout.strip().splitlines()[0].strip()
@@ -669,13 +669,13 @@ def _is_apple_silicon_host(sys_plat=None, machine=None, check_rosetta=True):
         return True
     if check_rosetta and machine is None and sys_plat is None:
         try:
-            r = subprocess.run(["sysctl", "-n", "sysctl.proc_translated"], capture_output=True, text=True, timeout=2)
+            r = subprocess.run(["sysctl", "-n", "sysctl.proc_translated"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2)
             if r.returncode == 0 and r.stdout.strip() == "1":
                 return True
         except Exception:
             pass
         try:
-            r2 = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True, timeout=2)
+            r2 = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2)
             if r2.returncode == 0 and "apple" in (r2.stdout or "").lower():
                 return True
         except Exception:
@@ -1382,7 +1382,7 @@ def readline_with_esc(show_cursor=True):
                                      ["xsel", "--clipboard", "--output"]):
                             try:
                                 res = subprocess.run(_cmd, capture_output=True,
-                                                     text=True, timeout=2)
+                                                     text=True, encoding="utf-8", errors="replace", timeout=2)
                                 if res.returncode == 0 and res.stdout:
                                     clip_txt = res.stdout
                                     break
@@ -1738,7 +1738,7 @@ def get_latest_tag(force_main=False):
         _hdrs = ["-H", f"User-Agent: {UA}", "-H", "Accept: application/vnd.github+json"]
         if shutil.which("curl"):
             r = _sp.run(["curl", "-fsSL", "--max-time", "15"] + _hdrs + [GH_API],
-                        capture_output=True, text=True)
+                        capture_output=True, text=True, encoding="utf-8", errors="replace")
             if r.returncode == 0 and r.stdout:
                 data = json.loads(r.stdout)
                 tag  = data.get("tag_name", "")
@@ -1784,7 +1784,7 @@ def fetch_git_branches():
     if shutil.which("curl"):
         try:
             r = subprocess.run(["curl", "-fsSL", "--max-time", "10", "-H", f"User-Agent: {UA}", GH_BRANCHES],
-                               capture_output=True, text=True)
+                               capture_output=True, text=True, encoding="utf-8", errors="replace")
             if r.returncode == 0 and r.stdout:
                 data = json.loads(r.stdout)
                 if isinstance(data, list):
@@ -1849,7 +1849,7 @@ def fetch_git_releases():
         if shutil.which("curl"):
             try:
                 r = subprocess.run(["curl", "-fsSL", "--max-time", "10", "-H", f"User-Agent: {UA}", url],
-                                   capture_output=True, text=True)
+                                   capture_output=True, text=True, encoding="utf-8", errors="replace")
                 if r.returncode == 0 and r.stdout:
                     parsed = parse_releases_metadata(json.loads(r.stdout), source=source)
                     if parsed:
@@ -2071,7 +2071,7 @@ def _detect_resolve_edition_info():
                     try:
                         cmd = ["powershell", "-NoProfile", "-NonInteractive", "-Command",
                                f"(Get-Item -LiteralPath '{exe_path}').VersionInfo.ProductVersion"]
-                        res = subprocess.run(cmd, capture_output=True, text=True, timeout=3, **_sp_hidden_kwargs())
+                        res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3, **_sp_hidden_kwargs())
                         if res.returncode == 0 and res.stdout.strip():
                             info["version"] = res.stdout.strip()
                     except Exception:
@@ -2080,7 +2080,7 @@ def _detect_resolve_edition_info():
                     try:
                         cmd = ["powershell", "-NoProfile", "-NonInteractive", "-Command",
                                f"(Get-Item -LiteralPath '{exe_path}').VersionInfo.ProductName"]
-                        res = subprocess.run(cmd, capture_output=True, text=True, timeout=3, **_sp_hidden_kwargs())
+                        res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3, **_sp_hidden_kwargs())
                         if res.returncode == 0 and res.stdout.strip():
                             prod_name = res.stdout.strip()
                             info["edition"] = "Studio" if "Studio" in prod_name else "Free"
@@ -2144,7 +2144,7 @@ def _detect_resolve_edition_info():
                 # Check resolve -v output
                 if info["edition"] != "Studio" or not info["version"]:
                     try:
-                        res = subprocess.run([resolve_bin, "-v"], capture_output=True, text=True, timeout=2)
+                        res = subprocess.run([resolve_bin, "-v"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2)
                         out = (res.stdout or "") + " " + (res.stderr or "")
                         if "studio" in out.lower():
                             info["edition"] = "Studio"
@@ -3026,7 +3026,7 @@ def option_install_update(force_main=False, preset_path=None, title="── Stan
                      "try{$g=Get-WmiObject Win32_VideoController -EA Stop "
                      "| Where-Object {$_.Name -like '*NVIDIA*'} "
                      "| Select-Object -First 1; if($g){'1'}else{'0'}}catch{'0'}"],
-                    capture_output=True, text=True, timeout=15
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15
                 )
                 has_nvidia_hw = r.stdout.strip() == "1"
             except Exception as e:
@@ -3034,10 +3034,10 @@ def option_install_update(force_main=False, preset_path=None, title="── Stan
         else:
             # Linux/macOS: use lspci / lshw
             if shutil.which("lspci"):
-                r = subprocess.run(["lspci"], capture_output=True, text=True)
+                r = subprocess.run(["lspci"], capture_output=True, text=True, encoding="utf-8", errors="replace")
                 has_nvidia_hw = "nvidia" in r.stdout.lower()
             if not has_nvidia_hw and shutil.which("lshw"):
-                r = subprocess.run(["lshw", "-C", "display"], capture_output=True, text=True)
+                r = subprocess.run(["lshw", "-C", "display"], capture_output=True, text=True, encoding="utf-8", errors="replace")
                 has_nvidia_hw = "nvidia" in r.stdout.lower()
 
         drv_major = _nvidia_driver_major_cli() if has_nvidia_hw else None
@@ -3546,7 +3546,7 @@ def option_install_update(force_main=False, preset_path=None, title="── Stan
                 sp = Spinner(label).start()
             r = subprocess.run(
                 [venv_py, "-m", "pip", "--no-cache-dir"] + list(args),
-                capture_output=True, text=True, **_sp_hidden_kwargs()
+                capture_output=True, text=True, encoding="utf-8", errors="replace", **_sp_hidden_kwargs()
             )
             ok = r.returncode == 0
             if sp:
@@ -4170,7 +4170,7 @@ def option_move():
                 sp_ps = Spinner("Fixing PySide6 DLL paths (Windows)").start()
                 r = subprocess.run(
                     [venv_py, "-m", "pip", "install", "--force-reinstall", "PySide6", "-q"],
-                    capture_output=True, text=True)
+                    capture_output=True, text=True, encoding="utf-8", errors="replace")
                 sp_ps.done(ok=r.returncode == 0)
                 if r.returncode != 0:
                     log_warn("PySide6 re-install failed — app may not start correctly.")
@@ -4190,7 +4190,7 @@ def option_move():
         def _pip(label, *args):
             sp = Spinner(label).start()
             r = subprocess.run([venv_py, "-m", "pip"] + list(args),
-                               capture_output=True, text=True, **_sp_hidden_kwargs())
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", **_sp_hidden_kwargs())
             sp.done(ok=r.returncode == 0)
             if r.returncode != 0:
                 for ln in (r.stderr or "").splitlines()[-8:]:
