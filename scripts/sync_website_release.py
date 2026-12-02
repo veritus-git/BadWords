@@ -162,7 +162,10 @@ def sync_all(version: str, iso_date: str, fetch_sizes: bool, bump_cache: str):
     sizes = extract_asset_sizes_mb(rel_json)
 
     # 1. Update HTML version strings, dates, binary sizes, and cache-busters
-    _ver_core_re = re.compile(r"\b4\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?(?![\w.])")
+    # Match both "4.1.2" and "v4.1.2" (even before sentence-ending periods like "to v4.1.2.")
+    _ver_core_re = re.compile(
+        r"(?:(?<=v)|(?<![A-Za-z0-9_.]))4\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?(?![A-Za-z0-9_]|\.\d)"
+    )
     _svg_path_re = re.compile(r'(\sd="[^"]*")')
 
     class _VerRe:

@@ -556,7 +556,7 @@
       }
 
       const currentAttrEl = document.querySelector('[data-bw-version]');
-      const currentVer = currentAttrEl ? currentAttrEl.getAttribute('data-bw-version') : '4.1.2';
+      const currentVer = currentAttrEl ? currentAttrEl.getAttribute('data-bw-version') : '4.2.0';
       if (!isNewerVer(latestVer, currentVer)) return;
 
       // Update version labels anywhere marked with data-bw-version
