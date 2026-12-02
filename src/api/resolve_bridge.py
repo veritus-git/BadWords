@@ -48,7 +48,7 @@ class ResolveBridgeClient:
     """Client for file-based IPC mailbox bridge to DaVinci Resolve Lua runner."""
 
     def __init__(self, install_dir: Optional[Union[str, Path]] = None):
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._counter = 0
         self.install_dir = Path(install_dir) if install_dir else self._discover_install_dir()
         self.mailbox_dir = self._get_mailbox_dir(self.install_dir)
@@ -219,27 +219,96 @@ class ResolveBridgeClient:
         return f"return {{ id = \"{req_id}\", body = [{eq}[{body_json}]{eq}] }}\n"
 
     @staticmethod
-    def _extract_pref_value(text: str, key: str) -> Optional[str]:
-        """Extracts the value of `key = "..."` assignments from Fusion.prefs text."""
+    def _extract_badwords_bridge_block(text: str) -> str:
+        """
+        Extracts the contents of the `BadWordsBridge = { ... }` table from Fusion.prefs
+        so Ack/Response lookups cannot match unrelated Fusion preference keys.
+        """
+        if not text:
+            return ""
+        n = len(text)
+        best_block = ""
+        idx = 0
+        while idx < n:
+            pos = text.find("BadWordsBridge", idx)
+            if pos == -1:
+                break
+            # Check left boundary (either bare key or quoted ["BadWordsBridge"])
+            left_ok = (pos == 0) or (not (text[pos - 1].isalnum() or text[pos - 1] == "_"))
+            if not left_ok:
+                idx = pos + 14
+                continue
+
+            cur = pos + 14
+            # Skip optional closing quote/bracket if ["BadWordsBridge"]
+            while cur < n and text[cur] in ('"', "'", "]"):
+                cur += 1
+            while cur < n and text[cur].isspace():
+                cur += 1
+            if cur >= n or text[cur] != "=":
+                idx = pos + 14
+                continue
+            cur += 1
+            while cur < n and text[cur].isspace():
+                cur += 1
+            if cur >= n or text[cur] != "{":
+                idx = pos + 14
+                continue
+
+            # Parse balanced braces while respecting Lua string literals
+            depth = 0
+            in_str = None
+            escaped = False
+            start_brace = cur
+            while cur < n:
+                ch = text[cur]
+                if in_str is not None:
+                    if escaped:
+                        escaped = False
+                    elif ch == "\\":
+                        escaped = True
+                    elif ch == in_str:
+                        in_str = None
+                else:
+                    if ch in ('"', "'"):
+                        in_str = ch
+                    elif ch == "{":
+                        depth += 1
+                    elif ch == "}":
+                        depth -= 1
+                        if depth == 0:
+                            best_block = text[start_brace + 1:cur]
+                            break
+                cur += 1
+            idx = cur + 1
+        return best_block
+
+    @classmethod
+    def _extract_pref_value(cls, text: str, key: str) -> Optional[str]:
+        """Extracts the value of `key = "..."` assignments from the BadWordsBridge table in Fusion.prefs."""
+        block = cls._extract_badwords_bridge_block(text)
+        if not block:
+            return None
+
         needle = f'{key} = "'
         result = None
         offset = 0
-        text_len = len(text)
+        text_len = len(block)
         needle_len = len(needle)
 
         while offset < text_len:
-            pos = text.find(needle, offset)
+            pos = block.find(needle, offset)
             if pos == -1:
                 break
             # Boundary check: preceding character must not be alphanumeric or underscore
-            if pos > 0 and (text[pos - 1].isalnum() or text[pos - 1] == '_'):
+            if pos > 0 and (block[pos - 1].isalnum() or block[pos - 1] == '_'):
                 offset = pos + needle_len
                 continue
 
             start = pos + needle_len
-            end = text.find('"', start)
+            end = block.find('"', start)
             if end != -1:
-                result = text[start:end]
+                result = block[start:end]
                 offset = end + 1
             else:
                 break
@@ -408,51 +477,76 @@ class ResolveBridgeClient:
         body_json = json.dumps(payload, ensure_ascii=False)
         lua_content = self._encode_request(req_id, body_json)
 
+        def _write_request_atomic(content_str: str):
+            try:
+                with open(self.request_tmp, "w", encoding="utf-8") as f:
+                    f.write(content_str)
+                self.request_tmp.replace(self.request_file)
+            except Exception as e:
+                raise IOError(f"Failed to write mailbox request: {e}")
+
         with self._lock:
             try:
                 # 1. Atomically write request.lua
-                try:
-                    with open(self.request_tmp, "w", encoding="utf-8") as f:
-                        f.write(lua_content)
-                    self.request_tmp.replace(self.request_file)
-                except Exception as e:
-                    raise IOError(f"Failed to write mailbox request: {e}")
+                _write_request_atomic(lua_content)
 
                 # 2. Poll Fusion.prefs for Response or Ack
                 deadline = time.time() + timeout_secs
                 poll_interval = 0.035
                 acked = False
+                retried = False
+                req_missing_since: Optional[float] = None
+                retry_grace = min(0.5, max(0.15, timeout_secs * 0.30))
 
                 while time.time() < deadline:
                     time.sleep(poll_interval)
+                    content = ""
                     try:
-                        if not prefs_path.is_file():
-                            continue
-                        content = self._read_file_shared(prefs_path)
+                        if prefs_path.is_file():
+                            content = self._read_file_shared(prefs_path)
                     except Exception:
-                        continue
+                        content = ""
 
-                    if not content:
-                        continue
+                    if content:
+                        # Check for Response first
+                        resp_val = self._extract_pref_value(content, "Response")
+                        if resp_val and resp_val.startswith(f"{req_id}:"):
+                            b64_part = resp_val[len(req_id) + 1:]
+                            try:
+                                decoded_bytes = base64.b64decode(b64_part)
+                                json_str = decoded_bytes.decode("utf-8", errors="replace")
+                                json_str = self._decode_response_string(json_str)
+                                return json.loads(json_str)
+                            except Exception as e:
+                                raise ValueError(f"Failed to parse bridge response: {e}")
 
-                    # Check for Response first
-                    resp_val = self._extract_pref_value(content, "Response")
-                    if resp_val and resp_val.startswith(f"{req_id}:"):
-                        b64_part = resp_val[len(req_id) + 1:]
-                        try:
-                            decoded_bytes = base64.b64decode(b64_part)
-                            json_str = decoded_bytes.decode("utf-8", errors="replace")
-                            json_str = self._decode_response_string(json_str)
-                            return json.loads(json_str)
-                        except Exception as e:
-                            raise ValueError(f"Failed to parse bridge response: {e}")
+                        # Check for Ack and grant full execution budget once Resolve picks up the request
+                        if not acked:
+                            ack_val = self._extract_pref_value(content, "Ack")
+                            if ack_val == req_id:
+                                acked = True
+                                req_missing_since = None
+                                deadline = max(deadline, time.time() + max(timeout_secs, 6.0))
 
-                    # Check for Ack and grant full execution budget once Resolve picks up the request
-                    if not acked:
-                        ack_val = self._extract_pref_value(content, "Ack")
-                        if ack_val == req_id:
-                            acked = True
-                            deadline = max(deadline, time.time() + max(timeout_secs, 6.0))
+                    # Single clean retry if request.lua vanished without receiving Ack
+                    if not acked and not retried:
+                        if self.request_file.exists():
+                            req_missing_since = None
+                        else:
+                            now = time.time()
+                            if req_missing_since is None:
+                                req_missing_since = now
+                            elif (now - req_missing_since) >= retry_grace:
+                                retried = True
+                                req_missing_since = None
+                                req_id = self._next_request_id()
+                                lua_content = self._encode_request(req_id, body_json)
+                                _write_request_atomic(lua_content)
+                                deadline = max(deadline, time.time() + max(timeout_secs, 0.75))
+                                log_warn(
+                                    f"Bridge request '{func_name}' disappeared without Ack; "
+                                    f"performing single clean retry (id={req_id})."
+                                )
 
                 # Timeout expired
                 if acked:

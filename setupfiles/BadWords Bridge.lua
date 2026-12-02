@@ -347,31 +347,33 @@ end
 -- 4. Bridge Response Helpers
 -- ---------------------------------------------------------------------------
 local function bridge_write(key, value)
-    if not fu then return end
+    if not fu then return false end
     for _ = 1, 5 do
-        local ok = pcall(function()
+        local ok, saved = pcall(function()
             fu:SetPrefs(key, value)
-            fu:SavePrefs()
+            return fu:SavePrefs()
         end)
-        if ok then return end
+        if ok and saved then return true end
         bmd.wait(0.05)
     end
+    return false
 end
 
 local function bridge_ack(id)
-    if not fu then return end
+    if not fu then return false end
     for _ = 1, 5 do
-        local ok = pcall(function()
+        local ok, saved = pcall(function()
             fu:SetPrefs("Global.BadWordsBridge.Ack", id)
-            fu:SavePrefs()
+            return fu:SavePrefs()
         end)
-        if ok then return end
+        if ok and saved then return true end
         bmd.wait(0.05)
     end
+    return false
 end
 
 local function bridge_respond(id, body_table)
-    if not fu then return end
+    if not fu then return false end
     local body_json = json.encode(body_table or {})
     -- Escape non-ASCII bytes as \\uE0xx markers for ASCII safety
     local safe = body_json:gsub("[\128-\255]", function(c)
@@ -379,14 +381,15 @@ local function bridge_respond(id, body_table)
     end)
     local resp_str = id .. ":" .. base64_encode(safe)
     for _ = 1, 5 do
-        local ok = pcall(function()
+        local ok, saved = pcall(function()
             fu:SetPrefs("Global.BadWordsBridge.Ack", id)
             fu:SetPrefs("Global.BadWordsBridge.Response", resp_str)
-            fu:SavePrefs()
+            return fu:SavePrefs()
         end)
-        if ok then return end
+        if ok and saved then return true end
         bmd.wait(0.05)
     end
+    return false
 end
 
 -- ---------------------------------------------------------------------------
@@ -667,8 +670,7 @@ handlers.RenderAudio = function(req)
         end
     end
 
-    -- Configure Render Settings for WAV Audio
-    proj:DeleteAllRenderJobs()
+    -- Configure Render Settings for WAV Audio (Decision 6A: never delete other user render jobs)
     pcall(function() proj:LoadRenderPreset("Audio Only") end)
     local r_settings = {
         TargetDir = export_path,
@@ -724,7 +726,8 @@ handlers.RenderAudio = function(req)
         end
     end
 
-    -- Restore render range and return to edit page
+    -- Restore render range, remove only BadWords job (Decision 6A), and return to edit page
+    pcall(function() proj:DeleteRenderJob(job_id) end)
     pcall(function() proj:SetRenderSettings({ SelectAllFrames = 1 }) end)
     pcall(function() res_app:OpenPage("edit") end)
 
@@ -804,10 +807,106 @@ handlers.CheckComplexVideo = function(req)
     return { ok = true, is_complex = false }
 end
 
+local function is_audio_format_or_codec(fmt_val, codec_val)
+    local f = tostring(fmt_val or ""):lower()
+    local c = tostring(codec_val or ""):lower()
+    local audio_tokens = { "wav", "mp3", "aac", "flac", "aiff", "m4a", "ogg", "lpcm", "pcm" }
+    if f:find("audio") or c:find("audio") then
+        return true
+    end
+    for _, tok in ipairs(audio_tokens) do
+        if f == tok or c == tok then
+            return true
+        end
+    end
+    return false
+end
+
+local function load_video_render_preset(proj)
+    local ok_p, presets_raw = pcall(function() return proj:GetRenderPresetList() end)
+    if not ok_p or type(presets_raw) ~= "table" then
+        return nil
+    end
+
+    local names = {}
+    for _, item in ipairs(presets_raw) do
+        local pname = nil
+        if type(item) == "string" then
+            pname = item
+        elseif type(item) == "table" then
+            pname = item.Name or item.name or item.PresetName
+        end
+        if type(pname) == "string" and pname ~= "" then
+            table.insert(names, pname)
+        end
+    end
+    if #names == 0 then
+        for _, item in pairs(presets_raw) do
+            local pname = nil
+            if type(item) == "string" then
+                pname = item
+            elseif type(item) == "table" then
+                pname = item.Name or item.name or item.PresetName
+            end
+            if type(pname) == "string" and pname ~= "" then
+                table.insert(names, pname)
+            end
+        end
+    end
+
+    local function is_non_video_preset(name)
+        local low = tostring(name):lower()
+        return low:find("audio") or low:find("xml") or low:find("aaf")
+            or low:find("wav") or low:find("mp3") or low:find("aac") or low:find("flac")
+    end
+
+    local chosen = nil
+    local preferred = { "custom export", "h.264 master", "h.265 master", "prores" }
+    for _, target in ipairs(preferred) do
+        for _, pname in ipairs(names) do
+            if pname:lower() == target then
+                chosen = pname
+                break
+            end
+        end
+        if chosen then break end
+    end
+
+    if not chosen then
+        for _, pname in ipairs(names) do
+            if not is_non_video_preset(pname) and pname:lower():find("prores") then
+                chosen = pname
+                break
+            end
+        end
+    end
+
+    if not chosen then
+        for _, pname in ipairs(names) do
+            if not is_non_video_preset(pname) then
+                chosen = pname
+                break
+            end
+        end
+    end
+
+    if chosen then
+        pcall(function() return proj:LoadRenderPreset(chosen) end)
+    end
+    return chosen
+end
+
 local function collect_video_proxy_candidates(proj)
-    -- Clear any previous "Audio Only" preset left over from RenderAudio and switch to Single Clip mode
-    pcall(function() proj:LoadRenderPreset("Custom") end)
+    -- Clear any previous "Audio Only" preset left over from RenderAudio, switch to Single Clip mode,
+    -- and explicitly enable video-only output BEFORE querying/setting format and codec.
+    load_video_render_preset(proj)
     pcall(function() proj:SetCurrentRenderMode(1) end)
+    local ok_rs_call, ok_rs_res = pcall(function()
+        return proj:SetRenderSettings({ ExportVideo = true, ExportAudio = false })
+    end)
+    if not ok_rs_call or ok_rs_res == false then
+        print("[BadWords Bridge] Warning: initial SetRenderSettings(ExportVideo=true) returned false")
+    end
 
     local fmts = {}
     pcall(function() fmts = proj:GetRenderFormats() or {} end)
@@ -836,7 +935,7 @@ local function collect_video_proxy_candidates(proj)
     for k, v in pairs(fmts) do
         local ks = tostring(k):lower()
         local vs = tostring(v):lower()
-        if not ks:find("audio") and vs ~= "wav" and vs ~= "mp3" and vs ~= "flac" and vs ~= "dpx" and vs ~= "exr" and vs ~= "tif" and vs ~= "tiff" and vs ~= "png" and vs ~= "jpg" and vs ~= "jpeg" then
+        if not ks:find("audio") and vs ~= "wav" and vs ~= "mp3" and vs ~= "aac" and vs ~= "flac" and vs ~= "aiff" and vs ~= "m4a" and vs ~= "ogg" and vs ~= "dpx" and vs ~= "exr" and vs ~= "tif" and vs ~= "tiff" and vs ~= "png" and vs ~= "jpg" and vs ~= "jpeg" then
             push_fmt(k, v)
         end
     end
@@ -955,7 +1054,6 @@ local function queue_and_start_video_proxy_render(proj, req)
     if not current_tl then return nil, "Timeline not found" end
 
     pcall(function() res_app:OpenPage("deliver") end)
-    pcall(function() proj:DeleteAllRenderJobs() end)
 
     local candidates = collect_video_proxy_candidates(proj)
     if #candidates == 0 then
@@ -983,13 +1081,26 @@ local function queue_and_start_video_proxy_render(proj, req)
         local pair_key = tostring(cand.fmt_arg or "") .. "::" .. tostring(cand.codec_id or "")
         local desc_key = tostring(cand.desc or "")
         if not skip_pairs[pair_key] and not skip_descs[desc_key] then
+            pcall(function() proj:SetCurrentRenderMode(1) end)
+            pcall(function() proj:SetRenderSettings({ ExportVideo = true, ExportAudio = false }) end)
             local ok_call, ok_set = pcall(function()
                 return proj:SetCurrentRenderFormatAndCodec(cand.fmt_arg, cand.codec_id)
             end)
-            if ok_call and (ok_set == true or ok_set == 1) then
+            local format_valid = (ok_call and (ok_set == true or ok_set == 1))
+            if format_valid then
+                local fc_ok, cur_fc = pcall(function() return proj:GetCurrentRenderFormatAndCodec() end)
+                if fc_ok and type(cur_fc) == "table" then
+                    local cur_f = cur_fc.format or cur_fc.Format or ""
+                    local cur_c = cur_fc.codec or cur_fc.Codec or ""
+                    if is_audio_format_or_codec(cur_f, cur_c) then
+                        print("[BadWords Bridge] Rejecting audio render format/codec: " .. tostring(cur_f) .. "/" .. tostring(cur_c))
+                        format_valid = false
+                    end
+                end
+            end
+            if format_valid then
                 attempts = attempts + 1
                 for _, use_scaled in ipairs({ true, false }) do
-                    pcall(function() proj:DeleteAllRenderJobs() end)
                     local r_settings = {
                         TargetDir = export_path,
                         CustomName = unique_id,
@@ -1002,35 +1113,48 @@ local function queue_and_start_video_proxy_render(proj, req)
                         r_settings.FormatWidth = 640
                         r_settings.FormatHeight = 360
                     end
-                    pcall(function() proj:SetRenderSettings(r_settings) end)
-                    local job_id = proj:AddRenderJob()
-                    if job_id and job_id ~= "" then
-                        local started = false
-                        local ok_s, res_s = pcall(function() return proj:StartRendering(job_id) end)
-                        if ok_s and (res_s == true or res_s == 1) then
-                            started = true
+                    local ok_rs_call, ok_rs_res = pcall(function() return proj:SetRenderSettings(r_settings) end)
+                    if not ok_rs_call or ok_rs_res == false then
+                        last_err = "SetRenderSettings rejected video proxy settings (format=" .. tostring(cand.fmt_arg) .. ", codec=" .. tostring(cand.codec_id) .. ")"
+                    else
+                        local fc2_ok, cur_fc2 = pcall(function() return proj:GetCurrentRenderFormatAndCodec() end)
+                        local still_audio = false
+                        if fc2_ok and type(cur_fc2) == "table" then
+                            still_audio = is_audio_format_or_codec(cur_fc2.format or cur_fc2.Format or "", cur_fc2.codec or cur_fc2.Codec or "")
+                        end
+                        if still_audio then
+                            last_err = "Resolve reverted render format to audio before AddRenderJob"
                         else
-                            local ok_s2, res_s2 = pcall(function() return proj:StartRendering() end)
-                            if ok_s2 and (res_s2 == true or res_s2 == 1) then
-                                started = true
+                            local job_id = proj:AddRenderJob()
+                            if job_id and job_id ~= "" then
+                                local started = false
+                                local ok_s, res_s = pcall(function() return proj:StartRendering(job_id) end)
+                                if ok_s and (res_s == true or res_s == 1) then
+                                    started = true
+                                else
+                                    local ok_s2, res_s2 = pcall(function() return proj:StartRendering() end)
+                                    if ok_s2 and (res_s2 == true or res_s2 == 1) then
+                                        started = true
+                                    end
+                                end
+                                if started then
+                                    print("[BadWords Bridge] Video proxy started: format=" .. tostring(cand.fmt_arg) .. " codec=" .. tostring(cand.codec_id) .. " desc=" .. desc_key .. " scaled=" .. tostring(use_scaled))
+                                    return {
+                                        job_id = job_id,
+                                        export_path = export_path,
+                                        unique_id = unique_id,
+                                        format = tostring(cand.fmt_arg or ""),
+                                        codec = tostring(cand.codec_id or ""),
+                                        desc = desc_key,
+                                        ext = tostring(cand.ext or ""),
+                                    }, nil
+                                end
+                                pcall(function() proj:DeleteRenderJob(job_id) end)
+                                last_err = "Resolve refused to start video render (format=" .. tostring(cand.fmt_arg) .. ", codec=" .. tostring(cand.codec_id) .. ")"
+                            else
+                                last_err = "Failed to add video render job (format=" .. tostring(cand.fmt_arg) .. ", codec=" .. tostring(cand.codec_id) .. ")"
                             end
                         end
-                        if started then
-                            print("[BadWords Bridge] Video proxy started: format=" .. tostring(cand.fmt_arg) .. " codec=" .. tostring(cand.codec_id) .. " desc=" .. desc_key .. " scaled=" .. tostring(use_scaled))
-                            return {
-                                job_id = job_id,
-                                export_path = export_path,
-                                unique_id = unique_id,
-                                format = tostring(cand.fmt_arg or ""),
-                                codec = tostring(cand.codec_id or ""),
-                                desc = desc_key,
-                                ext = tostring(cand.ext or ""),
-                            }, nil
-                        end
-                        pcall(function() proj:DeleteRenderJob(job_id) end)
-                        last_err = "Resolve refused to start video render (format=" .. tostring(cand.fmt_arg) .. ", codec=" .. tostring(cand.codec_id) .. ")"
-                    else
-                        last_err = "Failed to add video render job (format=" .. tostring(cand.fmt_arg) .. ", codec=" .. tostring(cand.codec_id) .. ")"
                     end
                 end
                 if attempts >= max_attempts then
@@ -1966,7 +2090,12 @@ print("=======================================================")
 -- Ensure single active Bridge instance so reloading Bridge replaces any previous loop cleanly
 local bridge_instance_id = "inst_1"
 pcall(function()
+    local t = (os and os.time and os.time()) or 0
     local c = (os and os.clock and os.clock()) or 0
+    if math and math.randomseed then
+        math.randomseed(t + math.floor(c * 1000000))
+        if math.random then math.random(); math.random() end
+    end
     local r = (math and math.random and math.random(100000, 999999)) or 123456
     bridge_instance_id = tostring(math.floor(c * 1000)) .. "_" .. tostring(r)
 end)
@@ -1974,12 +2103,12 @@ end)
 -- Combine startup status + instance token into a single Fusion SavePrefs call
 if fu then
     for _ = 1, 5 do
-        local ok_s = pcall(function()
+        local ok_s, saved_s = pcall(function()
             fu:SetPrefs("Global.BadWordsBridge.Instance", bridge_instance_id)
             fu:SetPrefs("Global.BadWordsBridge.Status", "Online")
-            fu:SavePrefs()
+            return fu:SavePrefs()
         end)
-        if ok_s then break end
+        if ok_s and saved_s then break end
         bmd.wait(0.05)
     end
 end
@@ -2033,15 +2162,25 @@ while not quitServer do
     end
 
     if active_req_file then
-        local chunk = loadfile(active_req_file)
         local ok, req = false, nil
-        if chunk then
-            ok, req = pcall(chunk)
+        for attempt = 1, 3 do
+            local chunk = loadfile(active_req_file)
+            if chunk then
+                local call_ok, call_res = pcall(chunk)
+                if call_ok and type(call_res) == "table" and type(call_res.id) == "string" then
+                    ok = true
+                    req = call_res
+                    break
+                end
+            end
+            if attempt < 3 then
+                bmd.wait(0.02)
+            end
         end
-        -- Consume request file immediately so subsequent requests written by client are never deleted
-        pcall(function() os.remove(active_req_file) end)
 
         if ok and type(req) == "table" and type(req.id) == "string" then
+            -- Delete request.lua only after successfully reading a valid request table
+            pcall(function() os.remove(active_req_file) end)
             if req.id == last_request_id then
                 -- Request has already been processed; wait for next request
                 bmd.wait(0.025)

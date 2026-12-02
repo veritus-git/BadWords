@@ -2507,28 +2507,14 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
         Export the source timeline as .drt for bundling into .bws.
         Returns the path to the exported .drt file, or None on failure.
         """
-        if not self.resolve_handler:
+        if not self.resolve_handler or not timeline_name:
             return None
         try:
-            target_tl = None
-            count = self.resolve_handler.project.GetTimelineCount()
-            for i in range(1, count + 1):
-                tl = self.resolve_handler.project.GetTimelineByIndex(i)
-                if tl and tl.GetName() == timeline_name:
-                    target_tl = tl
-                    break
-
-            if not target_tl:
-                log_error(f"export_source_drt: timeline '{timeline_name}' not found.")
-                return None
-
             if hasattr(self.resolve_handler, 'is_free_21_1_or_newer') and self.resolve_handler.is_free_21_1_or_newer():
-                log_info("export_source_drt: Resolve Free 21.1+ detected — DRT export blocked by Blackmagic.")
+                log_info("export_source_drt: Resolve Free 21.1+ detected - DRT export blocked by Blackmagic.")
                 return None
 
-            export_type = getattr(self.resolve_handler.resolve, 'EXPORT_DRT', None)
-            if export_type is None:
-                log_info("export_source_drt: EXPORT_DRT not available in this Resolve version.")
+            if hasattr(self.resolve_handler, 'is_connected') and not self.resolve_handler.is_connected():
                 return None
 
             temp_dir = self.os_doc.get_temp_folder()
@@ -2542,9 +2528,39 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 except Exception as e:
                     log_error(f"export_source_drt: could not remove existing file: {e}")
 
+            if getattr(self.resolve_handler, 'backend', None) == 'bridge':
+                if hasattr(self.resolve_handler, 'export_timeline_drt'):
+                    ok, _ = self.resolve_handler.export_timeline_drt(timeline_name, drt_path)
+                    if ok and os.path.exists(drt_path):
+                        log_info(f"export_source_drt (bridge): exported '{timeline_name}' -> {drt_path} "
+                                 f"({os.path.getsize(drt_path)} bytes)")
+                        return drt_path
+                return None
+
+            project = getattr(self.resolve_handler, 'project', None)
+            if not project:
+                return None
+
+            target_tl = None
+            count = project.GetTimelineCount() or 0
+            for i in range(1, count + 1):
+                tl = project.GetTimelineByIndex(i)
+                if tl and tl.GetName() == timeline_name:
+                    target_tl = tl
+                    break
+
+            if not target_tl:
+                log_error(f"export_source_drt: timeline '{timeline_name}' not found.")
+                return None
+
+            export_type = getattr(getattr(self.resolve_handler, 'resolve', None), 'EXPORT_DRT', None)
+            if export_type is None:
+                log_info("export_source_drt: EXPORT_DRT not available in this Resolve version.")
+                return None
+
             export_ok = target_tl.Export(drt_path, export_type)
             if export_ok and os.path.exists(drt_path):
-                log_info(f"export_source_drt: exported '{timeline_name}' → {drt_path} "
+                log_info(f"export_source_drt: exported '{timeline_name}' -> {drt_path} "
                          f"({os.path.getsize(drt_path)} bytes)")
                 return drt_path
             else:

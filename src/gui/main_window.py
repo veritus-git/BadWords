@@ -2195,22 +2195,27 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             if words and words[0].get("meta_audio_path"):
                 audio_path = words[0].get("meta_audio_path")
                 
+            is_file_mode = (
+                (snap.get("source_type") == "file")
+                or (getattr(self, 'current_source_type', 'resolve') == 'file')
+            )
+
             drt_path = getattr(self, '_extracted_drt_path', None)
-            if not drt_path and hasattr(self, 'engine') and hasattr(self, 'resolve_handler') and self.resolve_handler:
+            if not is_file_mode and not drt_path and hasattr(self, 'engine') and hasattr(self, 'resolve_handler') and self.resolve_handler:
                 # Try to export DRT from DaVinci Resolve right now if we don't have one
                 drt_path = self.engine.export_source_drt(timeline_name)
                 self._extracted_drt_path = drt_path
 
             # Re-compute fingerprint in case it changed since import/transcription
             timeline_fingerprint = None
-            if hasattr(self, 'resolve_handler') and self.resolve_handler:
+            if not is_file_mode and hasattr(self, 'resolve_handler') and self.resolve_handler:
                 timeline_fingerprint = self.resolve_handler.compute_timeline_fingerprint(timeline_name)
-                
+
             # If we don't have media inventory, build it now
             media_inventory = getattr(self, '_media_inventory', [])
-            if not media_inventory and hasattr(self, 'resolve_handler') and self.resolve_handler:
+            if not media_inventory:
                 source_files = snap.get("source_files")
-                if not source_files:
+                if not source_files and not is_file_mode and hasattr(self, 'resolve_handler') and self.resolve_handler:
                     try:
                         t_name = snap.get("timeline_name", "")
                         t_indices = snap.get("track_indices", [])
@@ -2227,7 +2232,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             recipe = getattr(self, '_assembly_recipe', None)
             xml_path = getattr(self, '_extracted_xml_path', None)
             created_temp_xml = False
-            if getattr(self, 'resolve_handler', None) and self.resolve_handler.is_connected() and getattr(self, '_transcription_source', None):
+            if not is_file_mode and getattr(self, 'resolve_handler', None) and self.resolve_handler.is_connected() and getattr(self, '_transcription_source', None):
                 tl_name = self._transcription_source.get("timeline_name")
                 if tl_name and (not xml_path or not os.path.exists(xml_path)):
                     try:
@@ -3029,15 +3034,21 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                     # Always refresh Resolve context on explicit Refresh (re-scans Bridge mailbox & pings active Bridge)
                     # so starting BadWords Bridge after BadWords connects immediately on Refresh, while avoiding a
                     # redundant second ping milliseconds after InitThread on startup.
+                    refreshed_now = False
                     if self._should_refresh or not getattr(rh, '_initial_connect_done', False):
                         rh.refresh_context(silent=True)
+                        refreshed_now = True
 
                     if not rh.is_connected():
                         self.data_ready.emit([], "", {})
                         return
 
-                    tls = rh.get_all_timelines() or []
-                    cur_tl = rh.get_current_timeline_name() or ""
+                    if refreshed_now and getattr(rh, 'backend', None) == 'bridge':
+                        tls = list(getattr(rh, 'bridge_timelines', None) or [])
+                        cur_tl = str(getattr(rh, 'bridge_timeline_name', '') or "")
+                    else:
+                        tls = rh.get_all_timelines() or []
+                        cur_tl = rh.get_current_timeline_name() or ""
                     tracks_map = {}
                     if tls:
                         init_tl = cur_tl if (cur_tl and cur_tl in tls) else tls[0]

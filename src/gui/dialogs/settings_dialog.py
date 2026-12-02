@@ -2637,8 +2637,8 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         elif rh and hasattr(rh, 'get_resolve_edition_info'):
             ed_info = rh.get_resolve_edition_info() or {}
             is_free_21_1 = (ed_info.get("edition") == "Free" and ed_info.get("is_21_1_or_newer", False))
-        elif hasattr(self.engine, 'os_doc') and hasattr(self.engine.os_doc, 'get_resolve_edition_info'):
-            ed_info = self.engine.os_doc.get_resolve_edition_info() or {}
+        elif hasattr(self.engine, 'os_doc') and hasattr(self.engine.os_doc, 'get_resolve_installation_info'):
+            ed_info = self.engine.os_doc.get_resolve_installation_info() or {}
             is_free_21_1 = (ed_info.get("edition") == "Free" and ed_info.get("is_21_1_or_newer", False))
 
         # Section 1: Assembly & Linking
@@ -3796,8 +3796,8 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                         try:
                             os_sum = f"{platform.system()} {platform.release()} ({platform.machine()})".strip()
                             res_info = {}
-                            if hasattr(self.engine, 'os_doc') and hasattr(self.engine.os_doc, 'get_resolve_edition_info'):
-                                res_info = self.engine.os_doc.get_resolve_edition_info() or {}
+                            if hasattr(self.engine, 'os_doc') and hasattr(self.engine.os_doc, 'get_resolve_installation_info'):
+                                res_info = self.engine.os_doc.get_resolve_installation_info() or {}
                             sys_lines = [
                                 f"Category: {cat_tag}",
                                 f"AppVersion: {getattr(config, 'VERSION', 'Unknown')}",

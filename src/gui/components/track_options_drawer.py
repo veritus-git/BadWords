@@ -434,9 +434,13 @@ class TrackOptionsDrawer(QWidget):
             self.tgl_link_av.setChecked(bool(link_av), animated=False)
             self.tgl_link_all.setChecked(bool(link_all), animated=False)
 
-            # In Resolve mode, linking requires XML assembly
+            # In Resolve mode, linking requires XML assembly (always enforced on Resolve Free 21.1+)
+            rh = getattr(self.engine, 'resolve_handler', None) if self.engine else None
+            is_free_21_1 = bool(rh and hasattr(rh, 'is_free_21_1_or_newer') and rh.is_free_21_1_or_newer())
             asm_method = str(prefs.get('timeline_assembly_method', '')).strip().lower()
-            if asm_method == 'drt':
+            if is_free_21_1:
+                force_xml = True
+            elif asm_method == 'drt':
                 force_xml = False
             elif asm_method == 'xml':
                 force_xml = True

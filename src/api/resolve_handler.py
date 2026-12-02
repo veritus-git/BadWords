@@ -658,6 +658,8 @@ class ResolveHandler:
         # ── 3. Configure render range and execute ─────────────────────────────
         render_ok = False
         mark_range_set = False
+        pid = None
+        pid_deleted = False
         # These are captured inside the try block and accessed in finally for restore
         _tl_start_for_restore = None
         _tl_end_for_restore   = None
@@ -720,10 +722,11 @@ class ResolveHandler:
                 
             status = self.project.GetRenderJobStatus(pid)
             self.project.DeleteRenderJob(pid)
+            pid_deleted = True
 
             render_ok = status.get("JobStatus") in ("Complete", "Completed") if isinstance(status, dict) else False
             if not render_ok:
-                # Some Resolve versions omit JobStatus in the dict—treat non-empty as success
+                # Some Resolve versions omit JobStatus in the dict-treat non-empty as success
                 if isinstance(status, dict) and status and "JobStatus" not in status:
                     render_ok = True
                 else:
@@ -734,6 +737,11 @@ class ResolveHandler:
             render_ok = False
 
         finally:
+            if pid and not pid_deleted:
+                try:
+                    self.project.DeleteRenderJob(pid)
+                except Exception:
+                    pass
             # ── Step A: Restore render range ──────────────────────────────────
             # SetRenderSettings may trigger a Deliver page switch internally.
             # We do this FIRST before OpenPage so it doesn't undo our page switch.
@@ -855,6 +863,88 @@ class ResolveHandler:
         except Exception as e:
             log_error(f"has_complex_timeline_video error: {e}")
             return False
+
+    @staticmethod
+    def _is_audio_render_format_or_codec(fmt_val, codec_val) -> bool:
+        """Returns True if Resolve render format/codec points to an audio-only target."""
+        f = str(fmt_val or "").strip().lower()
+        c = str(codec_val or "").strip().lower()
+        if "audio" in f or "audio" in c:
+            return True
+        audio_tokens = ("wav", "mp3", "aac", "flac", "aiff", "m4a", "ogg", "lpcm", "pcm")
+        return (f in audio_tokens) or (c in audio_tokens)
+
+    def _load_video_render_preset(self):
+        """Loads a real video render preset from GetRenderPresetList() instead of hardcoded 'Custom'."""
+        if not self.project or not hasattr(self.project, "GetRenderPresetList"):
+            return None
+        try:
+            presets_raw = self.project.GetRenderPresetList()
+        except Exception:
+            return None
+
+        if isinstance(presets_raw, dict):
+            raw_items = list(presets_raw.values())
+        elif isinstance(presets_raw, (list, tuple)):
+            raw_items = list(presets_raw)
+        else:
+            return None
+
+        names = []
+        for item in raw_items:
+            pname = None
+            if isinstance(item, str):
+                pname = item
+            elif isinstance(item, dict):
+                pname = item.get("Name") or item.get("name") or item.get("PresetName")
+            if isinstance(pname, str) and pname.strip():
+                names.append(pname.strip())
+
+        def _is_non_video_preset(name: str) -> bool:
+            low = name.lower()
+            return any(tok in low for tok in ("audio", "xml", "aaf", "wav", "mp3", "aac", "flac"))
+
+        chosen = None
+        for target in ("custom export", "h.264 master", "h.265 master", "prores"):
+            for pname in names:
+                if pname.lower() == target:
+                    chosen = pname
+                    break
+            if chosen:
+                break
+
+        if not chosen:
+            for pname in names:
+                if not _is_non_video_preset(pname) and "prores" in pname.lower():
+                    chosen = pname
+                    break
+
+        if not chosen:
+            for pname in names:
+                if not _is_non_video_preset(pname):
+                    chosen = pname
+                    break
+
+        if chosen:
+            try:
+                self.project.LoadRenderPreset(chosen)
+            except Exception:
+                pass
+        return chosen
+
+    def _verify_non_audio_render_format(self) -> bool:
+        """Checks GetCurrentRenderFormatAndCodec() to ensure Resolve did not fall back to an audio format."""
+        try:
+            cur_fc = self.project.GetCurrentRenderFormatAndCodec()
+        except Exception:
+            return True
+        if isinstance(cur_fc, dict) and cur_fc:
+            cur_f = cur_fc.get("format") or cur_fc.get("Format") or ""
+            cur_c = cur_fc.get("codec") or cur_fc.get("Codec") or ""
+            if self._is_audio_render_format_or_codec(cur_f, cur_c):
+                log_warn(f"render_timeline_video_proxy: rejecting audio format/codec: {cur_fc}")
+                return False
+        return True
 
     def render_timeline_video_proxy(self, timeline_name: str, export_path: str, unique_id: str, progress_callback=None, is_cancelled_cb=None) -> str:
         """
@@ -1019,14 +1109,17 @@ class ResolveHandler:
                 except Exception:
                     pass
 
-            self.project.DeleteAllRenderJobs()
-            # Clear any leftover "Audio Only" preset and switch to Single Clip mode (1)
+            # Clear any leftover "Audio Only" preset via a real video preset, switch to Single Clip mode (1),
+            # and explicitly enable ExportVideo=True / ExportAudio=False BEFORE querying or setting format/codec.
+            self._load_video_render_preset()
             try:
-                self.project.LoadRenderPreset("Custom")
+                self.project.SetCurrentRenderMode(1)
             except Exception:
                 pass
             try:
-                self.project.SetCurrentRenderMode(1)
+                init_rs_ok = self.project.SetRenderSettings({"ExportVideo": True, "ExportAudio": False})
+                if init_rs_ok is False:
+                    log_warn("render_timeline_video_proxy: initial SetRenderSettings(ExportVideo=True) returned False")
             except Exception:
                 pass
 
@@ -1045,7 +1138,7 @@ class ResolveHandler:
                             ordered_fmts.append((k, v))
             for k, v in rf_formats.items():
                 ks, vs = str(k).lower(), str(v).lower()
-                if "audio" not in ks and vs not in ("wav", "mp3", "flac", "dpx", "exr", "tif", "tiff", "png", "jpg", "jpeg"):
+                if "audio" not in ks and vs not in ("wav", "mp3", "aac", "flac", "aiff", "m4a", "ogg", "dpx", "exr", "tif", "tiff", "png", "jpg", "jpeg"):
                     if (k, v) not in seen_fmts:
                         seen_fmts.add((k, v))
                         ordered_fmts.append((k, v))
@@ -1097,7 +1190,7 @@ class ResolveHandler:
                         key = (str(f_arg), str(c_arg))
                         if key not in seen_cand:
                             seen_cand.add(key)
-                            proxy_candidates.append((f_arg, c_arg))
+                            proxy_candidates.append((f_arg, c_arg, str(desc)))
 
             for tok in preferred_codec_tokens:
                 for f_name, f_ext, codecs in fmt_codecs:
@@ -1113,20 +1206,40 @@ class ResolveHandler:
                 for desc, cid in codecs.items():
                     _push_cand(f_name, f_ext, desc, cid)
 
-            pid = None
-            started = False
-            for f_arg, c_arg in proxy_candidates:
+            # Match Bridge resilience: up to 12 candidate formats/codecs and up to 3 runtime codec retries
+            max_attempts = 12
+            max_codec_retries = 3
+            attempts = 0
+            started_failures = 0
+            failed_descs = set()
+            failed_pairs = set()
+
+            for f_arg, c_arg, c_desc in proxy_candidates:
+                if is_cancelled_cb and is_cancelled_cb():
+                    return None
+                pair_key = f"{f_arg}::{c_arg}"
+                if pair_key in failed_pairs or (c_desc and c_desc in failed_descs):
+                    continue
+
+                try:
+                    self.project.SetCurrentRenderMode(1)
+                    self.project.SetRenderSettings({"ExportVideo": True, "ExportAudio": False})
+                except Exception:
+                    pass
+
                 try:
                     if not self.project.SetCurrentRenderFormatAndCodec(f_arg, c_arg):
                         continue
                 except Exception:
                     continue
 
+                if not self._verify_non_audio_render_format():
+                    continue
+
+                attempts += 1
+                pid = None
+                started = False
                 for use_scaled in (True, False):
-                    try:
-                        self.project.DeleteAllRenderJobs()
-                    except Exception:
-                        pass
                     render_settings = {
                         "SelectAllFrames": True,
                         "TargetDir": export_path,
@@ -1138,7 +1251,16 @@ class ResolveHandler:
                     if use_scaled:
                         render_settings["FormatWidth"] = 640
                         render_settings["FormatHeight"] = 360
-                    self.project.SetRenderSettings(render_settings)
+                    try:
+                        rs_ok = self.project.SetRenderSettings(render_settings)
+                    except Exception:
+                        rs_ok = False
+                    if rs_ok is False:
+                        log_warn(f"render_timeline_video_proxy: SetRenderSettings rejected settings (scaled={use_scaled}, format={f_arg}, codec={c_arg})")
+                        continue
+                    if not self._verify_non_audio_render_format():
+                        continue
+
                     cand_pid = self.project.AddRenderJob()
                     if not cand_pid:
                         continue
@@ -1160,71 +1282,91 @@ class ResolveHandler:
                         self.project.DeleteRenderJob(cand_pid)
                     except Exception:
                         pass
-                if started:
-                    break
 
-            if not started or not pid:
-                log_error("render_timeline_video_proxy: failed to start video render for any available format/codec")
-                return None
+                if started and pid:
+                    deadline = time.time() + 600.0
+                    ready_idle_since = None
+                    last_pct = -1
+                    last_progress_ts = time.time()
+                    runtime_failed = False
 
-            deadline = time.time() + 600.0
-            ready_idle_since = None
-            last_pct = -1
-            last_progress_ts = time.time()
-            while time.time() < deadline:
-                if is_cancelled_cb and is_cancelled_cb():
-                    try: self.project.StopRendering()
-                    except Exception: pass
+                    while time.time() < deadline:
+                        if is_cancelled_cb and is_cancelled_cb():
+                            try: self.project.StopRendering()
+                            except Exception: pass
+                            try: self.project.DeleteRenderJob(pid)
+                            except Exception: pass
+                            return None
+                        status = self.project.GetRenderJobStatus(pid)
+                        in_prog = bool(self.project.IsRenderingInProgress())
+                        s_job = status.get("JobStatus", "") if isinstance(status, dict) else ""
+                        pct = int(status.get("CompletionPercentage", 0) or 0) if isinstance(status, dict) else 0
+                        if pct > last_pct:
+                            last_pct = pct
+                            last_progress_ts = time.time()
+                        if progress_callback and isinstance(status, dict) and "CompletionPercentage" in status:
+                            try:
+                                progress_callback(pct)
+                            except Exception:
+                                pass
+                        if s_job in ("Complete", "Completed"):
+                            break
+                        if s_job in ("Cancelled", "Failed"):
+                            log_warn(f"render_timeline_video_proxy: native job {s_job} (format={f_arg}, codec={c_arg}) - switching codec.")
+                            runtime_failed = True
+                            break
+                        if not in_prog and s_job in ("Ready", ""):
+                            if ready_idle_since is None:
+                                ready_idle_since = time.time()
+                            elif time.time() - ready_idle_since >= 8.0:
+                                log_warn(f"render_timeline_video_proxy: native job stayed Ready for 8s (format={f_arg}, codec={c_arg}) - switching codec.")
+                                runtime_failed = True
+                                break
+                        else:
+                            ready_idle_since = None
+                            if in_prog and last_pct < 100 and (time.time() - last_progress_ts) >= 30.0:
+                                log_warn(f"render_timeline_video_proxy: native job stalled at {last_pct}% for 30s (format={f_arg}, codec={c_arg}) - cancelling & trying next codec.")
+                                try: self.project.StopRendering()
+                                except Exception: pass
+                                runtime_failed = True
+                                break
+                        time.sleep(0.25)
+
+                    status = self.project.GetRenderJobStatus(pid)
                     try: self.project.DeleteRenderJob(pid)
                     except Exception: pass
-                    return None
-                status = self.project.GetRenderJobStatus(pid)
-                in_prog = bool(self.project.IsRenderingInProgress())
-                s_job = status.get("JobStatus", "") if isinstance(status, dict) else ""
-                pct = int(status.get("CompletionPercentage", 0) or 0) if isinstance(status, dict) else 0
-                if pct > last_pct:
-                    last_pct = pct
-                    last_progress_ts = time.time()
-                if progress_callback and isinstance(status, dict) and "CompletionPercentage" in status:
-                    try:
-                        progress_callback(pct)
-                    except Exception:
-                        pass
-                if s_job in ("Complete", "Completed", "Cancelled", "Failed"):
+
+                    if not runtime_failed:
+                        s_final = status.get("JobStatus", "") if isinstance(status, dict) else ""
+                        if s_final in ("Cancelled", "Failed"):
+                            runtime_failed = True
+
+                    if not runtime_failed:
+                        for ext in [".mp4", ".mov", ".avi", ".mkv", ".mxf"]:
+                            cand = os.path.join(export_path, f"{unique_id}{ext}")
+                            if os.path.isfile(cand) and os.path.getsize(cand) > 0:
+                                target_file = cand
+                                break
+                        if target_file:
+                            break
+                        runtime_failed = True
+                        log_warn(f"render_timeline_video_proxy: native render finished without output file (format={f_arg}, codec={c_arg}) - trying next codec.")
+
+                    if runtime_failed:
+                        started_failures += 1
+                        failed_pairs.add(pair_key)
+                        if c_desc:
+                            failed_descs.add(c_desc)
+                        if started_failures >= max_codec_retries:
+                            log_error("render_timeline_video_proxy: reached max native codec retries (3).")
+                            break
+
+                if attempts >= max_attempts:
                     break
-                if not in_prog and s_job in ("Ready", ""):
-                    if ready_idle_since is None:
-                        ready_idle_since = time.time()
-                    elif time.time() - ready_idle_since >= 8.0:
-                        log_error("render_timeline_video_proxy: native job stayed Ready for 8s - aborting.")
-                        try: self.project.DeleteRenderJob(pid)
-                        except Exception: pass
-                        return None
-                else:
-                    ready_idle_since = None
-                    if in_prog and last_pct < 100 and (time.time() - last_progress_ts) >= 30.0:
-                        log_error(f"render_timeline_video_proxy: native job stalled at {last_pct}% for 30s - aborting cleanly.")
-                        try: self.project.StopRendering()
-                        except Exception: pass
-                        try: self.project.DeleteRenderJob(pid)
-                        except Exception: pass
-                        return None
-                time.sleep(0.25)
 
-            status = self.project.GetRenderJobStatus(pid)
-            try: self.project.DeleteRenderJob(pid)
-            except Exception: pass
-
-            render_ok = status.get("JobStatus") in ("Complete", "Completed") if isinstance(status, dict) else False
-            if not render_ok and isinstance(status, dict) and status and "JobStatus" not in status:
-                render_ok = True
-
-            # Detect output file
-            for ext in [".mp4", ".mov", ".avi", ".mkv", ".mxf"]:
-                cand = os.path.join(export_path, f"{unique_id}{ext}")
-                if os.path.isfile(cand) and os.path.getsize(cand) > 0:
-                    target_file = cand
-                    break
+            if not target_file:
+                log_error("render_timeline_video_proxy: failed to render video proxy for any available format/codec")
+                return None
 
         except Exception as e:
             log_error(f"render_timeline_video_proxy error: {e}")

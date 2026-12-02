@@ -375,9 +375,11 @@ class TestPre420ResolveAndUIFixes(unittest.TestCase):
         rh_nat.timeline = MagicMock()
         rh_nat.timeline.GetName.return_value = "TL1"
         proj = MagicMock()
+        proj.GetRenderPresetList.return_value = ["Audio Only", "H.264 Master", "Final Cut Pro XML"]
         proj.GetRenderFormats.return_value = {"QuickTime": "mov", "AVI": "avi"}
         proj.GetRenderCodecs.side_effect = lambda fmt: {"DNxHR LB": "DNxHR_LB"} if fmt in ("mov", "QuickTime") else {}
         proj.SetCurrentRenderFormatAndCodec.return_value = True
+        proj.GetCurrentRenderFormatAndCodec.return_value = {"format": "mov", "codec": "DNxHR_LB"}
         proj.AddRenderJob.return_value = "job-99"
         proj.StartRendering.return_value = True
         proj.IsRenderingInProgress.return_value = False
@@ -391,10 +393,12 @@ class TestPre420ResolveAndUIFixes(unittest.TestCase):
                 f.write(b"\x00" * 1024)
             got = rh_nat.render_timeline_video_proxy("TL1", td, "uid_free")
             self.assertEqual(got, out_mov)
-            proj.LoadRenderPreset.assert_called_with("Custom")
+            proj.LoadRenderPreset.assert_called_with("H.264 Master")
             proj.SetCurrentRenderMode.assert_called_with(1)
             proj.SetCurrentRenderFormatAndCodec.assert_called_with("mov", "DNxHR_LB")
-            rs_args = proj.SetRenderSettings.call_args_list[0][0][0]
+            proj.DeleteAllRenderJobs.assert_not_called()
+            proj.DeleteRenderJob.assert_called_with("job-99")
+            rs_args = proj.SetRenderSettings.call_args_list[-1][0][0]
             self.assertEqual(rs_args.get("FormatWidth"), 640)
             self.assertEqual(rs_args.get("FormatHeight"), 360)
 
