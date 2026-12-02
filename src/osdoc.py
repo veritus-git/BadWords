@@ -210,6 +210,46 @@ def load_preferences() -> dict:
         return {}
 
 
+def get_ffmpeg_cmd():
+    """Module-level helper returning the resolved FFmpeg binary path, or None."""
+    if _ACTIVE_OS_DOC is not None and hasattr(_ACTIVE_OS_DOC, "get_ffmpeg_cmd"):
+        try:
+            cmd = _ACTIVE_OS_DOC.get_ffmpeg_cmd()
+            if isinstance(cmd, str) and cmd:
+                return cmd
+        except Exception:
+            pass
+    exe_ext = ".exe" if os.name == "nt" else ""
+    inst_dir = os.path.dirname(os.path.abspath(__file__))
+    local_bin = os.path.join(inst_dir, "bin", f"ffmpeg{exe_ext}")
+    if os.path.isfile(local_bin):
+        return local_bin
+    return shutil.which("ffmpeg")
+
+
+def get_ffprobe_cmd():
+    """Module-level helper returning the resolved FFprobe binary path, or None."""
+    if _ACTIVE_OS_DOC is not None and hasattr(_ACTIVE_OS_DOC, "get_ffprobe_cmd"):
+        try:
+            cmd = _ACTIVE_OS_DOC.get_ffprobe_cmd()
+            if isinstance(cmd, str) and cmd:
+                return cmd
+            return None
+        except Exception:
+            pass
+    exe_ext = ".exe" if os.name == "nt" else ""
+    inst_dir = os.path.dirname(os.path.abspath(__file__))
+    local_bin = os.path.join(inst_dir, "bin", f"ffprobe{exe_ext}")
+    if os.path.isfile(local_bin):
+        return local_bin
+    ff_cmd = get_ffmpeg_cmd()
+    if ff_cmd and os.path.isabs(ff_cmd):
+        sib = os.path.join(os.path.dirname(ff_cmd), f"ffprobe{exe_ext}")
+        if os.path.isfile(sib):
+            return sib
+    return shutil.which("ffprobe")
+
+
 def get_resolve_exchange_temp_dir(os_doc, resolve_handler=None) -> str:
     """
     MagicMock-safe helper returning a DaVinci Resolve-accessible temp folder.
@@ -1455,6 +1495,48 @@ class OSDoctor:
             return sys_ffmpeg
         
         log_error("[FFMPEG] Critical: FFmpeg not found anywhere.")
+        return None
+
+    def get_ffprobe_cmd(self):
+        """
+        Returns FFprobe command (cached per session once verified).
+        PRIORITY: Local 'bin' folder (or sibling of active ffmpeg) > ~/.local/bin > System PATH.
+        Returns None if ffprobe is not present so callers can fall back to `ffmpeg -i`.
+        """
+        cached = getattr(self, "_cached_ffprobe_cmd", None)
+        if cached:
+            if os.path.exists(cached) or shutil.which(cached):
+                return cached
+            self._cached_ffprobe_cmd = None
+
+        exe_ext = ".exe" if self.is_win else ""
+        candidates = [os.path.join(self.bin_dir, f"ffprobe{exe_ext}")]
+        ffmpeg_cmd = self.get_ffmpeg_cmd()
+        if ffmpeg_cmd and os.path.isabs(ffmpeg_cmd):
+            sib = os.path.join(os.path.dirname(ffmpeg_cmd), f"ffprobe{exe_ext}")
+            if sib not in candidates:
+                candidates.append(sib)
+        if self.is_linux or self.is_mac:
+            candidates.append(os.path.expanduser("~/.local/bin/ffprobe"))
+
+        for cand in candidates:
+            if os.path.exists(cand):
+                if (self.is_linux or self.is_mac) and not os.access(cand, os.X_OK):
+                    try:
+                        os.chmod(cand, 0o755)
+                    except Exception as e:
+                        log_error(f"get_ffprobe_cmd: chmod failed on {cand}: {e}")
+                if self.is_win or self._test_executable(cand):
+                    log_info(f"[FFPROBE] Using Binary: {cand}")
+                    self._cached_ffprobe_cmd = cand
+                    return cand
+
+        sys_ffprobe = shutil.which("ffprobe")
+        if sys_ffprobe and self._test_executable(sys_ffprobe):
+            log_info(f"[FFPROBE] Using System Binary: {sys_ffprobe}")
+            self._cached_ffprobe_cmd = sys_ffprobe
+            return sys_ffprobe
+
         return None
 
     def get_subprocess_kwargs(self) -> dict:

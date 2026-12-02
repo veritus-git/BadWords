@@ -375,10 +375,10 @@ class TestS4SilenceTailAndExport(unittest.TestCase):
                 # No A1 <-> A2 cross-links on audio-only clips!
                 self.assertEqual(len(ci.findall("link")), 0)
 
-            # <file><media> defines 2 separate 1-channel source <audio> elements
+            # <file><media> defines a single schema-compliant <audio> descriptor matching physical source channels
             file_audio_els = mroot.findall(".//file/media/audio")
-            self.assertEqual(len(file_audio_els), 2)
-            self.assertEqual([a.findtext("channelcount") for a in file_audio_els], ["1", "1"])
+            self.assertEqual(len(file_audio_els), 1)
+            self.assertEqual(file_audio_els[0].findtext("channelcount"), "2")
 
             # 4C: video + stereo audio with preserve_audio_tracks=True still links A/V cleanly
             vid_xml = os.path.join(td, "video_mono_2x.xml")

@@ -87,23 +87,72 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
         self.current_proxy_video_path = None
         self.current_clips_info = None
 
+    def _get_ffprobe_cmd(self):
+        """Returns verified ffprobe binary path if available, else None."""
+        os_doc = getattr(self, "os_doc", None)
+        if os_doc is not None and hasattr(os_doc, "get_ffprobe_cmd"):
+            try:
+                cmd = os_doc.get_ffprobe_cmd()
+                if isinstance(cmd, str) and cmd:
+                    return cmd
+                return None
+            except Exception:
+                pass
+        import osdoc as _osdoc
+        return _osdoc.get_ffprobe_cmd()
+
+    def _get_ffmpeg_cmd(self) -> str:
+        """Returns verified ffmpeg binary path or 'ffmpeg'."""
+        cached = getattr(self, "ffmpeg_cmd", None)
+        if isinstance(cached, str) and cached:
+            if os.path.exists(cached) or shutil.which(cached):
+                return cached
+        os_doc = getattr(self, "os_doc", None)
+        if os_doc is not None and hasattr(os_doc, "get_ffmpeg_cmd"):
+            try:
+                cmd = os_doc.get_ffmpeg_cmd()
+                if isinstance(cmd, str) and cmd:
+                    self.ffmpeg_cmd = cmd
+                    return cmd
+            except Exception:
+                pass
+        import osdoc as _osdoc
+        return _osdoc.get_ffmpeg_cmd() or "ffmpeg"
+
     def _get_file_fps(self, file_path: str) -> float:
-        """Inspects media file to determine its frame rate via ffprobe, fallback to 24.0."""
+        """Inspects media file to determine its frame rate via ffprobe or ffmpeg -i fallback, default 24.0."""
+        sp_kwargs = self.os_doc.get_subprocess_kwargs() if hasattr(self.os_doc, 'get_subprocess_kwargs') else {}
+        ffprobe_bin = self._get_ffprobe_cmd()
+        if ffprobe_bin:
+            try:
+                cmd = [
+                    ffprobe_bin, "-v", "error", "-select_streams", "v:0",
+                    "-show_entries", "stream=r_frame_rate",
+                    "-of", "default=noprint_wrappers=1:nokey=1", file_path
+                ]
+                res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding='utf-8', errors='replace', timeout=3, **sp_kwargs)
+                if res.returncode == 0 and res.stdout.strip():
+                    val = res.stdout.strip()
+                    if "/" in val:
+                        num, den = val.split("/", 1)
+                        if float(den) > 0:
+                            return float(num) / float(den)
+                    return float(val)
+            except Exception:
+                pass
+
+        # Fallback: parse `ffmpeg -i` stderr when ffprobe is unavailable
         try:
-            cmd = [
-                "ffprobe", "-v", "error", "-select_streams", "v:0",
-                "-show_entries", "stream=r_frame_rate",
-                "-of", "default=noprint_wrappers=1:nokey=1", file_path
-            ]
-            sp_kwargs = self.os_doc.get_subprocess_kwargs() if hasattr(self.os_doc, 'get_subprocess_kwargs') else {}
-            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding='utf-8', errors='replace', timeout=3, **sp_kwargs)
-            if res.returncode == 0 and res.stdout.strip():
-                val = res.stdout.strip()
-                if "/" in val:
-                    num, den = val.split("/", 1)
-                    if float(den) > 0:
-                        return float(num) / float(den)
-                return float(val)
+            import assembler as _asm
+            ffmpeg_bin = self._get_ffmpeg_cmd()
+            res = subprocess.run(
+                [ffmpeg_bin, "-i", file_path],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, encoding='utf-8', errors='replace', timeout=4, **sp_kwargs
+            )
+            parsed = _asm.parse_ffmpeg_probe_stderr(res.stderr or "")
+            if parsed.get("has_video") and parsed.get("fps", 0.0) > 0:
+                return float(parsed["fps"])
         except Exception:
             pass
         return 24.0
@@ -112,11 +161,14 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
         """
         Inspects each media file in the queue to build the sequential clips mapping table:
         duration, timeline offset, frame rate, resolution, stream types, audio channels.
-        Uses a single JSON ffprobe query per clip for maximum efficiency.
+        Uses ffprobe JSON when available and falls back to `ffmpeg -i` stderr parsing.
         """
+        import assembler as _asm
         clips_info = []
         accum_offset = 0.0
         sp_kwargs = self.os_doc.get_subprocess_kwargs() if hasattr(self.os_doc, 'get_subprocess_kwargs') else {}
+        ffprobe_bin = self._get_ffprobe_cmd()
+        ffmpeg_bin = self._get_ffmpeg_cmd()
 
         for idx, fp in enumerate(file_paths):
             if not fp or not os.path.isfile(fp):
@@ -128,54 +180,98 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             height = 1080
             audio_channels = 2
             audio_streams = []
+            probed_ok = False
 
-            try:
-                cmd = [
-                    "ffprobe", "-v", "error",
-                    "-show_entries", "format=duration:format_tags=time_reference,timecode:stream=index,codec_type,codec_name,width,height,r_frame_rate,channels,channel_layout,sample_rate:stream_tags=timecode",
-                    "-of", "json", fp
-                ]
-                res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding='utf-8', errors='replace', timeout=3, **sp_kwargs)
-                start_tc_sec = 0.0
-                if res.returncode == 0 and res.stdout.strip():
-                    p_data = json.loads(res.stdout.strip())
-                    fmt = p_data.get("format", {})
-                    if fmt.get("duration"):
-                        dur = max(0.1, float(fmt["duration"]))
-                    sr = 48000
-                    for s in p_data.get("streams", []):
-                        if s.get("codec_type") == "video" and not has_video:
-                            has_video = True
-                            width = int(s.get("width", 1920))
-                            height = int(s.get("height", 1080))
-                            rf = s.get("r_frame_rate", "")
-                            if "/" in rf:
-                                n, d = rf.split("/", 1)
-                                if float(d) > 0: fps = float(n) / float(d)
-                            elif rf.replace(".", "").isdigit():
-                                fps = float(rf)
-                        elif s.get("codec_type") == "audio":
-                            s_ch = max(1, int(s.get("channels", 2)))
-                            s_sr = 48000
-                            if s.get("sample_rate"):
-                                try:
-                                    s_sr = int(s["sample_rate"])
-                                    sr = s_sr
-                                except Exception:
-                                    pass
-                            audio_streams.append({
-                                "stream_index": len(audio_streams),
-                                "ffprobe_index": s.get("index"),
-                                "channels": s_ch,
-                                "sample_rate": s_sr,
-                                "channel_layout": s.get("channel_layout") or "",
-                                "codec_name": s.get("codec_name") or "",
-                            })
-                    if audio_streams:
-                        audio_channels = sum(st["channels"] for st in audio_streams)
+            if ffprobe_bin:
+                try:
+                    cmd = [
+                        ffprobe_bin, "-v", "error",
+                        "-show_entries", "format=duration:format_tags=time_reference,timecode:stream=index,codec_type,codec_name,width,height,r_frame_rate,channels,channel_layout,sample_rate:stream_tags=timecode",
+                        "-of", "json", fp
+                    ]
+                    res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding='utf-8', errors='replace', timeout=5, **sp_kwargs)
+                    if res.returncode == 0 and res.stdout.strip():
+                        p_data = json.loads(res.stdout.strip())
+                        fmt = p_data.get("format", {})
+                        if fmt.get("duration"):
+                            dur = max(0.1, float(fmt["duration"]))
+                        for s in p_data.get("streams", []):
+                            if s.get("codec_type") == "video" and not has_video:
+                                has_video = True
+                                width = int(s.get("width", 1920))
+                                height = int(s.get("height", 1080))
+                                rf = s.get("r_frame_rate", "")
+                                if "/" in rf:
+                                    n, d = rf.split("/", 1)
+                                    if float(d) > 0:
+                                        fps = float(n) / float(d)
+                                elif rf.replace(".", "").isdigit():
+                                    fps = float(rf)
+                            elif s.get("codec_type") == "audio":
+                                s_ch = max(1, int(s.get("channels", 2)))
+                                s_sr = 48000
+                                if s.get("sample_rate"):
+                                    try:
+                                        s_sr = int(s["sample_rate"])
+                                    except Exception:
+                                        pass
+                                audio_streams.append({
+                                    "stream_index": len(audio_streams),
+                                    "ffprobe_index": s.get("index"),
+                                    "channels": s_ch,
+                                    "sample_rate": s_sr,
+                                    "channel_layout": s.get("channel_layout") or "",
+                                    "codec_name": s.get("codec_name") or "",
+                                })
+                        if audio_streams:
+                            audio_channels = sum(st["channels"] for st in audio_streams)
+                        if dur > 0.0:
+                            probed_ok = True
+                except Exception:
+                    pass
 
-            except Exception:
-                pass
+            if not probed_ok:
+                try:
+                    res = subprocess.run(
+                        [ffmpeg_bin, "-i", fp],
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                        text=True, encoding='utf-8', errors='replace', timeout=5, **sp_kwargs
+                    )
+                    parsed = _asm.parse_ffmpeg_probe_stderr(res.stderr or "")
+                    if parsed.get("duration", 0.0) > 0.0:
+                        dur = max(0.1, float(parsed["duration"]))
+                    if parsed.get("has_video"):
+                        has_video = True
+                        width = int(parsed.get("width", 1920))
+                        height = int(parsed.get("height", 1080))
+                        fps = float(parsed.get("fps", 24.0) or 24.0)
+                    if parsed.get("audio_streams"):
+                        audio_streams = list(parsed["audio_streams"])
+                        audio_channels = max(1, int(parsed.get("audio_channels", 2)))
+                except Exception:
+                    pass
+
+            if dur <= 0.0 and fp.lower().endswith(".wav"):
+                try:
+                    import wave
+                    with wave.open(fp, "rb") as wf:
+                        fr = wf.getframerate()
+                        nf = wf.getnframes()
+                        if fr > 0 and nf > 0:
+                            dur = max(0.1, float(nf) / float(fr))
+                            if not audio_streams:
+                                ch = max(1, int(wf.getnchannels()))
+                                audio_channels = ch
+                                audio_streams = [{
+                                    "stream_index": 0,
+                                    "ffprobe_index": 0,
+                                    "channels": ch,
+                                    "sample_rate": fr,
+                                    "channel_layout": "mono" if ch == 1 else ("stereo" if ch == 2 else f"{ch}ch"),
+                                    "codec_name": "pcm_s16le",
+                                }]
+                except Exception:
+                    pass
 
             clips_info.append({
                 "index": idx,
@@ -192,6 +288,118 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             accum_offset += dur
 
         return clips_info
+
+    def heal_clips_info(
+        self,
+        clips_info: list = None,
+        words_data: list = None,
+        source_files: list = None,
+        prefs: dict = None,
+    ) -> list:
+        """
+        Repairs missing or damaged clips_info (e.g. legacy .bws files saved with duration=0.0):
+        1) If clips_info is empty, probes existing source_files (or builds fallback entries).
+        2) For any clip with duration <= 0.0, re-probes existing disk files via probe_media_files().
+        3) If a file was moved/missing, falls back to meta_audio_duration / audio_duration_s / max word['end']
+           and recomputes sequential clip offsets.
+        """
+        import copy as _copy
+        clips = [_copy.deepcopy(c) for c in (clips_info or []) if isinstance(c, dict)]
+
+        if not clips and source_files:
+            existing = [p for p in source_files if p and os.path.isfile(p)]
+            if existing:
+                clips = self.probe_media_files(existing)
+            else:
+                video_exts = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".mts", ".mxf"}
+                for idx, p in enumerate(source_files):
+                    if not p:
+                        continue
+                    ext = os.path.splitext(str(p))[1].lower()
+                    clips.append({
+                        "index": idx,
+                        "path": str(p),
+                        "duration": 0.0,
+                        "offset": 0.0,
+                        "has_video": ext in video_exts,
+                        "fps": 24.0,
+                        "width": 1920,
+                        "height": 1080,
+                        "audio_channels": 2,
+                        "audio_streams": [],
+                    })
+
+        if not clips:
+            return []
+
+        # Re-probe any clip with non-positive duration whose source file still exists on disk
+        for c in clips:
+            try:
+                cur_dur = float(c.get("duration") or 0.0)
+            except (TypeError, ValueError):
+                cur_dur = 0.0
+            if cur_dur <= 0.0:
+                fp = c.get("path") or ""
+                if fp and os.path.isfile(fp):
+                    probed = self.probe_media_files([fp])
+                    if probed and float(probed[0].get("duration") or 0.0) > 0.0:
+                        for k in ("duration", "has_video", "fps", "width", "height", "audio_channels", "audio_streams"):
+                            c[k] = probed[0][k]
+
+        # Fallback duration from project metadata / word timestamps if any clip still has duration <= 0.0
+        broken_indices = []
+        valid_sum = 0.0
+        for idx, c in enumerate(clips):
+            try:
+                d = float(c.get("duration") or 0.0)
+            except (TypeError, ValueError):
+                d = 0.0
+            if d <= 0.0:
+                broken_indices.append(idx)
+            else:
+                valid_sum += d
+
+        if broken_indices:
+            meta_dur = 0.0
+            if words_data and isinstance(words_data[0], dict):
+                try:
+                    meta_dur = float(words_data[0].get("meta_audio_duration") or 0.0)
+                except (TypeError, ValueError):
+                    meta_dur = 0.0
+            pref_dur = 0.0
+            if prefs and isinstance(prefs, dict):
+                try:
+                    pref_dur = float(prefs.get("audio_duration_s") or 0.0)
+                except (TypeError, ValueError):
+                    pref_dur = 0.0
+            word_dur = 0.0
+            for w in (words_data or []):
+                if isinstance(w, dict):
+                    try:
+                        we = float(w.get("end") or 0.0)
+                        if we > word_dur:
+                            word_dur = we
+                    except (TypeError, ValueError):
+                        pass
+
+            fallback_total = max(meta_dur, pref_dur, word_dur)
+            if fallback_total > 0.0:
+                rem = max(0.1, fallback_total - valid_sum) if valid_sum < fallback_total else 0.1
+                per_clip = max(0.1, rem / len(broken_indices))
+                for b_idx in broken_indices:
+                    clips[b_idx]["duration"] = per_clip
+
+        accum_offset = 0.0
+        for idx, c in enumerate(clips):
+            c["index"] = idx
+            c["offset"] = accum_offset
+            try:
+                d = max(0.0, float(c.get("duration") or 0.0))
+            except (TypeError, ValueError):
+                d = 0.0
+            accum_offset += d
+
+        return clips
 
     def extract_and_concat_source_audio(self, clips_info: list, output_wav: str, callback_status=None) -> bool:
         """

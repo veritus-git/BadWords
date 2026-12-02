@@ -178,7 +178,18 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
         return _txt(self._lang, key, default)
 
     def _init_metadata(self):
-        """Analyzes clips_info to determine default FPS, resolution, and hint text."""
+        """Analyzes clips_info and saved export_* prefs to initialize FPS, resolution, format, toggles, and folder."""
+        prefs = {}
+        if self.engine:
+            try:
+                prefs = self.engine.load_preferences() or {}
+            except Exception:
+                prefs = {}
+
+        valid_formats = {"fcp7_xml", "otio", "fcpxml", "edl"}
+        saved_fmt = str(prefs.get("export_format") or "fcp7_xml").strip().lower()
+        self.saved_format_id = saved_fmt if saved_fmt in valid_formats else "fcp7_xml"
+
         video_fps_list = [c["fps"] for c in self.clips_info if c.get("has_video") and c.get("fps", 0) > 0]
         if video_fps_list:
             first_fps = video_fps_list[0]
@@ -191,13 +202,13 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
                 self.fps_hint = self._t("hint_fps_mixed", f"Different frame rates detected: {details}").replace("{details}", details)
         else:
             saved_fps = 24.0
-            if self.engine:
-                try:
-                    prefs = self.engine.load_preferences() or {}
-                    saved_fps = float(prefs.get("export_fps", 24.0))
-                except Exception:
-                    pass
-            self.default_fps = saved_fps
+            try:
+                cand_fps = float(prefs.get("export_fps", 24.0))
+                if cand_fps > 0:
+                    saved_fps = cand_fps
+            except Exception:
+                pass
+            self.default_fps = round(saved_fps, 3)
             self.fps_hint = ""
 
         video_clips = [c for c in self.clips_info if c.get("has_video")]
@@ -208,17 +219,30 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
             self.default_width = 1920
             self.default_height = 1080
 
+        valid_res_keys = {"original", "1920x1080", "3840x2160", "1080x1920", "2560x1440", "1280x720"}
+        saved_res = str(prefs.get("export_resolution") or "original").strip().lower()
+        self.saved_res_key = saved_res if saved_res in valid_res_keys else "original"
+
+        self.saved_preserve_audio = bool(prefs.get("export_preserve_audio", True))
+        self.saved_convert_nle_wav = bool(prefs.get("export_convert_nle_wav", True))
+
         self._incompat_audio_clips = assembler.find_nle_incompatible_audio_clips(self.clips_info)
         self._has_nle_incompat_audio = bool(self._incompat_audio_clips)
 
         first_path = self.clips_info[0]["path"] if self.clips_info else ""
         if first_path and os.path.isfile(first_path):
-            self.default_dir = os.path.dirname(os.path.abspath(first_path))
+            fallback_dir = os.path.dirname(os.path.abspath(first_path))
             base_stem = os.path.splitext(os.path.basename(first_path))[0]
             self.default_seq_name = f"{base_stem}_BadWords_Cut"
         else:
-            self.default_dir = os.path.expanduser("~")
+            fallback_dir = os.path.expanduser("~")
             self.default_seq_name = f"BadWords_Timeline_{time.strftime('%Y%m%d_%H%M')}"
+
+        saved_dir = str(prefs.get("export_dest_dir") or "").strip()
+        if saved_dir and os.path.isdir(saved_dir):
+            self.default_dir = saved_dir
+        else:
+            self.default_dir = fallback_dir
 
     def _create_info_icon(self, tooltip_key: str) -> QLabel:
         """Creates a unified (i) info icon that opens the tooltip with explanation and dimming support."""
@@ -329,7 +353,11 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
         self.format_labels = [name for _, name in self.format_items]
         self.combo_fmt = CustomDropdown(self.format_labels)
         self.combo_fmt.setProperty("pad_right", config.S(28))
-        self.combo_fmt.setText(self.format_labels[0])
+        init_fmt_label = next(
+            (fname for fid, fname in self.format_items if fid == self.saved_format_id),
+            self.format_labels[0],
+        )
+        self.combo_fmt.setText(init_fmt_label)
         self.combo_fmt.setFixedHeight(config.S(28))
         self.combo_fmt.valueChanged.connect(self._on_format_changed)
         r_fmt.addWidget(self.combo_fmt, 1)
@@ -408,16 +436,21 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
         lbl_res.setStyleSheet(f"color: #bbbbbb; font-size: {config.FS_PX(8.5)}px; font-family: '{config.UI_FONT_NAME}';")
         r_res.addWidget(lbl_res)
 
-        self.res_options = [
-            f"{self.default_width} x {self.default_height} ({self._t('lbl_res_original', 'Original')})",
-            "1920 x 1080 (Full HD 16:9)",
-            "3840 x 2160 (4K UHD 16:9)",
-            f"1080 x 1920 ({self._t('lbl_res_vertical', 'Vertical / Shorts 9:16')})",
-            "2560 x 1440 (2K QHD 16:9)",
-            "1280 x 720 (HD 16:9)"
+        self.res_items = [
+            ("original",  f"{self.default_width} x {self.default_height} ({self._t('lbl_res_original', 'Original')})"),
+            ("1920x1080", "1920 x 1080 (Full HD 16:9)"),
+            ("3840x2160", "3840 x 2160 (4K UHD 16:9)"),
+            ("1080x1920", f"1080 x 1920 ({self._t('lbl_res_vertical', 'Vertical / Shorts 9:16')})"),
+            ("2560x1440", "2560 x 1440 (2K QHD 16:9)"),
+            ("1280x720",  "1280 x 720 (HD 16:9)"),
         ]
+        self.res_options = [label for _, label in self.res_items]
         self.combo_res = CustomDropdown(self.res_options)
-        self.combo_res.setText(self.res_options[0])
+        init_res_label = next(
+            (label for rkey, label in self.res_items if rkey == self.saved_res_key),
+            self.res_options[0],
+        )
+        self.combo_res.setText(init_res_label)
         self.combo_res.setFixedHeight(config.S(28))
         r_res.addWidget(self.combo_res, 1)
         c_lay.addLayout(r_res)
@@ -440,11 +473,11 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
         r_audio.addStretch(1)
 
         self.tgl_audio = ToggleSwitch()
-        self.tgl_audio.setChecked(True)
+        self._audio_pref = self.saved_preserve_audio
+        self.tgl_audio.setChecked(self._audio_pref)
         r_audio.addWidget(self.tgl_audio)
         c_lay.addWidget(self.w_audio_container)
 
-        self._audio_pref = True
         self.tgl_audio.toggled.connect(self._on_audio_toggled)
 
         # ── 5B. Unsupported NLE Audio (.ogg / .opus / .wma) Banner + WAV Auto-Convert ─
@@ -501,7 +534,7 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
             r_conv.addStretch(1)
 
             self.tgl_convert_nle_wav = ToggleSwitch()
-            self.tgl_convert_nle_wav.setChecked(True)
+            self.tgl_convert_nle_wav.setChecked(self.saved_convert_nle_wav)
             r_conv.addWidget(self.tgl_convert_nle_wav)
             c_lay.addWidget(w_nle_conv)
 
@@ -690,6 +723,40 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
         if folder:
             self.txt_dest_dir.setText(folder)
 
+    def _get_selected_resolution_key(self) -> str:
+        selected_text = self.combo_res.text() if hasattr(self, 'combo_res') else ""
+        for rkey, label in getattr(self, 'res_items', []):
+            if label == selected_text:
+                return rkey
+        return "original"
+
+    def _save_export_preferences(
+        self,
+        fmt_id: str,
+        target_fps: float,
+        res_key: str,
+        convert_nle: bool,
+        dest_dir: str,
+    ):
+        """Persists ExportDialog selections into settings.json (Decision D7)."""
+        if not self.engine or not hasattr(self.engine, "save_preferences"):
+            return
+        try:
+            prefs = {}
+            if hasattr(self.engine, "load_preferences"):
+                prefs = dict(self.engine.load_preferences() or {})
+            prefs["export_format"] = fmt_id
+            prefs["export_fps"] = float(target_fps)
+            prefs["export_resolution"] = res_key
+            prefs["export_preserve_audio"] = bool(self._audio_pref)
+            if hasattr(self, "tgl_convert_nle_wav"):
+                prefs["export_convert_nle_wav"] = bool(convert_nle)
+            if dest_dir and os.path.isdir(dest_dir):
+                prefs["export_dest_dir"] = dest_dir
+            self.engine.save_preferences(prefs)
+        except Exception:
+            pass
+
     def _parse_resolution(self) -> tuple[int, int]:
         txt = self.combo_res.text()
         try:
@@ -764,6 +831,7 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
             target_fps = self.default_fps
 
         width, height = self._parse_resolution()
+        res_key = self._get_selected_resolution_key()
         preserve_audio = self.tgl_audio.isChecked() and (fmt_id == "fcp7_xml")
 
         prefs = self.engine.load_preferences() if self.engine else {}
@@ -786,6 +854,7 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
             and hasattr(self, "tgl_convert_nle_wav")
             and self.tgl_convert_nle_wav.isChecked()
         )
+        self._save_export_preferences(fmt_id, target_fps, res_key, convert_nle, dest_dir)
         ffmpeg_bin = "ffmpeg"
         os_doc = getattr(self.engine, "os_doc", None) if self.engine else None
         if os_doc and hasattr(os_doc, "get_ffmpeg_cmd"):
@@ -843,14 +912,6 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
             self._restore_export_button()
 
             if ok:
-                if self.engine:
-                    try:
-                        prefs = self.engine.load_preferences() or {}
-                        prefs["export_fps"] = target_fps
-                        self.engine.save_preferences(prefs)
-                    except Exception:
-                        pass
-
                 succ_dlg = CustomMsgBox(
                     self,
                     self._t("dlg_export_title", "Export Complete"),

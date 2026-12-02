@@ -106,6 +106,29 @@ class _ProjectImportWorker(QThread):
             else:
                 state, _ = self.engine.load_project_state(self.file_path)
 
+            # Heal legacy/damaged clips_info (e.g. duration=0.0 or missing) off the GUI thread
+            try:
+                imp_words = state.get('words_data', []) or []
+                imp_src = state.get('transcription_source') or (state.get('settings') or {}).get('transcription_source') or {}
+                imp_clips = imp_words[0].get('clips_info') if (imp_words and isinstance(imp_words[0], dict)) else None
+                imp_files = imp_src.get('source_files') or ([imp_src['source_file']] if imp_src.get('source_file') else [])
+                needs_heal = (
+                    (not imp_clips and imp_src.get('source_type') == 'file' and bool(imp_files))
+                    or any(float(c.get("duration") or 0.0) <= 0.0 for c in (imp_clips or []) if isinstance(c, dict))
+                )
+                if needs_heal and hasattr(self.engine, 'heal_clips_info'):
+                    imp_prefs = self.engine.load_preferences() if hasattr(self.engine, 'load_preferences') else {}
+                    healed_clips = self.engine.heal_clips_info(
+                        imp_clips,
+                        words_data=imp_words,
+                        source_files=imp_files,
+                        prefs=imp_prefs,
+                    )
+                    if healed_clips and imp_words and isinstance(imp_words[0], dict):
+                        imp_words[0]['clips_info'] = healed_clips
+            except Exception:
+                pass
+
             missing_media = []
             if bws_extras and bws_extras.get("media_inventory"):
                 self.status_updated.emit("Checking media...")
@@ -2711,11 +2734,30 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             elif hasattr(self, 'lbl_analysis_duration'):
                 self.lbl_analysis_duration.setVisible(False)
 
-            # Restore imported clips_info / clips_layout only if present on the imported project
+            # Restore imported clips_info / clips_layout (healing damaged duration<=0.0 entries)
             words = state.get('words_data', []) or []
-            if words and isinstance(words[0], dict):
+            if words and isinstance(words[0], dict) and hasattr(self, 'engine') and self.engine is not None:
                 imp_clips = words[0].get('clips_info')
-                if imp_clips and hasattr(self, 'engine') and self.engine is not None:
+                snap_src = self._transcription_source or {}
+                snap_files = snap_src.get('source_files') or ([snap_src['source_file']] if snap_src.get('source_file') else [])
+                needs_heal = (
+                    (not imp_clips and getattr(self, 'current_source_type', 'resolve') == 'file' and bool(snap_files))
+                    or any(float(c.get("duration") or 0.0) <= 0.0 for c in (imp_clips or []) if isinstance(c, dict))
+                )
+                if needs_heal and hasattr(self.engine, 'heal_clips_info'):
+                    try:
+                        imp_prefs = self.engine.load_preferences() if hasattr(self.engine, 'load_preferences') else {}
+                        imp_clips = self.engine.heal_clips_info(
+                            imp_clips,
+                            words_data=words,
+                            source_files=snap_files,
+                            prefs=imp_prefs,
+                        )
+                        if imp_clips:
+                            words[0]['clips_info'] = imp_clips
+                    except Exception:
+                        pass
+                if imp_clips:
                     import copy
                     self.engine.current_clips_info = copy.deepcopy(imp_clips)
                     if len(imp_clips) > 1:
@@ -2734,7 +2776,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                             cur_t += dur
                         self._current_clips_layout = layout
                 imp_proxy = words[0].get('proxy_video_path')
-                if imp_proxy and os.path.isfile(imp_proxy) and hasattr(self, 'engine') and self.engine is not None:
+                if imp_proxy and os.path.isfile(imp_proxy):
                     self.engine.current_proxy_video_path = imp_proxy
                     
             # --- Restore SBS Cache ---
@@ -4271,12 +4313,29 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         if is_file_source:
             from gui.dialogs.export_dialog import ExportDialog
             clips_info = getattr(self.engine, 'current_clips_info', None)
-            if not clips_info and export_data and export_data[0].get('clips_info'):
+            if not clips_info and export_data and isinstance(export_data[0], dict) and export_data[0].get('clips_info'):
                 clips_info = export_data[0].get('clips_info')
-            if not clips_info:
-                source_files = (src or {}).get('source_files') or ([(src or {})['source_file']] if (src or {}).get('source_file') else [])
-                if source_files:
-                    clips_info = self.engine.probe_media_files(source_files)
+            source_files = (src or {}).get('source_files') or ([(src or {})['source_file']] if (src or {}).get('source_file') else [])
+            needs_heal = (not clips_info) or any(
+                float(c.get("duration") or 0.0) <= 0.0
+                for c in (clips_info or [])
+                if isinstance(c, dict)
+            )
+            if needs_heal and hasattr(self.engine, 'heal_clips_info'):
+                clips_info = self.engine.heal_clips_info(
+                    clips_info,
+                    words_data=export_data,
+                    source_files=source_files,
+                    prefs=prefs,
+                )
+                if clips_info:
+                    self.engine.current_clips_info = clips_info
+                    if export_data and isinstance(export_data[0], dict):
+                        export_data[0]['clips_info'] = clips_info
+            elif not clips_info and source_files:
+                clips_info = self.engine.probe_media_files(source_files)
+                if clips_info:
+                    self.engine.current_clips_info = clips_info
 
             dlg = ExportDialog(self, self.engine, clips_info or [], ops=[], words_data=export_data)
             dlg.exec()

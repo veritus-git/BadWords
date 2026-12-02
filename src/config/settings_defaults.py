@@ -172,6 +172,13 @@ DEFAULT_SETTINGS = {
     "panel_silence_threshold_db": -42.0, # Post-transcript silence threshold in Silence panel (dB)
     # ── Milestone / Migration Notices ─────────────────────────────────────────
     "v4_migration_notified": True,
+    # ── Standalone Export Dialog (File Mode) ─────────────────────────────────
+    "export_format":          "fcp7_xml",
+    "export_fps":             24.0,
+    "export_resolution":      "original",
+    "export_preserve_audio":  True,
+    "export_convert_nle_wav": True,
+    "export_dest_dir":        "",
     # ── macOS Window State ───────────────────────────────────────────────────
     "mac_window_fullscreen": False,
     "mac_window_maximized":  True,

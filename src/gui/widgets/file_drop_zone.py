@@ -347,23 +347,40 @@ class FileDropZone(QWidget):
         self.lbl_file_icon.setPixmap(icon.pixmap(config.S(24), config.S(24)))
 
     def _probe_duration_sec(self, file_path: str) -> float:
-        """Fast cached ffprobe duration lookup in seconds."""
+        """Fast cached ffprobe / ffmpeg -i duration lookup in seconds."""
         if file_path in self._durations_sec_cache:
             return self._durations_sec_cache[file_path]
         try:
-            from osdoc import get_subprocess_kwargs
-            cmd = [
-                "ffprobe", "-v", "error", "-show_entries", "format=duration",
-                "-of", "default=noprint_wrappers=1:nokey=1", file_path
-            ]
-            res = subprocess.run(
-                cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                text=True, encoding="utf-8", errors="replace", timeout=2, **get_subprocess_kwargs()
-            )
-            if res.returncode == 0 and res.stdout.strip():
-                dur = float(res.stdout.strip())
-                self._durations_sec_cache[file_path] = dur
-                return dur
+            from osdoc import get_subprocess_kwargs, get_ffprobe_cmd, get_ffmpeg_cmd
+            sp_kwargs = get_subprocess_kwargs()
+            ffprobe_bin = get_ffprobe_cmd()
+            if ffprobe_bin:
+                cmd = [
+                    ffprobe_bin, "-v", "error", "-show_entries", "format=duration",
+                    "-of", "default=noprint_wrappers=1:nokey=1", file_path
+                ]
+                res = subprocess.run(
+                    cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                    text=True, encoding="utf-8", errors="replace", timeout=2, **sp_kwargs
+                )
+                if res.returncode == 0 and res.stdout.strip():
+                    dur = float(res.stdout.strip())
+                    if dur > 0.0:
+                        self._durations_sec_cache[file_path] = dur
+                        return dur
+
+            ffmpeg_bin = get_ffmpeg_cmd()
+            if ffmpeg_bin:
+                import assembler as _asm
+                res_ff = subprocess.run(
+                    [ffmpeg_bin, "-i", file_path],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    text=True, encoding="utf-8", errors="replace", timeout=3, **sp_kwargs
+                )
+                dur = float(_asm.parse_ffmpeg_probe_stderr(res_ff.stderr or "").get("duration") or 0.0)
+                if dur > 0.0:
+                    self._durations_sec_cache[file_path] = dur
+                    return dur
         except Exception:
             pass
         self._durations_sec_cache[file_path] = 0.0

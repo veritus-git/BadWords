@@ -1708,10 +1708,13 @@ class ResolveHandler:
             if base_key and cache_key in self._tracks_cache:
                 return dict(self._tracks_cache[cache_key])
             try:
-                res = self.bridge_client.call("GetAudioTracks", {"timeline_name": timeline_name}, timeout_secs=6.0)
+                res = self.bridge_client.call("GetTimelineTracks", {"timeline_name": timeline_name}, timeout_secs=6.0)
                 if res and res.get("ok"):
                     subtypes = {}
-                    for i, t in enumerate(res.get("tracks", [])):
+                    raw_tracks = res.get("audio_tracks")
+                    if raw_tracks is None:
+                        raw_tracks = res.get("tracks", [])
+                    for i, t in enumerate(raw_tracks or []):
                         idx = int(t.get("index", i + 1))
                         st = str(t.get("subtype") or "").strip().lower()
                         if st:
@@ -3012,6 +3015,27 @@ class ResolveHandler:
         """
         import xml.etree.ElementTree as ET
         import copy
+        import re
+
+        def _is_mono_channel_clip_name(clip_name: str) -> bool:
+            raw_name = (clip_name or "").strip()
+            if not raw_name:
+                return False
+            stem = os.path.splitext(raw_name)[0].strip()
+            pat = r'(?i)(?:audio\s*\d+\s*[-_]\s*[lr]|[-_.\s]\s*ch(?:annel)?\s*\d+|[-_.]\s*[lr]|\(\s*[lr]\s*\))\s*$'
+            return bool(re.search(pat, raw_name) or (stem and re.search(pat, stem)))
+
+        def _is_mono_clipitem(ci_el, unlinked_elem_ids: set) -> bool:
+            if id(ci_el) in unlinked_elem_ids:
+                return True
+            if (ci_el.get('premiereChannelType') or '').strip().lower() == 'mono':
+                return True
+            st_idx = (ci_el.findtext('sourcetrack/trackindex') or '').strip()
+            if st_idx.isdigit() and int(st_idx) >= 2:
+                return True
+            if _is_mono_channel_clip_name(ci_el.findtext('name') or ''):
+                return True
+            return False
 
         COLOR_MAP = {
             "bad":          "Violet",
@@ -3095,7 +3119,9 @@ class ResolveHandler:
             # Preserving these stereo groups prevents stereo WAV/MOV tracks from collapsing into
             # left-channel-only mono on filter or re-import!
             orig_audio_pair_map = {}  # orig_ci_id -> (pair_group_id, groupindex_str)
+            unlinked_mono_pair_elems = set()  # id(orig_ci_elem) for unlinked 1ch/2ch split mono clips across tracks
             _pair_counter = [0]
+            _subtypes_map = {int(k): str(v).strip().lower() for k, v in (audio_track_subtypes or {}).items() if v}
 
             def _analyze_audio_section_groups(audio_sec):
                 tracks = list(audio_sec.findall('track'))
@@ -3105,12 +3131,20 @@ class ResolveHandler:
 
                 # Map orig clipitem id -> (track_idx_0, ci_elem)
                 ci_to_track = {}
+                ci_links_to = {}
                 for t0, tr in enumerate(tracks):
                     for ci in tr:
                         if ci.tag == 'clipitem':
                             cid = ci.get('id')
                             if cid:
                                 ci_to_track[cid] = (t0, ci)
+                                refs_set = set()
+                                for lnk in ci.findall('link'):
+                                    if (lnk.findtext('mediatype') or '').strip().lower() == 'audio':
+                                        ref = (lnk.findtext('linkclipref') or '').strip()
+                                        if ref:
+                                            refs_set.add(ref)
+                                ci_links_to[cid] = refs_set
 
                 # Union-find over track indices that belong to the same logical audio track
                 parent = list(range(n_tracks))
@@ -3183,9 +3217,13 @@ class ResolveHandler:
                             continue
                     idx += 1
 
-                # 3. Fallback: pair adjacent track clipitems sharing file_id + start + end and sequential
-                # sourcetrack 1 & 2 (works even on mixed tracks where an earlier clip already unioned t0/t0+1).
+                # 3. Fallback: pair adjacent track clipitems ONLY when they are genuinely linked
+                # exploded stereo pairs (mutual audio <link>, identical non-mono-split names, same file+range,
+                # and not two independent Resolve tracks). Unlinked A1(ch1)+A2(ch2) clips stay separate Mono!
                 for t0 in range(n_tracks - 1):
+                    sub_a = _subtypes_map.get(t0 + 1, "")
+                    sub_b = _subtypes_map.get(t0 + 2, "")
+                    separate_resolve_tracks = (sub_a == "mono" or sub_b == "mono" or (bool(sub_a) and bool(sub_b)))
                     cis_a = [c for c in tracks[t0] if c.tag == 'clipitem']
                     cis_b = [c for c in tracks[t0 + 1] if c.tag == 'clipitem']
                     if not cis_a or not cis_b:
@@ -3193,17 +3231,17 @@ class ResolveHandler:
                     b_by_sig = {}
                     for cb in cis_b:
                         cid_b = cb.get('id')
-                        if not cid_b or cid_b in orig_audio_pair_map:
+                        if cid_b and cid_b in orig_audio_pair_map:
                             continue
                         fb = cb.find('file')
                         fid_b = fb.get('id') if fb is not None else None
                         if fid_b and cb.findtext('sourcetrack/trackindex') == '2':
                             sig = (fid_b, cb.findtext('start'), cb.findtext('end'))
-                            b_by_sig.setdefault(sig, []).append(cid_b)
+                            b_by_sig.setdefault(sig, []).append(cb)
                     pair_list = []
                     for ca in cis_a:
                         cid_a = ca.get('id')
-                        if not cid_a or cid_a in orig_audio_pair_map:
+                        if cid_a and cid_a in orig_audio_pair_map:
                             continue
                         fa = ca.find('file')
                         fid_a = fa.get('id') if fa is not None else None
@@ -3211,13 +3249,60 @@ class ResolveHandler:
                             sig = (fid_a, ca.findtext('start'), ca.findtext('end'))
                             matches = b_by_sig.get(sig)
                             if matches:
-                                pair_list.append((cid_a, matches.pop(0)))
+                                cb = matches.pop(0)
+                                cid_b = cb.get('id')
+                                name_a = (ca.findtext('name') or '').strip()
+                                name_b = (cb.findtext('name') or '').strip()
+                                is_linked_pair = bool(
+                                    cid_a and cid_b
+                                    and cid_b in ci_links_to.get(cid_a, ())
+                                    and cid_a in ci_links_to.get(cid_b, ())
+                                )
+                                is_split_mono_names = (
+                                    _is_mono_channel_clip_name(name_a)
+                                    or _is_mono_channel_clip_name(name_b)
+                                    or (name_a != name_b)
+                                )
+                                if (not separate_resolve_tracks) and is_linked_pair and (not is_split_mono_names):
+                                    pair_list.append((cid_a, cid_b))
+                                else:
+                                    unlinked_mono_pair_elems.add(id(ca))
+                                    unlinked_mono_pair_elems.add(id(cb))
                     if pair_list:
                         _union(t0, t0 + 1)
                         for id_a, id_b in pair_list:
                             _pair_counter[0] += 1
                             orig_audio_pair_map[id_a] = (_pair_counter[0], "1")
                             orig_audio_pair_map[id_b] = (_pair_counter[0], "1")
+
+                # Also detect unlinked split-mono pairs (trackindex=1 vs trackindex=2) across non-adjacent tracks
+                for ta in range(n_tracks):
+                    for ca in tracks[ta]:
+                        if ca.tag != 'clipitem':
+                            continue
+                        cid_a = ca.get('id')
+                        if cid_a and cid_a in orig_audio_pair_map:
+                            continue
+                        fa = ca.find('file')
+                        fid_a = fa.get('id') if fa is not None else None
+                        if not fid_a or ca.findtext('sourcetrack/trackindex') != '1':
+                            continue
+                        sig_a = (fid_a, ca.findtext('start'), ca.findtext('end'))
+                        for tb in range(n_tracks):
+                            if tb == ta:
+                                continue
+                            for cb in tracks[tb]:
+                                if cb.tag != 'clipitem':
+                                    continue
+                                cid_b = cb.get('id')
+                                if cid_b and cid_b in orig_audio_pair_map:
+                                    continue
+                                fb = cb.find('file')
+                                fid_b = fb.get('id') if fb is not None else None
+                                if fid_b == fid_a and cb.findtext('sourcetrack/trackindex') == '2':
+                                    if (fid_b, cb.findtext('start'), cb.findtext('end')) == sig_a:
+                                        unlinked_mono_pair_elems.add(id(ca))
+                                        unlinked_mono_pair_elems.add(id(cb))
 
                 # Build ordered logical groups (1-based logical track index -> list of XML track indices)
                 groups_by_root = {}
@@ -3260,7 +3345,6 @@ class ResolveHandler:
                     _filter_section_tracks(video_sec, video_track_filter, preserve_track_order)
 
             single_track_multich_tracks = {}  # id(track_el) -> subtype_str or "stereo"
-            _subtypes_map = {int(k): str(v).strip().lower() for k, v in (audio_track_subtypes or {}).items() if v}
             for audio_sec in root.iter('audio'):
                 logical_audio_groups = _analyze_audio_section_groups(audio_sec)
                 all_a_tracks = list(audio_sec.findall('track'))
@@ -3278,12 +3362,14 @@ class ResolveHandler:
                         single_track_multich_tracks[id(tr_el)] = l_sub
                     elif not l_sub:
                         # Heuristic for Resolve FCP7 XML exports (1 <track> per Resolve track, no <outputs>):
-                        # if clips reference multi-channel media (>=2ch) with sourcetrack=1, strip single-ch pin.
+                        # if clips reference multi-channel media (>=2ch) with sourcetrack=1 and are NOT
+                        # 1ch mono split clips, mark track as multi-channel candidate (checked per-clip below).
                         has_multich_clip = any(
                             file_registry.get(
                                 (ci.find('file').get('id') if ci.find('file') is not None else None), {}
                             ).get('audio_channels', 0) >= 2
                             and ci.findtext('sourcetrack/trackindex') == '1'
+                            and not _is_mono_clipitem(ci, unlinked_mono_pair_elems)
                             for ci in tr_el.findall('clipitem')
                         )
                         if has_multich_clip:
@@ -3336,6 +3422,7 @@ class ResolveHandler:
                                 continue
                             orig_ci_id = ci.get('id')
                             orig_pair_info = orig_audio_pair_map.get(orig_ci_id) if (not is_vid_sec and orig_ci_id) else None
+                            is_orig_mono_clip = (not is_vid_sec) and _is_mono_clipitem(ci, unlinked_mono_pair_elems)
 
                             s_el  = ci.find('start')
                             e_el  = ci.find('end')
@@ -3425,15 +3512,15 @@ class ResolveHandler:
                                         else:
                                             shallow_el = ET.Element('file', {'id': fid})
                                             new_ci.insert(file_idx, shallow_el)
-                                        # INVARIANT (DaVinci Resolve FCP7 XML Stereo Preservation):
-                                        # Resolve exports a 2.0 Stereo track as 1 <track> whose clips carry
-                                        # <sourcetrack><trackindex>1</trackindex></sourcetrack>. On re-import,
-                                        # that <sourcetrack> forces Resolve to map ONLY Left channel (1.0 Mono).
-                                        # Omitting <sourcetrack> on multi-channel clips in single-track Stereo
-                                        # Resolve tracks restores true 2.0 Stereo (L+R) across WAV and video clips!
+                                        # INVARIANT (DaVinci Resolve FCP7 XML Stereo vs Mono Preservation):
+                                        # Resolve exports a 2.0 Stereo clip on a 2.0 track with
+                                        # <sourcetrack><trackindex>1</trackindex></sourcetrack>; on re-import that
+                                        # forces 1.0 Left-only Mono. However, 1-channel Mono clips on a 2.0 track
+                                        # (e.g. trackindex>=2, '-L'/'-R' split clips, or unlinked A1/A2 mono pairs)
+                                        # MUST keep their <sourcetrack> so they stay 1ch Mono!
                                         if not is_vid_sec and id(track) in single_track_multich_tracks:
                                             f_ch = int(reg.get('audio_channels', 0) or 0)
-                                            if f_ch != 1:
+                                            if f_ch != 1 and not is_orig_mono_clip:
                                                 for st in list(new_ci.findall('sourcetrack')):
                                                     new_ci.remove(st)
                                     else:
@@ -3508,6 +3595,10 @@ class ResolveHandler:
             if link_av_clips or link_all_tracks:
                 for _group_key, items in links_map.items():
                     if len(items) > 1:
+                        # When link_all_tracks is False, link_av_clips only links Video <-> Audio
+                        # from the same file; never cross-link independent audio-only tracks!
+                        if not link_all_tracks and not any(it['mediatype'] == 'video' for it in items):
+                            continue
                         for item in items:
                             ci_by_id[item['id']] = item
                             for target in items:

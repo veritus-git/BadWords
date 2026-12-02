@@ -193,10 +193,13 @@ class AudioExtractionMixin:
             pass
 
         try:
-            _ffmpeg_dir = os.path.dirname(self.ffmpeg_cmd)
-            _ffprobe_name = "ffprobe" + (".exe" if self.os_doc.is_win else "")
-            ffprobe = os.path.join(_ffmpeg_dir, _ffprobe_name) if _ffmpeg_dir else _ffprobe_name
-            if os.path.exists(ffprobe):
+            ffprobe = self.os_doc.get_ffprobe_cmd() if hasattr(self.os_doc, "get_ffprobe_cmd") else None
+            if not isinstance(ffprobe, str) or not ffprobe:
+                _ffmpeg_dir = os.path.dirname(self.ffmpeg_cmd)
+                _ffprobe_name = "ffprobe" + (".exe" if self.os_doc.is_win else "")
+                cand = os.path.join(_ffmpeg_dir, _ffprobe_name) if _ffmpeg_dir else ""
+                ffprobe = cand if cand and os.path.exists(cand) else None
+            if ffprobe and os.path.exists(ffprobe):
                 cmd = [ffprobe, "-v", "error", "-show_entries", "format=duration",
                        "-of", "default=noprint_wrappers=1:nokey=1", wav_path]
                 res = subprocess.run(cmd, capture_output=True, text=True,

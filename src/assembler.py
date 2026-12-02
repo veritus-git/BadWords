@@ -20,7 +20,7 @@ import json
 import subprocess
 import xml.etree.ElementTree as ET
 
-from osdoc import log_info, log_warn, log_error, get_subprocess_kwargs
+from osdoc import log_info, log_warn, log_error, get_subprocess_kwargs, get_ffmpeg_cmd, get_ffprobe_cmd
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1155,6 +1155,125 @@ def _format_timecode_edl(frame, fps: float) -> str:
     return f"{hh:02d}:{mm:02d}:{ss:02d}:{ff:02d}"
 
 
+def parse_ffmpeg_probe_stderr(stderr_text: str) -> dict:
+    """
+    Parses `ffmpeg -i <file>` stderr output into structured media metadata:
+    duration, start_sec, timecode, has_video, width, height, fps, audio_channels, audio_streams.
+    Used whenever ffprobe is unavailable or fails.
+    """
+    info = {
+        "duration": 0.0,
+        "start_sec": 0.0,
+        "timecode": "",
+        "has_video": False,
+        "fps": 24.0,
+        "width": 1920,
+        "height": 1080,
+        "audio_channels": 2,
+        "audio_streams": [],
+    }
+    if not stderr_text:
+        return info
+
+    dur_m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", stderr_text)
+    if dur_m:
+        h, m, s = dur_m.groups()
+        try:
+            info["duration"] = int(h) * 3600 + int(m) * 60 + float(s)
+        except Exception:
+            pass
+
+    st_m = re.search(r"Duration:.*?,\s*start:\s*([0-9]+(?:\.[0-9]+)?)", stderr_text)
+    if st_m:
+        try:
+            info["start_sec"] = float(st_m.group(1))
+        except Exception:
+            pass
+
+    tc_m = re.search(r"(?im)^\s*timecode\s*:\s*(\d{2}[:;]\d{2}[:;]\d{2}[:;]\d{2})\b", stderr_text)
+    if tc_m:
+        info["timecode"] = tc_m.group(1).strip()
+
+    for line in stderr_text.splitlines():
+        if "Video:" in line and not info["has_video"]:
+            info["has_video"] = True
+            res_m = re.search(r"(?:,\s*|\s)(\d{3,5})x(\d{3,5})(?=[\s,\[]|$)", line)
+            if res_m:
+                try:
+                    w_v, h_v = int(res_m.group(1)), int(res_m.group(2))
+                    if w_v >= 64 and h_v >= 64:
+                        info["width"] = w_v
+                        info["height"] = h_v
+                except Exception:
+                    pass
+            fps_m = re.search(r"(\d+(?:\.\d+)?)\s*fps\b", line) or re.search(r"(\d+(?:\.\d+)?)\s*tbr\b", line)
+            if fps_m:
+                try:
+                    raw_fps = float(fps_m.group(1))
+                    if raw_fps > 0:
+                        if abs(raw_fps - 23.98) < 0.015 or abs(raw_fps - 23.976) < 0.005:
+                            info["fps"] = 24000.0 / 1001.0
+                        elif abs(raw_fps - 29.97) < 0.01:
+                            info["fps"] = 30000.0 / 1001.0
+                        elif abs(raw_fps - 59.94) < 0.01:
+                            info["fps"] = 60000.0 / 1001.0
+                        else:
+                            info["fps"] = raw_fps
+                except Exception:
+                    pass
+        elif "Audio:" in line:
+            after_audio = line.split("Audio:", 1)[1].strip()
+            codec_m = re.match(r"([A-Za-z0-9_]+)", after_audio)
+            codec_name = codec_m.group(1) if codec_m else ""
+            sr_m = re.search(r"(\d+)\s*Hz\b", after_audio)
+            s_sr = int(sr_m.group(1)) if sr_m else 48000
+
+            s_ch = 2
+            layout = ""
+            low = after_audio.lower()
+            ch_m = re.search(r"\b(\d+)\s*channels\b", low)
+            if ch_m:
+                s_ch = max(1, int(ch_m.group(1)))
+                layout = f"{s_ch}ch"
+            elif re.search(r"\bmono\b", low):
+                s_ch = 1
+                layout = "mono"
+            elif re.search(r"\bstereo\b|\bdownmix\b", low):
+                s_ch = 2
+                layout = "stereo"
+            elif re.search(r"\bquad\b", low):
+                s_ch = 4
+                layout = "quad"
+            elif re.search(r"\b5\.1\b", low):
+                s_ch = 6
+                layout = "5.1"
+            elif re.search(r"\b7\.1\b", low):
+                s_ch = 8
+                layout = "7.1"
+            else:
+                dot_m = re.search(r"\b(\d+)\.(\d+)\b", low)
+                if dot_m:
+                    s_ch = max(1, int(dot_m.group(1)) + int(dot_m.group(2)))
+                    layout = dot_m.group(0)
+
+            s_idx = len(info["audio_streams"])
+            st_idx_m = re.search(r"Stream #\d+:(\d+)", line)
+            ff_idx = int(st_idx_m.group(1)) if st_idx_m else s_idx
+            info["audio_streams"].append({
+                "stream_index": s_idx,
+                "ffprobe_index": ff_idx,
+                "channels": s_ch,
+                "sample_rate": s_sr,
+                "channel_layout": layout,
+                "codec_name": codec_name,
+            })
+
+    if info["audio_streams"]:
+        info["audio_channels"] = sum(st["channels"] for st in info["audio_streams"])
+
+    return info
+
+
 _MEDIA_TC_CACHE: dict[tuple[str, float], tuple[int, str, float]] = {}
 
 
@@ -1162,7 +1281,7 @@ def get_media_start_timecode_info(file_path: str, fps: float) -> tuple[int, str,
     """
     Extracts embedded start timecode metadata from media file (BWF WAV, MP4/MOV, etc.).
     Returns (start_frames, tc_string, start_seconds).
-    Caches results to avoid repeated ffprobe calls.
+    Caches results to avoid repeated ffprobe/ffmpeg calls.
     """
     cache_key = (file_path, round(float(fps), 4))
     if cache_key in _MEDIA_TC_CACHE:
@@ -1174,31 +1293,100 @@ def get_media_start_timecode_info(file_path: str, fps: float) -> tuple[int, str,
 
     try:
         kwargs = get_subprocess_kwargs()
-        cmd = [
-            "ffprobe", "-v", "error",
-            "-show_entries", "format:stream",
-            "-of", "json", file_path
-        ]
-        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", timeout=8, **kwargs)
-        if res.returncode != 0:
-            _MEDIA_TC_CACHE[cache_key] = default_res
-            return default_res
+        ffprobe_bin = get_ffprobe_cmd()
+        if ffprobe_bin:
+            cmd = [
+                ffprobe_bin, "-v", "error",
+                "-show_entries", "format:stream",
+                "-of", "json", file_path
+            ]
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", timeout=8, **kwargs)
+            if res.returncode == 0 and res.stdout.strip():
+                data = json.loads(res.stdout)
+                fmt = data.get("format", {})
+                tags = fmt.get("tags", {})
+                streams = data.get("streams", [])
 
-        data = json.loads(res.stdout)
-        fmt = data.get("format", {})
-        tags = fmt.get("tags", {})
-        streams = data.get("streams", [])
+                # 1. BWF WAV time_reference (samples since midnight / start)
+                if "time_reference" in tags:
+                    try:
+                        tref = int(tags["time_reference"])
+                        sr = 48000
+                        for s in streams:
+                            if s.get("codec_type") == "audio" and "sample_rate" in s:
+                                sr = int(s["sample_rate"])
+                                break
+                        sec = tref / sr
+                        f = int(round(sec * fps))
+                        hh = int(sec // 3600)
+                        mm = int((sec % 3600) // 60)
+                        ss = int(sec % 60)
+                        ff = int(round((sec - int(sec)) * fps))
+                        tc_str = f"{hh:02d}:{mm:02d}:{ss:02d}:{ff:02d}"
+                        val = (f, tc_str, sec)
+                        _MEDIA_TC_CACHE[cache_key] = val
+                        return val
+                    except Exception:
+                        pass
 
-        # 1. BWF WAV time_reference (samples since midnight / start)
-        if "time_reference" in tags:
-            try:
-                tref = int(tags["time_reference"])
-                sr = 48000
-                for s in streams:
-                    if s.get("codec_type") == "audio" and "sample_rate" in s:
-                        sr = int(s["sample_rate"])
-                        break
-                sec = tref / sr
+                # 2. Container or Stream timecode tag (e.g. MOV/MP4 or WAV timecode tag)
+                tc_tag = tags.get("timecode")
+                if not tc_tag:
+                    for s in streams:
+                        stags = s.get("tags", {})
+                        if "timecode" in stags:
+                            tc_tag = stags["timecode"]
+                            break
+
+                if tc_tag and isinstance(tc_tag, str):
+                    parts = [int(p) for p in tc_tag.replace(";", ":").split(":") if p.isdigit()]
+                    if len(parts) == 4:
+                        hh, mm, ss, ff = parts
+                        f = int(round((hh * 3600 + mm * 60 + ss) * fps + ff))
+                        sec = f / fps
+                        val = (f, tc_tag, sec)
+                        _MEDIA_TC_CACHE[cache_key] = val
+                        return val
+
+                # 3. Container start_time
+                st = fmt.get("start_time")
+                if st:
+                    try:
+                        sec = float(st)
+                        if sec > 0.001:
+                            f = int(round(sec * fps))
+                            hh = int(sec // 3600)
+                            mm = int((sec % 3600) // 60)
+                            ss = int(sec % 60)
+                            ff = int(round((sec - int(sec)) * fps))
+                            tc_str = f"{hh:02d}:{mm:02d}:{ss:02d}:{ff:02d}"
+                            val = (f, tc_str, sec)
+                            _MEDIA_TC_CACHE[cache_key] = val
+                            return val
+                    except Exception:
+                        pass
+
+        # Fallback: parse `ffmpeg -i` stderr when ffprobe is unavailable or returned no timecode
+        ffmpeg_bin = get_ffmpeg_cmd()
+        if ffmpeg_bin:
+            res_ff = subprocess.run(
+                [ffmpeg_bin, "-i", file_path],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, encoding="utf-8", errors="replace", timeout=8, **kwargs
+            )
+            parsed = parse_ffmpeg_probe_stderr(res_ff.stderr or "")
+            tc_tag = parsed.get("timecode") or ""
+            if tc_tag:
+                parts = [int(p) for p in tc_tag.replace(";", ":").split(":") if p.isdigit()]
+                if len(parts) == 4:
+                    hh, mm, ss, ff = parts
+                    f = int(round((hh * 3600 + mm * 60 + ss) * fps + ff))
+                    sec = f / fps
+                    val = (f, tc_tag, sec)
+                    _MEDIA_TC_CACHE[cache_key] = val
+                    return val
+            sec = float(parsed.get("start_sec") or 0.0)
+            if sec > 0.001:
                 f = int(round(sec * fps))
                 hh = int(sec // 3600)
                 mm = int((sec % 3600) // 60)
@@ -1208,45 +1396,6 @@ def get_media_start_timecode_info(file_path: str, fps: float) -> tuple[int, str,
                 val = (f, tc_str, sec)
                 _MEDIA_TC_CACHE[cache_key] = val
                 return val
-            except Exception:
-                pass
-
-        # 2. Container or Stream timecode tag (e.g. MOV/MP4 or WAV timecode tag)
-        tc_tag = tags.get("timecode")
-        if not tc_tag:
-            for s in streams:
-                stags = s.get("tags", {})
-                if "timecode" in stags:
-                    tc_tag = stags["timecode"]
-                    break
-
-        if tc_tag and isinstance(tc_tag, str):
-            parts = [int(p) for p in tc_tag.replace(";", ":").split(":") if p.isdigit()]
-            if len(parts) == 4:
-                hh, mm, ss, ff = parts
-                f = int(round((hh * 3600 + mm * 60 + ss) * fps + ff))
-                sec = f / fps
-                val = (f, tc_tag, sec)
-                _MEDIA_TC_CACHE[cache_key] = val
-                return val
-
-        # 3. Container start_time
-        st = fmt.get("start_time")
-        if st:
-            try:
-                sec = float(st)
-                if sec > 0.001:
-                    f = int(round(sec * fps))
-                    hh = int(sec // 3600)
-                    mm = int((sec % 3600) // 60)
-                    ss = int(sec % 60)
-                    ff = int(round((sec - int(sec)) * fps))
-                    tc_str = f"{hh:02d}:{mm:02d}:{ss:02d}:{ff:02d}"
-                    val = (f, tc_str, sec)
-                    _MEDIA_TC_CACHE[cache_key] = val
-                    return val
-            except Exception:
-                pass
 
     except Exception:
         pass
@@ -1271,6 +1420,8 @@ def build_standalone_fcp7_xml(clips_info: list, ops: list, output_path: str,
         kept_ops = [op for op in ops if op.get("type") != "silence_cut" and (op["e"] - op["s"]) >= 1]
         if not kept_ops:
             return False, "No cut operations to export."
+        if not clips_info:
+            return False, "No source clip data provided."
 
         if not clips_info:
             return False, "No source clip data provided."
@@ -1385,25 +1536,19 @@ def build_standalone_fcp7_xml(clips_info: list, ops: list, output_path: str,
                     sc_v = ET.SubElement(v_sub, "samplecharacteristics")
                     ET.SubElement(sc_v, "width").text = str(width)
                     ET.SubElement(sc_v, "height").text = str(height)
-                if preserve_audio_tracks:
-                    stream_srs = []
-                    for st in clip_audio_streams:
-                        st_ch = max(1, int(st.get("channels", 1)))
-                        st_sr = int(st.get("sample_rate", 48000) or 48000)
-                        stream_srs.extend([st_sr] * st_ch)
-                    for ch_i in range(max(1, clip_ch)):
-                        a_sub = ET.SubElement(media_sub, "audio")
-                        sc_a = ET.SubElement(a_sub, "samplecharacteristics")
-                        ET.SubElement(sc_a, "depth").text = "24" if not clip_has_vid else "16"
-                        sr_val = stream_srs[ch_i] if ch_i < len(stream_srs) else 48000
-                        ET.SubElement(sc_a, "samplerate").text = str(sr_val)
-                        ET.SubElement(a_sub, "channelcount").text = "1"
-                else:
-                    a_sub = ET.SubElement(media_sub, "audio")
-                    sc_a = ET.SubElement(a_sub, "samplecharacteristics")
-                    ET.SubElement(sc_a, "depth").text = "24" if not clip_has_vid else "16"
-                    ET.SubElement(sc_a, "samplerate").text = "48000"
-                    ET.SubElement(a_sub, "channelcount").text = str(clip_ch)
+                # Emit a single FCP7-compliant <audio> descriptor matching physical source channels.
+                # Splitting onto 1ch Mono tracks is expressed on sequence <outputs>/<track>/<sourcetrack>.
+                a_sub = ET.SubElement(media_sub, "audio")
+                sc_a = ET.SubElement(a_sub, "samplecharacteristics")
+                ET.SubElement(sc_a, "depth").text = "24" if not clip_has_vid else "16"
+                sr_val = 48000
+                if clip_audio_streams:
+                    try:
+                        sr_val = int(clip_audio_streams[0].get("sample_rate", 48000) or 48000)
+                    except Exception:
+                        sr_val = 48000
+                ET.SubElement(sc_a, "samplerate").text = str(sr_val)
+                ET.SubElement(a_sub, "channelcount").text = str(max(1, clip_ch))
 
         from collections import defaultdict
         links_by_key = defaultdict(list)
@@ -1496,6 +1641,7 @@ def build_standalone_fcp7_xml(clips_info: list, ops: list, output_path: str,
                 ET.SubElement(ch_el, "index").text = str(o_idx)
 
         stereo_pair_by_key = defaultdict(list)
+        emitted_audio_clips = 0
 
         for t_idx in range(1, num_audio_tracks + 1):
             track_ci_idx = 0
@@ -1532,6 +1678,7 @@ def build_standalone_fcp7_xml(clips_info: list, ops: list, output_path: str,
                         ci_end = ci_start + seg_dur
 
                         track_ci_idx += 1
+                        emitted_audio_clips += 1
                         ci_id = f"clipitem-a{t_idx}-{track_ci_idx}"
                         ci_kwargs = {"id": ci_id}
                         ci_kwargs["premiereChannelType"] = "stereo" if (is_stereo_pair_mode and clip_ch >= 2) else "mono"
@@ -1608,6 +1755,14 @@ def build_standalone_fcp7_xml(clips_info: list, ops: list, output_path: str,
                     for item in items:
                         item_by_id[item["id"]] = item
                         for target in items:
+                            # Never cross-link A1 <-> A2 audio tracks when split onto discrete Mono tracks
+                            if (
+                                preserve_audio_tracks
+                                and item["mediatype"] == "audio"
+                                and target["mediatype"] == "audio"
+                                and target["id"] != item["id"]
+                            ):
+                                continue
                             if target["id"] not in final_seen_by_id[item["id"]]:
                                 final_seen_by_id[item["id"]].add(target["id"])
                                 final_links_by_id[item["id"]].append((target, target.get("groupindex")))
@@ -1624,6 +1779,9 @@ def build_standalone_fcp7_xml(clips_info: list, ops: list, output_path: str,
                 ET.SubElement(link_el, "clipindex").text = str(target["clipindex"])
                 if gidx:
                     ET.SubElement(link_el, "groupindex").text = str(gidx)
+
+        if ci_counter_v[0] == 0 and emitted_audio_clips == 0:
+            return False, "No timeline clips matched the kept cut ranges (check source clip durations)."
 
         # Save XML to output path
         raw_xml = ET.tostring(xmeml, encoding="unicode")
@@ -1656,6 +1814,8 @@ def build_standalone_otio(clips_info: list, ops: list, output_path: str,
         kept_ops = [op for op in ops if op.get("type") != "silence_cut" and (op["e"] - op["s"]) >= 1]
         if not kept_ops:
             return False, "No cut operations to export."
+        if not clips_info:
+            return False, "No source clip data provided."
 
         eff_fps = _get_exact_fps(fps)
         total_dest_frames = sum(op["e"] - op["s"] for op in kept_ops)
@@ -1750,6 +1910,7 @@ def build_standalone_otio(clips_info: list, ops: list, output_path: str,
             a_track = otio.schema.Track(name="A1", kind=otio.schema.TrackKind.Audio)
             dest_pos = 0
             curr_a_track_head = 0
+            emitted_otio_clips = 0
 
             for op in kept_ops:
                 op_dur = op["e"] - op["s"]
@@ -1757,6 +1918,7 @@ def build_standalone_otio(clips_info: list, ops: list, output_path: str,
                     ov_start = max(op["s"], clip["rel_start"])
                     ov_end = min(op["e"], clip["rel_end"])
                     if ov_end > ov_start:
+                        emitted_otio_clips += 1
                         offset_in_clip = ov_start - clip["rel_start"]
                         src_in = offset_in_clip
                         seg_dur = ov_end - ov_start
@@ -1802,6 +1964,18 @@ def build_standalone_otio(clips_info: list, ops: list, output_path: str,
                 ))
 
             tl.tracks.append(a_track)
+
+            if emitted_otio_clips == 0 and not any(
+                isinstance(ch, otio.schema.Clip) for tr in tl.tracks for ch in tr
+            ):
+                return False, "No timeline clips matched the kept cut ranges (check source clip durations)."
+
+            if emitted_otio_clips == 0 and not any(
+                ch.get("OTIO_SCHEMA") == "Clip.1"
+                for tr in tracks_children
+                for ch in tr.get("children", [])
+            ):
+                return False, "No timeline clips matched the kept cut ranges (check source clip durations)."
 
             os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
             otio.adapters.write_to_file(tl, output_path)
@@ -1908,6 +2082,7 @@ def build_standalone_otio(clips_info: list, ops: list, output_path: str,
             a_children = []
             dest_pos = 0
             curr_a_track_head = 0
+            emitted_otio_clips = 0
 
             for op in kept_ops:
                 op_dur = op["e"] - op["s"]
@@ -1915,6 +2090,7 @@ def build_standalone_otio(clips_info: list, ops: list, output_path: str,
                     ov_start = max(op["s"], clip["rel_start"])
                     ov_end = min(op["e"], clip["rel_end"])
                     if ov_end > ov_start:
+                        emitted_otio_clips += 1
                         offset_in_clip = ov_start - clip["rel_start"]
                         src_in = offset_in_clip
                         seg_dur = ov_end - ov_start
@@ -2014,6 +2190,13 @@ def build_standalone_otio(clips_info: list, ops: list, output_path: str,
                 }
             }
 
+            if emitted_otio_clips == 0 and not any(
+                ch.get("OTIO_SCHEMA") == "Clip.1"
+                for tr in tracks_children
+                for ch in tr.get("children", [])
+            ):
+                return False, "No timeline clips matched the kept cut ranges (check source clip durations)."
+
             os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
             with open(output_path, "w", encoding="utf-8") as f:
                 json.dump(otio_doc, f, indent=2)
@@ -2042,6 +2225,8 @@ def build_standalone_fcpxml(clips_info: list, ops: list, output_path: str,
         kept_ops = [op for op in ops if op.get("type") != "silence_cut" and (op["e"] - op["s"]) >= 1]
         if not kept_ops:
             return False, "No cut operations to export."
+        if not clips_info:
+            return False, "No source clip data provided."
 
         fcpxml = ET.Element("fcpxml", version="1.8")
         resources = ET.SubElement(fcpxml, "resources")
@@ -2086,6 +2271,7 @@ def build_standalone_fcpxml(clips_info: list, ops: list, output_path: str,
 
         # Process ops into spine clips sequentially with accurate offset and format
         dest_pos = 0
+        emitted_fcpxml_clips = 0
         for op in kept_ops:
             op_dur = op["e"] - op["s"]
             for c in clips_info:
@@ -2096,6 +2282,7 @@ def build_standalone_fcpxml(clips_info: list, ops: list, output_path: str,
                 ov_start = max(op["s"], start_f)
                 ov_end = min(op["e"], rel_end)
                 if ov_end > ov_start:
+                    emitted_fcpxml_clips += 1
                     seg_dur = ov_end - ov_start
                     src_in = ov_start - start_f
                     op_offset = ov_start - op["s"]
@@ -2120,6 +2307,9 @@ def build_standalone_fcpxml(clips_info: list, ops: list, output_path: str,
 
             dest_pos += op_dur
 
+        if emitted_fcpxml_clips == 0:
+            return False, "No timeline clips matched the kept cut ranges (check source clip durations)."
+
         os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
         raw_xml = ET.tostring(fcpxml, encoding="unicode")
         with open(output_path, "w", encoding="utf-8") as f:
@@ -2143,6 +2333,8 @@ def build_standalone_edl(clips_info: list, ops: list, output_path: str,
         kept_ops = [op for op in ops if op.get("type") != "silence_cut" and (op["e"] - op["s"]) >= 1]
         if not kept_ops:
             return False, "No cut operations to export."
+        if not clips_info:
+            return False, "No source clip data provided."
 
         is_drop = (abs(fps - 29.97) < 0.005 or abs(fps - 59.94) < 0.005)
         lines = [
@@ -2205,6 +2397,9 @@ def build_standalone_edl(clips_info: list, ops: list, output_path: str,
                         event_idx += 1
 
             dest_pos += op_dur
+
+        if event_idx <= 1:
+            return False, "No timeline clips matched the kept cut ranges (check source clip durations)."
 
         os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
         with open(output_path, "w", encoding="utf-8") as f:
