@@ -9,7 +9,7 @@ Licensed under the MIT License. See LICENSE file in the project root for full li
 >
 > **Jak z tego korzystać:** Wybierasz kolejną otwartą sesję (`[ ]`), kopiujesz jej **Mikro-prompt do wklejenia** do świeżej rozmowy z AI i realizujesz tylko ten jeden zakres. Po zakończeniu każdej sesji agent uruchamia testy, sprawdza wizualnie ewentualne zrzuty PNG / maszyny wirtualne (`badwords-win11`, `badwords-linux-kde`), aktualizuje `docs/DEV_STATE.md` oraz odhacza sesję tutaj (`[x]`).
 >
-> **Ważne o `raport/open/`:** Poszczególne sesje naprawiają przyczyny przypisanych raportów, ale finalne potwierdzenie, uzupełnienie `report.json` i przeniesienie wszystkich 8 raportów (`#007`-`#014`) do `raport/resolved/` domykamy spójnie po weryfikacji (raport można przenieść od razu po pełnym zamknięciu wszystkich jego przyczyn lub zbiorczo podczas walidacji end-to-end w **S8**).
+> **Ważne o `raport/open/`:** Poszczególne sesje naprawiają przyczyny przypisanych raportów, ale finalne potwierdzenie, uzupełnienie `report.json` i przeniesienie wszystkich 10 raportów (`#007`-`#016`) do `raport/resolved/` domykamy spójnie po weryfikacji (raport można przenieść od razu po pełnym zamknięciu wszystkich jego przyczyn lub zbiorczo podczas walidacji end-to-end w **S8**).
 
 ---
 
@@ -37,11 +37,11 @@ Licensed under the MIT License. See LICENSE file in the project root for full li
 - [x] **S5** - DaVinci Resolve: Proxy 360p (prawdziwy preset wideo, `ExportVideo=True`, `DeleteRenderJob` - `6A`) i stabilność mostka Lua (macOS + Windows + Free 21.1+) *(`#008`, `#009`, `#013`)*
 - [ ] **S6A** - Spójna migracja ASR v2 ze wszystkich 4 ścieżek, VC++ `>= 14.40`, pin `PySide6` na macOS `< 14.4`, czyszczenie starych pakietów/modeli (`2A`), biała lista `setup.py`, pre-download modeli (`3A`) i status modelu w Ustawieniach *(`#007`, `#010`, `#011`, `#012`, `#014`)* - **PUNKT KONTROLNY 2026-12-02: kod i testy automatyczne gotowe; brakuje kompilacji Windows i weryfikacji w VM (lista w `docs/DEV_STATE.md` Sekcja 5 "S6A resume checklist")**
 - [x] **S6B** - Kanał Beta/Pre-release (`5A`), blokada prerelease w GitHub Actions i `sync_website_release.py`, wsparcie Intel Mac (`7A`), sprzątanie martwych resztek
-- [ ] **S8** - Finalne zacementowanie silnika `4.2.0` (testy regresyjne, `# INVARIANT:`, VM `badwords-win11` & `badwords-linux-kde`, zamknięcie `#007`-`#014`, finalna Sekcja 12 `CEMENTED.md`, `release_notes.json`, wersja `4.2.0`)
+- [ ] **S8** - Finalne naprawy (`#015`, `#016`, desync dźwięku z osią czasu, globalne spowolnienia i freeze UI w Ustawieniach/Analizie) i zacementowanie `4.2.0` (testy regresyjne, `# INVARIANT:`, VM `badwords-win11` & `badwords-linux-kde`, zamknięcie `#007`-`#016`, finalna Sekcja 12 `CEMENTED.md`, `release_notes.json`, wersja `4.2.0`)
 
 ---
 
-## Mapa wszystkich 8 otwartych raportów (`raport/open/`)
+## Mapa wszystkich 10 otwartych raportów (`raport/open/`)
 
 | Raport | Wersja / OS | Skrót przyczyny | Sesja naprawcza | Zamknięcie |
 | :--- | :--- | :--- | :--- | :--- |
@@ -53,6 +53,8 @@ Licensed under the MIT License. See LICENSE file in the project root for full li
 | **`#012`** | `4.2.0-beta` / Win11 Intel | `charmap` (`0x88`) przy pobieraniu `tiny` + okno Naprawy po aktualizacji starym instalatorem | **S1A** + **S6A** | **S8** |
 | **`#013`** | `4.1.2` / Win11 NVIDIA | Timeout mostka (`GetDirectAudioInfo`/`GetTimelineStructure`) + crash `export_source_drt` (`NoneType.GetTimelineCount` w trybie Bridge) | **S5** *(poboczne S2)* | **S8** |
 | **`#014`** | `4.1.2` / macOS 14.2 arm64 | `PySide6` (Qt 6.10+) skompilowane pod macOS `14.4+` (`_os_sync_wait_on_address`) wysypuje się na starcie na macOS `14.2`; `setup.py` sprawdził tylko `find_spec` zamiast realnego importu; dodatkowo `mac-setup.sh` pobrał `setup.py` z `main` (4.2.0) przy instalacji `4.1.2` | **S6A** (+ **S6B** tag w `.sh`) | **S8** |
+| **`#015`** | `4.2.0-beta` / macOS arm64 | Crash startowy w `main.py:302` (`RuntimeError: libshiboken: Please destroy the QApplication singleton before creating a new QApplication instance`) podczas inicjalizacji okna/aplikacji | **S8** | **S8** |
+| **`#016`** | `4.2.0-beta` / Win11 AMD64 | `UnicodeDecodeError: 'charmap' codec can't decode byte 0x81` w `audio_engine.py:199` (`extract_and_concat_source_audio` używa `text=True` bez `encoding="utf-8", errors="replace"`) | **S8** | **S8** |
 
 ---
 
@@ -516,34 +518,43 @@ WERYFIKACJA:
 
 ---
 
-### S8. Finalne zacementowanie silnika `4.2.0` (przed wydaniem stabilnym)
+### S8. Finalne naprawy (`#015`, `#016`, sync dźwięku, responsywność UI) i zacementowanie `4.2.0`
 
-- **Cel:** Kompleksowa weryfikacja integracyjna wszystkich zmian z sesji `S0`-`S6B` na żywo i w obu maszynach wirtualnych (`badwords-win11`, `badwords-linux-kde`), uzupełnienie brakujących `# INVARIANT:` i testów regresyjnych, formalne zamknięcie i przeniesienie wszystkich 8 raportów (`#007`-`#014`) z `raport/open/` do `raport/resolved/`, ostateczne zacementowanie Sekcji 12 w `docs/CEMENTED.md`, aktualizacja `src/config/release_notes.json`, `CHANGELOG.md` i podbicie wersji na stabilne `4.2.0`.
-- **Zakres plików:** `tests/`, komentarze `# INVARIANT:` w zmienionych modułach, `raport/open/` -> `raport/resolved/`, `docs/CEMENTED.md` (Sekcja 12), `docs/DEV_STATE.md`, `docs/STABILIZATION_420_PLAN.md`, `src/config/app_constants.py`, `installer/Cargo.toml`, `src/config/release_notes.json`, `CHANGELOG.md`.
-- **Przypisane raporty:** Zamknięcie wszystkich 8 raportów: `#007`, `#008`, `#009`, `#010`, `#011`, `#012`, `#013`, `#014`.
-- **Ryzyka regresji:** Niedopatrzone interakcje między sesjami - dlatego S8 robi pełny przelot end-to-end od instalacji po eksport i montaż.
-- **Definition of Done:** 100% zielonych testów Python + Cargo + kompilacja + import GUI, czysty przelot w `badwords-win11` i `badwords-linux-kde`, puste `raport/open/` (wszystkie 8 przeniesione z kompletnym `fix_note` do `raport/resolved/`), finalna Sekcja 12 w `docs/CEMENTED.md`, zaktualizowane `release_notes.json` i `CHANGELOG.md`, krótka polska checklista ostatnich testów ręcznych dla PO przed tagiem `4.2.0` oraz gotowy wydaniowy devlog `r/BadWordsApp`.
+- **Cel:** Domknięcie dwóch nowych otwartych raportów (`#015` na macOS i `#016` na Win11) oraz dwóch regresji zgłoszonych przez PO przed wydaniem stabilnym (rozjechana synchronizacja dźwięku odtwarzania względem playheada i transkrypcji na Windows oraz globalne spowolnienie aplikacji i freezy UI przy otwieraniu Ustawień i odpalaniu Analizy na różnych urządzeniach), a następnie kompleksowa weryfikacja integracyjna wszystkich zmian z sesji `S0`-`S6B` na żywo i w obu maszynach wirtualnych (`badwords-win11`, `badwords-linux-kde`), uzupełnienie brakujących `# INVARIANT:` i testów regresyjnych, formalne zamknięcie i przeniesienie wszystkich 10 raportów (`#007`-`#016`) z `raport/open/` do `raport/resolved/`, ostateczne zacementowanie Sekcji 12 w `docs/CEMENTED.md`, aktualizacja `src/config/release_notes.json`, `CHANGELOG.md` i podbicie wersji na stabilne `4.2.0`.
+- **Zakres plików:** `src/main.py` (`#015`), `src/engine/audio_engine.py` i pozostałe `subprocess(..., text=True)` (`#016`), system odtwarzania/zegara audio vs playhead (`src/gui/`, `src/engine/`), ścieżki blokujące główny wątek GUI przy otwieraniu `SettingsDialog` i starcie `Analizy`, `tests/`, komentarze `# INVARIANT:` w zmienionych modułach, `raport/open/` -> `raport/resolved/`, `docs/CEMENTED.md` (Sekcja 12), `docs/DEV_STATE.md`, `docs/STABILIZATION_420_PLAN.md`, `src/config/app_constants.py`, `installer/Cargo.toml`, `src/config/release_notes.json`, `CHANGELOG.md`.
+- **Przypisane raporty:** Naprawa `#015` i `#016` oraz zamknięcie wszystkich 10 raportów: `#007`, `#008`, `#009`, `#010`, `#011`, `#012`, `#013`, `#014`, `#015`, `#016`.
+- **Ryzyka regresji:** Wypchnięcie `4.2.0` z desynchronizacją audio względem playheada, freeze'ami GUI na słabszych/innych urządzeniach lub niedopatrzonymi interakcjami między sesjami - dlatego najpierw diagnozujemy i naprawiamy przyczyny (#015, #016, audio sync, UI freeze), a potem robimy pełny przelot end-to-end.
+- **Definition of Done:** Naprawione i przetestowane `#015`, `#016`, synchronizacja zegara audio z playheadem i brak blokowania UI (>15 ms) przy otwieraniu Ustawień i odpalaniu Analizy; 100% zielonych testów Python + Cargo + kompilacja + import GUI, czysty przelot w `badwords-win11` i `badwords-linux-kde`, puste `raport/open/` (wszystkie 10 przeniesione z kompletnym `fix_note` do `raport/resolved/`), finalna Sekcja 12 w `docs/CEMENTED.md`, zaktualizowane `release_notes.json` i `CHANGELOG.md`, krótka polska checklista ostatnich testów ręcznych dla PO przed tagiem `4.2.0` oraz gotowy wydaniowy devlog `r/BadWordsApp`.
 
 **Mikro-prompt do wklejenia (Sesja S8):**
 ```text
-Realizujemy finalną Sesję S8 z docs/STABILIZATION_420_PLAN.md: Finalne zacementowanie silnika 4.2.0 i przygotowanie wydania stabilnego.
+Realizujemy finalną Sesję S8 z docs/STABILIZATION_420_PLAN.md: Naprawa otwartych regresji (#015, #016, desync dźwięku, spowolnienia/freezy UI) oraz finalne zacementowanie silnika 4.2.0 i przygotowanie wydania stabilnego.
 
 ZASADY:
-- Przeczytaj docs/DEV_STATE.md, docs/STABILIZATION_420_PLAN.md oraz docs/CEMENTED.md (Sekcja 12).
-- Zweryfikuj, że wszystkie poprzednie sesje S0-S6B są odhaczone jako `[x]`.
+- Przeczytaj docs/DEV_STATE.md, docs/STABILIZATION_420_PLAN.md, docs/CEMENTED.md (Sekcja 12) oraz raport/open/2026-12-02_015_* i raport/open/2026-12-02_016_*.
+- Zweryfikuj, że poprzednie sesje (poza S6A punkt kontrolny VM/Windows, które zamykasz teraz w S8) mają gotowy kod i testy.
 - Używaj wyłącznie `-` (zero długich myślników).
 
 DO WDROŻENIA I WERYFIKACJI:
-1. Pełny audyt niezmienników i testów:
-   - Upewnij się, że wszystkie kluczowe ustalenia z S1A-S6B mają komentarze `# INVARIANT:` w kodzie oraz testy blokujące regresję w `tests/` i `installer/src/engine.rs`.
+1. Napraw PRZED wydaniem oba nowe raporty z `raport/open/` (#015 i #016):
+   - `#015` (macOS arm64, `main.py:302`): napraw `RuntimeError: libshiboken: Please destroy the QApplication singleton before creating a new QApplication instance.` przy starcie aplikacji (sprawdź BootSplash / ewentualne okna przed `main()` / ponowne użycie lub bezpieczne zamknięcie instancji `QApplication`) i dodaj test regresyjny.
+   - `#016` (Win11 AMD64, `src/engine/audio_engine.py:199`): napraw `UnicodeDecodeError: 'charmap' codec can't decode byte 0x81` w `extract_and_concat_source_audio` przez wymuszenie `encoding="utf-8", errors="replace"` ORAZ przeprowadź audyt wszystkich pozostałych wywołań `subprocess.run(..., text=True)` / `Popen(..., text=True)` w `src/`, aby żadne nie korzystało z domyślnego `cp1252` na Windows; dodaj test regresyjny.
+2. Zdiagnozuj i napraw całkowity desync dźwięku odtwarzania względem timeline'u i transkrypcji (zgłoszone przez PO na laptopie Windows):
+   - Objaw: aktualna pozycja playheada na timeline i podświetlanie słów w transkrypcie wyprzedzają realny dźwięk (to, co wypowiada lektor, słychać dopiero po wyraźnej chwili względem wskaźnika).
+   - Sprawdź zegar odtwarzania (`QMediaPlayer` / `QAudioSink` / buforowanie audio / opóźnienie urządzenia wyjściowego Windows lub podglądu FLAC / korekcję zegara playheada i kompensację latencji backendu audio), znajdź dokładną przyczynę rozjazdu i zsynchronizuj ruch playheada oraz podświetlenia z rzeczywistym wyjściem audio; dodaj testy regresyjne.
+3. Zdiagnozuj i napraw globalne spowolnienie aplikacji i freezy UI na różnych urządzeniach (zgłoszone przez PO):
+   - Objaw: cały program wyraźnie wolniej reaguje na różnych komputerach, a w szczególności otwieranie Ustawień oraz uruchamianie Analizy zawiesza (freezuje) interfejs UI.
+   - Zmierz czasy na głównym wątku GUI (>15 ms) przy starcie aplikacji, otwieraniu `SettingsDialog` (np. synchroniczne podprocesy, skanowanie dysku/fontów/urządzeń audio/Resolve, budowanie zakładek, ciężkie QSS) oraz przy kliknięciu `Analyze` (przygotowanie audio/proxy/podprocesów/czyszczenie poprzedniej sesji na wątku głównym, timery/pętle w tle). Przenieś blokujące operacje do wątków roboczych (`QThread`), wyeliminuj zbędne synchroniczne wywołania i potwierdź poprawę czasu reakcji pomiarami oraz testami regresyjnymi.
+4. Pełny audyt niezmienników i testów (po poprawkach z pkt 1-3):
+   - Upewnij się, że wszystkie kluczowe ustalenia z S1A-S8 mają komentarze `# INVARIANT:` w kodzie oraz testy blokujące regresję w `tests/` i `installer/src/engine.rs` (dokończ również sprawdzenie kompilacji Windows z checklisty S6A: `x86_64-pc-windows-msvc` lub CI/`badwords-win11`).
    - Uruchom: `python3 run_tests.py`, `python3 -m compileall src`, `_BW_AUTO_HEAL_ATTEMPTED=1 PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -c "import gui; print('GUI OK')"`, `cd installer && cargo check && cargo test`.
-2. Pełny przelot w maszynach wirtualnych (`badwords-win11` i `badwords-linux-kde`):
-   - Zweryfikuj świeżą instalację, aktualizację z `4.1.2` -> `4.2.0` (zero okna Naprawy, pre-download modeli), transkrypcję z polską ścieżką, responsywność wykresu fali, `Keep centered`, dolny pasek odtwarzania, Standalone/Compare + Undo, eksport `.ogg -> .wav` i Stereo -> 2x Mono.
+5. Pełny przelot w maszynach wirtualnych (`badwords-win11` i `badwords-linux-kde`):
+   - Zweryfikuj świeżą instalację, aktualizację z `4.1.2` -> `4.2.0` (zero okna Naprawy, pre-download modeli), szybkie i nieblokujące otwieranie Ustawień oraz start Analizy, zsynchronizowane odtwarzanie audio względem playheada/transkrypcji, transkrypcję z polską ścieżką, responsywność wykresu fali, `Keep centered`, dolny pasek odtwarzania, Standalone/Compare + Undo, eksport `.ogg -> .wav` i Stereo -> 2x Mono.
    - Zrób przeglądowe zrzuty PNG i obejrzyj każdy przez `read_file` (oraz wyczyść stare nieużywane artefakty >= 2 dni z `tests/artifacts/`).
-3. Zamknięcie wszystkich 8 raportów z `raport/open/` (`#007`-`#014`):
-   - Dla każdego raportu potwierdź, że przyczyna została naprawiona i przetestowana, zaktualizuj `report.json` (`status="resolved"`, `resolved_at`, `resolved_by="Agent AI"`, precyzyjne `fix_note` z listą plików i testów) oraz przenieś foldery z `raport/open/` do `raport/resolved/`.
-4. Finalne zacementowanie i metadane `4.2.0`:
+6. Zamknięcie wszystkich 10 raportów z `raport/open/` (`#007`-`#016`):
+   - Dla każdego raportu potwierdź, że przyczyna została naprawiona i przetestowana, zaktualizuj `report.json` (`status="resolved"`, `resolved_at`, `resolved_by="Agent AI"`, precyzyjne `fix_note` z listą plików i testów) oraz przenieś wszystkie foldery z `raport/open/` do `raport/resolved/`.
+7. Finalne zacementowanie i metadane `4.2.0`:
    - Zaktualizuj Sekcję 12 w `docs/CEMENTED.md` (status `CEMENTED`, pełna lista plików, niezmienników i testów po stabilizacji) oraz sprawdź limit `< 4000` znaków w `.agents/rules/architecture.md` i `.agents/rules/lessons_and_standards.md`.
-   - Zaktualizuj wersję na `4.2.0` (`src/config/app_constants.py`, `installer/Cargo.toml`), przygotuj stabilne `src/config/release_notes.json` i `CHANGELOG.md`, odhacz `S8` w `docs/STABILIZATION_420_PLAN.md` i zaktualizuj `docs/DEV_STATE.md`.
-   - Zsynchronizuj `/mnt/dump/BadWords FILES/`, przygotuj wydaniowy devlog `r/BadWordsApp` (z angielskimi PNG nowych widoków) oraz krótką polską checklistę ostatnich testów ręcznych (DaVinci Resolve Free 21.1+ / Studio / macOS Bridge / i5-6500) przed otagowaniem `4.2.0`.
+   - Zaktualizuj wersję na `4.2.0` (`src/config/app_constants.py`, `installer/Cargo.toml`), przygotuj stabilne `src/config/release_notes.json` i `CHANGELOG.md`, odhacz `S6A` (jeśli VM/Windows zaliczone) i `S8` w `docs/STABILIZATION_420_PLAN.md`, zaktualizuj `docs/DEV_STATE.md`.
+   - Zsynchronizuj `/mnt/dump/BadWords FILES/`, przygotuj wydaniowy devlog `r/BadWordsApp` (z angielskimi PNG nowych widoków) oraz krótką polską checklistę ostatnich testów ręcznych (DaVinci Resolve Free 21.1+ / Studio / macOS Bridge / laptop Windows sync audio / i5-6500) przed otagowaniem `4.2.0`.
 ```
