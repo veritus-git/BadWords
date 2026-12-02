@@ -20,7 +20,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/assets/css/styles.css?v=202612021234" />
+  <link rel="stylesheet" href="/assets/css/styles.css?v=202612021407" />
 
   <script type="application/ld+json">
   {
@@ -93,7 +93,22 @@
     <section class="section section-alt">
       <div class="container">
         <div id="changelogList" class="mx-auto" style="max-width:56rem; display:flex; flex-direction:column; gap:1.35rem;">
-        <article class="card card-lg card-accent" data-release-major="4" data-release-version="4.2.0-beta">
+        <article class="card card-lg card-accent" data-release-major="4" data-release-version="4.2.0">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="h3-card" style="font-size:1.35rem;">v4.2.0 - Release Update</h2>
+            <span class="mono-meta text-emerald">2026-12-02</span>
+          </div>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><span>Major Release 4.2.0: Brand new ASR v2 speech &amp; word-alignment engine (faster-whisper + ONNX CTC word aligner + Silero VAD + custom script alignment), automatically matched to your hardware (NVIDIA CUDA, GPU Vulkan, CPU INT8, or Apple Silicon MLX).</span></li>
+            <li><span class="bullet-dot"></span><span>Rebuilt DaVinci Resolve style Timeline &amp; Editor: interactive pan/zoom waveform (60-144 FPS), padlocks above waveform, draggable word boundaries &amp; silence cuts, Analyze (Compare) transcript color preservation with Compare Undo, and working Eraser on Standalone retakes.</span></li>
+            <li><span class="bullet-dot"></span><span>Synced Audio Playback &amp; Device Switching: playhead and transcript word highlighting stay tightly locked to actual audio output (including seek settling and buffering recovery), plus live headphone/speaker hotplug switching and Audio Output Device selection in Settings.</span></li>
+            <li><span class="bullet-dot"></span><span>Snappier UI &amp; Non-Blocking Analysis: instant Settings opening, non-blocking file drop duration probing, responsive Analysis launch and fast session switching without UI freezes.</span></li>
+            <li><span class="bullet-dot"></span><span>Standalone &amp; NLE Export Fixes: auto-conversion of .ogg and unsupported audio formats to .wav on export, independent single-channel mono tracks when exporting Stereo with Preserve original audio tracks, and hardened 360p Resolve proxy rendering.</span></li>
+          </ul>
+        </article>
+
+
+        <article class="card card-lg" data-release-major="4" data-release-version="4.2.0-beta">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h2 class="h3-card" style="font-size:1.35rem;">v4.2.0-beta - Release Update</h2>
             <span class="mono-meta text-emerald">2026-11-29</span>
@@ -274,6 +289,6 @@
       </div>
     </div>
   </footer>
-  <script src="/assets/js/main.js?v=202612021234" defer></script>
+  <script src="/assets/js/main.js?v=202612021407" defer></script>
 </body>
 </html>
