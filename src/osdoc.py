@@ -34,7 +34,9 @@ from config.runtime_data import (
     get_macos_app_store_resolve_dirs,
     get_mas_exchange_temp_dir,
     get_user_profile_data_dir,
+    has_macos_standard_resolve,
     is_dir_writable,
+    is_macos_mas_resolve_installed,
     is_stream_redirected_to_file,
     load_json_with_recovery,
     migrate_stray_src_files_to_dev_workspace,
@@ -1073,14 +1075,12 @@ class OSDoctor:
                     chosen_app = app_path
                     break
 
-            mas_dirs = get_macos_app_store_resolve_dirs(self.home_dir)
-            std_resolve_dir = os.path.join(
-                self.home_dir, "Library", "Application Support", "Blackmagic Design", "DaVinci Resolve"
-            )
-            has_mas_receipt = bool(chosen_app and os.path.exists(os.path.join(chosen_app, "Contents", "_MASReceipt")))
+            mas_app = is_macos_mas_resolve_installed(self.home_dir)
+            std_app_or_support = has_macos_standard_resolve(self.home_dir)
+            mas_dirs = get_macos_app_store_resolve_dirs(self.home_dir) if (mas_app or not std_app_or_support) else []
             if not info["installed"] and mas_dirs:
                 info["installed"] = True
-            info["is_mas"] = bool(has_mas_receipt or (mas_dirs and not os.path.isdir(std_resolve_dir)))
+            info["is_mas"] = bool(mas_app or (bool(mas_dirs) and not std_app_or_support))
 
             if chosen_app:
                 plist_path = os.path.join(chosen_app, "Contents", "Info.plist")
@@ -1247,16 +1247,13 @@ class OSDoctor:
             std_resolve_dir = os.path.join(self.home_dir, "Library", "Application Support", "Blackmagic Design", "DaVinci Resolve")
             std_util_dir = os.path.join(std_resolve_dir, "Fusion", "Scripts", "Utility")
             mas_dirs = get_macos_app_store_resolve_dirs(self.home_dir)
-            sys_resolve_dir = os.path.join("/Library", "Application Support", "Blackmagic Design", "DaVinci Resolve")
-            sys_util_dir = os.path.join(sys_resolve_dir, "Fusion", "Scripts", "Utility")
 
-            # Do not add or create an artificial non-MAS directory when user only has MAS Resolve
-            if os.path.isdir(std_resolve_dir) or not mas_dirs:
+            # Use ONE standard per-user dir (never also /Library/... which duplicates every entry in Resolve's menu)
+            # and at most ONE active MAS container dir when MAS Resolve is present.
+            if os.path.isdir(std_resolve_dir) or has_macos_standard_resolve(self.home_dir) or not mas_dirs:
                 dirs.append(std_util_dir)
-            for mas_resolve_dir in mas_dirs:
-                dirs.append(os.path.join(mas_resolve_dir, "Fusion", "Scripts", "Utility"))
-            if os.path.isdir(sys_resolve_dir):
-                dirs.append(sys_util_dir)
+            if mas_dirs:
+                dirs.append(os.path.join(mas_dirs[0], "Fusion", "Scripts", "Utility"))
         elif self.is_linux:
             dirs.append(os.path.join(os.path.expanduser("~"), ".local", "share", "DaVinciResolve", "Fusion", "Scripts", "Utility"))
             dirs.append(os.path.join("/opt", "resolve", "libs", "Fusion", "Scripts", "Utility"))
@@ -1330,6 +1327,22 @@ class OSDoctor:
 
             def _is_mas_util_dir(path_str: str) -> bool:
                 return extract_mas_container_data_dir(path_str) is not None or "/Library/Containers/" in path_str.replace("\\", "/")
+
+            # On macOS, clean up any stale copy in /Library/Application Support/... so Scripts menu never shows duplicates
+            if self.is_mac:
+                sys_util_dir = os.path.join(
+                    "/Library", "Application Support", "Blackmagic Design", "DaVinci Resolve",
+                    "Fusion", "Scripts", "Utility",
+                )
+                if sys_util_dir not in util_dirs and os.path.isdir(sys_util_dir):
+                    for dup_name in ("BadWords.py", "BadWords Bridge.lua"):
+                        dup_path = os.path.join(sys_util_dir, dup_name)
+                        if os.path.isfile(dup_path):
+                            try:
+                                os.remove(dup_path)
+                                log_info(f"[Resolve Sync] Removed duplicate script from system dir: {dup_path}")
+                            except Exception:
+                                pass
 
             # ── 1. BadWords.py Deployment ──────────────────────────────────────────
             if wrapper_content:
@@ -2226,19 +2239,22 @@ class OSDoctor:
                 import subprocess
                 names_lower = {n.lower() for n in proc_names}
                 out = subprocess.check_output(
-                    ["ps", "-A", "-o", "args="],
+                    ["ps", "-A", "-o", "comm=,args="],
                     stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace"
                 )
                 for line in out.splitlines():
                     line_s = line.strip()
                     if not line_s:
                         continue
-                    # Match exact executable basename at end of path before args, or first whitespace token
+                    low_line = line_s.lower()
+                    # Check exact basename of command tokens and macOS .app binary paths (/MacOS/Resolve)
+                    if "/macos/resolve" in low_line and ("resolve" in names_lower or "davinci resolve" in names_lower):
+                        return True
                     first_tok = line_s.split()[0].lower()
                     if os.path.basename(first_tok) in names_lower:
                         return True
                     for n in names_lower:
-                        if f"/{n} " in line_s.lower() or line_s.lower().endswith(f"/{n}"):
+                        if f"/{n} " in low_line or low_line.endswith(f"/{n}") or low_line.startswith(f"{n} ") or low_line == n:
                             return True
                 return False
             except Exception:

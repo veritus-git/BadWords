@@ -680,29 +680,69 @@ def get_mas_exchange_temp_dir(path_val: Optional[str]) -> Optional[str]:
     return os.path.join(data_dir, "Library", "Application Support", "BadWords", "temp")
 
 
+def has_macos_standard_resolve(home_dir: Optional[str] = None) -> bool:
+    """
+    Checks whether standard (non-Mac App Store) DaVinci Resolve is installed on macOS
+    WITHOUT touching `~/Library/Containers/` (prevents macOS Sequoia TCC data-access prompts).
+    """
+    home = home_dir or os.path.expanduser("~")
+    if home_dir is None:
+        std_apps = (
+            "/Applications/DaVinci Resolve/DaVinci Resolve.app",
+            "/Applications/DaVinci Resolve Studio/DaVinci Resolve.app",
+            "/Applications/DaVinci Resolve Studio/DaVinci Resolve Studio.app",
+        )
+        for app_p in std_apps:
+            if os.path.isdir(app_p):
+                return True
+        for app_p in (
+            "/Applications/DaVinci Resolve.app",
+            "/Applications/DaVinci Resolve Studio.app",
+            os.path.join(home, "Applications", "DaVinci Resolve.app"),
+            os.path.join(home, "Applications", "DaVinci Resolve Studio.app"),
+        ):
+            if os.path.isdir(app_p) and not os.path.exists(os.path.join(app_p, "Contents", "_MASReceipt")):
+                return True
+    std_support = os.path.join(home, "Library", "Application Support", "Blackmagic Design", "DaVinci Resolve")
+    return os.path.isdir(std_support)
+
+
+def is_macos_mas_resolve_installed(home_dir: Optional[str] = None) -> bool:
+    """
+    Detects Mac App Store DaVinci Resolve bundles via `Contents/_MASReceipt`
+    WITHOUT reading `~/Library/Containers/` (zero macOS TCC prompt).
+    """
+    home = home_dir or os.path.expanduser("~")
+    candidates = (
+        "/Applications/DaVinci Resolve.app",
+        "/Applications/DaVinci Resolve Studio.app",
+        os.path.join(home, "Applications", "DaVinci Resolve.app"),
+        os.path.join(home, "Applications", "DaVinci Resolve Studio.app"),
+    )
+    for app_p in candidates:
+        if os.path.isdir(app_p) and os.path.exists(os.path.join(app_p, "Contents", "_MASReceipt")):
+            return True
+    return False
+
+
 def get_macos_app_store_resolve_dirs(home_dir: Optional[str] = None) -> list:
     """
     Discovers existing Mac App Store (Apple App Sandbox) container directories for DaVinci Resolve:
         ~/Library/Containers/<bundle-id>/Data/Library/Application Support/Blackmagic Design/DaVinci Resolve
-    Only returns paths whose container root (`~/Library/Containers/<bundle-id>`) actually exists on disk.
+    Never enumerates `~/Library/Containers/` with `os.listdir` and skips container probing
+    altogether when only Standard (non-MAS) DaVinci Resolve is present, preventing macOS Sequoia TCC popups.
     """
     home = home_dir or os.path.expanduser("~")
+    if has_macos_standard_resolve(home if home_dir is not None else None) and not is_macos_mas_resolve_installed(home if home_dir is not None else None):
+        return []
+
     containers_root = os.path.join(home, "Library", "Containers")
     if not os.path.isdir(containers_root):
         return []
 
-    candidate_bundles = list(_MAS_KNOWN_BUNDLE_IDS)
-    try:
-        for entry in os.listdir(containers_root):
-            low = entry.lower()
-            if ("davinci" in low or "blackmagic" in low) and entry not in candidate_bundles:
-                candidate_bundles.append(entry)
-    except Exception:
-        pass
-
     found = []
     seen = set()
-    for bid in candidate_bundles:
+    for bid in _MAS_KNOWN_BUNDLE_IDS:
         container_dir = os.path.join(containers_root, bid)
         if not os.path.isdir(container_dir):
             continue
