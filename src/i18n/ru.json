@@ -458,7 +458,7 @@
   "opt_mouse_none": "Отключено",
   "tt_mouse_lmb_mode": "Действие левой кнопки мыши. Выделение рамкой позволяет выделять слова прямоугольником, как на рабочем столе Windows.",
   "lbl_resolve_render_timeline_proxy": "Рендерить видеопрокси таймлайна DaVinci",
-  "tt_resolve_render_timeline_proxy": "Когда на таймлайне DaVinci обнаружены сложные монтажные склейки, b-roll, титры или переходы, в фоне после завершения Whisper создается легкий 360p прокси.",
+  "tt_resolve_render_timeline_proxy": "При включении рендерит в фоне видео-прокси предпросмотра в DaVinci Resolve (по умолчанию 720p) для сложных таймлайнов. По умолчанию отключено для экономии ресурсов.",
   "status_rendering_resolve_proxy": "Рендеринг видеопрокси таймлайна DaVinci...",
   "tt_add_more_files": "Добавить файлы в последовательность",
   "lbl_media_files": "Медиафайлы",
@@ -701,5 +701,14 @@
   "tt_update_include_beta": "Проверять также предварительные бета-сборки (например, -beta) помимо стабильных релизов. Если уже запущена бета-версия, бета-обновления проверяются автоматически.",
   "update_notify_beta_sub": "Доступна новая тестовая версия BadWords (BETA)!",
   "update_beta_warning": "Внимание: это предварительная BETA-сборка для тестирования. Для ежедневной работы рекомендуется оставаться на стабильном релизе.",
-  "update_view_release_notes_gh": "Список изменений на GitHub"
+  "update_view_release_notes_gh": "Список изменений на GitHub",
+  "lbl_resolve_proxy_resolution": "Разрешение прокси-предпросмотра",
+  "tt_resolve_proxy_resolution": "Целевое разрешение видео-прокси предпросмотра DaVinci Resolve (рекомендуется 720p).",
+  "lbl_resolve_proxy_codec": "Кодек прокси-предпросмотра",
+  "tt_resolve_proxy_codec": "Предпочтительный видеокодек для прокси-предпросмотра. Авто сам выбирает самый быстрый доступный кодек.",
+  "opt_proxy_codec_auto": "Авто (Рекомендуется)",
+  "msg_resolve_proxy_disabled_preview": "Видео-прокси предпросмотр DaVinci Resolve отключен для экономии ресурсов.",
+  "lnk_enable_resolve_proxy_settings": "Включить в Настройки -> DaVinci Resolve",
+  "status_waiting_resolve_proxy": "Рендер видео-прокси...",
+  "tt_assemble_locked_proxy": "Сборка временно заблокирована, пока DaVinci Resolve завершает рендер видео-прокси."
 }

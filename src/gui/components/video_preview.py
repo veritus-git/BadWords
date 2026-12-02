@@ -17,9 +17,9 @@ rounded corners, aspect-ratio preservation, and opaque #0c0c0c backing at all ti
 from __future__ import annotations
 
 from typing import Optional
-from PySide6.QtCore import Qt, QSize, QTimer, QRectF, QPointF
+from PySide6.QtCore import Qt, QSize, QTimer, QRectF, QPointF, Signal
 from PySide6.QtWidgets import QFrame, QVBoxLayout, QLabel, QSizePolicy, QWidget
-from PySide6.QtGui import QPainter, QPainterPath, QColor, QFont, QFontMetrics, QPen, QImage
+from PySide6.QtGui import QPainter, QPainterPath, QColor, QFont, QFontMetrics, QPen, QImage, QCursor
 from PySide6.QtMultimedia import QVideoSink
 
 import config
@@ -188,6 +188,8 @@ class VideoPreviewWidget(QFrame):
     Video playback monitor container for talking-head and timeline footage.
     Embedded in the bottom dock alongside the Timeline Preview ribbon.
     """
+    open_proxy_settings_requested = Signal()
+
     def __init__(self, parent: Optional[QFrame] = None):
         super().__init__(parent)
         self.setObjectName("VideoPreviewWidget")
@@ -228,6 +230,40 @@ class VideoPreviewWidget(QFrame):
         self.lbl_placeholder.setVisible(self.video_sink is None)
         layout.addWidget(self.lbl_placeholder)
 
+        # Resolve proxy-disabled info banner with BadWords green direct link to Settings
+        self.proxy_disabled_banner = QWidget(self)
+        self.proxy_disabled_banner.setObjectName("ResolveProxyDisabledBanner")
+        self.proxy_disabled_banner.setStyleSheet("background: transparent; border: none;")
+        _b_lay = QVBoxLayout(self.proxy_disabled_banner)
+        _b_lay.setContentsMargins(config.S(10), config.S(8), config.S(10), config.S(8))
+        _b_lay.setSpacing(config.S(4))
+        _b_lay.setAlignment(Qt.AlignCenter)
+
+        self.lbl_proxy_disabled_info = QLabel(self.proxy_disabled_banner)
+        self.lbl_proxy_disabled_info.setAlignment(Qt.AlignCenter)
+        self.lbl_proxy_disabled_info.setWordWrap(True)
+        self.lbl_proxy_disabled_info.setStyleSheet(
+            f"color: #8f8f8f; font-family: '{config.UI_FONT_NAME}'; "
+            f"font-size: {config.FS_PX(8.2)}px; background: transparent; border: none;"
+        )
+        _b_lay.addWidget(self.lbl_proxy_disabled_info)
+
+        self.lbl_proxy_settings_link = QLabel(self.proxy_disabled_banner)
+        self.lbl_proxy_settings_link.setAlignment(Qt.AlignCenter)
+        self.lbl_proxy_settings_link.setTextFormat(Qt.RichText)
+        self.lbl_proxy_settings_link.setTextInteractionFlags(Qt.LinksAccessibleByMouse)
+        self.lbl_proxy_settings_link.setOpenExternalLinks(False)
+        self.lbl_proxy_settings_link.setCursor(QCursor(Qt.PointingHandCursor))
+        self.lbl_proxy_settings_link.setStyleSheet(
+            f"font-family: '{config.UI_FONT_NAME}'; font-size: {config.FS_PX(8.5)}px; "
+            f"font-weight: 600; background: transparent; border: none;"
+        )
+        self.lbl_proxy_settings_link.linkActivated.connect(lambda _href: self.open_proxy_settings_requested.emit())
+        _b_lay.addWidget(self.lbl_proxy_settings_link)
+
+        self.proxy_disabled_banner.hide()
+        layout.addWidget(self.proxy_disabled_banner)
+
     def _tr(self, key: str, default: str) -> str:
         try:
             from gui.i18n import _txt
@@ -246,9 +282,38 @@ class VideoPreviewWidget(QFrame):
         w = int(h * 16.0 / 9.0)
         return QSize(w, h)
 
+    def show_proxy_disabled_banner(self, show: bool = True, info_text: str = None, link_text: str = None) -> None:
+        if show:
+            self.loading_widget.stop()
+            self.lbl_placeholder.hide()
+            if self.video_widget is not None:
+                self.video_widget.clear_frame()
+                self.video_widget.hide()
+            msg = info_text or self._tr(
+                "msg_resolve_proxy_disabled_preview",
+                "DaVinci Resolve video proxy preview is disabled to save resources."
+            )
+            lnk = link_text or self._tr(
+                "lnk_enable_resolve_proxy_settings",
+                "Enable in Settings -> DaVinci Resolve"
+            )
+            import html as _html
+            self.lbl_proxy_disabled_info.setText(msg)
+            self.lbl_proxy_settings_link.setText(
+                f'<a href="open_proxy_settings" style="color:#23a559; text-decoration:underline;">'
+                f'{_html.escape(lnk)}</a>'
+            )
+            self.proxy_disabled_banner.show()
+        else:
+            self.proxy_disabled_banner.hide()
+            if not self.loading_widget.isVisible() and not self.lbl_placeholder.isVisible():
+                if self.video_widget is not None and self.video_sink is not None:
+                    self.video_widget.show()
+
     def show_placeholder(self, show: bool = True, text: str = None) -> None:
         if show or self.video_widget is None or self.video_sink is None:
             self.loading_widget.stop()
+            self.proxy_disabled_banner.hide()
             if self.video_widget is not None:
                 self.video_widget.clear_frame()
                 self.video_widget.hide()
@@ -257,16 +322,23 @@ class VideoPreviewWidget(QFrame):
             self.lbl_placeholder.show()
         else:
             self.lbl_placeholder.hide()
+            self.proxy_disabled_banner.hide()
             if not self.loading_widget.isVisible():
                 self.video_widget.show()
 
     def show_loading(self, show: bool = True, text: str = None) -> None:
         if show:
             self.lbl_placeholder.hide()
+            self.proxy_disabled_banner.hide()
             if self.video_widget is not None:
                 self.video_widget.hide()
             self.loading_widget.start(text if text else self._tr("lbl_generating_preview", "Generating preview..."))
         else:
             self.loading_widget.stop()
-            if not self.lbl_placeholder.isVisible() and self.video_widget is not None and self.video_sink is not None:
+            if (
+                not self.lbl_placeholder.isVisible()
+                and not self.proxy_disabled_banner.isVisible()
+                and self.video_widget is not None
+                and self.video_sink is not None
+            ):
                 self.video_widget.show()

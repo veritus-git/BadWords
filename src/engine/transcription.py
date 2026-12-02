@@ -628,27 +628,52 @@ except Exception as e:
         safe_models_dir = self.os_doc.get_short_path(self.models_dir)
         safe_libs_dir = self.os_doc.get_short_path(self.libs_dir)
         safe_src_dir = self.os_doc.get_short_path(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+        expected_bytes_map = {
+            "tiny": 78_000_000, "tiny.en": 78_000_000,
+            "base": 148_000_000, "base.en": 148_000_000,
+            "small": 490_000_000, "small.en": 490_000_000,
+            "medium": 1_540_000_000, "medium.en": 1_540_000_000,
+            "large-v1": 3_090_000_000, "large-v2": 3_090_000_000,
+            "large-v3": 3_090_000_000, "large": 3_090_000_000,
+            "large-v3-turbo": 1_620_000_000, "turbo": 1_620_000_000,
+            "distil-large-v3": 1_510_000_000, "distil-large-v2": 1_510_000_000,
+            "distil-medium.en": 790_000_000, "distil-small.en": 335_000_000,
+        }
+        expected_dl_bytes = expected_bytes_map.get(model_name, 1_500_000_000)
+        watch_subdir = self.model_cache_folder(model_name, use_mlx=use_mlx, backend=backend)
+
         if is_wcpp:
             dl_code = (
                 f'from engine.wcpp_backend import ensure_wcpp_model_file\n'
-                f'    print("Downloading ggml {model_name}...")\n'
+                f'    print("Downloading ggml {model_name}...", flush=True)\n'
                 f'    res_path = ensure_wcpp_model_file({model_name!r}, {safe_models_dir!r})\n'
                 f'    if not res_path:\n'
                 f'        raise RuntimeError("Failed to download GGML model file")'
             )
         elif use_mlx:
             mlx_repo = MLX_MODEL_REPOS.get(model_name, MLX_MODEL_REPOS["large-v3"])
-            dl_code = (f'from huggingface_hub import snapshot_download\n'
-                       f'    print("Downloading {mlx_repo}...")\n'
-                       f'    snapshot_download({mlx_repo!r}, cache_dir={safe_models_dir!r})')
+            dl_code = (
+                f'from huggingface_hub import snapshot_download\n'
+                f'    print("Downloading {mlx_repo}...", flush=True)\n'
+                f'    snapshot_download({mlx_repo!r}, cache_dir={safe_models_dir!r}, tqdm_class=_BwSilentTqdm)'
+            )
         else:
-            dl_code = (f'from faster_whisper import download_model\n'
-                       f'    print("Downloading {model_name}...")\n'
-                       f'    download_model("{model_name}", cache_dir={safe_models_dir!r})')
+            dl_code = (
+                f'from huggingface_hub import snapshot_download\n'
+                f'    _fw_repo = {self._FASTER_WHISPER_MODEL_REPOS.get(model_name, f"Systran/faster-whisper-{model_name}")!r}\n'
+                f'    print("Downloading {model_name}...", flush=True)\n'
+                f'    try:\n'
+                f'        snapshot_download(_fw_repo, cache_dir={safe_models_dir!r}, allow_patterns=["config.json", "preprocessor_config.json", "model.bin", "tokenizer.json", "vocabulary.*"], tqdm_class=_BwSilentTqdm)\n'
+                f'    except Exception:\n'
+                f'        from faster_whisper import download_model\n'
+                f'        download_model("{model_name}", cache_dir={safe_models_dir!r})'
+            )
 
         script_content = f"""# -*- coding: utf-8 -*-
 import sys
 import os
+import time
+import threading
 import traceback
 
 if sys.platform == 'win32':
@@ -669,7 +694,7 @@ os.environ["PYTHONUNBUFFERED"] = "1"
 os.environ["PYTHONIOENCODING"] = "utf-8"
 os.environ["PYTHONUTF8"] = "1"
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
-# Keep tqdm/HF progress bars disabled so raw block glyphs and \\r never corrupt stdout pipes
+# Keep native tty/unicode tqdm rendering disabled; use pure-ASCII DL_PROGRESS lines instead
 os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
 os.environ["TQDM_DISABLE"] = "1"
 
@@ -695,16 +720,76 @@ if os.path.exists(src_dir) and src_dir not in sys.path:
 
 {_HF_WIN_NO_SYMLINK_SNIPPET}
 
+_dl_state = {{"last_pct": -1, "tqdm_active": False, "stop": False}}
+
+def _emit_dl_pct(pct: int):
+    p = max(0, min(100, int(pct)))
+    if p > _dl_state["last_pct"]:
+        _dl_state["last_pct"] = p
+        print(f"DL_PROGRESS: {{p}}", flush=True)
+
+class _BwSilentTqdm:
+    \"\"\"Pure-ASCII silent tqdm replacement emitting clean DL_PROGRESS lines without raw TTY glyphs.\"\"\"
+    def __init__(self, *args, **kwargs):
+        self.total = float(kwargs.get("total") or 0)
+        self.n = float(kwargs.get("initial") or 0)
+        self._is_bytes = bool(kwargs.get("unit") in ("B", "iB", "bytes")) or (self.total > 1024 * 1024)
+        self.disable = False
+    def update(self, n=1):
+        self.n += float(n or 0)
+        if self.total > 0 and self._is_bytes:
+            _dl_state["tqdm_active"] = True
+            _emit_dl_pct(min(99, int((self.n * 100.0) / self.total)))
+    def set_description(self, *args, **kwargs): pass
+    def set_postfix(self, *args, **kwargs): pass
+    def refresh(self, *args, **kwargs): pass
+    def close(self): pass
+    def __enter__(self): return self
+    def __exit__(self, *args): self.close()
+    @classmethod
+    def get_lock(cls):
+        if not hasattr(cls, "_lock"):
+            cls._lock = threading.RLock()
+        return cls._lock
+    @classmethod
+    def set_lock(cls, lock):
+        cls._lock = lock
+
+def _byte_watcher_loop():
+    watch_root = os.path.join({repr(safe_models_dir)}, {repr(watch_subdir)})
+    expected = float({expected_dl_bytes})
+    if expected <= 0:
+        return
+    while not _dl_state["stop"]:
+        time.sleep(0.5)
+        if _dl_state["stop"] or _dl_state["tqdm_active"]:
+            continue
+        try:
+            if not os.path.isdir(watch_root):
+                continue
+            total_sz = 0
+            for root_d, _dirs, files in os.walk(watch_root):
+                for fn in files:
+                    try:
+                        total_sz += os.path.getsize(os.path.join(root_d, fn))
+                    except Exception:
+                        pass
+            if total_sz > 0:
+                _emit_dl_pct(min(99, int((total_sz * 100.0) / expected)))
+        except Exception:
+            pass
+
+_watcher_t = threading.Thread(target=_byte_watcher_loop, daemon=True)
+_watcher_t.start()
+
 try:
-    try:
-        from huggingface_hub.utils import disable_progress_bars as _hf_disable_pb
-        _hf_disable_pb()
-    except Exception:
-        pass
     print("DL-START: Target dir " + {repr(safe_models_dir)}, flush=True)
     {dl_code}
+    _dl_state["stop"] = True
+    _emit_dl_pct(100)
     print("Download Complete.", flush=True)
 except Exception as e:
+    _dl_state["stop"] = True
     print(f"Error: {{e}}", flush=True)
     traceback.print_exc()
     sys.exit(1)
@@ -761,8 +846,11 @@ except Exception as e:
                         continue
                     prog_match = re.match(r"^DL_PROGRESS:\s*(\d+)$", line_s)
                     if prog_match:
+                        pct_val = max(0, min(100, int(prog_match.group(1))))
                         if progress_callback:
-                            progress_callback(max(0, min(100, int(prog_match.group(1)))))
+                            progress_callback(pct_val)
+                        if status_callback:
+                            status_callback(f"{dl_status_msg} ({pct_val}%)")
                         continue
                     log_info(f"[FW-DL] {line_s}")
                     captured_lines.append(line_s)
@@ -873,22 +961,39 @@ except Exception as e:
         """GPU on a Mac means the MLX engine (CUDA doesn't exist there). Falls back to CPU if missing."""
         return "GPU" in str(device_mode).upper() and self.mlx_available()
 
+    _FASTER_WHISPER_MODEL_REPOS = {
+        "tiny.en": "Systran/faster-whisper-tiny.en",
+        "tiny": "Systran/faster-whisper-tiny",
+        "base.en": "Systran/faster-whisper-base.en",
+        "base": "Systran/faster-whisper-base",
+        "small.en": "Systran/faster-whisper-small.en",
+        "small": "Systran/faster-whisper-small",
+        "medium.en": "Systran/faster-whisper-medium.en",
+        "medium": "Systran/faster-whisper-medium",
+        "large-v1": "Systran/faster-whisper-large-v1",
+        "large-v2": "Systran/faster-whisper-large-v2",
+        "large-v3": "Systran/faster-whisper-large-v3",
+        "large": "Systran/faster-whisper-large-v3",
+        "distil-large-v2": "Systran/faster-distil-whisper-large-v2",
+        "distil-medium.en": "Systran/faster-distil-whisper-medium.en",
+        "distil-small.en": "Systran/faster-distil-whisper-small.en",
+        "distil-large-v3": "Systran/faster-distil-whisper-large-v3",
+        "distil-large-v3.5": "distil-whisper/distil-large-v3.5-ct2",
+        "large-v3-turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+        "turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+    }
+
     def model_cache_folder(self, model_name, use_mlx=False, backend=None) -> str:
-        """Cache folder name of a model inside models_dir."""
+        """Cache folder name of a model inside models_dir (0 ms, never imports faster_whisper on GUI thread)."""
         if model_name == "large":
             model_name = "large-v3"
         if backend in ("wcpp_vulkan", "wcpp_cpu"):
             return "whisper_cpp"
         if use_mlx:
             return "models--" + MLX_MODEL_REPOS.get(model_name, MLX_MODEL_REPOS["large-v3"]).replace("/", "--")
-        if model_name in ("turbo", "large-v3-turbo"):
-            return "models--mobiuslabsgmbh--faster-whisper-large-v3-turbo"
-        try:
-            from faster_whisper.utils import _MODELS
-            if model_name in _MODELS:
-                return "models--" + _MODELS[model_name].replace("/", "--")
-        except Exception:
-            pass
+        repo = self._FASTER_WHISPER_MODEL_REPOS.get(model_name)
+        if repo:
+            return "models--" + repo.replace("/", "--")
         return f"models--Systran--faster-whisper-{model_name}"
 
     def _get_av_compat_code(self) -> str:
@@ -1299,6 +1404,13 @@ elif sys.platform.startswith("linux"):
                         continue
 
                     if any(marker in line for marker in spam_markers):
+                        dl_match = re.search(r'DL_PROGRESS:\s*(\d+)', line)
+                        if dl_match:
+                            dl_pct = max(0, min(100, int(dl_match.group(1))))
+                            if progress_callback:
+                                progress_callback(dl_pct)
+                            if status_callback:
+                                status_callback(f"{self.txt('status_downloading_model')} ({dl_pct}%)")
                         chunk_match = re.search(r'CHUNK_PROGRESS:\s*(\d+)', line)
                         if chunk_match and progress_callback:
                             progress_callback(int(chunk_match.group(1)))

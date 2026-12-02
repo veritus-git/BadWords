@@ -408,10 +408,10 @@ class TestH3PlaybackTimelineUX(unittest.TestCase):
         ap = AudioPreviewWidget(mw, mw)
         try:
             self.assertEqual(ap.slider_vol.minimum(), 0)
-            self.assertEqual(ap.slider_vol.maximum(), 200)
+            self.assertEqual(ap.slider_vol.maximum(), 150)
             self.assertEqual(ap.slider_vol.value(), 100)
             self.assertLessEqual(ap.slider_vol.width(), config.S(76))
-            self.assertEqual(ap.slider_vol._center_mark_ratio, 0.5)
+            self.assertAlmostEqual(ap.slider_vol._center_mark_ratio, 100.0 / 150.0, places=3)
 
             # Tooltip uses IDETooltip (zero native QToolTip)
             self.assertEqual(ap.slider_vol.toolTip(), "")
@@ -420,12 +420,12 @@ class TestH3PlaybackTimelineUX(unittest.TestCase):
             ap.controls_widget.show()
             self.app.processEvents()
             ap._vol_hovered = True
-            ap.slider_vol.setValue(160)
+            ap.slider_vol.setValue(135)
             ap._flush_volume_pref()
-            self.assertEqual(mw._pref_store["preview_audio_volume"], 160)
+            self.assertEqual(mw._pref_store["preview_audio_volume"], 135)
             tip = ap._get_vol_tooltip()
             self.assertIsNotNone(tip)
-            self.assertEqual(tip.text(), "160%")
+            self.assertEqual(tip.text(), "135%")
 
             # Routing: <= 100 uses native QAudioOutput; > 100 mutes QAudioOutput & enables QAudioBufferOutput
             ap.slider_vol.setValue(80)

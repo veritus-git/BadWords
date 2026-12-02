@@ -458,7 +458,7 @@
   "opt_mouse_none": "Desativado",
   "tt_mouse_lmb_mode": "Comportamento do botão esquerdo. A seleção por retângulo permite arrastrar uma caixa estilo área de trabalho sobre as palavras.",
   "lbl_resolve_render_timeline_proxy": "Renderizar proxy de pré-visualização de timeline DaVinci",
-  "tt_resolve_render_timeline_proxy": "Quando edições complexas, b-roll, títulos ou transições são detectados na timeline do DaVinci, um proxy leve de 360p é renderizado em segundo plano após o Whisper.",
+  "tt_resolve_render_timeline_proxy": "Quando ativado, renderiza em segundo plano um proxy de pré-visualização no DaVinci Resolve (720p padrão) para timelines complexas. Desativado por padrão para economizar recursos.",
   "status_rendering_resolve_proxy": "Renderizando pré-visualização de timeline do DaVinci...",
   "tt_add_more_files": "Adicionar mais arquivos à sequência",
   "lbl_media_files": "Arquivos de mídia",
@@ -701,5 +701,14 @@
   "tt_update_include_beta": "Verificar também versões beta de pré-lançamento (ex.: -beta) além das estáveis. Se você já estiver usando uma beta, as atualizações beta serão verificadas automaticamente.",
   "update_notify_beta_sub": "Uma nova versão de teste (BETA) do BadWords está disponível!",
   "update_beta_warning": "Aviso: esta é uma versão BETA de pré-lançamento para testes. Para uso diário em produção, permaneça na versão estável mais recente.",
-  "update_view_release_notes_gh": "Ver notas da versão no GitHub"
+  "update_view_release_notes_gh": "Ver notas da versão no GitHub",
+  "lbl_resolve_proxy_resolution": "Resolução do Proxy de pré-visualização",
+  "tt_resolve_proxy_resolution": "Resolução alvo para o proxy de pré-visualização do DaVinci Resolve (720p recomendado).",
+  "lbl_resolve_proxy_codec": "Codec do Proxy de pré-visualização",
+  "tt_resolve_proxy_codec": "Codec de vídeo preferido para o proxy de pré-visualização. Auto escolhe automaticamente o codec suportado mais rápido.",
+  "opt_proxy_codec_auto": "Auto (Recomendado)",
+  "msg_resolve_proxy_disabled_preview": "A pré-visualização de vídeo proxy do DaVinci Resolve está desativada para economizar recursos.",
+  "lnk_enable_resolve_proxy_settings": "Ativar em Configurações -> DaVinci Resolve",
+  "status_waiting_resolve_proxy": "Renderizando proxy de vídeo...",
+  "tt_assemble_locked_proxy": "A montagem fica pausada enquanto o DaVinci Resolve termina de renderizar o proxy de vídeo."
 }

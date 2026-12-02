@@ -51,12 +51,11 @@ Licensed under the MIT License. See LICENSE file in the project root for full li
 
 ## Checklista postepu napraw (`H1` - `H6`)
 
-- [x] **H1** - DaVinci Resolve: naprawa Bridge + crash `#017` (`fu:SavePrefs()` nil + `QThread` SIGABRT), Proxy 360p (`ReplaceExistingFilesInPlace`) i wsparcie Mac App Store (`HF-01`, `HF-02`, `HF-03`)
+- [x] **H1** - DaVinci Resolve: naprawa Bridge + crash `#017` (`fu:SavePrefs()` nil + `QThread` SIGABRT), Proxy (`ReplaceExistingFilesInPlace`) i wsparcie Mac App Store (`HF-01`, `HF-02`, `HF-03`)
 - [x] **H2** - Eksport plikowy i Resolve XML: czyste rozdzielenie Mono 1ch vs Stereo 2ch, naprawa pustych plikow `email1` + ratowanie `.bws` oraz zapamietywanie ustawien `ExportDialog` (`HF-04`, `HF-05`, `HF-18`)
-- [x] **H3** - Odtwarzanie i os czasu: plynny playhead 60-144 FPS bez pauzy `Skip cuts`, skrot `C` z przytrzymaniem, domyslne `Keep centered`, suwak glosnosci 0-200%, uklad dolnego paska i scalanie blokow `(...)` (`HF-06`, `HF-07`, `HF-08`, `HF-09`, `HF-10`, `HF-11`)
-- [ ] **H4** - Plynnosc okien i UI: usuniecie migotania przy resizingu na Windows, natychmiastowy pasek po `Analyze`, bezpieczny pre-load Ustawien, dokladny `%` pobierania modeli, natychmiastowa skala na macOS i ikona `BadWords.app` (`HF-12`, `HF-13`, `HF-14`, `HF-15`, `HF-16`, `HF-17`)
-- [ ] **H5** - Instalator Rust i skrypty: okno bledu GPU/OpenGL + poprawna komenda dla OS + menu CLI fallback, ekran koncowy z instrukcja startu (11 jezykow), pakowanie `ffprobe`, sciezki MAS i utwardzenie `pip`/`onnxruntime` na Windows (`HF-19`, `HF-20`, `HF-21`, czesc instalatorowa `HF-01` i `HF-05`)
-- [ ] **H6** - Finalne domkniecie `4.2.0`: lekka higiena logow z `HF-22`, uzupelnienie opisow akcji PPM (`HF-23`), zamkniecie raportu `#017`, pelna weryfikacja regresyjna i gotowosc do tagu `v4.2.0` (`HF-22`, `HF-23`, `#017`)
+- [x] **H3** - Odtwarzanie i os czasu: plynny playhead 60-144 FPS bez pauzy `Skip cuts`, skrot `C` z przytrzymaniem, domyslne `Keep centered`, suwak glosnosci 0-150% (z poprawka ciszy po Play >100%), uklad dolnego paska i scalanie blokow `(...)` (`HF-06`, `HF-07`, `HF-08`, `HF-09`, `HF-10`, `HF-11`)
+- [x] **Pre-4.2.0 Critical Cut (2026-12-02):** Stabilizacja XML + Bridge (`#017`, `#018`, hybrydowe odpowiedzi plikowe + `Instance` guard + MAS w instalatorze/skryptach), opcjonalne Proxy 720p z wyborem kodeka/rozdzielczosci + link z podgladu wideo + blokada `Assemble`, wielosciezkowy eksport `.ogg -> .wav`, `HF-13` (0-ms `model_cache_folder`), `HF-15` (`%` pobierania AI na 4 backendach), `ffprobe` w instalatorze Rust, komenda per-OS + `setup.py --version` menu, `HF-23` opisy PPM.
+- [ ] **Odroczone na `4.2.1` (pelny plan w `docs/BACKLOG_421.md`):** `HF-12`, reszta `HF-13`, `HF-14`, `HF-16`, `HF-17`, reszta `HF-19`, `HF-20`, `HF-21`, `HF-22`.
 
 ---
 

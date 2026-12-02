@@ -79,8 +79,47 @@ def convert_nle_incompatible_clips_to_wav(
     os.makedirs(media_dir, exist_ok=True)
 
     converted_map = {}
+    converted_meta = {}
     used_names = set()
     kw = get_subprocess_kwargs()
+
+    def _probe_audio_stream_layout(fpath: str) -> tuple[int, list[dict]]:
+        """Probes all audio streams and total channel count so multi-stream/multi-channel .ogg/.opus/.wma files keep all tracks."""
+        streams_out = []
+        ffprobe_bin = get_ffprobe_cmd()
+        if ffprobe_bin:
+            try:
+                p_res = subprocess.run(
+                    [
+                        ffprobe_bin, "-v", "error", "-select_streams", "a",
+                        "-show_entries", "stream=index,channels,sample_rate",
+                        "-of", "json", fpath,
+                    ],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15, **kw
+                )
+                if p_res.returncode == 0 and p_res.stdout:
+                    pdata = json.loads(p_res.stdout)
+                    for st in (pdata.get("streams") or []):
+                        ch = max(1, int(st.get("channels") or 1))
+                        sr = int(st.get("sample_rate") or 48000)
+                        streams_out.append({"channels": ch, "sample_rate": sr})
+            except Exception:
+                streams_out = []
+        if not streams_out:
+            try:
+                p_ff = subprocess.run(
+                    [ffmpeg_bin or "ffmpeg", "-hide_banner", "-i", fpath],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15, **kw
+                )
+                parsed = parse_ffmpeg_probe_stderr(p_ff.stderr or "")
+                for st in (parsed.get("audio_streams") or []):
+                    ch = max(1, int(st.get("channels") or 1))
+                    sr = int(st.get("sample_rate") or 48000)
+                    streams_out.append({"channels": ch, "sample_rate": sr})
+            except Exception:
+                pass
+        total_ch = sum(s["channels"] for s in streams_out) if streams_out else 0
+        return total_ch, streams_out
 
     for c in incompat:
         src_path = str(c.get("path") or "")
@@ -98,17 +137,49 @@ def convert_nle_incompatible_clips_to_wav(
         used_names.add(cand_name.lower())
         wav_path = os.path.join(media_dir, cand_name)
 
-        cmd = [
-            ffmpeg_bin or "ffmpeg",
-            "-y",
-            "-hide_banner",
-            "-loglevel", "error",
-            "-i", src_path,
-            "-vn",
-            "-c:a", "pcm_s24le",
-            "-ar", "48000",
-            wav_path,
-        ]
+        total_ch, src_streams = _probe_audio_stream_layout(src_path)
+        n_streams = len(src_streams)
+        if total_ch <= 0:
+            raw_c_streams = list(c.get("audio_streams") or [])
+            if raw_c_streams:
+                src_streams = [{"channels": max(1, int(s.get("channels") or 1)), "sample_rate": int(s.get("sample_rate") or 48000)} for s in raw_c_streams]
+                n_streams = len(src_streams)
+                total_ch = sum(s["channels"] for s in src_streams)
+            elif c.get("audio_channels"):
+                total_ch = max(1, int(c.get("audio_channels")))
+                src_streams = [{"channels": total_ch, "sample_rate": 48000}]
+                n_streams = 1
+
+        if n_streams > 1:
+            # Multi-stream source (.ogg/.opus with separate audio tracks): merge streams as discrete
+            # channels via amerge so NO track is dropped or downmixed into stereo!
+            in_labels = "".join(f"[0:a:{i}]" for i in range(n_streams))
+            cmd = [
+                ffmpeg_bin or "ffmpeg",
+                "-y",
+                "-hide_banner",
+                "-loglevel", "error",
+                "-i", src_path,
+                "-vn",
+                "-filter_complex", f"{in_labels}amerge=inputs={n_streams}[bw_aout]",
+                "-map", "[bw_aout]",
+                "-c:a", "pcm_s24le",
+                "-ar", "48000",
+                wav_path,
+            ]
+        else:
+            cmd = [
+                ffmpeg_bin or "ffmpeg",
+                "-y",
+                "-hide_banner",
+                "-loglevel", "error",
+                "-i", src_path,
+                "-vn",
+                "-map", "0:a:0",
+                "-c:a", "pcm_s24le",
+                "-ar", "48000",
+                wav_path,
+            ]
         try:
             proc = subprocess.run(
                 cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300, **kw
@@ -121,8 +192,13 @@ def convert_nle_incompatible_clips_to_wav(
             log_error(f"convert_nle_incompatible_clips_to_wav exception for '{src_path}': {e}")
             return False, clips_info, str(e)
 
+        out_ch, out_streams = _probe_audio_stream_layout(wav_path)
+        final_ch = out_ch if out_ch > 0 else (total_ch if total_ch > 0 else max(1, int(c.get("audio_channels") or 2)))
+        final_streams = out_streams if out_streams else [{"channels": final_ch, "sample_rate": 48000}]
+
         converted_map[src_path] = wav_path
-        log_info(f"convert_nle_incompatible_clips_to_wav: '{src_path}' -> '{wav_path}'")
+        converted_meta[src_path] = (final_ch, final_streams)
+        log_info(f"convert_nle_incompatible_clips_to_wav: '{src_path}' -> '{wav_path}' (channels={final_ch}, src_streams={n_streams})")
 
     updated = []
     for c in clips_info:
@@ -131,6 +207,8 @@ def convert_nle_incompatible_clips_to_wav(
         if sp in converted_map:
             nc["path"] = converted_map[sp]
             nc["name"] = os.path.basename(converted_map[sp])
+            if sp in converted_meta:
+                nc["audio_channels"], nc["audio_streams"] = converted_meta[sp]
         updated.append(nc)
     return True, updated, ""
 

@@ -472,7 +472,7 @@ class ResolveBridgeClient:
                     log_warn(f"Failed to switch bridge mailbox dir to {new_dir}: {e}")
             return self.mailbox_dir
 
-    def is_bridge_alive(self, timeout_secs: float = 0.75) -> bool:
+    def is_bridge_alive(self, timeout_secs: float = 1.5) -> bool:
         """Quick check if DaVinci Resolve BadWords Bridge is alive and responding."""
         if self._cancel_event.is_set():
             return False
@@ -610,17 +610,42 @@ class ResolveBridgeClient:
                 # 1. Atomically write request.lua
                 _write_request_atomic(lua_content)
 
-                # 2. Poll Fusion.prefs for Response or Ack
+                # 2. Poll fast file-response channel (when Lua io is available) + Fusion.prefs
                 deadline = time.time() + timeout_secs
                 poll_interval = 0.035
                 acked = False
                 retried = False
                 req_missing_since: Optional[float] = None
                 if timeout_secs >= 1.5:
-                    retry_grace = min(2.0, max(1.2, timeout_secs * 0.35))
+                    retry_grace = min(2.5, max(1.4, timeout_secs * 0.35))
                 else:
-                    retry_grace = max(0.15, timeout_secs * 0.35)
+                    retry_grace = min(1.4, max(0.20, timeout_secs * 0.45))
                 poll_tick = 0
+
+                def _try_read_file_response() -> Optional[Dict[str, Any]]:
+                    for rid in valid_req_ids:
+                        resp_path = self.mailbox_dir / f"response_{rid}.json"
+                        if resp_path.is_file():
+                            try:
+                                raw_txt = self._read_file_shared(resp_path)
+                                if raw_txt:
+                                    decoded_str = self._decode_response_string(raw_txt)
+                                    parsed = json.loads(decoded_str)
+                                    try:
+                                        resp_path.unlink()
+                                    except Exception:
+                                        pass
+                                    return parsed
+                            except Exception:
+                                pass
+                    return None
+
+                def _has_file_ack() -> bool:
+                    for rid in valid_req_ids:
+                        ack_path = self.mailbox_dir / f"ack_{rid}.txt"
+                        if ack_path.is_file():
+                            return True
+                    return False
 
                 while time.time() < deadline:
                     if _is_cancelled():
@@ -630,6 +655,15 @@ class ResolveBridgeClient:
                             raise RuntimeError(f"Bridge request '{func_name}' cancelled.")
                     elif self._cancel_event.wait(poll_interval):
                         raise RuntimeError(f"Bridge request '{func_name}' cancelled.")
+
+                    # Fast file-response check (instant <5ms on Resolve versions where Lua io works)
+                    file_resp = _try_read_file_response()
+                    if file_resp is not None:
+                        return file_resp
+                    if not acked and _has_file_ack():
+                        acked = True
+                        req_missing_since = None
+                        deadline = max(deadline, time.time() + max(timeout_secs, 6.0))
 
                     poll_tick += 1
                     if not prefs_path or not prefs_path.is_file() or (poll_tick % 10 == 0):
@@ -682,7 +716,7 @@ class ResolveBridgeClient:
                                 valid_req_ids.append(req_id)
                                 lua_content = self._encode_request(req_id, body_json)
                                 _write_request_atomic(lua_content)
-                                deadline = max(deadline, time.time() + max(timeout_secs, 0.75))
+                                deadline = max(deadline, time.time() + max(timeout_secs, 1.0))
                                 log_warn(
                                     f"Bridge request '{func_name}' disappeared without Ack; "
                                     f"performing single clean retry (id={req_id})."
@@ -697,14 +731,18 @@ class ResolveBridgeClient:
                         f"Ensure DaVinci Resolve is running and 'Workspace -> Scripts -> BadWords Bridge' has been launched."
                     )
             finally:
-                # Always remove request.lua so Resolve idle loop does not keep parsing it
-                try:
-                    if self.request_file.exists():
-                        self.request_file.unlink()
-                except Exception:
-                    pass
-                try:
-                    if self.request_tmp.exists():
-                        self.request_tmp.unlink()
-                except Exception:
-                    pass
+                # Always remove request.lua and any per-request ack/response temp files
+                for _p in [self.request_file, self.request_tmp]:
+                    try:
+                        if _p.exists():
+                            _p.unlink()
+                    except Exception:
+                        pass
+                for _rid in valid_req_ids:
+                    for _fn in (f"ack_{_rid}.txt", f"ack_{_rid}.txt.tmp", f"response_{_rid}.json", f"response_{_rid}.json.tmp"):
+                        try:
+                            _fp = self.mailbox_dir / _fn
+                            if _fp.exists():
+                                _fp.unlink()
+                        except Exception:
+                            pass

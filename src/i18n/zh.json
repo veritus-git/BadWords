@@ -458,7 +458,7 @@
   "opt_mouse_none": "已禁用",
   "tt_mouse_lmb_mode": "左键在转录画布中的行为。框选模式允许像在Windows桌面一样拖动矩形框选择单词。",
   "lbl_resolve_render_timeline_proxy": "渲染达芬奇时间线视频预览代理",
-  "tt_resolve_render_timeline_proxy": "当在达芬奇时间线上检测到复杂剪辑、空镜、字幕或转场时，Whisper 完成后会在后台渲染轻量级 360p 代理，以真实还原时间线画面。",
+  "tt_resolve_render_timeline_proxy": "启用后，将在后台为包含复杂剪辑、空镜或字幕的达芬奇时间线渲染视频预览代理（默认 720p）。默认关闭以节省资源。",
   "status_rendering_resolve_proxy": "正在渲染达芬奇时间线视频预览...",
   "tt_add_more_files": "添加更多文件到序列",
   "lbl_media_files": "媒体文件",
@@ -701,5 +701,14 @@
   "tt_update_include_beta": "除稳定版外，也检查预发布测试版本（例如 -beta）。如果当前正在运行测试版，系统会自动检查测试版更新。",
   "update_notify_beta_sub": "BadWords 有新的测试版 (BETA) 可供下载！",
   "update_beta_warning": "注意：这是用于测试新修复与功能的预发布 BETA 版本。如需日常稳定剪辑，请保留在最新稳定版。",
-  "update_view_release_notes_gh": "在 GitHub 上查看更新日志"
+  "update_view_release_notes_gh": "在 GitHub 上查看更新日志",
+  "lbl_resolve_proxy_resolution": "代理预览分辨率",
+  "tt_resolve_proxy_resolution": "达芬奇时间线视频预览代理的目标分辨率（推荐 720p）。",
+  "lbl_resolve_proxy_codec": "代理预览编解码器",
+  "tt_resolve_proxy_codec": "达芬奇预览代理的首选视频编解码器。自动模式会选择系统支持的最快编解码器。",
+  "opt_proxy_codec_auto": "自动（推荐）",
+  "msg_resolve_proxy_disabled_preview": "达芬奇视频代理预览已关闭以节省系统资源。",
+  "lnk_enable_resolve_proxy_settings": "在 设置 -> DaVinci Resolve 中启用",
+  "status_waiting_resolve_proxy": "正在渲染视频代理...",
+  "tt_assemble_locked_proxy": "达芬奇正在渲染时间线视频预览代理，组装功能暂时锁定。"
 }

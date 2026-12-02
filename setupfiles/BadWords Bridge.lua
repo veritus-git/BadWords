@@ -382,8 +382,36 @@ local function bridge_write(key, value)
     return false
 end
 
-local function bridge_ack(id)
-    if not fu then return false end
+local function _dir_of_file(path_str)
+    if not path_str or path_str == "" then return mailbox_dir end
+    local d = path_str:match("^(.*)[/\\][^/\\]+$")
+    return (d and d ~= "") and d or mailbox_dir
+end
+
+local function _atomic_write_text(dir_path, filename, text_content)
+    if not (io and io.open) or not dir_path or dir_path == "" then
+        return false
+    end
+    local ok = pcall(function()
+        local tmp_p = dir_path .. sep .. filename .. ".tmp"
+        local dst_p = dir_path .. sep .. filename
+        local f = io.open(tmp_p, "wb")
+        if not f then return end
+        f:write(text_content)
+        f:flush()
+        f:close()
+        os.remove(dst_p)
+        os.rename(tmp_p, dst_p)
+    end)
+    return ok
+end
+
+local function bridge_ack(id, req_dir)
+    local file_ok = false
+    if req_dir then
+        file_ok = _atomic_write_text(req_dir, "ack_" .. tostring(id) .. ".txt", tostring(id))
+    end
+    if not fu then return file_ok end
     for _ = 1, 3 do
         local ok, saved = pcall(function()
             fu:SetPrefs("Global.BadWordsBridge.Ack", id)
@@ -393,16 +421,20 @@ local function bridge_ack(id)
         if ok and saved ~= false then return true end
         bmd.wait(0.03)
     end
-    return false
+    return file_ok
 end
 
-local function bridge_respond(id, body_table)
-    if not fu then return false end
+local function bridge_respond(id, body_table, req_dir)
     local body_json = json.encode(body_table or {})
     -- Escape non-ASCII bytes as \\uE0xx markers for ASCII safety
     local safe = body_json:gsub("[\128-\255]", function(c)
         return string.format("\\u%04x", 0xE000 + c:byte())
     end)
+    local file_ok = false
+    if req_dir then
+        file_ok = _atomic_write_text(req_dir, "response_" .. tostring(id) .. ".json", safe)
+    end
+    if not fu then return file_ok end
     local resp_str = id .. ":" .. base64_encode(safe)
     for _ = 1, 3 do
         local ok, saved = pcall(function()
@@ -414,7 +446,7 @@ local function bridge_respond(id, body_table)
         if ok and saved ~= false then return true end
         bmd.wait(0.03)
     end
-    return false
+    return file_ok
 end
 
 -- ---------------------------------------------------------------------------
@@ -961,7 +993,7 @@ local function load_video_render_preset(proj)
     return chosen
 end
 
-local function collect_video_proxy_candidates(proj)
+local function collect_video_proxy_candidates(proj, preferred_codec_choice)
     -- Clear any previous "Audio Only" preset left over from RenderAudio, switch to Single Clip mode,
     -- and explicitly enable video-only output BEFORE querying/setting format and codec.
     load_video_render_preset(proj)
@@ -1064,6 +1096,40 @@ local function collect_video_proxy_candidates(proj)
         end
     end
 
+    -- Pass 0: If user requested a specific proxy codec preference, prioritize matching codecs first
+    local pref_codec = tostring(preferred_codec_choice or "auto"):lower()
+    if pref_codec ~= "" and pref_codec ~= "auto" then
+        local user_pats = {}
+        if pref_codec == "h264" then
+            user_pats = { "h264", "h%.264", "avc" }
+        elseif pref_codec == "h265" then
+            user_pats = { "h265", "hevc" }
+        elseif pref_codec == "dnxhr_lb" then
+            user_pats = { "dnxhr_lb", "dnxhr lb", "dnxhrlb", "dnxhr" }
+        elseif pref_codec == "prores_proxy" then
+            user_pats = { "prores422proxy", "proxy", "prores422lt", "prores" }
+        elseif pref_codec == "mjpeg" then
+            user_pats = { "mjpeg", "photojpeg", "jpeg" }
+        elseif pref_codec == "cineform" then
+            user_pats = { "cineform", "cfhd" }
+        else
+            user_pats = { pref_codec }
+        end
+        for _, pat in ipairs(user_pats) do
+            for _, entry in ipairs(fmt_entries) do
+                for desc, cid in pairs(entry.codecs) do
+                    if not is_excluded_proxy_codec(desc, cid) then
+                        local d_low = tostring(desc):lower()
+                        local c_low = tostring(cid):lower()
+                        if c_low:find(pat) or d_low:find(pat) then
+                            push_cand(entry.fe, desc, cid)
+                        end
+                    end
+                end
+            end
+        end
+    end
+
     -- Pass 1: Preferred lightweight codecs across all formats (format preference breaks ties within pattern)
     for _, pat in ipairs(preferred_codec_patterns) do
         for _, entry in ipairs(fmt_entries) do
@@ -1114,13 +1180,19 @@ local function queue_and_start_video_proxy_render(proj, req)
     local export_path = (req.export_path or ""):gsub("\\", "/")
     local unique_id = req.unique_id or "BW_timeline_preview"
     local tl_name = req.timeline_name
+    local proxy_w = tonumber(req.proxy_width) or 1280
+    local proxy_h = tonumber(req.proxy_height) or 720
+    if proxy_w < 320 or proxy_h < 180 then
+        proxy_w, proxy_h = 1280, 720
+    end
+    local proxy_codec_pref = tostring(req.proxy_codec or "auto")
 
     local current_tl = resolve_and_activate_timeline(proj, tl_name)
     if not current_tl then return nil, "Timeline not found" end
 
     pcall(function() res_app:OpenPage("deliver") end)
 
-    local candidates = collect_video_proxy_candidates(proj)
+    local candidates = collect_video_proxy_candidates(proj, proxy_codec_pref)
     if #candidates == 0 then
         pcall(function() res_app:OpenPage("edit") end)
         return nil, "No compatible video render format/codec found"
@@ -1189,7 +1261,7 @@ local function queue_and_start_video_proxy_render(proj, req)
                     local scale_ok = true
                     if use_scaled and ok_rs_call and ok_rs_res ~= false then
                         local ok_sc_call, ok_sc_res = pcall(function()
-                            return proj:SetRenderSettings({ FormatWidth = 640, FormatHeight = 360 })
+                            return proj:SetRenderSettings({ FormatWidth = proxy_w, FormatHeight = proxy_h })
                         end)
                         if not ok_sc_call or ok_sc_res == false then
                             scale_ok = false
@@ -1198,7 +1270,7 @@ local function queue_and_start_video_proxy_render(proj, req)
                     if not ok_rs_call or ok_rs_res == false then
                         last_err = "SetRenderSettings rejected video proxy settings (format=" .. tostring(cand.fmt_arg) .. ", codec=" .. tostring(cand.codec_id) .. ")"
                     elseif not scale_ok then
-                        last_err = "SetRenderSettings rejected 640x360 scaling (format=" .. tostring(cand.fmt_arg) .. ", codec=" .. tostring(cand.codec_id) .. ")"
+                        last_err = "SetRenderSettings rejected " .. tostring(proxy_w) .. "x" .. tostring(proxy_h) .. " scaling (format=" .. tostring(cand.fmt_arg) .. ", codec=" .. tostring(cand.codec_id) .. ")"
                     else
                         local fc2_ok, cur_fc2 = pcall(function() return proj:GetCurrentRenderFormatAndCodec() end)
                         local still_audio = false
@@ -1676,9 +1748,16 @@ local function do_import_timeline_file(file_path, timeline_name)
             if ok and res then imported = res end
         end
         if not imported and timeline_name and timeline_name ~= "" then
-            -- Fallback with importSourceClips = true if media pool linking is needed from scratch
+            -- Fallback 1: link against existing Media Pool clips (importSourceClips = false)
             local ok, res = pcall(function()
-                return mp:ImportTimelineFromFile(file_path, { timelineName = timeline_name, importSourceClips = true })
+                return mp:ImportTimelineFromFile(file_path, { timelineName = timeline_name, importSourceClips = false })
+            end)
+            if ok and res then imported = res end
+        end
+        if not imported and timeline_name and timeline_name ~= "" then
+            -- Fallback 2: timelineName only (let Resolve apply its own default source clip linking)
+            local ok, res = pcall(function()
+                return mp:ImportTimelineFromFile(file_path, { timelineName = timeline_name })
             end)
             if ok and res then imported = res end
         end
@@ -2252,6 +2331,16 @@ while not quitServer do
     end
 
     if active_req_file then
+        -- Always check if a newer Bridge instance has taken over BEFORE touching request.lua
+        if fu then
+            local ok_i, active_inst = pcall(function() return fu:GetPrefs("Global.BadWordsBridge.Instance") end)
+            if ok_i and type(active_inst) == "string" and active_inst ~= "" and active_inst ~= bridge_instance_id then
+                print("[BadWords] Superseded by newer Bridge instance before request read, exiting cleanly.")
+                quitServer = true
+                break
+            end
+        end
+
         local ok, req = false, nil
         for attempt = 1, 3 do
             local chunk = loadfile(active_req_file)
@@ -2269,14 +2358,16 @@ while not quitServer do
         end
 
         if ok and type(req) == "table" and type(req.id) == "string" then
+            local req_dir = _dir_of_file(active_req_file)
             if req.id == last_request_id then
                 -- Request has already been processed; clean up stale file and wait for next request
                 pcall(function() os.remove(active_req_file) end)
                 bmd.wait(0.025)
             else
                 last_request_id = req.id
-                -- Acknowledge BEFORE removing request.lua so Python never sees request.lua vanish without Ack
-                bridge_ack(req.id)
+                -- Acknowledge BEFORE removing request.lua and give Fusion.prefs a short flush window
+                bridge_ack(req.id, req_dir)
+                bmd.wait(0.03)
                 pcall(function() os.remove(active_req_file) end)
 
                 local data = json.decode(req.body)
@@ -2301,7 +2392,7 @@ while not quitServer do
                     result = { error = "Invalid request JSON" }
                 end
 
-                bridge_respond(req.id, result)
+                bridge_respond(req.id, result, req_dir)
 
                 if control and control.quit then
                     quitServer = true

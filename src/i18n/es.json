@@ -458,7 +458,7 @@
   "opt_mouse_none": "Desactivado",
   "tt_mouse_lmb_mode": "Comportamiento del botón izquierdo. La selección por marco permite arrastrar un cuadro estilo escritorio sobre las palabras.",
   "lbl_resolve_render_timeline_proxy": "Renderizar proxy de previsualización de línea de tiempo DaVinci",
-  "tt_resolve_render_timeline_proxy": "Cuando se detectan ediciones complejas, recursos b-roll, títulos o transiciones en DaVinci, se renderiza un proxy ligero de 360p en segundo plano tras finalizar Whisper.",
+  "tt_resolve_render_timeline_proxy": "Al activarlo, renderiza un proxy de vista previa en segundo plano en DaVinci Resolve (720p por defecto) para líneas de tiempo complejas. Desactivado por defecto para ahorrar recursos.",
   "status_rendering_resolve_proxy": "Renderizando previsualización de línea de tiempo DaVinci...",
   "tt_add_more_files": "Agregar más archivos a la secuencia",
   "lbl_media_files": "Archivos multimedia",
@@ -701,5 +701,14 @@
   "tt_update_include_beta": "Buscar también compilaciones beta preliminares (por ejemplo, -beta) además de las estables. Si ya ejecutas una beta, se buscan automáticamente.",
   "update_notify_beta_sub": "Hay una nueva versión de prueba (BETA) de BadWords disponible!",
   "update_beta_warning": "Aviso: Esta es una compilación BETA preliminar para pruebas. Para uso diario en producción, mantente en la última versión estable.",
-  "update_view_release_notes_gh": "Ver notas de la versión en GitHub"
+  "update_view_release_notes_gh": "Ver notas de la versión en GitHub",
+  "lbl_resolve_proxy_resolution": "Resolución de vista previa Proxy",
+  "tt_resolve_proxy_resolution": "Resolución objetivo para el proxy de vista previa de DaVinci Resolve (se recomienda 720p).",
+  "lbl_resolve_proxy_codec": "Códec de vista previa Proxy",
+  "tt_resolve_proxy_codec": "Códec de video preferido para el proxy de vista previa. Auto selecciona automáticamente el códec compatible más rápido.",
+  "opt_proxy_codec_auto": "Auto (Recomendado)",
+  "msg_resolve_proxy_disabled_preview": "La vista previa proxy de DaVinci Resolve está desactivada para ahorrar recursos.",
+  "lnk_enable_resolve_proxy_settings": "Activar en Ajustes -> DaVinci Resolve",
+  "status_waiting_resolve_proxy": "Renderizando proxy de video...",
+  "tt_assemble_locked_proxy": "El ensamblaje está en pausa mientras DaVinci Resolve termina de renderizar el proxy de video."
 }

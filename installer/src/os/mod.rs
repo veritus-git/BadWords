@@ -417,7 +417,30 @@ pub fn resolve_script_dirs() -> Vec<PathBuf> {
     #[cfg(target_os = "macos")]
     {
         if let Some(home) = dirs::home_dir() {
-            raw_paths.push(home.join("Library").join("Application Support").join("Blackmagic Design").join("DaVinci Resolve").join("Fusion").join("Scripts").join("Utility"));
+            let std_user = home.join("Library").join("Application Support").join("Blackmagic Design").join("DaVinci Resolve").join("Fusion").join("Scripts").join("Utility");
+            let std_app_exists = PathBuf::from("/Applications/DaVinci Resolve/DaVinci Resolve.app").is_dir()
+                || PathBuf::from("/Applications/DaVinci Resolve Studio/DaVinci Resolve.app").is_dir();
+            if std_app_exists || std_user.parent().and_then(|p| p.parent()).map(|p| p.is_dir()).unwrap_or(false) {
+                raw_paths.push(std_user);
+            }
+            // Include existing Mac App Store Resolve sandbox containers (avoid TCC prompts when standard Resolve exists without MAS receipt)
+            let has_mas_receipt = PathBuf::from("/Applications/DaVinci Resolve/DaVinci Resolve.app/Contents/_MASReceipt").is_dir();
+            if !std_app_exists || has_mas_receipt {
+                let containers = home.join("Library").join("Containers");
+                for bid in [
+                    "com.blackmagic-design.DaVinciResolveAppStore",
+                    "com.blackmagic-design.DaVinciResolveLite",
+                    "com.blackmagic-design.DaVinciResolve",
+                ] {
+                    let c_base = containers.join(bid).join("Data").join("Library").join("Application Support").join("Blackmagic Design").join("DaVinci Resolve");
+                    if c_base.is_dir() {
+                        raw_paths.push(c_base.join("Fusion").join("Scripts").join("Utility"));
+                    }
+                }
+            }
+            if raw_paths.is_empty() {
+                raw_paths.push(home.join("Library").join("Application Support").join("Blackmagic Design").join("DaVinci Resolve").join("Fusion").join("Scripts").join("Utility"));
+            }
         }
         raw_paths.push(PathBuf::from("/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Utility"));
     }

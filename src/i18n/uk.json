@@ -458,7 +458,7 @@
   "opt_mouse_none": "Вимкнено",
   "tt_mouse_lmb_mode": "Дія лівої кнопки миші. Виділення рамкою дозволяє виділяти слова прямокутником у стилі робочого столу Windows.",
   "lbl_resolve_render_timeline_proxy": "Рендерити відеопроксі таймлайну DaVinci",
-  "tt_resolve_render_timeline_proxy": "Якщо на таймлайні DaVinci виявлено складні склейки, b-roll, титри чи переходи, у фоні після завершення Whisper створюється легкий 360p проксі.",
+  "tt_resolve_render_timeline_proxy": "Після увімкнення рендерить у фоні відео-проксі перегляду в DaVinci Resolve (типово 720p) для складних таймлайнів. Типово вимкнено для економії ресурсів.",
   "status_rendering_resolve_proxy": "Рендеринг відеопроксі таймлайну DaVinci...",
   "tt_add_more_files": "Додати більше файлів до послідовності",
   "lbl_media_files": "Медіафайли",
@@ -701,5 +701,14 @@
   "tt_update_include_beta": "Перевіряти також попередні бета-збірки (наприклад, -beta) окрім стабільних релізів. Якщо вже запущена бета-версія, бета-оновлення перевіряються автоматично.",
   "update_notify_beta_sub": "Доступна нова тестова версія BadWords (BETA)!",
   "update_beta_warning": "Увага: це попередня BETA-збірка для тестування. Для щоденної роботи рекомендуємо залишатися на стабільному релізі.",
-  "update_view_release_notes_gh": "Переглянути список змін на GitHub"
+  "update_view_release_notes_gh": "Переглянути список змін на GitHub",
+  "lbl_resolve_proxy_resolution": "Роздільність проксі-перегляду",
+  "tt_resolve_proxy_resolution": "Цільова роздільність відео-проксі перегляду DaVinci Resolve (рекомендовано 720p).",
+  "lbl_resolve_proxy_codec": "Кодек проксі-перегляду",
+  "tt_resolve_proxy_codec": "Бажаний відеокодек для проксі-перегляду. Авто автоматично обирає найшвидший доступний кодек.",
+  "opt_proxy_codec_auto": "Авто (Рекомендовано)",
+  "msg_resolve_proxy_disabled_preview": "Відео-проксі перегляд DaVinci Resolve вимкнено для економії ресурсів.",
+  "lnk_enable_resolve_proxy_settings": "Увімкнути в Налаштуваннях -> DaVinci Resolve",
+  "status_waiting_resolve_proxy": "Рендер відео-проксі...",
+  "tt_assemble_locked_proxy": "Збирання тимчасово заблоковано, доки DaVinci Resolve завершує рендер відео-проксі."
 }

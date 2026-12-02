@@ -458,7 +458,7 @@
   "opt_mouse_none": "Disabled",
   "tt_mouse_lmb_mode": "Transcript marking behavior for Left Mouse Button. Marquee Box allows dragging a desktop-style selection box across words.",
   "lbl_resolve_render_timeline_proxy": "Render DaVinci Timeline Preview Proxy",
-  "tt_resolve_render_timeline_proxy": "When complex video edits, b-roll, text titles, or transitions are detected on the DaVinci timeline, a lightweight 360p video proxy is rendered in the background after Whisper finishes so the preview matches your real timeline composition.",
+  "tt_resolve_render_timeline_proxy": "When enabled, renders a background video preview proxy in DaVinci Resolve (720p by default) for timelines with complex cuts, B-roll, titles, or transitions. Disabled by default to save CPU/GPU and disk resources.",
   "status_rendering_resolve_proxy": "Rendering DaVinci timeline video preview...",
   "tt_add_more_files": "Add more files to sequence",
   "lbl_media_files": "Media files",
@@ -701,5 +701,14 @@
   "tt_update_include_beta": "Also check pre-release beta builds (e.g. -beta) in addition to stable releases. If you are already running a beta build, beta updates are checked automatically.",
   "update_notify_beta_sub": "A new test (BETA) version of BadWords is available!",
   "update_beta_warning": "Warning: This is a pre-release BETA build for testing new fixes and features. For daily production editing, stay on the latest stable release.",
-  "update_view_release_notes_gh": "View release notes on GitHub"
+  "update_view_release_notes_gh": "View release notes on GitHub",
+  "lbl_resolve_proxy_resolution": "Proxy Preview Resolution",
+  "tt_resolve_proxy_resolution": "Target resolution for the DaVinci Resolve timeline preview proxy (720p recommended for crispness and speed).",
+  "lbl_resolve_proxy_codec": "Proxy Preview Codec",
+  "tt_resolve_proxy_codec": "Preferred video codec for the DaVinci Resolve preview proxy. Auto automatically picks the fastest supported codec on your system.",
+  "opt_proxy_codec_auto": "Auto (Recommended)",
+  "msg_resolve_proxy_disabled_preview": "DaVinci Resolve video proxy preview is disabled to save resources.",
+  "lnk_enable_resolve_proxy_settings": "Enable in Settings -> DaVinci Resolve",
+  "status_waiting_resolve_proxy": "Rendering video proxy...",
+  "tt_assemble_locked_proxy": "Assembly is paused while DaVinci Resolve finishes rendering the timeline video preview proxy."
 }

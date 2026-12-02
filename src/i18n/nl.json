@@ -458,7 +458,7 @@
   "opt_mouse_none": "Uitgeschakeld",
   "tt_mouse_lmb_mode": "Gedrag van de linkermuisknop. Met kaderselectie kunt u een selectievak zoals op het bureaublad over woorden slepen.",
   "lbl_resolve_render_timeline_proxy": "Genereer DaVinci tijdlijn videovoorbeeld proxy",
-  "tt_resolve_render_timeline_proxy": "Wanneer complexe videobewerkingen, b-roll, titels of overgangen worden gedetecteerd, wordt na Whisper op de achtergrond een lichte 360p-proxy gerenderd.",
+  "tt_resolve_render_timeline_proxy": "Indien ingeschakeld wordt op de achtergrond een videovoorbeeld-proxy gerenderd in DaVinci Resolve (standaard 720p) voor complexe tijdlijnen. Standaard uitgeschakeld om bronnen te besparen.",
   "status_rendering_resolve_proxy": "DaVinci tijdlijn videovoorbeeld renderen...",
   "tt_add_more_files": "Meer bestanden aan volgorde toevoegen",
   "lbl_media_files": "Mediabestanden",
@@ -701,5 +701,14 @@
   "tt_update_include_beta": "Controleer naast stabiele versies ook op voorlopige testversies (zoals -beta). Als je al een bètaversie gebruikt, worden bèta-updates automatisch gecontroleerd.",
   "update_notify_beta_sub": "Er is een nieuwe testversie (BETA) van BadWords beschikbaar!",
   "update_beta_warning": "Waarschuwing: dit is een voorlopige BETA-versie voor tests. Blijf voor dagelijks productiewerk op de nieuwste stabiele versie.",
-  "update_view_release_notes_gh": "Bekijk release-opmerkingen op GitHub"
+  "update_view_release_notes_gh": "Bekijk release-opmerkingen op GitHub",
+  "lbl_resolve_proxy_resolution": "Proxy-voorbeeldresolutie",
+  "tt_resolve_proxy_resolution": "Doelresolutie voor de DaVinci Resolve tijdlijn-proxy (720p aanbevolen).",
+  "lbl_resolve_proxy_codec": "Proxy-voorbeeldcodec",
+  "tt_resolve_proxy_codec": "Voorkeurscodec voor de DaVinci Resolve voorbeeld-proxy. Auto kiest automatisch de snelste ondersteunde codec.",
+  "opt_proxy_codec_auto": "Auto (Aanbevolen)",
+  "msg_resolve_proxy_disabled_preview": "DaVinci Resolve video-proxyvoorbeeld is uitgeschakeld om systeembronnen te besparen.",
+  "lnk_enable_resolve_proxy_settings": "Inschakelen in Instellingen -> DaVinci Resolve",
+  "status_waiting_resolve_proxy": "Video-proxy renderen...",
+  "tt_assemble_locked_proxy": "Samenstellen is gepauzeerd terwijl DaVinci Resolve de video-proxy rendert."
 }

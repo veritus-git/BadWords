@@ -667,6 +667,12 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         self._apply_dynamic_shortcuts()
         if hasattr(self, 'text_canvas') and self.text_canvas:
             self.text_canvas.update()
+        ap = getattr(self, 'audio_preview', None)
+        if ap is not None and hasattr(ap, 'refresh_resolve_proxy_banner'):
+            try:
+                ap.refresh_resolve_proxy_banner()
+            except Exception:
+                pass
         if getattr(self, '_pending_scale_rebuild', False):
             self._pending_scale_rebuild = False
             def _run_deferred_scale_rebuild():
@@ -2585,6 +2591,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         clear_undo: bool = True,
     ):
         """Stops leftover media/proxy workers and clears stale session state across project switches."""
+        self._set_resolve_proxy_assemble_lock(False)
         for _w_attr in ('_resolve_proxy_worker', '_proxy_worker', '_clips_probe_worker'):
             _w = getattr(self, _w_attr, None)
             if _w is not None:
@@ -4292,6 +4299,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
     def _on_assemble(self):
         if getattr(self, '_is_live_transcribing', False):
             return
+        if getattr(self, '_is_rendering_resolve_proxy', False):
+            return
         if not hasattr(self, 'text_canvas') or not self.text_canvas.words_data: return
 
         from PySide6.QtWidgets import QApplication
@@ -4549,7 +4558,18 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         dlg.exec()
 
     def _on_assembly_error(self, err_msg):
-        if hasattr(self, 'go_to_page'): self.go_to_page(2)
+        if hasattr(self, 'bar_processing') and self.bar_processing is not None:
+            try:
+                self.bar_processing.set_value(0)
+            except Exception:
+                pass
+        if hasattr(self, 'go_to_page'):
+            self.go_to_page(2)
+        is_sbs = getattr(getattr(self, 'text_canvas', None), 'is_sbs_mode', False)
+        if hasattr(self, '_panel_left') and self._panel_left is not None and not is_sbs:
+            self._panel_left.show()
+        if hasattr(self, '_panel_right') and self._panel_right is not None:
+            self._panel_right.show()
         dlg = CustomMsgBox(self, self.txt("lbl_error"), err_msg, self.txt("btn_ok"))
         dlg.exec()
 
@@ -5227,14 +5247,53 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         if ap:
             ap.set_background_proxy_video(proxy_path)
 
+    def _set_resolve_proxy_assemble_lock(self, locked: bool):
+        """Decision 2A: Lock Assemble button while DaVinci Resolve renders timeline proxy so Deliver never clashes with XML/DRT import."""
+        self._is_rendering_resolve_proxy = bool(locked)
+        if not hasattr(self, 'btn_assemble') or self.btn_assemble is None:
+            return
+        if getattr(self, '_is_live_transcribing', False):
+            return
+        if locked:
+            self.btn_assemble.set_assemble_enabled(
+                False,
+                self.txt("status_waiting_resolve_proxy", "Rendering video proxy...")
+            )
+            self.btn_assemble.setToolTip(
+                self.txt(
+                    "tt_assemble_locked_proxy",
+                    "Assembly is paused while DaVinci Resolve finishes rendering the timeline video preview proxy."
+                )
+            )
+        else:
+            self.btn_assemble.set_assemble_enabled(True)
+            self.btn_assemble.setToolTip("")
+
+    def _open_resolve_proxy_settings(self):
+        """Opens Settings directly to DaVinci Resolve -> Timeline Video Preview Proxy controls."""
+        dlg = self._get_settings_dialog()
+        if hasattr(dlg, "open_section"):
+            dlg.open_section("resolve_proxy")
+        if hasattr(dlg, "present"):
+            dlg.present()
+        else:
+            dlg.show()
+            if dlg.isMinimized():
+                dlg.showNormal()
+            dlg.raise_()
+            dlg.activateWindow()
+
     def _maybe_start_resolve_timeline_proxy(self, selected_tl_name: str = None):
-        """Starts background micro-proxy render in DaVinci Resolve if timeline has complex cuts/titles."""
+        """Starts background timeline video proxy render in DaVinci Resolve if enabled and timeline has complex cuts/titles."""
         snap_type = (getattr(self, "_transcription_source", None) or {}).get("source_type")
         is_file_source = (snap_type == "file") if snap_type else (getattr(self, "current_source_type", "resolve") == "file")
         if is_file_source:
             return
         prefs = self.engine.load_preferences() if hasattr(self.engine, 'load_preferences') else {}
-        if not prefs.get("resolve_render_timeline_proxy", True):
+        if not prefs.get("resolve_render_timeline_proxy", config.DEFAULT_SETTINGS["resolve_render_timeline_proxy"]):
+            ap = getattr(self, "audio_preview", None)
+            if ap and hasattr(ap, "refresh_resolve_proxy_banner"):
+                ap.refresh_resolve_proxy_banner()
             return
 
         if not hasattr(self.engine, 'resolve_handler') or not self.engine.resolve_handler:
@@ -5274,13 +5333,17 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             msg = self.txt("status_rendering_resolve_proxy", "Rendering DaVinci Resolve timeline preview...")
             ap.video_preview_widget.show_loading(True, msg)
 
+        self._set_resolve_proxy_assemble_lock(True)
+
         from handlers.analysis_worker import ResolveTimelineProxyWorker
         self._resolve_proxy_worker = ResolveTimelineProxyWorker(self.engine, tl_name, temp_dir, unique_id)
         self._resolve_proxy_worker.proxy_ready.connect(self._on_resolve_proxy_ready)
         self._resolve_proxy_worker.proxy_failed.connect(self._on_resolve_proxy_failed)
+        self._resolve_proxy_worker.finished.connect(lambda: self._set_resolve_proxy_assemble_lock(False))
         self._resolve_proxy_worker.start()
 
     def _on_resolve_proxy_ready(self, proxy_path: str):
+        self._set_resolve_proxy_assemble_lock(False)
         snap = getattr(self, "_transcription_source", None) or {}
         if snap.get("source_type") == "file":
             return
@@ -5292,6 +5355,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             ap.set_background_proxy_video(proxy_path)
 
     def _on_resolve_proxy_failed(self, err_msg: str):
+        self._set_resolve_proxy_assemble_lock(False)
         from osdoc import log_warn
         log_warn(f"Resolve timeline proxy failed: {err_msg}")
         ap = getattr(self, "audio_preview", None)

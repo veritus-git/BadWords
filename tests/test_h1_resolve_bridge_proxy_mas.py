@@ -73,9 +73,9 @@ class TestH1ResolveBridgeProxyMas(unittest.TestCase):
         # Startup SavePrefs publishes Global.BadWordsBridge.MailboxDir
         self.assertIn('fu:SetPrefs("Global.BadWordsBridge.MailboxDir", mailbox_dir)', lua_src)
 
-        # bridge_ack(req.id) must be sent BEFORE os.remove(active_req_file)
+        # bridge_ack(req.id[, req_dir]) must be sent BEFORE os.remove(active_req_file)
         m_ack_order = re.search(
-            r'last_request_id = req\.id.*?bridge_ack\(req\.id\).*?os\.remove\(active_req_file\)',
+            r'last_request_id = req\.id.*?bridge_ack\(req\.id(?:\s*,\s*req_dir)?\).*?os\.remove\(active_req_file\)',
             lua_src,
             re.DOTALL,
         )

@@ -255,6 +255,15 @@ class ResolveTimelineProxyWorker(QThread):
                     except Exception:
                         pass
 
+            prefs = {}
+            if hasattr(self.engine, 'load_preferences'):
+                try:
+                    prefs = self.engine.load_preferences() or {}
+                except Exception:
+                    prefs = {}
+            proxy_res = str(prefs.get("resolve_proxy_resolution", "720p") or "720p")
+            proxy_codec = str(prefs.get("resolve_proxy_codec", "auto") or "auto")
+
             res_path = handler.render_timeline_video_proxy(
                 self.timeline_name,
                 self.export_path,
@@ -262,6 +271,8 @@ class ResolveTimelineProxyWorker(QThread):
                 progress_callback=on_progress,
                 is_cancelled_cb=lambda: self._is_cancelled,
                 cleanup_existing=True,
+                proxy_resolution=proxy_res,
+                proxy_codec=proxy_codec,
             )
             if self._is_cancelled:
                 return

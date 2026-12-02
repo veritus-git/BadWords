@@ -49,7 +49,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
 )
-from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QMediaDevices, QAudioDevice, QAudioFormat
+from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QMediaDevices, QAudioDevice, QAudioFormat, QAudio
 try:
     from PySide6.QtMultimedia import QAudioBufferOutput, QAudioSink
 except ImportError:
@@ -787,13 +787,13 @@ class AudioPreviewWidget(QFrame):
         right_layout.addWidget(self.lbl_vol_icon, 0, Qt.AlignVCenter)
 
         try:
-            saved_vol = max(0, min(200, int(prefs.get("preview_audio_volume", 100))))
+            saved_vol = max(0, min(150, int(prefs.get("preview_audio_volume", 100))))
         except Exception:
             saved_vol = 100
         self.slider_vol = JumpSlider(Qt.Horizontal)
-        self.slider_vol.setRange(0, 200)
+        self.slider_vol.setRange(0, 150)
         self.slider_vol.setValue(saved_vol)
-        self.slider_vol.set_center_mark_ratio(0.5)
+        self.slider_vol.set_center_mark_ratio(100.0 / 150.0)
         self.slider_vol.setFixedWidth(config.S(72))
         self.slider_vol.installEventFilter(self)
         right_layout.addWidget(self.slider_vol, 0, Qt.AlignVCenter)
@@ -813,6 +813,7 @@ class AudioPreviewWidget(QFrame):
 
         # Left: 16:9 Video Monitor
         self.video_preview_widget = VideoPreviewWidget(self.media_container)
+        self.video_preview_widget.open_proxy_settings_requested.connect(self._on_open_resolve_proxy_settings)
         self.media_layout.addWidget(self.video_preview_widget, 0)
 
         # Right: Waveform Timeline Preview Ribbon
@@ -1719,12 +1720,36 @@ class AudioPreviewWidget(QFrame):
                         pass
         _txt = self.main_window.txt if (self.main_window and hasattr(self.main_window, "txt")) else (lambda k, d="": d or k)
 
+        _proxy_enabled_pref = False
+        if self.main_window and getattr(self.main_window, "engine", None) and hasattr(self.main_window.engine, "load_preferences"):
+            try:
+                _p_proxy = self.main_window.engine.load_preferences() or {}
+                _proxy_enabled_pref = bool(_p_proxy.get("resolve_render_timeline_proxy", config.DEFAULT_SETTINGS["resolve_render_timeline_proxy"]))
+            except Exception:
+                _proxy_enabled_pref = False
+
         if (is_resolve and (clips_count > 1 or is_complex_resolve) and not (proxy_path and os.path.isfile(proxy_path))):
             # INVARIANT: Never play desynced raw source media when Resolve timeline has trimmed
             # head (left_offset > 0), multiple clips, or complex tracks before proxy is ready.
             target_source = audio_path
             self.video_preview_widget.show_loading(False)
-            self.video_preview_widget.show_placeholder(True, _txt("lbl_davinci_timeline", "DaVinci Resolve Timeline"))
+            if not _proxy_enabled_pref:
+                self.video_preview_widget.show_proxy_disabled_banner(
+                    True,
+                    _txt("msg_resolve_proxy_disabled_preview", "DaVinci Resolve video proxy preview is disabled to save resources."),
+                    _txt("lnk_enable_resolve_proxy_settings", "Enable in Settings -> DaVinci Resolve"),
+                )
+            else:
+                self.video_preview_widget.show_placeholder(True, _txt("lbl_davinci_timeline", "DaVinci Resolve Timeline"))
+            is_audio_only_now = False
+        elif is_resolve and not video_file and not (proxy_path and os.path.isfile(proxy_path)) and not _proxy_enabled_pref:
+            target_source = audio_path
+            self.video_preview_widget.show_loading(False)
+            self.video_preview_widget.show_proxy_disabled_banner(
+                True,
+                _txt("msg_resolve_proxy_disabled_preview", "DaVinci Resolve video proxy preview is disabled to save resources."),
+                _txt("lnk_enable_resolve_proxy_settings", "Enable in Settings -> DaVinci Resolve"),
+            )
             is_audio_only_now = False
         elif is_bg_proxy_pending:
             target_source = audio_path
@@ -1786,6 +1811,39 @@ class AudioPreviewWidget(QFrame):
             except Exception:
                 pass
         self._refresh_seek_time_labels()
+
+    def _on_open_resolve_proxy_settings(self) -> None:
+        if self.main_window and hasattr(self.main_window, "_open_resolve_proxy_settings"):
+            self.main_window._open_resolve_proxy_settings()
+
+    def refresh_resolve_proxy_banner(self) -> None:
+        """Updates the Video Preview Resolve-proxy-disabled banner after Settings changes."""
+        if not self.main_window:
+            return
+        snap = getattr(self.main_window, "_transcription_source", None) or {}
+        if snap.get("source_type") != "resolve":
+            return
+        eng = getattr(self.main_window, "engine", None)
+        proxy_path = getattr(eng, "current_proxy_video_path", None) if eng else None
+        if proxy_path and os.path.isfile(proxy_path):
+            return
+        if self.video_preview_widget.loading_widget.isVisible():
+            return
+        if self.video_preview_widget.video_widget is not None and self.video_preview_widget.video_widget.isVisible():
+            return
+        prefs = eng.load_preferences() if (eng and hasattr(eng, "load_preferences")) else {}
+        proxy_on = bool(prefs.get("resolve_render_timeline_proxy", config.DEFAULT_SETTINGS["resolve_render_timeline_proxy"]))
+        _txt = self.main_window.txt if hasattr(self.main_window, "txt") else (lambda k, d="": d or k)
+        if not proxy_on:
+            self.video_preview_widget.show_proxy_disabled_banner(
+                True,
+                _txt("msg_resolve_proxy_disabled_preview", "DaVinci Resolve video proxy preview is disabled to save resources."),
+                _txt("lnk_enable_resolve_proxy_settings", "Enable in Settings -> DaVinci Resolve"),
+            )
+        else:
+            self.video_preview_widget.show_proxy_disabled_banner(False)
+            if hasattr(self.main_window, "_maybe_start_resolve_timeline_proxy"):
+                self.main_window._maybe_start_resolve_timeline_proxy()
 
     def set_background_proxy_video(self, proxy_path: str):
         """Called when background multi-clip proxy generation finishes."""
@@ -2223,6 +2281,9 @@ class AudioPreviewWidget(QFrame):
         self._seek_settling = False
         self._seek_pending_until = 0.0
         self._real_start_time = time.time()
+        # Re-apply volume routing immediately before play() so >100% boost starts cleanly from stopped/paused state
+        if hasattr(self, "slider_vol") and self.slider_vol is not None:
+            self._apply_volume_routing(self.slider_vol.value())
         self.player.play()
         self.update_timer.start()
 
@@ -2344,8 +2405,8 @@ class AudioPreviewWidget(QFrame):
         self.set_position_ms(int(max(0.0, curr_t - 3.0) * 1000))
 
     def _apply_volume_routing(self, v: int) -> None:
-        """Routes 0-100% natively via QAudioOutput, and 101-200% via QAudioBufferOutput -> QAudioSink."""
-        v = max(0, min(200, int(v)))
+        """Routes 0-100% natively via QAudioOutput, and 101-150% via QAudioBufferOutput -> QAudioSink."""
+        v = max(0, min(150, int(v)))
         self._boost_volume_pct = v
         use_boost = bool(v > 100 and self._audio_buffer_output is not None and QAudioSink is not None)
         if getattr(self, "audio_output", None) is not None:
@@ -2353,9 +2414,10 @@ class AudioPreviewWidget(QFrame):
         if self.player is not None and hasattr(self.player, "setAudioBufferOutput"):
             try:
                 cur_abo = self.player.audioBufferOutput() if hasattr(self.player, "audioBufferOutput") else None
-                if use_boost and cur_abo is not self._audio_buffer_output:
-                    self.player.setAudioBufferOutput(self._audio_buffer_output)
-                elif (not use_boost) and cur_abo is not None:
+                if use_boost:
+                    if cur_abo is not self._audio_buffer_output:
+                        self.player.setAudioBufferOutput(self._audio_buffer_output)
+                elif cur_abo is not None:
                     self.player.setAudioBufferOutput(None)
             except Exception:
                 pass
@@ -2366,12 +2428,12 @@ class AudioPreviewWidget(QFrame):
         if self.main_window and hasattr(self.main_window, "engine") and self.main_window.engine:
             try:
                 val = int(self.slider_vol.value()) if hasattr(self, "slider_vol") else 100
-                self.main_window.engine.save_preferences({"preview_audio_volume": max(0, min(200, val))})
+                self.main_window.engine.save_preferences({"preview_audio_volume": max(0, min(150, val))})
             except Exception:
                 pass
 
     def _on_volume_changed(self, v: int, save_pref: bool = True) -> None:
-        v = max(0, min(200, int(v)))
+        v = max(0, min(150, int(v)))
         self._apply_volume_routing(v)
         self._force_system_volume(v)
         if save_pref and hasattr(self, "_vol_save_timer"):
@@ -3061,9 +3123,12 @@ class AudioPreviewWidget(QFrame):
         sink = getattr(self, "_audio_sink", None)
         if sink is not None:
             try:
+                # QAudioSink.reset() transitions the sink into StoppedState and closes its QIODevice.
+                # Clear _audio_sink_io so _ensure_boost_sink cleanly calls sink.start() on next Play.
                 sink.reset()
+                self._audio_sink_io = None
             except Exception:
-                pass
+                self._teardown_boost_sink()
 
     def _teardown_boost_sink(self) -> None:
         if hasattr(self, "_boost_drain_timer") and self._boost_drain_timer.isActive():
@@ -3093,7 +3158,29 @@ class AudioPreviewWidget(QFrame):
             and cur_fmt.channelCount() == fmt.channelCount()
             and cur_fmt.sampleFormat() == fmt.sampleFormat()
         ):
-            return True
+            # INVARIANT: After _reset_boost_sink() (pause/seek/stop), QAudioSink enters StoppedState
+            # and its QIODevice closes. Always restart it before writing so >100% Play is never silent!
+            stopped_state = getattr(getattr(QAudio, "State", QAudio), "StoppedState", None)
+            try:
+                is_stopped = (stopped_state is not None and self._audio_sink.state() == stopped_state)
+            except Exception:
+                is_stopped = False
+            io_open = bool(self._audio_sink_io is not None and getattr(self._audio_sink_io, "isOpen", lambda: True)())
+            if not is_stopped and io_open:
+                if hasattr(self, "_boost_drain_timer") and not self._boost_drain_timer.isActive():
+                    self._boost_drain_timer.start()
+                return True
+            try:
+                new_io = self._audio_sink.start()
+                if new_io is not None:
+                    self._audio_sink_io = new_io
+                    if hasattr(self, "_boost_drain_timer") and not self._boost_drain_timer.isActive():
+                        self._boost_drain_timer.start()
+                    return True
+            except Exception:
+                pass
+            # If restart failed, fall through to clean recreation
+            self._teardown_boost_sink()
 
         self._teardown_boost_sink()
         dev = resolve_audio_output_device(self._selected_audio_device_id)
@@ -3176,7 +3263,9 @@ class AudioPreviewWidget(QFrame):
     def _on_boost_audio_buffer(self, buf) -> None:
         if getattr(self, "_boost_volume_pct", 100) <= 100:
             return
-        if self.player is None or self.player.playbackState() != QMediaPlayer.PlayingState:
+        if self.player is None:
+            return
+        if self.player.playbackState() != QMediaPlayer.PlayingState and not getattr(self, "_clock_sync_active", False):
             return
         if getattr(self, "_seek_settling", False) and getattr(self, "_seek_target_ms", -1) >= 0:
             if time.monotonic() < float(getattr(self, "_seek_pending_until", 0.0) or 0.0):

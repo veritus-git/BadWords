@@ -164,15 +164,23 @@ fn main() -> eframe::Result<()> {
             }
         }
 
-        // If launched directly by user (not via windows-setup.ps1 bootstrapper), show a visible error dialog
+        // If launched directly by user (not via bootstrapper), show a visible error dialog with OS-appropriate fallback command
         if std::env::var_os("BADWORDS_BOOTSTRAP").is_none() {
             let log_path = state::log_file_path();
+            let fallback_cmd = if cfg!(target_os = "windows") {
+                "PowerShell terminal fallback:\nirm \"https://raw.githubusercontent.com/veritus-git/BadWords/main/setupfiles/windows-setup.ps1\" | iex"
+            } else if cfg!(target_os = "macos") {
+                "Terminal fallback:\ncurl -fsSL https://raw.githubusercontent.com/veritus-git/BadWords/main/setupfiles/mac-setup.sh | bash"
+            } else {
+                "Terminal fallback:\ncurl -fsSL https://raw.githubusercontent.com/veritus-git/BadWords/main/setupfiles/linux-setup.sh | bash"
+            };
             os::show_fatal_error_box(
                 "BadWords Setup - Graphics Initialization Failed",
                 &format!(
-                    "The graphical installer could not initialize a graphics context on this PC.\n\nDetails: {}\n\nLog file: {}\n\nTip: You can install BadWords via PowerShell terminal fallback:\nirm \"https://raw.githubusercontent.com/veritus-git/BadWords/main/setupfiles/windows-setup.ps1\" | iex",
+                    "The graphical installer could not initialize a graphics context on this PC.\n\nDetails: {}\n\nLog file: {}\n\nTip: You can install BadWords via {}",
                     err_str,
-                    log_path.display()
+                    log_path.display(),
+                    fallback_cmd
                 ),
             );
         }

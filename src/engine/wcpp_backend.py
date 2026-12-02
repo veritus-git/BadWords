@@ -313,21 +313,45 @@ def ensure_wcpp_model_file(model_name: str, primary_models_dir: str) -> Optional
 
     prev_hf_pb = os.environ.get("HF_HUB_DISABLE_PROGRESS_BARS")
     prev_tqdm = os.environ.get("TQDM_DISABLE")
-    os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
+    os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "0"
     os.environ["TQDM_DISABLE"] = "1"
     try:
-        try:
-            from huggingface_hub.utils import disable_progress_bars as _hf_disable_pb
-            _hf_disable_pb()
-        except Exception:
-            pass
+        class _WcppSilentTqdm:
+            def __init__(self, *args, **kwargs):
+                self.total = float(kwargs.get("total") or 0)
+                self.n = float(kwargs.get("initial") or 0)
+                self._last_pct = -1
+                self._is_bytes = bool(kwargs.get("unit") in ("B", "iB", "bytes")) or (self.total > 1024 * 1024)
+            def update(self, n=1):
+                self.n += float(n or 0)
+                if self.total > 0 and self._is_bytes:
+                    pct = min(99, int((self.n * 100.0) / self.total))
+                    if pct > self._last_pct:
+                        self._last_pct = pct
+                        print(f"DL_PROGRESS: {pct}", flush=True)
+            def set_description(self, *args, **kwargs): pass
+            def set_postfix(self, *args, **kwargs): pass
+            def refresh(self, *args, **kwargs): pass
+            def close(self): pass
+            def __enter__(self): return self
+            def __exit__(self, *args): self.close()
+
         from huggingface_hub import hf_hub_download
-        downloaded = hf_hub_download(
-            repo_id=WCPP_HF_REPO,
-            filename=fname,
-            local_dir=target_dir,
-        )
+        try:
+            downloaded = hf_hub_download(
+                repo_id=WCPP_HF_REPO,
+                filename=fname,
+                local_dir=target_dir,
+                tqdm_class=_WcppSilentTqdm,
+            )
+        except TypeError:
+            downloaded = hf_hub_download(
+                repo_id=WCPP_HF_REPO,
+                filename=fname,
+                local_dir=target_dir,
+            )
         if downloaded and os.path.isfile(downloaded) and os.path.getsize(downloaded) > 1024 * 1024:
+            print("DL_PROGRESS: 100", flush=True)
             return downloaded
     except Exception as hf_err:
         print(f"[WCPP] huggingface_hub download failed ({hf_err}); trying direct HTTPS fallback...", flush=True)

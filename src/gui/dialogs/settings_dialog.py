@@ -835,6 +835,13 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             self.w_footer.show()
             if getattr(self, "markers_card", None) is not None:
                 self._navigate_to_target(self.TAB_MARKERS, self.markers_card)
+        elif section_id == "resolve_proxy":
+            self.category_list.setCurrentRow(self.TAB_DAVINCI)
+            self.stack.setCurrentIndex(self.TAB_DAVINCI)
+            self.w_footer.show()
+            target_w = getattr(self, "_row_resolve_proxy", None)
+            if target_w is not None:
+                self._navigate_to_target(self.TAB_DAVINCI, target_w)
         elif section_id == "shortcuts":
             self._navigate_to_target(self.TAB_SHORTCUTS, getattr(self, "_sc_markers_card", None))
         elif section_id == "support":
@@ -2794,18 +2801,112 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         )
 
         self.tgl_resolve_render_timeline_proxy = ToggleSwitch()
-        self.tgl_resolve_render_timeline_proxy.setChecked(bool(prefs.get("resolve_render_timeline_proxy", config.DEFAULT_SETTINGS["resolve_render_timeline_proxy"])), animated=False)
-        self._add_card_row(
-            card_play, "lbl_resolve_render_timeline_proxy", self.tgl_resolve_render_timeline_proxy, True,
+        proxy_enabled_init = bool(prefs.get("resolve_render_timeline_proxy", config.DEFAULT_SETTINGS["resolve_render_timeline_proxy"]))
+        self.tgl_resolve_render_timeline_proxy.setChecked(proxy_enabled_init, animated=False)
+        self._row_resolve_proxy = self._add_card_row(
+            card_play, "lbl_resolve_render_timeline_proxy", self.tgl_resolve_render_timeline_proxy, False,
             lambda v: self.tgl_resolve_render_timeline_proxy.setChecked(v, animated=True),
-            info_key="tt_resolve_render_timeline_proxy", is_advanced=True,
+            info_key="tt_resolve_render_timeline_proxy", is_advanced=False,
             section_key="sec_dav_playback", tab_key="tab_davinci",
-            keywords_en="render davinci timeline preview proxy 360p",
+            keywords_en="render davinci timeline preview proxy 720p 360p disable off",
         )
+
+        self._proxy_res_options = [
+            ("360p", "360p (640x360)"),
+            ("480p", "480p (854x480)"),
+            ("720p", "720p (1280x720)"),
+            ("1080p", "1080p (1920x1080)"),
+        ]
+        self._proxy_res_label_to_key = {lbl: k for k, lbl in self._proxy_res_options}
+        self._proxy_res_key_to_label = {k: lbl for k, lbl in self._proxy_res_options}
+        cur_proxy_res = str(prefs.get("resolve_proxy_resolution", config.DEFAULT_SETTINGS["resolve_proxy_resolution"]) or "720p").lower()
+        if cur_proxy_res not in self._proxy_res_key_to_label:
+            cur_proxy_res = "720p"
+        self.dropdown_proxy_res = CustomDropdown([lbl for _, lbl in self._proxy_res_options])
+        self.dropdown_proxy_res.setText(self._proxy_res_key_to_label[cur_proxy_res])
+        self._row_proxy_res = self._add_card_row(
+            card_play, "lbl_resolve_proxy_resolution", self.dropdown_proxy_res,
+            self._proxy_res_key_to_label[config.DEFAULT_SETTINGS["resolve_proxy_resolution"]],
+            lambda v: self.dropdown_proxy_res.setText(v),
+            info_key="tt_resolve_proxy_resolution", is_advanced=False,
+            section_key="sec_dav_playback", tab_key="tab_davinci",
+            options_static=[lbl for _, lbl in self._proxy_res_options],
+            keywords_en="davinci resolve proxy resolution 720p 1080p 480p 360p",
+        )
+        self.lbl_proxy_res = self._row_proxy_res._label_widget
+
+        auto_codec_lbl = self.txt("opt_proxy_codec_auto", "Auto (Recommended)")
+        self._proxy_codec_options = [
+            ("auto", auto_codec_lbl),
+            ("h264", "H.264 / MP4"),
+            ("h265", "H.265 / HEVC"),
+            ("dnxhr_lb", "DNxHR LB"),
+            ("prores_proxy", "ProRes 422 Proxy"),
+            ("mjpeg", "MJPEG / Photo-JPEG"),
+            ("cineform", "GoPro CineForm"),
+        ]
+        self._proxy_codec_label_to_key = {lbl: k for k, lbl in self._proxy_codec_options}
+        self._proxy_codec_key_to_label = {k: lbl for k, lbl in self._proxy_codec_options}
+        cur_proxy_codec = str(prefs.get("resolve_proxy_codec", config.DEFAULT_SETTINGS["resolve_proxy_codec"]) or "auto").lower()
+        if cur_proxy_codec not in self._proxy_codec_key_to_label:
+            cur_proxy_codec = "auto"
+        self.dropdown_proxy_codec = CustomDropdown([lbl for _, lbl in self._proxy_codec_options])
+        self.dropdown_proxy_codec.setText(self._proxy_codec_key_to_label[cur_proxy_codec])
+        self._row_proxy_codec = self._add_card_row(
+            card_play, "lbl_resolve_proxy_codec", self.dropdown_proxy_codec,
+            self._proxy_codec_key_to_label[config.DEFAULT_SETTINGS["resolve_proxy_codec"]],
+            lambda v: self.dropdown_proxy_codec.setText(v),
+            info_key="tt_resolve_proxy_codec", is_advanced=False,
+            section_key="sec_dav_playback", tab_key="tab_davinci",
+            options_static=[lbl for _, lbl in self._proxy_codec_options],
+            keywords_en="davinci resolve proxy codec auto h264 h265 dnxhr prores mjpeg cineform",
+        )
+        self.lbl_proxy_codec = self._row_proxy_codec._label_widget
+
+        self._proxy_opts_anim = QVariantAnimation(self)
+        self._proxy_opts_anim.setDuration(220)
+        self._proxy_opts_anim.setEasingCurve(QEasingCurve.InOutQuad)
+        self._curr_proxy_opts_op = 1.0 if proxy_enabled_init else 0.35
+        self._proxy_opts_anim.valueChanged.connect(self._apply_proxy_options_opacity)
+        self.tgl_resolve_render_timeline_proxy.toggled.connect(
+            lambda checked: self._update_proxy_options_availability(checked, animated=True)
+        )
+        self._update_proxy_options_availability(proxy_enabled_init, animated=False)
 
         l_dav.addWidget(card_play)
         l_dav.addStretch(1)
         return page_dav
+
+    def _apply_proxy_options_opacity(self, val: float):
+        self._curr_proxy_opts_op = float(val)
+        is_translucent = (val < 0.9)
+        for row_attr, lbl_attr, dd_attr in (
+            ('_row_proxy_res', 'lbl_proxy_res', 'dropdown_proxy_res'),
+            ('_row_proxy_codec', 'lbl_proxy_codec', 'dropdown_proxy_codec'),
+        ):
+            row_w = getattr(self, row_attr, None)
+            if row_w is not None:
+                ctrl_c = getattr(row_w, '_ctrl_container', row_w)
+                ctrl_c.setAttribute(Qt.WA_TransparentForMouseEvents, is_translucent)
+            lbl_w = getattr(self, lbl_attr, None)
+            if lbl_w is not None:
+                lbl_w.setStyleSheet(
+                    f"font-size: {config.FS_PX(10)}px; color: {_blend_hex('#e4e4e4', SETTINGS_CARD_BG, val)}; background: transparent;"
+                )
+                lbl_w.setAttribute(Qt.WA_TransparentForMouseEvents, is_translucent)
+            dd_w = getattr(self, dd_attr, None)
+            if dd_w is not None:
+                dd_w.setEnabled(not is_translucent)
+
+    def _update_proxy_options_availability(self, enabled: bool, animated: bool = False):
+        target_op = 1.0 if enabled else 0.35
+        if animated and self.isVisible() and hasattr(self, '_proxy_opts_anim'):
+            self._proxy_opts_anim.stop()
+            self._proxy_opts_anim.setStartValue(self._curr_proxy_opts_op)
+            self._proxy_opts_anim.setEndValue(target_op)
+            self._proxy_opts_anim.start()
+        else:
+            self._apply_proxy_options_opacity(target_op)
 
     def _apply_linking_opacity(self, val: float):
         self._curr_linking_op = float(val)
@@ -5171,6 +5272,14 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             'link_av_clips':        self._safe_get('tgl_link_av_clips', old_prefs.get('link_av_clips', config.DEFAULT_SETTINGS['link_av_clips']), 'isChecked'),
             'link_all_cut_tracks':  self._safe_get('tgl_link_all_cut_tracks', old_prefs.get('link_all_cut_tracks', config.DEFAULT_SETTINGS['link_all_cut_tracks']), 'isChecked'),
             'resolve_render_timeline_proxy': self._safe_get('tgl_resolve_render_timeline_proxy', old_prefs.get('resolve_render_timeline_proxy', config.DEFAULT_SETTINGS['resolve_render_timeline_proxy']), 'isChecked'),
+            'resolve_proxy_resolution': getattr(self, '_proxy_res_label_to_key', {}).get(
+                self._safe_get('dropdown_proxy_res', '', 'currentText'),
+                old_prefs.get('resolve_proxy_resolution', config.DEFAULT_SETTINGS['resolve_proxy_resolution']),
+            ),
+            'resolve_proxy_codec': getattr(self, '_proxy_codec_label_to_key', {}).get(
+                self._safe_get('dropdown_proxy_codec', '', 'currentText'),
+                old_prefs.get('resolve_proxy_codec', config.DEFAULT_SETTINGS['resolve_proxy_codec']),
+            ),
             'timestamp_precise':    self._safe_get('tgl_timestamp_precise', old_prefs.get('timestamp_precise', config.DEFAULT_SETTINGS['timestamp_precise']), 'isChecked'),
             'show_panel_headers':   self._safe_get('tgl_show_panel_headers', old_prefs.get('show_panel_headers', True), 'isChecked'),
             'auto_check_updates':      self._safe_get('tgl_auto_check_updates', old_prefs.get('auto_check_updates', True), 'isChecked'),
@@ -5346,7 +5455,16 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         self._safe_set('tgl_force_xml_assembly', force_xml, 'setChecked')
         self._safe_set('tgl_link_av_clips', _g('link_av_clips', config.DEFAULT_SETTINGS['link_av_clips']), 'setChecked')
         self._safe_set('tgl_link_all_cut_tracks', _g('link_all_cut_tracks', config.DEFAULT_SETTINGS['link_all_cut_tracks']), 'setChecked')
-        self._safe_set('tgl_resolve_render_timeline_proxy', _g('resolve_render_timeline_proxy', config.DEFAULT_SETTINGS['resolve_render_timeline_proxy']), 'setChecked')
+        proxy_on = bool(_g('resolve_render_timeline_proxy', config.DEFAULT_SETTINGS['resolve_render_timeline_proxy']))
+        self._safe_set('tgl_resolve_render_timeline_proxy', proxy_on, 'setChecked')
+        if hasattr(self, 'dropdown_proxy_res') and hasattr(self, '_proxy_res_key_to_label'):
+            res_k = str(_g('resolve_proxy_resolution', config.DEFAULT_SETTINGS['resolve_proxy_resolution']) or '720p').lower()
+            self.dropdown_proxy_res.setText(self._proxy_res_key_to_label.get(res_k, self._proxy_res_key_to_label['720p']))
+        if hasattr(self, 'dropdown_proxy_codec') and hasattr(self, '_proxy_codec_key_to_label'):
+            cod_k = str(_g('resolve_proxy_codec', config.DEFAULT_SETTINGS['resolve_proxy_codec']) or 'auto').lower()
+            self.dropdown_proxy_codec.setText(self._proxy_codec_key_to_label.get(cod_k, self._proxy_codec_key_to_label['auto']))
+        if hasattr(self, '_update_proxy_options_availability'):
+            self._update_proxy_options_availability(proxy_on, animated=False)
         self._safe_set('tgl_timestamp_precise', _g('timestamp_precise', config.DEFAULT_SETTINGS['timestamp_precise']), 'setChecked')
         self._safe_set('tgl_show_panel_headers', _g('show_panel_headers', True), 'setChecked')
         auto_chk = bool(_g('auto_check_updates', True))

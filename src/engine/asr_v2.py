@@ -831,12 +831,28 @@ def ensure_silero_vad_onnx(primary_models_dir: str, download_if_missing: bool = 
     for url in SILERO_VAD_URLS:
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "BadWords-ASR-v2"})
+            chunks = []
             with urllib.request.urlopen(req, timeout=20, context=ctx) as resp:
-                data = resp.read()
+                total_b = int(resp.headers.get("Content-Length") or 0)
+                got_b = 0
+                last_p = -1
+                while True:
+                    blk = resp.read(1024 * 128)
+                    if not blk:
+                        break
+                    chunks.append(blk)
+                    got_b += len(blk)
+                    if total_b > 0:
+                        p = min(99, int((got_b * 100) / total_b))
+                        if p >= last_p + 10:
+                            last_p = p
+                            print(f"DL_PROGRESS: {p}", flush=True)
+            data = b"".join(chunks)
             if len(data) > 500_000:
                 with open(tmp, "wb") as f:
                     f.write(data)
                 os.replace(tmp, dest)
+                print("DL_PROGRESS: 100", flush=True)
                 return dest
         except Exception:
             if os.path.isfile(tmp):
@@ -1191,23 +1207,47 @@ def ensure_onnx_aligner_model(
 
     prev_hf_pb = os.environ.get("HF_HUB_DISABLE_PROGRESS_BARS")
     prev_tqdm = os.environ.get("TQDM_DISABLE")
-    os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
+    os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "0"
     os.environ["TQDM_DISABLE"] = "1"
 
     downloaded_ok = False
     try:
-        try:
-            from huggingface_hub.utils import disable_progress_bars as _hf_disable_pb
-            _hf_disable_pb()
-        except Exception:
-            pass
+        class _OnnxSilentTqdm:
+            def __init__(self, *args, **kwargs):
+                self.total = float(kwargs.get("total") or 0)
+                self.n = float(kwargs.get("initial") or 0)
+                self._last_pct = -1
+                self._is_bytes = bool(kwargs.get("unit") in ("B", "iB", "bytes")) or (self.total > 512 * 1024)
+            def update(self, n=1):
+                self.n += float(n or 0)
+                if self.total > 0 and self._is_bytes:
+                    pct = min(99, int((self.n * 100.0) / self.total))
+                    if pct > self._last_pct:
+                        self._last_pct = pct
+                        print(f"DL_PROGRESS: {pct}", flush=True)
+            def set_description(self, *args, **kwargs): pass
+            def set_postfix(self, *args, **kwargs): pass
+            def refresh(self, *args, **kwargs): pass
+            def close(self): pass
+            def __enter__(self): return self
+            def __exit__(self, *args): self.close()
+
         from huggingface_hub import hf_hub_download
         for rel in spec["required_files"]:
-            hf_hub_download(
-                repo_id=spec["repo_id"],
-                filename=rel,
-                local_dir=target_dir,
-            )
+            try:
+                hf_hub_download(
+                    repo_id=spec["repo_id"],
+                    filename=rel,
+                    local_dir=target_dir,
+                    tqdm_class=_OnnxSilentTqdm,
+                )
+            except TypeError:
+                hf_hub_download(
+                    repo_id=spec["repo_id"],
+                    filename=rel,
+                    local_dir=target_dir,
+                )
+        print("DL_PROGRESS: 100", flush=True)
         downloaded_ok = True
     except Exception:
         downloaded_ok = False
@@ -1240,14 +1280,25 @@ def ensure_onnx_aligner_model(
             try:
                 req = urllib.request.Request(url, headers={"User-Agent": "BadWords/4.2"})
                 with urllib.request.urlopen(req, timeout=60, context=ctx) as resp:
+                    total_b = int(resp.headers.get("Content-Length") or 0)
+                    got_b = 0
+                    last_p = -1
                     with open(tmp_fp, "wb") as out_f:
                         while True:
                             blk = resp.read(1024 * 512)
                             if not blk:
                                 break
                             out_f.write(blk)
+                            got_b += len(blk)
+                            if total_b > 0 and rel.endswith(".onnx"):
+                                p = min(99, int((got_b * 100) / total_b))
+                                if p >= last_p + 2:
+                                    last_p = p
+                                    print(f"DL_PROGRESS: {p}", flush=True)
                 os.replace(tmp_fp, dest_fp)
                 replaced = True
+                if rel.endswith(".onnx"):
+                    print("DL_PROGRESS: 100", flush=True)
             except BaseException:
                 return None
             finally:

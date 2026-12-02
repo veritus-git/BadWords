@@ -406,8 +406,8 @@ class TestPre420ResolveAndUIFixes(unittest.TestCase):
             scaled_calls = [c for c in render_calls if "FormatWidth" in c]
             self.assertTrue(scaled_calls)
             rs_args = scaled_calls[-1]
-            self.assertEqual(rs_args.get("FormatWidth"), 640)
-            self.assertEqual(rs_args.get("FormatHeight"), 360)
+            self.assertEqual(rs_args.get("FormatWidth"), 1280)
+            self.assertEqual(rs_args.get("FormatHeight"), 720)
 
     # ── 6B. VideoPreviewWidget pure-Qt opaque paint (zero transparent window hole)
     def test_6_video_preview_opaque_no_native_surface_hole(self):

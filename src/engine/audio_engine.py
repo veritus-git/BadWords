@@ -3248,7 +3248,8 @@ except Exception as e:
                             preserve_track_order=preserve_track_order,
                             link_av_clips=link_av,
                             link_all_tracks=link_all,
-                            audio_track_subtypes=audio_track_subtypes
+                            audio_track_subtypes=audio_track_subtypes,
+                            new_timeline_name=new_tl_name,
                         )
                         time.sleep(0.05)
 
@@ -3261,7 +3262,7 @@ except Exception as e:
                                 if ok_imp:
                                     xml_tl_name = new_tl_name
                                     xml_success = True
-                                    log_info(f"assemble_timeline: XML import OK (bridge) → '{xml_tl_name}'")
+                                    log_info(f"assemble_timeline: XML import OK (bridge) -> '{xml_tl_name}'")
                                     set_status(self.txt("status_assembly_colors"))
                                     self.resolve_handler.reapply_clip_colors(xml_tl_name, color_schedule)
                                     new_tl_name = xml_tl_name
@@ -3272,25 +3273,38 @@ except Exception as e:
                                 if root_folder:
                                     self.resolve_handler.media_pool.SetCurrentFolder(root_folder)
 
-                                import_options = {
-                                    "timelineName": new_tl_name,
-                                    "importSourceClips": True
-                                }
+                                initial_tl_count = 0
+                                try:
+                                    initial_tl_count = int(self.resolve_handler.project.GetTimelineCount() or 0)
+                                except Exception:
+                                    initial_tl_count = 0
+
                                 new_tl = self.resolve_handler.media_pool.ImportTimelineFromFile(
                                     cut_xml_path,
-                                    import_options,
+                                    {"timelineName": new_tl_name, "importSourceClips": True},
                                 )
                                 if not new_tl:
-                                    import_options["importSourceClips"] = True
                                     new_tl = self.resolve_handler.media_pool.ImportTimelineFromFile(
                                         cut_xml_path,
-                                        import_options,
+                                        {"timelineName": new_tl_name, "importSourceClips": False},
                                     )
+                                if not new_tl:
+                                    new_tl = self.resolve_handler.media_pool.ImportTimelineFromFile(
+                                        cut_xml_path,
+                                        {"timelineName": new_tl_name},
+                                    )
+                                if not new_tl:
+                                    try:
+                                        cur_cnt = int(self.resolve_handler.project.GetTimelineCount() or 0)
+                                    except Exception:
+                                        cur_cnt = initial_tl_count
+                                    if cur_cnt == initial_tl_count:
+                                        new_tl = self.resolve_handler.media_pool.ImportTimelineFromFile(cut_xml_path)
                                 time.sleep(0.05)
 
                                 if new_tl:
                                     actual_name = new_tl.GetName()
-                                    log_info(f"assemble_timeline: XML import OK → '{actual_name}'")
+                                    log_info(f"assemble_timeline: XML import OK -> '{actual_name}'")
                                     xml_tl_name = actual_name
                                     try:
                                         self.resolve_handler.project.SetCurrentTimeline(new_tl)
@@ -3314,6 +3328,13 @@ except Exception as e:
                                     new_tl_name = xml_tl_name
                                 else:
                                     log_error("assemble_timeline: ImportTimelineFromFile returned None.")
+                                    try:
+                                        import shutil as _sh
+                                        diag_path = os.path.join(temp_dir, "last_failed_import.xml")
+                                        _sh.copy2(cut_xml_path, diag_path)
+                                        log_warn(f"assemble_timeline: saved failing XML snapshot to {diag_path}")
+                                    except Exception:
+                                        pass
                         else:
                             log_error("assemble_timeline: apply_ops_cuts_to_timeline_xml failed.")
                 except Exception as xml_err:

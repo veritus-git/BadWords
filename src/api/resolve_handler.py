@@ -1069,14 +1069,55 @@ class ResolveHandler:
                 return False
         return True
 
-    def render_timeline_video_proxy(self, timeline_name: str, export_path: str, unique_id: str, progress_callback=None, is_cancelled_cb=None, cleanup_existing: bool = False) -> str:
+    @staticmethod
+    def _resolve_proxy_dimensions(resolution_choice: str) -> tuple[int, int]:
+        """Maps user proxy resolution choice ('360p'/'480p'/'720p'/'1080p') to (width, height). Default: 720p."""
+        r = str(resolution_choice or "720p").strip().lower()
+        mapping = {
+            "360p": (640, 360),
+            "480p": (854, 480),
+            "720p": (1280, 720),
+            "1080p": (1920, 1080),
+        }
+        return mapping.get(r, (1280, 720))
+
+    @staticmethod
+    def _user_proxy_codec_tokens(codec_choice: str) -> tuple[str, ...]:
+        """Maps user proxy codec preference ('auto', 'h264', 'h265', 'dnxhr_lb', 'prores_proxy', 'mjpeg', 'cineform') to token hints."""
+        c = str(codec_choice or "auto").strip().lower()
+        if not c or c == "auto":
+            return ()
+        mapping = {
+            "h264": ("h264", "h.264", "avc"),
+            "h265": ("h265", "hevc"),
+            "dnxhr_lb": ("dnxhr_lb", "dnxhr lb", "dnxhrlb", "dnxhr"),
+            "prores_proxy": ("prores422proxy", "proxy", "prores422lt", "prores"),
+            "mjpeg": ("mjpeg", "photojpeg", "jpeg"),
+            "cineform": ("cineform", "cfhd"),
+        }
+        return mapping.get(c, (c,))
+
+    def render_timeline_video_proxy(
+        self,
+        timeline_name: str,
+        export_path: str,
+        unique_id: str,
+        progress_callback=None,
+        is_cancelled_cb=None,
+        cleanup_existing: bool = False,
+        proxy_resolution: str = "720p",
+        proxy_codec: str = "auto",
+    ) -> str:
         """
-        Renders an ultra-lightweight 360p video proxy in DaVinci Resolve
-        for 100% visual fidelity of edited timelines (grades, Fusion titles, b-roll, cuts).
+        Renders a lightweight timeline video proxy (default 720p, configurable resolution & codec)
+        in DaVinci Resolve for 100% visual fidelity of edited timelines (grades, Fusion titles, b-roll, cuts).
         Runs after transcription to prevent GPU/CUDA resource contention.
         Uses non-blocking Start/Poll/Cancel RPCs over Bridge so Bridge lock is never held
         across long renders and Assembly/Exit can interrupt rendering instantly.
         """
+        proxy_w, proxy_h = self._resolve_proxy_dimensions(proxy_resolution)
+        proxy_codec_pref = str(proxy_codec or "auto").strip().lower() or "auto"
+
         if cleanup_existing and export_path and unique_id:
             for ext in (".mp4", ".mov", ".avi", ".mkv", ".mxf"):
                 cand = os.path.join(export_path, f"{unique_id}{ext}")
@@ -1098,6 +1139,9 @@ class ResolveHandler:
                         "timeline_name": timeline_name,
                         "skip_pairs": skip_pairs,
                         "skip_descs": skip_descs,
+                        "proxy_width": proxy_w,
+                        "proxy_height": proxy_h,
+                        "proxy_codec": proxy_codec_pref,
                     }, timeout_secs=20.0)
 
                     # Backwards compatibility if an older BadWords Bridge.lua is still loaded in Resolve
@@ -1323,6 +1367,14 @@ class ResolveHandler:
                             seen_cand.add(key)
                             proxy_candidates.append((f_arg, c_arg, str(desc)))
 
+            user_codec_tokens = self._user_proxy_codec_tokens(proxy_codec_pref)
+            for tok in user_codec_tokens:
+                for f_name, f_ext, codecs in fmt_codecs:
+                    for desc, cid in codecs.items():
+                        if not _is_excluded_proxy_codec(desc, cid):
+                            if tok in str(cid).lower() or tok in str(desc).lower():
+                                _push_cand(f_name, f_ext, desc, cid)
+
             for tok in preferred_codec_tokens:
                 for f_name, f_ext, codecs in fmt_codecs:
                     for desc, cid in codecs.items():
@@ -1399,11 +1451,11 @@ class ResolveHandler:
                         continue
                     if use_scaled:
                         try:
-                            scale_ok = self.project.SetRenderSettings({"FormatWidth": 640, "FormatHeight": 360})
+                            scale_ok = self.project.SetRenderSettings({"FormatWidth": proxy_w, "FormatHeight": proxy_h})
                         except Exception:
                             scale_ok = False
                         if scale_ok is False:
-                            log_warn(f"render_timeline_video_proxy: SetRenderSettings rejected 640x360 scaling (format={f_arg}, codec={c_arg})")
+                            log_warn(f"render_timeline_video_proxy: SetRenderSettings rejected {proxy_w}x{proxy_h} scaling (format={f_arg}, codec={c_arg})")
                             continue
                     if not self._verify_non_audio_render_format():
                         continue
@@ -2930,9 +2982,16 @@ class ResolveHandler:
                 import_options["timelineName"] = timeline_name
 
             new_tl = self.media_pool.ImportTimelineFromFile(xml_path, import_options)
+            if not new_tl and timeline_name:
+                new_tl = self.media_pool.ImportTimelineFromFile(
+                    xml_path, {"timelineName": timeline_name, "importSourceClips": False}
+                )
+            if not new_tl and timeline_name:
+                new_tl = self.media_pool.ImportTimelineFromFile(
+                    xml_path, {"timelineName": timeline_name}
+                )
             if not new_tl:
-                import_options["importSourceClips"] = True
-                new_tl = self.media_pool.ImportTimelineFromFile(xml_path, import_options)
+                new_tl = self.media_pool.ImportTimelineFromFile(xml_path)
             return bool(new_tl is not None)
         except Exception as e:
             log_error(f"import_timeline_xml error: {e}")
@@ -3105,7 +3164,7 @@ class ResolveHandler:
             log_error(f"filter_xml_tracks error: {e}")
             return False
 
-    def apply_ops_cuts_to_timeline_xml(self, xml_path, ops, output_path, audio_only_mode=False, tl_start_frame=None, audio_track_filter=None, video_track_filter=None, preserve_track_order=False, link_av_clips=True, link_all_tracks=False, audio_track_subtypes=None):
+    def apply_ops_cuts_to_timeline_xml(self, xml_path, ops, output_path, audio_only_mode=False, tl_start_frame=None, audio_track_filter=None, video_track_filter=None, preserve_track_order=False, link_av_clips=True, link_all_tracks=False, audio_track_subtypes=None, new_timeline_name=None):
         """
         Takes Resolve's NATIVE FCP7 XML export of a timeline and applies the
         BadWords op-cuts to it, producing a new XML ready for import.
@@ -3334,9 +3393,10 @@ class ResolveHandler:
                 # 3. Fallback: pair adjacent track clipitems ONLY when they are genuinely linked
                 # exploded stereo pairs (mutual audio <link>, identical non-mono-split names, same file+range,
                 # and not two independent Resolve tracks). Unlinked A1(ch1)+A2(ch2) clips stay separate Mono!
+                subtypes_match_xml_tracks = bool(_subtypes_map) and (len(_subtypes_map) == n_tracks)
                 for t0 in range(n_tracks - 1):
-                    sub_a = _subtypes_map.get(t0 + 1, "")
-                    sub_b = _subtypes_map.get(t0 + 2, "")
+                    sub_a = _subtypes_map.get(t0 + 1, "") if subtypes_match_xml_tracks else ""
+                    sub_b = _subtypes_map.get(t0 + 2, "") if subtypes_match_xml_tracks else ""
                     separate_resolve_tracks = (sub_a == "mono" or sub_b == "mono" or (bool(sub_a) and bool(sub_b)))
                     cis_a = [c for c in tracks[t0] if c.tag == 'clipitem']
                     cis_b = [c for c in tracks[t0 + 1] if c.tag == 'clipitem']
@@ -3735,13 +3795,15 @@ class ResolveHandler:
                     if gidx:
                         ET.SubElement(link_el, 'groupindex').text = str(gidx)
 
-            # ── 4. Patch sequence <duration>, <in> and <out> ──────────────────────────────
+            # ── 4. Patch sequence <name>, <duration>, <in> and <out> ──────────────────────
             for seq in root.findall('.//sequence'):
                 def _patch(tag, val):
                     el = seq.find(tag)
                     if el is None:
                         el = ET.SubElement(seq, tag)
                     el.text = str(val)
+                if new_timeline_name:
+                    _patch('name', new_timeline_name)
                 _patch('duration', total_dest_frames)
                 if xml_base_offset > 0:
                     _patch('in',  xml_base_offset)

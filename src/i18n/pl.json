@@ -458,7 +458,7 @@
   "opt_mouse_none": "Wyłączone",
   "tt_mouse_lmb_mode": "Działanie lewego przycisku myszy w transkrypcji. Zaznaczanie ramką pozwala objąć słowa prostokątem w stylu pulpitu Windows.",
   "lbl_resolve_render_timeline_proxy": "Renderuj podgląd wideo osi czasu (DaVinci)",
-  "tt_resolve_render_timeline_proxy": "Gdy na osi czasu DaVinci zostaną wykryte cięcia, napisy, dodatkowe ścieżki wideo lub przejścia, w tle po zakończeniu Whisper wygenerowane zostanie lekkie proxy 360p, aby podgląd odzwierciedlał rzeczywisty montaż.",
+  "tt_resolve_render_timeline_proxy": "Po włączeniu renderuje w tle wideo proxy podglądu osi w DaVinci Resolve (domyślnie 720p) dla osi ze złożonymi cięciami, B-rollem lub napisami. Domyślnie wyłączone, aby oszczędzać CPU/GPU i dysk.",
   "status_rendering_resolve_proxy": "Renderowanie podglądu osi czasu DaVinci...",
   "tt_add_more_files": "Dodaj kolejne pliki do sekwencji",
   "lbl_media_files": "Pliki multimedialne",
@@ -701,5 +701,14 @@
   "tt_update_include_beta": "Sprawdzaj również przedpremierowe wydania testowe (np. -beta) obok wersji stabilnych. Jeśli używasz już wersji beta, aktualizacje beta są sprawdzane automatycznie.",
   "update_notify_beta_sub": "Dostępna jest nowa testowa wersja BadWords (BETA)!",
   "update_beta_warning": "Uwaga: to przedpremierowa wersja testowa (BETA). Do codziennej pracy produkcyjnej zalecamy pozostanie przy najnowszym wydaniu stabilnym.",
-  "update_view_release_notes_gh": "Zobacz pełną listę zmian na GitHub"
+  "update_view_release_notes_gh": "Zobacz pełną listę zmian na GitHub",
+  "lbl_resolve_proxy_resolution": "Rozdzielczość podglądu Proxy",
+  "tt_resolve_proxy_resolution": "Docelowa rozdzielczość wideo proxy podglądu osi z DaVinci Resolve (720p zalecane dla jakości i szybkości).",
+  "lbl_resolve_proxy_codec": "Kodek podglądu Proxy",
+  "tt_resolve_proxy_codec": "Preferowany kodek wideo dla podglądu proxy z DaVinci Resolve. Auto automatycznie dobiera najszybszy dostępny kodek.",
+  "opt_proxy_codec_auto": "Auto (Zalecane)",
+  "msg_resolve_proxy_disabled_preview": "Podgląd wideo proxy z DaVinci Resolve jest wyłączony, aby oszczędzać zasoby.",
+  "lnk_enable_resolve_proxy_settings": "Włącz w Ustawieniach -> DaVinci Resolve",
+  "status_waiting_resolve_proxy": "Renderowanie podglądu proxy...",
+  "tt_assemble_locked_proxy": "Składanie osi jest chwilowo zablokowane, dopóki DaVinci Resolve kończy renderować podgląd wideo proxy."
 }

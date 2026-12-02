@@ -2481,16 +2481,67 @@ pub fn configure_no_self_upgrade(target_dir: &Path, sender: &EventSender) {
     );
 }
 
-/// Ensures portable FFmpeg is present in bin/
+/// Ensures portable FFmpeg (and companion FFprobe when available) are present in bin/
 fn ensure_ffmpeg(bin_dir: &Path, sender: &EventSender) {
     let ffmpeg_name = if cfg!(target_os = "windows") {
         "ffmpeg.exe"
     } else {
         "ffmpeg"
     };
+    let ffprobe_name = if cfg!(target_os = "windows") {
+        "ffprobe.exe"
+    } else {
+        "ffprobe"
+    };
     let ffmpeg_bin = bin_dir.join(ffmpeg_name);
+    let ffprobe_bin = bin_dir.join(ffprobe_name);
+
+    let copy_companion_ffprobe = |src_ffmpeg: &Path| {
+        if ffprobe_bin.exists() {
+            return;
+        }
+        if let Some(parent) = src_ffmpeg.parent() {
+            let cand = parent.join(ffprobe_name);
+            if cand.is_file() && fs::copy(&cand, &ffprobe_bin).is_ok() {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = fs::set_permissions(&ffprobe_bin, fs::Permissions::from_mode(0o755));
+                }
+                #[cfg(target_os = "windows")]
+                {
+                    os::unblock_file(&ffprobe_bin);
+                }
+            }
+        }
+    };
 
     if ffmpeg_bin.exists() {
+        if !ffprobe_bin.exists() {
+            if let Some(repo) = find_local_repo() {
+                copy_companion_ffprobe(&repo.join("bin").join(ffmpeg_name));
+            }
+            let which_cmd = if cfg!(target_os = "windows") { "where" } else { "which" };
+            if !ffprobe_bin.exists() {
+                if let Ok(out) = os::create_hidden_command(which_cmd).arg(ffprobe_name).output() {
+                    if out.status.success() {
+                        let sys_p = String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or("").trim().to_string();
+                        if !sys_p.is_empty() && Path::new(&sys_p).is_file() {
+                            let _ = fs::copy(&sys_p, &ffprobe_bin);
+                            #[cfg(unix)]
+                            {
+                                use std::os::unix::fs::PermissionsExt;
+                                let _ = fs::set_permissions(&ffprobe_bin, fs::Permissions::from_mode(0o755));
+                            }
+                            #[cfg(target_os = "windows")]
+                            {
+                                os::unblock_file(&ffprobe_bin);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         emit_log(sender, "OK", "Portable FFmpeg binary is present.");
         return;
     }
@@ -2504,6 +2555,7 @@ fn ensure_ffmpeg(bin_dir: &Path, sender: &EventSender) {
                 use std::os::unix::fs::PermissionsExt;
                 let _ = fs::set_permissions(&ffmpeg_bin, fs::Permissions::from_mode(0o755));
             }
+            copy_companion_ffprobe(&repo_ffmpeg);
             emit_log(sender, "OK", "Copied local portable FFmpeg binary.");
             return;
         }
@@ -2535,6 +2587,7 @@ fn ensure_ffmpeg(bin_dir: &Path, sender: &EventSender) {
                     use std::os::unix::fs::PermissionsExt;
                     let _ = fs::set_permissions(&ffmpeg_bin, fs::Permissions::from_mode(0o755));
                 }
+                copy_companion_ffprobe(Path::new(&sys_ff));
                 emit_log(
                     sender,
                     "OK",
@@ -2552,6 +2605,7 @@ fn ensure_ffmpeg(bin_dir: &Path, sender: &EventSender) {
             if p.is_file() && fs::copy(p, &ffmpeg_bin).is_ok() {
                 use std::os::unix::fs::PermissionsExt;
                 let _ = fs::set_permissions(&ffmpeg_bin, fs::Permissions::from_mode(0o755));
+                copy_companion_ffprobe(p);
                 emit_log(
                     sender,
                     "OK",
@@ -2595,6 +2649,7 @@ fn ensure_ffmpeg(bin_dir: &Path, sender: &EventSender) {
                             if candidate.is_file() {
                                 let _ = fs::copy(&candidate, &ffmpeg_bin);
                                 os::unblock_file(&ffmpeg_bin);
+                                copy_companion_ffprobe(&candidate);
                                 emit_log(
                                     sender,
                                     "OK",
@@ -2662,6 +2717,7 @@ fn ensure_ffmpeg(bin_dir: &Path, sender: &EventSender) {
                                         fs::Permissions::from_mode(0o755),
                                     );
                                 }
+                                copy_companion_ffprobe(&src_ff);
                             }
                             let _ = fs::remove_dir_all(p);
                             break;

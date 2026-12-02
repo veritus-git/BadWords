@@ -190,10 +190,28 @@ def _resolve_script_dirs():
                 results.append(p)
 
     elif "mac" in PLAT or "darwin" in PLAT:
+        home = os.path.expanduser("~")
         bases = [
-            os.path.join(os.path.expanduser("~"), "Library", "Application Support", "Blackmagic Design", "DaVinci Resolve"),
-            os.path.join("/", "Library", "Application Support", "Blackmagic Design", "DaVinci Resolve")
+            os.path.join(home, "Library", "Application Support", "Blackmagic Design", "DaVinci Resolve"),
         ]
+        std_app_exists = (
+            os.path.isdir("/Applications/DaVinci Resolve/DaVinci Resolve.app")
+            or os.path.isdir("/Applications/DaVinci Resolve Studio/DaVinci Resolve.app")
+        )
+        has_mas_receipt = os.path.isdir("/Applications/DaVinci Resolve/DaVinci Resolve.app/Contents/_MASReceipt")
+        if (not std_app_exists) or has_mas_receipt:
+            for bid in (
+                "com.blackmagic-design.DaVinciResolveAppStore",
+                "com.blackmagic-design.DaVinciResolveLite",
+                "com.blackmagic-design.DaVinciResolve",
+            ):
+                c_base = os.path.join(
+                    home, "Library", "Containers", bid,
+                    "Data", "Library", "Application Support", "Blackmagic Design", "DaVinci Resolve",
+                )
+                if os.path.isdir(c_base):
+                    bases.append(c_base)
+        bases.append(os.path.join("/", "Library", "Application Support", "Blackmagic Design", "DaVinci Resolve"))
         subs = ["Utility"]
         for b in bases:
             for s in subs:
@@ -4744,7 +4762,7 @@ def main():
         target = ARGS.install or _default_install_dir()
         option_reset(preset_path=target)
         sys.exit(0)
-    elif ARGS.install or ARGS.version:
+    elif ARGS.install or getattr(ARGS, "non_interactive", False):
         v_tag = ARGS.version if ARGS.version else None
         v_url = f"https://github.com/veritus-git/BadWords/archive/refs/tags/{v_tag}.zip" if v_tag else None
         option_install_update(preset_path=ARGS.install, version_tag=v_tag, version_url=v_url)
@@ -4755,6 +4773,8 @@ def main():
     _set_title("BadWords Setup")
     _set_scrollbar(False)
     _win_enable_quick_edit()  # allow mouse text selection & copy at all times
+    _pinned_v_tag = ARGS.version if ARGS.version else None
+    _pinned_v_url = f"https://github.com/veritus-git/BadWords/archive/refs/tags/{_pinned_v_tag}.zip" if _pinned_v_tag else None
     while True:
         try:
             header()
@@ -4763,7 +4783,7 @@ def main():
             if choice == "ESC" or choice == "0":
                 _close_terminal()
             elif choice == "1":
-                option_install_update()
+                option_install_update(version_tag=_pinned_v_tag, version_url=_pinned_v_url)
             elif choice.lower() == "d":
                 repo_root = ARGS.local_repo if ARGS.local_repo else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
                 local_main = os.path.join(repo_root, "src", "main.py")

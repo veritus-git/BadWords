@@ -1302,6 +1302,23 @@ def get_resolve_script_dirs():
     elif sys.platform == "darwin":
         home = os.path.expanduser("~")
         paths.append(os.path.join(home, "Library", "Application Support", "Blackmagic Design", "DaVinci Resolve", "Fusion", "Scripts", "Utility"))
+        std_app_exists = (
+            os.path.isdir("/Applications/DaVinci Resolve/DaVinci Resolve.app")
+            or os.path.isdir("/Applications/DaVinci Resolve Studio/DaVinci Resolve.app")
+        )
+        has_mas_receipt = os.path.isdir("/Applications/DaVinci Resolve/DaVinci Resolve.app/Contents/_MASReceipt")
+        if (not std_app_exists) or has_mas_receipt:
+            for bid in (
+                "com.blackmagic-design.DaVinciResolveAppStore",
+                "com.blackmagic-design.DaVinciResolveLite",
+                "com.blackmagic-design.DaVinciResolve",
+            ):
+                c_base = os.path.join(
+                    home, "Library", "Containers", bid,
+                    "Data", "Library", "Application Support", "Blackmagic Design", "DaVinci Resolve",
+                )
+                if os.path.isdir(c_base):
+                    paths.append(os.path.join(c_base, "Fusion", "Scripts", "Utility"))
         paths.append("/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Utility")
     else:
         home = os.path.expanduser("~")
