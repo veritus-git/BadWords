@@ -3116,18 +3116,31 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         }
         return mapping.get(norm, mapping["large-v3"])
 
+    _MODEL_APPROX_DOWNLOAD_SIZES = {
+        "large-v3": "3.1 GB",
+        "large-v3-turbo": "1.6 GB",
+        "medium": "1.5 GB",
+        "small": "500 MB",
+        "base": "150 MB",
+        "tiny": "80 MB",
+    }
+
     def _update_cpu_warning_banner(self, device_text=None):
         """Shows CPU-only warning banner when Device is CPU or Auto resolves to CPU."""
         wrap = getattr(self, "_cpu_warning_wrap", None)
-        if wrap is None:
-            return
         raw = str(
             device_text
             if device_text is not None
             else (self.dropdown_device.text() if hasattr(self, "dropdown_device") else "Auto")
         ).strip().lower()
+        cache = getattr(self, "_cached_ai_backend_by_device", None)
+        if not isinstance(cache, dict):
+            cache = {}
+            self._cached_ai_backend_by_device = cache
+
         show_warn = False
         if raw == "cpu":
+            cache[raw] = "cpu_fw"
             show_warn = True
         else:
             resolve_fn = getattr(self.engine, "resolve_transcription_backend", None)
@@ -3136,11 +3149,82 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                     res = resolve_fn(raw or "auto")
                     if isinstance(res, (tuple, list)) and len(res) >= 2:
                         bk, mode = str(res[0] or "").lower(), str(res[1] or "").upper()
+                        if bk:
+                            cache[raw or "auto"] = bk
                         if mode == "CPU" or bk in ("cpu_fw", "wcpp_cpu"):
                             show_warn = True
                 except Exception:
                     pass
-        wrap.setVisible(show_warn)
+        if wrap is not None:
+            wrap.setVisible(show_warn)
+
+    def _update_model_status_label(self, model_key=None, device_text=None):
+        """
+        Pure filesystem (zero-subprocess) local cache check for the selected Whisper model
+        on AI Engine tab, showing localized downloaded vs internet-required (~X GB) badge.
+        """
+        lbl_icon = getattr(self, "_lbl_model_status_icon", None)
+        lbl_text = getattr(self, "_lbl_model_status_text", None)
+        wrap = getattr(self, "_model_status_wrap", None)
+        if lbl_icon is None or lbl_text is None:
+            return
+
+        if model_key is not None:
+            norm_key = self._normalize_model_key(model_key)
+        elif hasattr(self, "dropdown_model") and self.dropdown_model is not None:
+            prop_key = self.dropdown_model.property("model_key")
+            norm_key = self._normalize_model_key(prop_key or self.dropdown_model.text())
+        else:
+            norm_key = "large-v3"
+
+        raw_dev = str(
+            device_text
+            if device_text is not None
+            else (self.dropdown_device.text() if hasattr(self, "dropdown_device") else "Auto")
+        ).strip().lower() or "auto"
+
+        cache = getattr(self, "_cached_ai_backend_by_device", {})
+        bk = cache.get(raw_dev) if isinstance(cache, dict) else None
+        if not bk:
+            if raw_dev == "cpu":
+                bk = "cpu_fw"
+            else:
+                mlx_fn = getattr(self.engine, "mlx_available", None)
+                try:
+                    bk = "mlx" if (callable(mlx_fn) and mlx_fn()) else "cpu_fw"
+                except Exception:
+                    bk = "cpu_fw"
+        use_mlx = (bk == "mlx")
+
+        exists_local = False
+        check_fn = getattr(self.engine, "check_model_exists", None)
+        if callable(check_fn):
+            try:
+                exists_local = bool(check_fn(norm_key, use_mlx=use_mlx, backend=bk))
+            except Exception:
+                exists_local = False
+
+        if exists_local:
+            lbl_icon.setPixmap(get_vector_pixmap("check", config.S(14), "#4caf50"))
+            lbl_text.setText(self.txt("status_model_downloaded_local", "Downloaded locally"))
+            lbl_text.setStyleSheet(
+                f"color: #6fcf77; font-size: {config.FS_PX(8.8)}px; font-weight: 600; background: transparent; border: none;"
+            )
+        else:
+            size_str = self._MODEL_APPROX_DOWNLOAD_SIZES.get(norm_key, "3.1 GB")
+            lbl_icon.setPixmap(get_vector_pixmap("warning", config.S(14), "#f5b041"))
+            tpl = self.txt(
+                "status_model_needs_download",
+                "Requires internet connection to download on next analysis (~{size})",
+            )
+            lbl_text.setText(tpl.format(size=size_str))
+            lbl_text.setStyleSheet(
+                f"color: #e8c78a; font-size: {config.FS_PX(8.8)}px; background: transparent; border: none;"
+            )
+
+        if wrap is not None:
+            wrap.setProperty("model_downloaded", exists_local)
+            wrap.setProperty("model_key", norm_key)
 
     def _build_page_ai_engine(self, prefs):
         self._current_building_page_idx = self.TAB_AI_ENGINE
@@ -3194,13 +3278,16 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
 
         def _on_model_dropdown_changed(val_txt: str):
             self._model_manually_selected = True
-            self.dropdown_model.setProperty("model_key", self._normalize_model_key(val_txt))
+            norm = self._normalize_model_key(val_txt)
+            self.dropdown_model.setProperty("model_key", norm)
+            self._update_model_status_label(model_key=norm)
 
         def _revert_model(def_key: str):
             self._model_manually_selected = False
             norm = self._normalize_model_key(def_key)
             self.dropdown_model.setProperty("model_key", norm)
             self.dropdown_model.setText(self._model_display_text(norm))
+            self._update_model_status_label(model_key=norm)
 
         self.dropdown_model.valueChanged.connect(_on_model_dropdown_changed)
         self._add_card_row(
@@ -3210,6 +3297,28 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             options_keys=[ik for _mk, ik, _fb in _model_specs],
             keywords_en="whisper model large-v3 turbo medium small base tiny accuracy speed",
         )
+
+        # S6A: Local model availability badge (zero-subprocess filesystem check)
+        self._model_status_wrap = QWidget(card_hw)
+        self._model_status_wrap.setObjectName("ModelStatusWrap")
+        scope_transparent(self._model_status_wrap)
+        ms_l = QHBoxLayout(self._model_status_wrap)
+        ms_l.setContentsMargins(config.S(16), config.S(0), config.S(16), config.S(4))
+        ms_l.setSpacing(config.S(7))
+
+        self._lbl_model_status_icon = QLabel(self._model_status_wrap)
+        self._lbl_model_status_icon.setFixedSize(config.S(15), config.S(15))
+        self._lbl_model_status_icon.setAlignment(Qt.AlignCenter)
+        self._lbl_model_status_icon.setStyleSheet("background: transparent; border: none;")
+        ms_l.addWidget(self._lbl_model_status_icon, 0, Qt.AlignVCenter)
+
+        self._lbl_model_status_text = QLabel("", self._model_status_wrap)
+        self._lbl_model_status_text.setWordWrap(True)
+        self._lbl_model_status_text.setStyleSheet(
+            f"color: #9aa0a6; font-size: {config.FS_PX(8.8)}px; background: transparent; border: none;"
+        )
+        ms_l.addWidget(self._lbl_model_status_text, 1)
+        card_hw._lay.addWidget(self._model_status_wrap)
 
         # Plain-language note explaining why Large v3 is default and when to pick lighter models
         note_wrap = QWidget(card_hw)
@@ -3241,6 +3350,7 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         def _revert_device(val_str: str):
             self.dropdown_device.setValue(val_str)
             self._update_cpu_warning_banner(val_str)
+            self._update_model_status_label(device_text=val_str)
 
         self._add_card_row(
             card_hw, "lbl_device", self.dropdown_device, 'Auto', _revert_device,
@@ -3293,8 +3403,16 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         cpu_wrap_l.addWidget(self._cpu_warning_banner)
         card_hw._lay.addWidget(self._cpu_warning_wrap)
 
-        self.dropdown_device.valueChanged.connect(self._update_cpu_warning_banner)
+        def _on_device_changed(val_str: str):
+            self._update_cpu_warning_banner(val_str)
+            self._update_model_status_label(device_text=val_str)
+
+        self.dropdown_device.valueChanged.connect(_on_device_changed)
         self._update_cpu_warning_banner(self.dropdown_device.text())
+        self._update_model_status_label(
+            model_key=saved_model_key,
+            device_text=self.dropdown_device.text(),
+        )
 
         _compute_items = ["Auto", "float16", "int8", "float32", "int8_float16", "int8_float32"]
         self.dropdown_compute = CustomDropdown(_compute_items, parent=card_hw)
@@ -5132,6 +5250,8 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         if dev_val == 'AUTO':
             dev_val = 'Auto'
         self._safe_set('dropdown_device', dev_val, 'setText')
+        self._update_cpu_warning_banner(dev_val)
+        self._update_model_status_label(model_key=model_val, device_text=dev_val)
 
         if include_advanced or (include_advanced is None and not is_basic):
             self._safe_set('dropdown_compute', _g('ai_compute_type', 'Auto'), 'setText')

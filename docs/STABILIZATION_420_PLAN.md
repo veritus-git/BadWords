@@ -35,7 +35,7 @@ Licensed under the MIT License. See LICENSE file in the project root for full li
 - [x] **S3** - Edytor tekstu, `Analyze (Standalone & Compare)`, Undo/Redo, kompatybilność `.bws` z `4.1.x` i izolacja sesji
 - [x] **S4** - Logika cięcia ciszy (końcówka osi + edge-case sąsiedztwa z ochroną kłódek) i Eksport plikowy (Stereo -> 2x Mono + `.ogg -> .wav` w `QThread`)
 - [x] **S5** - DaVinci Resolve: Proxy 360p (prawdziwy preset wideo, `ExportVideo=True`, `DeleteRenderJob` - `6A`) i stabilność mostka Lua (macOS + Windows + Free 21.1+) *(`#008`, `#009`, `#013`)*
-- [ ] **S6A** - Spójna migracja ASR v2 ze wszystkich 4 ścieżek, VC++ `>= 14.40`, pin `PySide6` na macOS `< 14.4`, czyszczenie starych pakietów/modeli (`2A`), biała lista `setup.py`, pre-download modeli (`3A`) i status modelu w Ustawieniach *(`#007`, `#010`, `#011`, `#012`, `#014`)*
+- [ ] **S6A** - Spójna migracja ASR v2 ze wszystkich 4 ścieżek, VC++ `>= 14.40`, pin `PySide6` na macOS `< 14.4`, czyszczenie starych pakietów/modeli (`2A`), biała lista `setup.py`, pre-download modeli (`3A`) i status modelu w Ustawieniach *(`#007`, `#010`, `#011`, `#012`, `#014`)* - **PUNKT KONTROLNY 2026-12-02: kod i testy automatyczne gotowe; brakuje kompilacji Windows i weryfikacji w VM (lista w `docs/DEV_STATE.md` Sekcja 5 "S6A resume checklist")**
 - [ ] **S6B** - Kanał Beta/Pre-release (`5A`), blokada prerelease w GitHub Actions i `sync_website_release.py`, wsparcie Intel Mac (`7A`), sprzątanie martwych resztek
 - [ ] **S8** - Finalne zacementowanie silnika `4.2.0` (testy regresyjne, `# INVARIANT:`, VM `badwords-win11` & `badwords-linux-kde`, zamknięcie `#007`-`#014`, finalna Sekcja 12 `CEMENTED.md`, `release_notes.json`, wersja `4.2.0`)
 

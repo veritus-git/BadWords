@@ -695,5 +695,7 @@
   "tt_audio_output_device": "Wybierz głośniki lub słuchawki do odtwarzania podglądu audio w BadWords. Tryb Auto przełącza się automatycznie po podłączeniu nowego urządzenia.",
   "msg_low_ram_for_model": "Za mało wolnej pamięci RAM (dostępne {avail_gb} GB), aby bezpiecznie załadować model Whisper '{model}'. Zamknij inne ciężkie programy (np. przeglądarkę lub inne osie DaVinci Resolve) albo wybierz lżejszy model (Small / Medium) w Ustawieniach -> Silnik AI.",
   "banner_ai_cpu_only_warning": "Tryb CPU zachowuje pełną jakość modelu Large v3, ale transkrypcja jest znacznie wolniejsza i niezalecana do długich nagrań. Dla szybszej pracy na CPU możesz ręcznie wybrać lżejszy model powyżej (np. Small lub Medium).",
-  "status_downloading_cpu_fallback_model": "Pobieranie zapasowego modelu CPU..."
+  "status_downloading_cpu_fallback_model": "Pobieranie zapasowego modelu CPU...",
+  "status_model_downloaded_local": "Pobrany lokalnie",
+  "status_model_needs_download": "Wymaga połączenia z internetem do pobrania przy kolejnej analizie (~{size})"
 }

@@ -695,5 +695,7 @@
   "tt_audio_output_device": "Kies welke luidsprekers of koptelefoon de audiovoorvertoning in BadWords afspeelt. Auto schakelt automatisch over bij het aansluiten van nieuwe apparaten.",
   "msg_low_ram_for_model": "Onvoldoende vrij RAM-geheugen ({avail_gb} GB beschikbaar) om Whisper-model '{model}' veilig te laden. Sluit andere zware apps of kies een lichter model (Small / Medium) via Instellingen -> AI-engine.",
   "banner_ai_cpu_only_warning": "CPU-modus behoudt de volledige nauwkeurigheid van Large v3, maar transcriptie is aanzienlijk trager en niet aanbevolen voor lange opnamen. Voor snellere verwerking op CPU kun je hierboven handmatig een lichter model kiezen (bijv. Small of Medium).",
-  "status_downloading_cpu_fallback_model": "Reserve CPU-model downloaden..."
+  "status_downloading_cpu_fallback_model": "Reserve CPU-model downloaden...",
+  "status_model_downloaded_local": "Lokaal gedownload",
+  "status_model_needs_download": "Vereist een internetverbinding om bij de volgende analyse te downloaden (~{size})"
 }

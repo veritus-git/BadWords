@@ -162,6 +162,7 @@ impl Language {
                 btn_uninstall: "Odinstaluj",
                 btn_repair: "Napraw",
                 btn_move: "Przenieś",
+                btn_skip_predownload: "Pomiń (pobierz później)",
                 
                 terminal_tooltip: "Otwórz/Zamknij konsolę logów na żywo (T)",
                 minimize_tooltip: "Minimalizuj",
@@ -215,6 +216,7 @@ impl Language {
                 btn_uninstall: "Deinstallieren",
                 btn_repair: "Reparieren",
                 btn_move: "Verschieben",
+                btn_skip_predownload: "Überspringen (später laden)",
                 
                 terminal_tooltip: "Live-Terminalkonsole öffnen/schließen (T)",
                 minimize_tooltip: "Minimieren",
@@ -268,6 +270,7 @@ impl Language {
                 btn_uninstall: "Desinstalar",
                 btn_repair: "Reparar",
                 btn_move: "Mover",
+                btn_skip_predownload: "Omitir (descargar después)",
                 
                 terminal_tooltip: "Abrir/Cerrar consola de terminal en vivo (T)",
                 minimize_tooltip: "Minimizar",
@@ -321,6 +324,7 @@ impl Language {
                 btn_uninstall: "Désinstaller",
                 btn_repair: "Réparer",
                 btn_move: "Déplacer",
+                btn_skip_predownload: "Ignorer (télécharger plus tard)",
                 
                 terminal_tooltip: "Ouvrir/Fermer la console de terminal en direct (T)",
                 minimize_tooltip: "Réduire",
@@ -374,6 +378,7 @@ impl Language {
                 btn_uninstall: "Disinstalla",
                 btn_repair: "Ripara",
                 btn_move: "Sposta",
+                btn_skip_predownload: "Salta (scarica dopo)",
                 
                 terminal_tooltip: "Apri/Chiudi console terminale live (T)",
                 minimize_tooltip: "Riduci a icona",
@@ -427,6 +432,7 @@ impl Language {
                 btn_uninstall: "Verwijderen",
                 btn_repair: "Herstellen",
                 btn_move: "Verplaatsen",
+                btn_skip_predownload: "Overslaan (later downloaden)",
                 
                 terminal_tooltip: "Live terminalconsole openen/sluiten (T)",
                 minimize_tooltip: "Minimaliseren",
@@ -480,6 +486,7 @@ impl Language {
                 btn_uninstall: "Desinstalar",
                 btn_repair: "Reparar",
                 btn_move: "Mover",
+                btn_skip_predownload: "Omitir (descargar después)",
                 
                 terminal_tooltip: "Abrir/Fechar consola de terminal em direto (T)",
                 minimize_tooltip: "Minimizar",
@@ -533,6 +540,7 @@ impl Language {
                 btn_uninstall: "Удалить",
                 btn_repair: "Восстановить",
                 btn_move: "Переместить",
+                btn_skip_predownload: "Пропустить (скачать позже)",
                 
                 terminal_tooltip: "Открыть/Закрыть консоль логов в реальном времени (T)",
                 minimize_tooltip: "Свернуть",
@@ -586,6 +594,7 @@ impl Language {
                 btn_uninstall: "Видалити",
                 btn_repair: "Відновити",
                 btn_move: "Перемістити",
+                btn_skip_predownload: "Пропустити (завантажити пізніше)",
                 
                 terminal_tooltip: "Відкрити/Закрити консоль логів у реальному часі (T)",
                 minimize_tooltip: "Згорнути",
@@ -639,6 +648,7 @@ impl Language {
                 btn_uninstall: "Uninstall",
                 btn_repair: "Repair",
                 btn_move: "Move",
+                btn_skip_predownload: "Skip (download later)",
                 
                 terminal_tooltip: "Open/Close Live Terminal Logs (T)",
                 minimize_tooltip: "Minimize",
@@ -712,6 +722,7 @@ pub struct Translations {
     pub btn_uninstall: &'static str,
     pub btn_repair: &'static str,
     pub btn_move: &'static str,
+    pub btn_skip_predownload: &'static str,
     
     pub terminal_tooltip: &'static str,
     pub minimize_tooltip: &'static str,
@@ -1126,6 +1137,26 @@ pub fn translate_phrase(text: &str, lang: Language) -> String {
         ("Deleting DaVinci Resolve wrappers", Language::Pt) => Some("Excluindo wrappers do DaVinci Resolve"),
         ("Deleting DaVinci Resolve wrappers", Language::Ru) => Some("Удаление скриптов DaVinci Resolve"),
         ("Deleting DaVinci Resolve wrappers", Language::Uk) => Some("Видалення скриптів DaVinci Resolve"),
+
+        ("Downloading AI models...", Language::Pl) => Some("Pobieranie modeli AI..."),
+        ("Downloading AI models...", Language::De) => Some("KI-Modelle herunterladen..."),
+        ("Downloading AI models...", Language::Es) => Some("Descargando modelos de IA..."),
+        ("Downloading AI models...", Language::Fr) => Some("Téléchargement des modèles IA..."),
+        ("Downloading AI models...", Language::It) => Some("Download dei modelli IA..."),
+        ("Downloading AI models...", Language::Nl) => Some("AI-modellen downloaden..."),
+        ("Downloading AI models...", Language::Pt) => Some("Baixando modelos de IA..."),
+        ("Downloading AI models...", Language::Ru) => Some("Скачивание моделей ИИ..."),
+        ("Downloading AI models...", Language::Uk) => Some("Завантаження моделей ШІ..."),
+
+        ("AI models ready", Language::Pl) => Some("Modele AI gotowe"),
+        ("AI models ready", Language::De) => Some("KI-Modelle bereit"),
+        ("AI models ready", Language::Es) => Some("Modelos de IA listos"),
+        ("AI models ready", Language::Fr) => Some("Modèles IA prêts"),
+        ("AI models ready", Language::It) => Some("Modelli IA pronti"),
+        ("AI models ready", Language::Nl) => Some("AI-modellen gereed"),
+        ("AI models ready", Language::Pt) => Some("Modelos de IA prontos"),
+        ("AI models ready", Language::Ru) => Some("Модели ИИ готовы"),
+        ("AI models ready", Language::Uk) => Some("Моделі ШІ готові"),
 
         ("Cleaning system entries...", Language::Pl) => Some("Czyszczenie wpisów systemowych..."),
         ("Cleaning system entries...", Language::De) => Some("Systemeinträge bereinigen..."),

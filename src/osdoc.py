@@ -305,9 +305,9 @@ class OSDoctor:
         # Startup sweep of stale temp files (>24h) from previous closed/crashed sessions
         self.cleanup_temp(max_age_seconds=DEFAULT_TEMP_MAX_AGE_SECONDS, close_session=False)
 
-        # Windows-specific system bootstrapping: CUDA DLL injection
-        if self.is_win:
-            self.setup_cuda_dll_paths()
+        # CUDA DLL paths are registered lazily off the splash thread in log_hardware_info()
+        # and only when an NVIDIA GPU with driver >= 525 is actually present (#007).
+        self._startup_nvidia_ok = None
         
         # --- MIGRATE LEGACY CONFIG (pref.json -> user.json + settings.json) ---
         self._migrate_legacy_config()
@@ -773,7 +773,11 @@ class OSDoctor:
 
     def log_hardware_info(self):
         """Logs NVIDIA GPU and CPU topology diagnostics off the splash critical path."""
-        log_info(f"NVIDIA Support Detected: {self.has_nvidia_support()}")
+        nv_ok = bool(self.has_nvidia_support())
+        self._startup_nvidia_ok = nv_ok
+        if self.is_win and nv_ok:
+            self.setup_cuda_dll_paths()
+        log_info(f"NVIDIA Support Detected: {nv_ok}")
         try:
             topo = self.get_cpu_topology()
             if topo.get("is_apple_silicon"):
@@ -1884,7 +1888,7 @@ class OSDoctor:
         to guarantee CTranslate2 succeeds on Windows without crashing SEH.
         Returns the list of discovered DLL directories.
         """
-        if not self.is_win:
+        if not self.is_win or not self.has_nvidia_support():
             return []
         
         discovered_bins = []

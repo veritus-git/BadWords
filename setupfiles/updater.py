@@ -203,6 +203,47 @@ def clean_badwords_code_whitelist(install_dir: str, cur_script: str = None, allo
     return {"cleaned": True, "reason": "ok", "removed": removed}
 
 
+def _load_asr_sync(install_dir: str = None):
+    """Loads shared setupfiles/asr_sync.py helper if present."""
+    import importlib.util
+    cands = []
+    if install_dir:
+        cands.append(os.path.join(install_dir, "setupfiles", "asr_sync.py"))
+    cands.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "asr_sync.py"))
+    for cand in cands:
+        if os.path.isfile(cand):
+            try:
+                spec = importlib.util.spec_from_file_location("bw_asr_sync", cand)
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                return mod
+            except Exception:
+                pass
+    return None
+
+
+def _pyside6_pkg_spec(sys_plat=None, darwin_release=None, mac_ver=None) -> str:
+    sync_mod = _load_asr_sync()
+    if sync_mod is not None:
+        return sync_mod.pyside6_requirement_for_host(
+            sys_plat=sys_plat, darwin_release=darwin_release, mac_ver=mac_ver
+        )
+    plat_v = sys.platform if sys_plat is None else str(sys_plat)
+    if plat_v != "darwin":
+        return "PySide6"
+    import platform as _plat
+    mv = mac_ver if mac_ver is not None else (_plat.mac_ver()[0] or "")
+    if mv:
+        nums = [int(x) for x in re.findall(r"\d+", str(mv))[:2]]
+        if nums:
+            return "PySide6<6.10" if (nums[0], nums[1] if len(nums) > 1 else 0) < (14, 4) else "PySide6"
+    dr = darwin_release if darwin_release is not None else _plat.release()
+    nums = [int(x) for x in re.findall(r"\d+", str(dr))[:2]]
+    if nums and (nums[0], nums[1] if len(nums) > 1 else 0) < (23, 4):
+        return "PySide6<6.10"
+    return "PySide6"
+
+
 def _probe_venv_imports(venv_py: str, include_nvidia: bool = False, include_faster_whisper: bool = None) -> dict:
     """Probes live importability of core packages in venv without failing on headless Linux."""
     if include_faster_whisper is None:
@@ -213,7 +254,7 @@ def _probe_venv_imports(venv_py: str, include_nvidia: bool = False, include_fast
     env.setdefault("QT_QPA_PLATFORM", "offscreen")
     results = {}
     probes = {
-        "PySide6": "import PySide6.QtCore",
+        "PySide6": "import PySide6.QtCore, PySide6.QtWidgets",
         "numpy": "import numpy",
         "onnxruntime": "import onnxruntime",
         "anyascii": "import anyascii",
@@ -225,11 +266,14 @@ def _probe_venv_imports(venv_py: str, include_nvidia: bool = False, include_fast
     if include_faster_whisper:
         probes["faster-whisper"] = "import faster_whisper, ctranslate2"
         probes["av<19"] = "import av; assert int(av.__version__.split('.')[0]) < 19"
+    if include_nvidia:
+        probes["nvidia-cublas-cu12"] = "import nvidia.cublas"
+        probes["nvidia-cudnn-cu12"] = "import nvidia.cudnn"
     for pkg, stmt in probes.items():
         try:
             r = subprocess.run(
                 [venv_py, "-c", stmt],
-                capture_output=True, text=True, env=env, timeout=20,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=20,
                 **_sp_hidden_kwargs()
             )
             results[pkg] = (r.returncode == 0)
@@ -243,6 +287,7 @@ def _resolve_updater_packages(
     pyside_already_ok: bool,
     has_nvidia_cuda: bool,
     is_apple_silicon: bool = None,
+    pyside_spec: str = None,
 ) -> dict:
     """
     S2B 4-tier updater package plan (Decision 2A Option 1):
@@ -265,7 +310,7 @@ def _resolve_updater_packages(
         upgrade.extend(["faster-whisper", "av<19"])
         remove.extend(["nvidia-cublas-cu12", "nvidia-cudnn-cu12"])
     if not (is_v4_to_v4 and pyside_already_ok):
-        upgrade.append("PySide6")
+        upgrade.append(pyside_spec or _pyside6_pkg_spec())
     return {"upgrade": upgrade, "remove": remove}
 
 def is_no_self_upgrade_configured(install_dir: str = None, args_no_self_upgrade: bool = False) -> bool:
@@ -1113,6 +1158,14 @@ def _nvidia_driver_major():
                 return int(m.group(1))
     except Exception:
         pass
+    if os.name != "nt" and os.path.isfile("/proc/driver/nvidia/version"):
+        try:
+            with open("/proc/driver/nvidia/version", "r", encoding="utf-8", errors="ignore") as vf:
+                m = re.search(r"Kernel Module\s+(\d+)\.", vf.read())
+                if m:
+                    return int(m.group(1))
+        except Exception:
+            pass
     return None
 
 
@@ -1121,7 +1174,41 @@ def is_nvidia_cuda_capable() -> bool:
     if sys.platform == "darwin" or not detect_nvidia_gpu():
         return False
     drv = _nvidia_driver_major()
-    return (drv is None) or (drv >= 525)
+    if drv is not None:
+        return drv >= 525
+    if os.name == "nt":
+        return os.path.isfile(r"C:\Windows\System32\nvcuda.dll")
+    return os.path.exists("/dev/nvidia0") or os.path.exists("/proc/driver/nvidia")
+
+
+def ensure_windows_vc_redist(install_dir: str = None) -> None:
+    """Ensures Microsoft VC++ Runtime has msvcp140.dll >= 14.40.33810.0 on Windows (#011)."""
+    if os.name != "nt":
+        return
+    sync_mod = _load_asr_sync(install_dir)
+    if sync_mod is not None and sync_mod.is_windows_vcpp_ready():
+        return
+    if sync_mod is None:
+        sys32 = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+        if os.path.isfile(os.path.join(sys32, "vcruntime140.dll")) and os.path.isfile(os.path.join(sys32, "msvcp140.dll")):
+            return
+    info("Microsoft Visual C++ Runtime is missing or outdated (< 14.40.33810.0); downloading vc_redist.x64.exe...")
+    vc_exe = os.path.join(tempfile.gettempdir(), "bw_vc_redist.x64.exe")
+    try:
+        if download("https://aka.ms/vs/17/release/vc_redist.x64.exe", vc_exe) and os.path.getsize(vc_exe) > 10_000_000:
+            res = subprocess.run([vc_exe, "/install", "/passive", "/norestart"], **_sp_hidden_kwargs())
+            if res.returncode in (0, 1638, 3010):
+                info("Microsoft Visual C++ Runtime updated successfully.")
+            else:
+                warn(f"VC++ Runtime installer exited with code {res.returncode} (continuing).")
+    except Exception as exc:
+        warn(f"Non-fatal VC++ Runtime update notice: {exc}")
+    finally:
+        try:
+            if os.path.isfile(vc_exe):
+                os.remove(vc_exe)
+        except Exception:
+            pass
 
 
 def get_resolve_script_dirs():
@@ -1344,6 +1431,7 @@ def main():
     parser.add_argument("--test-screenshot", default="", help="Save migration window screenshot to file and exit")
     parser.add_argument("--lang", default="", help="Language override for screenshot or test")
     parser.add_argument("--no-self-upgrade", action="store_true", help="Disable automatic updater self-upgrade")
+    parser.add_argument("--skip-models", action="store_true", help="Skip pre-downloading default AI models")
     args = parser.parse_args()
 
     # ── Offscreen screenshot test helper ──
@@ -1588,6 +1676,9 @@ def main():
     has_nvidia_cuda = is_nvidia_cuda_capable()
     include_fw = bool(has_nvidia_cuda or not is_apple_silicon)
 
+    if os.name == "nt":
+        ensure_windows_vc_redist(install_dir)
+
     if os.path.isfile(venv_pip):
         is_v4_to_v4 = (curr_tuple[0] >= 4 and target_tuple[0] >= 4)
         probe_before = (
@@ -1596,6 +1687,7 @@ def main():
             else {}
         )
         pyside_already_ok = bool(probe_before.get("PySide6"))
+        pyside_spec = _pyside6_pkg_spec()
 
         info("Upgrading pip, setuptools & wheel...")
         subprocess.run([venv_pip, "install", "--upgrade", "pip", "setuptools", "wheel", "--quiet"], capture_output=True, **_sp_hidden_kwargs())
@@ -1607,7 +1699,11 @@ def main():
             subprocess.run([venv_pip, "uninstall", "-y", "torch", "torchaudio"], capture_output=True, **_sp_hidden_kwargs())
 
         pkg_plan = _resolve_updater_packages(
-            is_v4_to_v4, pyside_already_ok, has_nvidia_cuda, is_apple_silicon=is_apple_silicon
+            is_v4_to_v4,
+            pyside_already_ok,
+            has_nvidia_cuda,
+            is_apple_silicon=is_apple_silicon,
+            pyside_spec=pyside_spec,
         )
         remove_pkgs = pkg_plan["remove"]
         upgrade_pkgs = pkg_plan["upgrade"]
@@ -1667,13 +1763,28 @@ def main():
         failed_pkgs = [pkg for pkg, ok in probe_after.items() if not ok]
         if failed_pkgs:
             warn(f"Integrity check notice for {failed_pkgs}. Attempting targeted repair...")
+            if "PySide6" in failed_pkgs and sys.platform == "darwin":
+                # Check if existing PySide6 failed due to macOS < 14.4 symbol error (#014)
+                qt_probe = subprocess.run(
+                    [venv_py, "-c", "import PySide6.QtCore, PySide6.QtWidgets"],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", **_sp_hidden_kwargs()
+                )
+                qt_err = (qt_probe.stderr or qt_probe.stdout or "").lower()
+                if "symbol not found" in qt_err or "_os_sync_wait_on_address" in qt_err or "built for macos" in qt_err:
+                    subprocess.run(
+                        [venv_pip, "uninstall", "-y", "PySide6", "PySide6-Essentials", "PySide6-Addons", "shiboken6"],
+                        capture_output=True, text=True, **_sp_hidden_kwargs()
+                    )
+                    pyside_spec = "PySide6<6.10"
             pip_retry = [
-                "faster-whisper" if p == "faster-whisper" else ("av<19" if p == "av<19" else p)
+                "faster-whisper" if p == "faster-whisper"
+                else ("av<19" if p == "av<19"
+                      else (pyside_spec if p == "PySide6" else p))
                 for p in failed_pkgs
             ]
             rep = subprocess.run(
                 [venv_pip, "install", "--upgrade", "--force-reinstall"] + pip_retry,
-                capture_output=True, text=True, **_sp_hidden_kwargs()
+                capture_output=True, text=True, encoding="utf-8", errors="replace", **_sp_hidden_kwargs()
             )
             if rep.returncode != 0:
                 warn(f"Targeted repair notice (non-fatal if locked by running app): {rep.stderr.strip()[-300:] if rep.stderr else 'unknown'}")
@@ -1689,12 +1800,14 @@ def main():
     os.makedirs(bin_dir, exist_ok=True)
     ensure_ffmpeg(bin_dir)
 
+    has_vulkan = False
     if not has_nvidia_cuda and sys.platform != "darwin":
         try:
             if install_dir not in sys.path:
                 sys.path.insert(0, install_dir)
             from startup.self_heal import _has_vulkan_adapter, ensure_whisper_server_binary
             if _has_vulkan_adapter():
+                has_vulkan = True
                 info("Modern dedicated Vulkan GPU (>= 6 GB VRAM) detected. Ensuring whisper-server Vulkan runtime...")
                 if ensure_whisper_server_binary(install_dir):
                     info("External whisper-server Vulkan runtime ready.")
@@ -1704,6 +1817,12 @@ def main():
                 info("StandardCpu / integrated GPU detected; using lightweight Faster-Whisper CPU int8 (skipping whisper-server Vulkan).")
         except Exception as wcpp_exc:
             warn(f"Non-fatal whisper-server update notice: {wcpp_exc}")
+
+    hw_tier = (
+        "NvidiaCuda" if has_nvidia_cuda
+        else ("AppleSilicon" if is_apple_silicon
+              else ("VulkanGpu" if has_vulkan else "StandardCpu"))
+    )
 
     # 6. Refresh libs link
     info("Refreshing libs symlink...")
@@ -1729,6 +1848,42 @@ def main():
 
     # 7. Update DaVinci Resolve wrappers
     deploy_davinci_wrappers(install_dir)
+
+    # 7b. ASR v2 orphaned model cleanup (Decision 2A) & pre-download (Decision 3A)
+    asr_sync_py = os.path.join(install_dir, "setupfiles", "asr_sync.py")
+    if os.path.isfile(asr_sync_py) and os.path.isfile(venv_py):
+        sync_env = os.environ.copy()
+        sync_env["PYTHONUTF8"] = "1"
+        sync_env["PYTHONIOENCODING"] = "utf-8"
+        sync_env["PYTHONUNBUFFERED"] = "1"
+        try:
+            sync_r = subprocess.run(
+                [venv_py, asr_sync_py, "--install-dir", install_dir, "--tier", hw_tier, "--prev-version", current_ver_str or "", "--mode", "sync", "--skip-pip"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                env=sync_env, timeout=120, **_sp_hidden_kwargs()
+            )
+            for ln in (sync_r.stdout or "").splitlines():
+                if ln.strip():
+                    info(ln.strip())
+        except Exception as exc:
+            warn(f"ASR v2 cleanup notice: {exc}")
+
+        if not getattr(args, "skip_models", False):
+            info("Checking / pre-downloading default AI models (large-v3 + ONNX aligners + Silero VAD)...")
+            try:
+                dl_r = subprocess.run(
+                    [venv_py, asr_sync_py, "--install-dir", install_dir, "--tier", hw_tier, "--mode", "predownload"],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace",
+                    env=sync_env, timeout=420, **_sp_hidden_kwargs()
+                )
+                for ln in (dl_r.stdout or "").splitlines():
+                    ls = ln.strip()
+                    if ls and not ls.startswith("BW_DL_PROGRESS:"):
+                        info(ls)
+            except subprocess.TimeoutExpired:
+                warn("AI model pre-download timed out (remaining files will download automatically on first analysis).")
+            except Exception as exc:
+                warn(f"Non-fatal AI model pre-download notice: {exc}")
 
     # 8. Refresh OS launchers and shortcuts
     refresh_os_launchers_and_shortcuts(install_dir, rel_tag=rel_tag)

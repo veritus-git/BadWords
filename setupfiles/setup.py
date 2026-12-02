@@ -14,14 +14,40 @@ if hasattr(sys.stdout, "reconfigure"):
     except Exception:
         pass
 
-# ── Bootstrap rich if missing ────────────────────────────────
+# ── Lazy rich bootstrap (never pip install on module import!) ──
+class _FallbackText:
+    def __init__(self, text="", style=None, no_wrap=False):
+        self._buf = [str(text)] if text else []
+
+    def append(self, text, style=None):
+        self._buf.append(str(text))
+        return self
+
+    def __str__(self):
+        return "".join(self._buf)
+
+
+class _FallbackConsole:
+    def __init__(self, width=88, highlight=False):
+        self.width = width
+
+    def print(self, *args, **kwargs):
+        end = kwargs.get("end", "\n")
+        if not args:
+            sys.stdout.write(end)
+        else:
+            sys.stdout.write(" ".join(str(a) for a in args) + end)
+        sys.stdout.flush()
+
+
+_HAS_RICH = False
 try:
     from rich.console import Console
     from rich.text import Text
+    _HAS_RICH = True
 except ImportError:
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "rich", "--quiet"])
-    from rich.console import Console
-    from rich.text import Text
+    Console = _FallbackConsole
+    Text = _FallbackText
 
 # ── Terminal dimensions & layout ──────────────────────────────
 TERM_W = 88
@@ -29,6 +55,39 @@ TERM_H = 30
 PAD    = "    "   # 4-space left margin
 
 console = Console(width=TERM_W, highlight=False)
+
+
+def _ensure_rich():
+    global Console, Text, console, _HAS_RICH
+    if _HAS_RICH:
+        return True
+    try:
+        subprocess.check_call([sys.executable, "-m", "pip", "install", "rich", "--quiet"])
+        from rich.console import Console as _RC
+        from rich.text import Text as _RT
+        Console = _RC
+        Text = _RT
+        console = Console(width=TERM_W, highlight=False)
+        _HAS_RICH = True
+        return True
+    except Exception:
+        return False
+
+
+def _load_asr_sync():
+    """Loads shared setupfiles/asr_sync.py helper if present alongside setup.py or install_dir."""
+    import importlib.util
+    cur_dir = os.path.dirname(os.path.abspath(__file__))
+    cand = os.path.join(cur_dir, "asr_sync.py")
+    if os.path.isfile(cand):
+        try:
+            spec = importlib.util.spec_from_file_location("bw_asr_sync", cand)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+        except Exception:
+            pass
+    return None
 
 # ── Parse args ───────────────────────────────────────────────
 parser = argparse.ArgumentParser(add_help=False)
@@ -43,6 +102,7 @@ parser.add_argument("--reset", action="store_true", help="Run complete reset")
 parser.add_argument("--uninstall", action="store_true", help="Run complete uninstall")
 parser.add_argument("--non-interactive", action="store_true", help="Run without prompts")
 parser.add_argument("--no-launch", action="store_true", help="Do not launch app at end")
+parser.add_argument("--skip-models", action="store_true", help="Skip pre-downloading default AI models")
 ARGS, _ = parser.parse_known_args()
 PLAT = ARGS.platform.lower()
 
@@ -328,10 +388,281 @@ def _find_compatible_system_python():
 
     return None
 
+WHITELIST_APP_SUBDIRS = (
+    "api", "config", "engine", "gui", "handlers", "i18n",
+    "startup", "assets", "setupfiles", "__pycache__", "bridge",
+)
+
+WHITELIST_APP_ROOT_FILES = (
+    "main.py", "algorithms.py", "assembler.py", "osdoc.py", "updater.py", ".version",
+    "BadWords.py", "config.py", "gui.py", "resolve_handler.py", "audio_engine.py",
+    "BadWords_Launcher.py", "transcribe.py", "timeline.py", "silence.py",
+    "audio.py", "BadWords.lua", "Badwords.py", "BadWords (Linux).py",
+    "BadWords (Mac).py", "BadWords (macOS).py", "BadWords (Windows).py",
+    "interface.py", "whisper_net.py",
+)
+
+
+def is_dev_git_repo(install_dir: str) -> bool:
+    """Returns True if install_dir or its direct parent contains a .git repository."""
+    if not install_dir:
+        return False
+    abs_dir = os.path.abspath(install_dir)
+    parent_dir = os.path.dirname(abs_dir)
+    return os.path.exists(os.path.join(abs_dir, ".git")) or os.path.exists(os.path.join(parent_dir, ".git"))
+
+
+def is_verified_badwords_install_dir(install_dir: str) -> bool:
+    """Strictly verifies install_dir is a real BadWords install folder (never a root/unrelated folder)."""
+    if not install_dir or not os.path.isdir(install_dir):
+        return False
+    abs_dir = os.path.abspath(install_dir)
+    if os.path.dirname(abs_dir) == abs_dir:
+        return False
+    has_main = os.path.isfile(os.path.join(abs_dir, "main.py")) or os.path.isfile(os.path.join(abs_dir, "src", "main.py"))
+    has_core = (
+        os.path.isfile(os.path.join(abs_dir, "osdoc.py"))
+        or os.path.isdir(os.path.join(abs_dir, "gui"))
+        or os.path.isfile(os.path.join(abs_dir, "src", "osdoc.py"))
+    )
+    return bool(has_main and has_core)
+
+
+def clean_badwords_code_whitelist(install_dir: str, cur_script: str = None, allow_git_for_test: bool = False) -> dict:
+    """
+    Strictly removes ONLY whitelisted BadWords application code/asset entries directly inside
+    install_dir, matching engine.rs and updater.py 1:1. Never deletes BadWords.exe, uninstall.exe,
+    temp/, .bws, settings.json, user.json, models/, saves/, venv/, bin/, libs/, or personal files.
+    """
+    abs_dir = os.path.abspath(install_dir)
+    cur_abs = os.path.abspath(cur_script) if cur_script else os.path.abspath(__file__)
+
+    if not allow_git_for_test and is_dev_git_repo(abs_dir):
+        return {"cleaned": False, "reason": "git_repo", "removed": []}
+    if not is_verified_badwords_install_dir(abs_dir):
+        return {"cleaned": False, "reason": "unverified_dir", "removed": []}
+
+    removed = []
+    for subdir in WHITELIST_APP_SUBDIRS:
+        sub_path = os.path.join(abs_dir, subdir)
+        if os.path.dirname(os.path.abspath(sub_path)) != abs_dir:
+            continue
+        if not os.path.exists(sub_path) and not os.path.islink(sub_path):
+            continue
+        if os.path.islink(sub_path) or not os.path.isdir(sub_path):
+            continue
+        if cur_abs.startswith(os.path.abspath(sub_path) + os.sep):
+            for root, dirs, files in os.walk(sub_path, topdown=False):
+                for fname in files:
+                    fpath = os.path.join(root, fname)
+                    if os.path.abspath(fpath) == cur_abs:
+                        continue
+                    try:
+                        os.remove(fpath)
+                        removed.append(fpath)
+                    except Exception:
+                        pass
+                for dname in dirs:
+                    dpath = os.path.join(root, dname)
+                    try:
+                        if not os.listdir(dpath):
+                            os.rmdir(dpath)
+                    except Exception:
+                        pass
+        else:
+            try:
+                shutil.rmtree(sub_path, ignore_errors=False)
+                removed.append(sub_path)
+            except PermissionError:
+                pass
+            except Exception:
+                shutil.rmtree(sub_path, ignore_errors=True)
+                removed.append(sub_path)
+
+    for fname in WHITELIST_APP_ROOT_FILES:
+        fpath = os.path.join(abs_dir, fname)
+        if os.path.dirname(os.path.abspath(fpath)) != abs_dir:
+            continue
+        if os.path.abspath(fpath) == cur_abs:
+            continue
+        if os.path.isfile(fpath) or os.path.islink(fpath):
+            try:
+                os.remove(fpath)
+                removed.append(fpath)
+            except Exception:
+                pass
+
+    return {"cleaned": True, "reason": "ok", "removed": removed}
+
+
+def detect_installed_version(install_dir: str) -> str:
+    """Detects installed BadWords semantic version before code files are refreshed."""
+    ver_re = re.compile(r"^\d+\.\d+(?:\.\d+)*[a-zA-Z0-9.\-]*$")
+    for vf in (
+        os.path.join(install_dir, ".version"),
+        os.path.join(install_dir, "config", ".version"),
+    ):
+        if os.path.isfile(vf):
+            try:
+                with open(vf, "r", encoding="utf-8") as f:
+                    val = f.read().strip().lstrip("vV")
+                    if val and ver_re.match(val):
+                        return val
+            except Exception:
+                pass
+    for cand in (
+        os.path.join(install_dir, "config", "app_constants.py"),
+        os.path.join(install_dir, "src", "config", "app_constants.py"),
+    ):
+        if os.path.isfile(cand):
+            try:
+                with open(cand, "r", encoding="utf-8") as f:
+                    for raw_line in f:
+                        m = re.match(r'^(?:VERSION|APP_VERSION|_DEFAULT_VERSION)\s*=\s*["\']([^"\']+)["\']', raw_line.strip())
+                        if m and ver_re.match(m.group(1)):
+                            return m.group(1)
+            except Exception:
+                pass
+    return ""
+
+
+def _nvidia_driver_major_cli():
+    """Returns NVIDIA driver major version int when driver is active, else None."""
+    if "mac" in PLAT or "darwin" in PLAT or sys.platform == "darwin":
+        return None
+    nvsmi = shutil.which("nvidia-smi")
+    if not nvsmi and os.name == "nt":
+        for cand in (
+            os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "nvidia-smi.exe"),
+            r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe",
+        ):
+            if os.path.isfile(cand):
+                nvsmi = cand
+                break
+    if nvsmi:
+        try:
+            r = subprocess.run(
+                [nvsmi, "--query-gpu=driver_version", "--format=csv,noheader"],
+                capture_output=True, text=True, timeout=6, **_sp_hidden_kwargs()
+            )
+            if r.returncode == 0 and r.stdout:
+                first = r.stdout.strip().splitlines()[0].strip()
+                m = re.search(r"(\d+)(?:\.\d+)?", first)
+                if m:
+                    return int(m.group(1))
+        except Exception:
+            pass
+    if os.name != "nt" and os.path.isfile("/proc/driver/nvidia/version"):
+        try:
+            with open("/proc/driver/nvidia/version", "r", encoding="utf-8", errors="ignore") as vf:
+                m = re.search(r"Kernel Module\s+(\d+)\.", vf.read())
+                if m:
+                    return int(m.group(1))
+        except Exception:
+            pass
+    return None
+
+
+def _is_macos_pyside_pin_needed(plat_str=None, darwin_release=None, mac_ver=None):
+    sync_mod = _load_asr_sync()
+    if sync_mod is not None:
+        return sync_mod.is_macos_below_14_4(sys_plat=plat_str, darwin_release=darwin_release, mac_ver=mac_ver)
+    plat_v = sys.platform if plat_str is None else plat_str
+    if plat_v != "darwin":
+        return False
+    import platform as _plat
+    mv = mac_ver if mac_ver is not None else (_plat.mac_ver()[0] or "")
+    if mv:
+        nums = [int(x) for x in re.findall(r"\d+", str(mv))[:2]]
+        if nums:
+            return (nums[0], nums[1] if len(nums) > 1 else 0) < (14, 4)
+    dr = darwin_release if darwin_release is not None else _plat.release()
+    nums = [int(x) for x in re.findall(r"\d+", str(dr))[:2]]
+    return bool(nums and (nums[0], nums[1] if len(nums) > 1 else 0) < (23, 4))
+
+
+def _pyside6_pkg_spec(plat_str=None, darwin_release=None, mac_ver=None):
+    return "PySide6<6.10" if _is_macos_pyside_pin_needed(plat_str, darwin_release, mac_ver) else "PySide6"
+
+
+def resolve_setup_files_source(repo_root=None, extracted=None):
+    """Prefer extracted remote archive over repo_root so remote updates refresh setupfiles/."""
+    if extracted and os.path.isdir(str(extracted)):
+        return extracted
+    if repo_root and os.path.isdir(str(repo_root)):
+        return repo_root
+    return None
+
+
+def _is_macos_symbol_err_text(err_text):
+    low = str(err_text or "").lower()
+    return (
+        "symbol not found" in low
+        or "_os_sync_wait_on_address" in low
+        or "built for macos" in low
+        or "which is newer than running os" in low
+    )
+
+
+def _install_or_downgrade_pyside6(venv_py, pip_run_fn):
+    """Ensures PySide6.QtCore+QtWidgets import cleanly; auto-downgrades on macOS symbol mismatch."""
+    pyside_spec = _pyside6_pkg_spec()
+    pyside_ok, pyside_err = _probe_pyside6_widgets_real(venv_py)
+    if pyside_ok:
+        return True
+    if sys.platform == "darwin" and _is_macos_symbol_err_text(pyside_err):
+        pip_run_fn(
+            "uninstall", "-y", "PySide6", "PySide6-Essentials", "PySide6-Addons", "shiboken6", "-q",
+            label="Removing incompatible PySide6",
+        )
+        pyside_spec = "PySide6<6.10"
+    pip_run_fn(
+        "install", "--upgrade", "--force-reinstall", pyside_spec, "-q",
+        label=f"Installing {pyside_spec} GUI library",
+    )
+    pyside_ok, pyside_err = _probe_pyside6_widgets_real(venv_py)
+    if not pyside_ok and sys.platform == "darwin" and _is_macos_symbol_err_text(pyside_err):
+        pip_run_fn(
+            "uninstall", "-y", "PySide6", "PySide6-Essentials", "PySide6-Addons", "shiboken6", "-q",
+            label="Retrying PySide6<6.9",
+        )
+        pip_run_fn(
+            "install", "--upgrade", "--force-reinstall", "PySide6<6.9", "-q",
+            label="Installing PySide6<6.9 compatibility pin",
+        )
+        pyside_ok, _ = _probe_pyside6_widgets_real(venv_py)
+    return bool(pyside_ok)
+
+
+def _probe_pyside6_widgets_real(venv_py: str):
+    env = os.environ.copy()
+    env.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        r = subprocess.run(
+            [venv_py, "-c", "import PySide6.QtCore, PySide6.QtWidgets"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            env=env, timeout=25, **_sp_hidden_kwargs()
+        )
+        return r.returncode == 0, (r.stderr or r.stdout or "").strip()
+    except Exception as exc:
+        return False, str(exc)
+
+
+def _is_windows_vcpp_ready_cli(system32_dir=None):
+    sync_mod = _load_asr_sync()
+    if sync_mod is not None:
+        return sync_mod.is_windows_vcpp_ready(system32_dir=system32_dir)
+    if os.name != "nt" and system32_dir is None:
+        return True
+    sys32 = system32_dir or os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+    return os.path.isfile(os.path.join(sys32, "vcruntime140.dll")) and os.path.isfile(os.path.join(sys32, "msvcp140.dll"))
+
+
 def _check_missing_dependencies(venv_py, check_nvidia=False, nvidia_pkgs="", check_faster_whisper=None):
     """Check if critical BadWords dependencies can be imported cleanly in the venv.
-    Uses importlib.util.find_spec to be 100% robust against headless Linux / CI environments
-    where GUI display libraries (e.g. libGL) may not be present for QtWidgets.
+    Uses real `import PySide6.QtCore, PySide6.QtWidgets` (with QT_QPA_PLATFORM=offscreen) to catch
+    macOS dyld Symbol not found crashes (#014) and real `import nvidia.cublas`/`nvidia.cudnn`
+    when check_nvidia=True.
     S2B 4-tier policy: faster-whisper + av<19 (+ ctranslate2) are required on NvidiaCuda,
     VulkanGpu, and StandardCpu (skipped ONLY on AppleSilicon); nvidia-* ONLY on NvidiaCuda."""
     if check_faster_whisper is None:
@@ -340,8 +671,19 @@ def _check_missing_dependencies(venv_py, check_nvidia=False, nvidia_pkgs="", che
         check_faster_whisper = bool(check_nvidia or not _is_arm_mac)
 
     missing = []
+    qt_ok, qt_err = _probe_pyside6_widgets_real(venv_py)
+    if not qt_ok:
+        low_qt = qt_err.lower()
+        if sys.platform == "darwin" and (
+            "symbol not found" in low_qt
+            or "_os_sync_wait_on_address" in low_qt
+            or "built for macos" in low_qt
+        ):
+            missing.append("PySide6<6.10")
+        else:
+            missing.append(_pyside6_pkg_spec())
+
     checks = [
-        ("PySide6", "PySide6"),
         ("onnxruntime", "onnxruntime"),
         ("numpy", "numpy"),
         ("anyascii", "anyascii"),
@@ -380,18 +722,18 @@ def _check_missing_dependencies(venv_py, check_nvidia=False, nvidia_pkgs="", che
                 missing.append("av<19")
         except Exception:
             missing.append("av<19")
-        if check_nvidia and nvidia_pkgs:
-            try:
-                r = subprocess.run(
-                    [venv_py, "-c", "import sys, importlib.util; sys.exit(0 if importlib.util.find_spec('ctranslate2') is not None else 1)"],
-                    capture_output=True, timeout=12, **_sp_hidden_kwargs()
-                )
-                if r.returncode != 0:
-                    for npkg in nvidia_pkgs.split():
-                        if npkg not in missing:
-                            missing.append(npkg)
-            except Exception:
-                pass
+        if check_nvidia:
+            for nv_mod, nv_pip in (("nvidia.cublas", "nvidia-cublas-cu12"), ("nvidia.cudnn", "nvidia-cudnn-cu12")):
+                try:
+                    r = subprocess.run(
+                        [venv_py, "-c", f"import {nv_mod}"],
+                        capture_output=True, timeout=12, **_sp_hidden_kwargs()
+                    )
+                    if r.returncode != 0 and nv_pip not in missing:
+                        missing.append(nv_pip)
+                except Exception:
+                    if nv_pip not in missing:
+                        missing.append(nv_pip)
 
     return missing
 
@@ -2366,8 +2708,8 @@ def _configure_no_self_upgrade(install_dir):
     log_ok("Developer mode configured: Updater self-upgrade disabled.")
 
 
-# ── Option 1 — Standard Install / Update ─────────────────────
-def option_install_update(force_main=False, preset_path=None, title="── Standard Install / Update ──", title_color="green", is_dev=False, branch_url=None, branch_name=None, version_tag=None, version_url=None):
+# ── Option 1 - Standard Install / Update ─────────────────────
+def option_install_update(force_main=False, preset_path=None, title="── Standard Install / Update ──", title_color="green", is_dev=False, branch_url=None, branch_name=None, version_tag=None, version_url=None, prev_version_override=""):
     header()
     if version_tag:
         lbl = f"── Version Installation ({version_tag}) ──"
@@ -2581,7 +2923,7 @@ def option_install_update(force_main=False, preset_path=None, title="── Stan
         # ── GPU detection ─────────────────────────────────────
         console.print()
         log_step("Detecting GPU hardware...")
-        has_nvidia = False
+        has_nvidia_hw = False
         if os.name == "nt":
             # Windows: query WMI via PowerShell (same as legacy setup_windows.bat)
             try:
@@ -2592,17 +2934,31 @@ def option_install_update(force_main=False, preset_path=None, title="── Stan
                      "| Select-Object -First 1; if($g){'1'}else{'0'}}catch{'0'}"],
                     capture_output=True, text=True, timeout=15
                 )
-                has_nvidia = r.stdout.strip() == "1"
+                has_nvidia_hw = r.stdout.strip() == "1"
             except Exception as e:
                 log_warn(f"GPU detection via WMI failed: {e}")
         else:
             # Linux/macOS: use lspci / lshw
             if shutil.which("lspci"):
                 r = subprocess.run(["lspci"], capture_output=True, text=True)
-                has_nvidia = "nvidia" in r.stdout.lower()
-            if not has_nvidia and shutil.which("lshw"):
+                has_nvidia_hw = "nvidia" in r.stdout.lower()
+            if not has_nvidia_hw and shutil.which("lshw"):
                 r = subprocess.run(["lshw", "-C", "display"], capture_output=True, text=True)
-                has_nvidia = "nvidia" in r.stdout.lower()
+                has_nvidia_hw = "nvidia" in r.stdout.lower()
+
+        drv_major = _nvidia_driver_major_cli() if has_nvidia_hw else None
+        if has_nvidia_hw and drv_major is not None and drv_major < 525:
+            log_warn(f"NVIDIA GPU detected, but driver {drv_major} < 525 (CUDA 12 requires >= 525). Using CPU mode.")
+            has_nvidia = False
+        elif has_nvidia_hw and drv_major is None and not (
+            (os.name == "nt" and os.path.isfile(r"C:\Windows\System32\nvcuda.dll"))
+            or (os.name != "nt" and os.path.exists("/dev/nvidia0"))
+        ):
+            log_warn("NVIDIA GPU listed without active proprietary CUDA driver. Using CPU mode.")
+            has_nvidia = False
+        else:
+            has_nvidia = bool(has_nvidia_hw)
+
         has_vulkan = False
         is_apple_silicon = False
         if "mac" in PLAT or "darwin" in PLAT:
@@ -2618,6 +2974,11 @@ def option_install_update(force_main=False, preset_path=None, title="── Stan
             else:
                 mode_name = "CPU (Faster-Whisper int8)"
         nvidia_pkgs = "nvidia-cublas-cu12 nvidia-cudnn-cu12" if has_nvidia else ""
+        hw_tier = (
+            "NvidiaCuda" if has_nvidia
+            else ("AppleSilicon" if is_apple_silicon
+                  else ("VulkanGpu" if has_vulkan else "StandardCpu"))
+        )
         log_ok(f"AI Engine Mode: {mode_name}")
 
         # ── Directory setup ───────────────────────────────────
@@ -2627,27 +2988,20 @@ def option_install_update(force_main=False, preset_path=None, title="── Stan
         os.makedirs(models_dir, exist_ok=True)
         os.makedirs(bin_dir, exist_ok=True)
 
-        log_step("Performing clean application reset (preserving user settings, models, saves & venv)...")
-        protected_names = {
-            "settings.json", "user.json", "pref.json", "dev.json", ".python_auto_installed",
-            ".no_self_upgrade", "models", "saves", "venv", "bin", "libs"
-        }
-        cur_script = os.path.abspath(__file__)
-        if os.path.isdir(install_dir):
-            for item in os.listdir(install_dir):
-                if item.lower() in {p.lower() for p in protected_names}:
-                    continue
-                full_path = os.path.join(install_dir, item)
-                if os.path.abspath(full_path) == cur_script:
-                    continue
-                try:
-                    if os.path.isdir(full_path) and not os.path.islink(full_path):
-                        shutil.rmtree(full_path, ignore_errors=True)
-                    else:
-                        os.remove(full_path)
-                except Exception as e:
-                    debug_log(f"clean_wipe error on {full_path}: {e}")
-        log_ok("Target directory reset to clean state.")
+        prev_installed_ver = prev_version_override or detect_installed_version(install_dir)
+
+        log_step("Refreshing BadWords application files (strict whitelist; preserving launchers, temp, .bws, settings, models & venv)...")
+        clean_res = clean_badwords_code_whitelist(install_dir, cur_script=os.path.abspath(__file__))
+        if not clean_res.get("cleaned"):
+            reason = clean_res.get("reason")
+            if reason == "git_repo":
+                log_err(f"Safety block: Refusing to clean development .git repository: {install_dir}")
+                if not ARGS.non_interactive:
+                    pause()
+                return False
+            log_info("Fresh or unverified folder; skipping code cleanup.")
+        else:
+            log_ok(f"Target application code cleaned ({len(clean_res.get('removed', []))} entries).")
 
         # Clean previous user logs on install/update so logs start fresh
         for _log_name in ["badwords_debug.log", "badwords.log", "badwords_setup.log", "setup.log"]:
@@ -2673,7 +3027,11 @@ def option_install_update(force_main=False, preset_path=None, title="── Stan
                 shutil.rmtree(venv_dir, ignore_errors=True)
                 is_update = False
 
-        setup_root_src = repo_root if ('repo_root' in locals() and repo_root) else (extracted if 'extracted' in locals() and extracted else None)
+        # Prefer extracted remote archive over repo_root so remote updates always refresh setupfiles/
+        setup_root_src = resolve_setup_files_source(
+            repo_root if ('repo_root' in locals() and repo_root) else None,
+            extracted if ('extracted' in locals() and extracted) else None,
+        )
         setupfiles_src = os.path.join(setup_root_src, "setupfiles") if setup_root_src else None
 
         # Fresh deployment of code and assets
@@ -2879,13 +3237,11 @@ def option_install_update(force_main=False, preset_path=None, title="── Stan
         if has_vulkan:
             _ensure_wcpp_binary(bin_dir, True, PLAT)
 
-        # ── Windows VC++ Runtime Check (fresh Windows 10/11) ──
+        # ── Windows VC++ Runtime Check (requires msvcp140.dll >= 14.40.33810.0 for onnxruntime #011) ──
         if os.name == "nt":
-            sys_root = os.environ.get("SystemRoot", r"C:\Windows")
-            sys32 = os.path.join(sys_root, "System32")
-            if not (os.path.isfile(os.path.join(sys32, "vcruntime140.dll")) and os.path.isfile(os.path.join(sys32, "msvcp140.dll"))):
-                log_warn("Microsoft Visual C++ 2015-2022 Runtime is missing on this PC.")
-                log_info("This official Microsoft component is required for BadWords GUI and AI libraries.")
+            if not _is_windows_vcpp_ready_cli():
+                log_warn("Microsoft Visual C++ 2015-2022 Runtime is missing or older than 14.40.33810.0.")
+                log_info("Updating Microsoft Visual C++ Runtime is required for ONNX Runtime and PySide6.")
                 log_info("Administrator approval (Windows UAC prompt) will be requested - please click 'Yes'.")
                 try:
                     vc_url = "https://aka.ms/vs/17/release/vc_redist.x64.exe"
@@ -3135,14 +3491,10 @@ def option_install_update(force_main=False, preset_path=None, title="── Stan
             _pip_run("install", *core_pkgs, "-q",
                      label="Installing ONNX / ASR v2 Dependencies")
 
-        pyside_ok = subprocess.run(
-            [venv_py, "-c", "import sys; import importlib.util; sys.exit(0 if importlib.util.find_spec('PySide6') is not None else 1)"],
-            capture_output=True, **_sp_hidden_kwargs()
-        ).returncode == 0
-        if not pyside_ok:
-            _pip_run("install", "PySide6", "-q", label="Installing PySide6 GUI library")
+        if _install_or_downgrade_pyside6(venv_py, _pip_run):
+            log_info("PySide6 verified and ready.")
         else:
-            log_info("PySide6 already installed.")
+            log_warn("PySide6 verification failed; startup self-heal or retry will recover.")
 
         # Apple Silicon: GPU transcription engine (mlx-whisper), used for Device Auto/GPU.
         # Installed without PyTorch: torch is only used by mlx-whisper's model converter, not for
@@ -3290,6 +3642,72 @@ def option_install_update(force_main=False, preset_path=None, title="── Stan
                 log_warn(f"Failed to create dev.json: {e}")
             _configure_no_self_upgrade(install_dir)
 
+        # ── ASR v2 Environment Sync & Model Pre-Download (Decisions 2A & 3A) ──
+        asr_sync_py = os.path.join(install_dir, "setupfiles", "asr_sync.py")
+        if os.path.isfile(asr_sync_py):
+            sync_env = os.environ.copy()
+            sync_env["PYTHONUTF8"] = "1"
+            sync_env["PYTHONIOENCODING"] = "utf-8"
+            sync_env["PYTHONUNBUFFERED"] = "1"
+            try:
+                log_step("Synchronizing ASR v2 environment and cleaning legacy artifacts...")
+                sync_r = subprocess.run(
+                    [venv_py, asr_sync_py, "--install-dir", install_dir, "--tier", hw_tier, "--prev-version", prev_installed_ver or "", "--mode", "sync", "--skip-pip"],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace",
+                    env=sync_env, timeout=120, **_sp_hidden_kwargs()
+                )
+                for ln in (sync_r.stdout or "").splitlines():
+                    if ln.strip():
+                        log_info(ln.strip())
+            except Exception as exc:
+                log_warn(f"ASR v2 cleanup notice: {exc}")
+
+            if not getattr(ARGS, "skip_models", False):
+                do_predl = True
+                if not ARGS.non_interactive:
+                    console.print()
+                    console.print(Text(f"{PAD}Download default AI models now (large-v3 + ONNX aligners, ~3.5 GB)? [Y/n]: ", style="cyan"), end="", no_wrap=True)
+                    sys.stdout.flush()
+                    try:
+                        ans_dl = readline_with_esc()
+                        if ans_dl.strip().lower() in ("n", "no", "s", "skip", "p"):
+                            do_predl = False
+                    except UserCancelled:
+                        do_predl = False
+
+                if do_predl:
+                    log_step("Pre-downloading default AI models (large-v3 + ONNX aligners + Silero VAD)...")
+                    try:
+                        proc_dl = subprocess.Popen(
+                            [venv_py, asr_sync_py, "--install-dir", install_dir, "--tier", hw_tier, "--mode", "predownload"],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, encoding="utf-8", errors="replace",
+                            env=sync_env, **_sp_hidden_kwargs()
+                        )
+                        last_pct = -10
+                        if proc_dl.stdout is not None:
+                            for ln in iter(proc_dl.stdout.readline, ""):
+                                ls = ln.strip()
+                                if not ls:
+                                    continue
+                                if ls.startswith("BW_DL_PROGRESS:"):
+                                    parts = ls[len("BW_DL_PROGRESS:"):].strip().split("|")
+                                    if parts and parts[0].isdigit():
+                                        pct_v = int(parts[0])
+                                        if pct_v >= last_pct + 10 or pct_v == 100:
+                                            last_pct = pct_v
+                                            det = parts[3] if len(parts) > 3 else ""
+                                            log_info(f"[{pct_v}%] {det}")
+                                elif "[WARN]" in ls:
+                                    log_warn(ls.replace("[WARN]", "").strip())
+                                elif "[OK]" in ls:
+                                    log_ok(ls.replace("[OK]", "").strip())
+                        proc_dl.wait()
+                    except Exception as dl_exc:
+                        log_warn(f"AI model pre-download warning (non-fatal): {dl_exc}")
+                else:
+                    log_info("Skipped AI model pre-download (will download automatically on first analysis).")
+
         # ── OS Shortcuts & Registry Integration ───────────────
         _create_os_shortcuts(install_dir, create_desktop=create_desktop, create_menu=create_menu)
         log_ok("System shortcuts & application registration updated.")
@@ -3436,57 +3854,31 @@ def option_repair(preset_path=None):
             return
 
     console.print()
-    log_step(f"Cleaning core files in: {install_dir}")
-    
-    # Files/folders to KEEP
-    protected = {"models", "saves", "pref.json", "user.json", "settings.json", "badwords_debug.log", "dev.json", "venv", ".python_auto_installed", ".no_self_upgrade"}
-    
-    sp_rm = Spinner("Removing core components").start()
-    errors = []
-    try:
-        if os.path.exists(install_dir):
-            for item in os.listdir(install_dir):
-                if item in protected:
-                    continue
-                p = os.path.join(install_dir, item)
-                try:
-                    if os.path.isdir(p):
-                        def _make_writable(func, path, exc_info=None, *, _exc=None):
-                            import stat
-                            try:
-                                os.chmod(path, os.stat(path).st_mode | stat.S_IWRITE)
-                                (func)(path)
-                            except Exception:
-                                pass
-                        # Python 3.12+ uses onexc=, older versions use onerror=
-                        try:
-                            shutil.rmtree(p, onexc=_make_writable)
-                        except TypeError:
-                            shutil.rmtree(p, onerror=_make_writable)  # noqa: deprecated
-                        if os.path.exists(p):
-                            if os.name == "nt":
-                                subprocess.run(["cmd", "/c", "rmdir", "/s", "/q", p], capture_output=True, **_sp_hidden_kwargs())
-                            else:
-                                subprocess.run(["rm", "-rf", p], capture_output=True)
-                    else:
-                        os.remove(p)
-                except Exception as e:
-                    errors.append(f"{item}: {e}")
-        sp_rm.done(ok=not bool(errors))
-    except Exception as e:
-        sp_rm.done(ok=False)
-        errors.append(str(e))
+    prev_repair_ver = detect_installed_version(install_dir)
+    log_step(f"Cleaning core files in: {install_dir} (strict whitelist)")
 
-    if errors:
-        for err in errors:
-            log_warn(f"Failed to remove {err}")
+    sp_rm = Spinner("Removing core components").start()
+    clean_res = clean_badwords_code_whitelist(install_dir, cur_script=os.path.abspath(__file__))
+    if not clean_res.get("cleaned"):
+        sp_rm.done(ok=False)
+        log_err(f"Repair safety abort ({clean_res.get('reason')}); preserving existing files.")
+        if not ARGS.non_interactive:
+            pause()
+        return
+    sp_rm.done(ok=True)
+    log_ok(f"Removed {len(clean_res.get('removed', []))} core application entries (preserved launchers, temp, .bws, settings, models & venv).")
 
     console.print()
     log_step("Starting fresh installation phase...")
-    option_install_update(preset_path=install_dir, title="── Repair Installation ──", title_color="cyan")
+    option_install_update(
+        preset_path=install_dir,
+        title="── Repair Installation ──",
+        title_color="cyan",
+        prev_version_override=prev_repair_ver,
+    )
 
 
-# ── Option 3 — Move Installation ───────────────────────────────
+# ── Option 3 - Move Installation ───────────────────────────────
 def option_move():
     header()
     console.print(Text(f"{PAD}── Move Installation ──", style="bold blue"), no_wrap=True)
@@ -4230,6 +4622,7 @@ def option_reset(preset_path=None):
 
 # ── Main loop ─────────────────────────────────────────────────
 def main():
+    _ensure_rich()
     if os.name == 'nt':
         # Proactively clear Zone.Identifier / SmartScreen block from any adjacent binaries
         script_dir = os.path.dirname(os.path.abspath(__file__))

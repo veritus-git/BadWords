@@ -6,9 +6,15 @@
 //! GPU detection, venv, pip packages, ffmpeg, libs link, DaVinci Resolve wrappers, and OS standalone integration.
 
 use crate::os::{self, resolve_script_dirs};
-use crate::state::{emit_complete, emit_log, emit_progress, emit_progress_sub, EventSender};
+use crate::state::{
+    emit_complete, emit_log, emit_predownload_state, emit_progress, emit_progress_sub, EventSender,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -673,26 +679,26 @@ pub enum HardwareTier {
 
 impl HardwareTier {
     /// Realistic disk space requirement in Gigabytes factoring in the OS runtime and
-    /// detected ASR v2 hardware tier (full 3.1 GB large-v3 + ONNX aligners + venv/PySide6).
+    /// detected ASR v2 hardware tier + pre-downloaded default large-v3 + dual ONNX aligners (~3.55 GB).
     pub fn required_gb_for(os_name: &str, tier: HardwareTier) -> f32 {
         match os_name {
             "windows" => match tier {
-                HardwareTier::NvidiaCuda => 5.5,
-                HardwareTier::VulkanGpu => 4.6,
-                HardwareTier::AppleSilicon => 4.2,
-                HardwareTier::StandardCpu => 4.4,
+                HardwareTier::NvidiaCuda => 6.0,
+                HardwareTier::VulkanGpu => 5.0,
+                HardwareTier::AppleSilicon => 4.6,
+                HardwareTier::StandardCpu => 4.8,
             },
             "macos" => match tier {
-                HardwareTier::AppleSilicon => 4.2,
-                HardwareTier::NvidiaCuda => 4.9,
-                HardwareTier::VulkanGpu => 4.6,
-                HardwareTier::StandardCpu => 4.4,
+                HardwareTier::AppleSilicon => 4.6,
+                HardwareTier::NvidiaCuda => 5.3,
+                HardwareTier::VulkanGpu => 5.0,
+                HardwareTier::StandardCpu => 4.8,
             },
             _ => match tier {
-                HardwareTier::NvidiaCuda => 4.9,
-                HardwareTier::VulkanGpu => 4.2,
-                HardwareTier::AppleSilicon => 4.2,
-                HardwareTier::StandardCpu => 4.0,
+                HardwareTier::NvidiaCuda => 5.3,
+                HardwareTier::VulkanGpu => 4.6,
+                HardwareTier::AppleSilicon => 4.6,
+                HardwareTier::StandardCpu => 4.4,
             },
         }
     }
@@ -729,8 +735,98 @@ impl HardwareTier {
     }
 }
 
-/// Detects NVIDIA GPU hardware for CUDA 12 acceleration
-pub fn detect_nvidia_gpu() -> bool {
+pub const MIN_NVIDIA_DRIVER_MAJOR: u32 = 525;
+
+/// Parses major driver version from nvidia-smi or /proc/driver/nvidia/version output (e.g. "551.86" -> Some(551)).
+pub fn parse_nvidia_driver_major(raw: &str) -> Option<u32> {
+    for token in raw.split(|c: char| !c.is_ascii_digit() && c != '.') {
+        let trimmed = token.trim_matches('.');
+        if let Some((maj_str, _rest)) = trimmed.split_once('.') {
+            if let Ok(maj) = maj_str.parse::<u32>() {
+                if (300..=999).contains(&maj) {
+                    return Some(maj);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Queries active NVIDIA driver major version via nvidia-smi or Linux /proc/driver/nvidia/version.
+pub fn nvidia_driver_major() -> Option<u32> {
+    if let Ok(output) = os::create_hidden_command("nvidia-smi")
+        .args(["--query-gpu=driver_version", "--format=csv,noheader"])
+        .output()
+    {
+        if output.status.success() {
+            if let Some(maj) = parse_nvidia_driver_major(&String::from_utf8_lossy(&output.stdout)) {
+                return Some(maj);
+            }
+        }
+    }
+    #[cfg(target_os = "linux")]
+    if let Ok(proc_ver) = fs::read_to_string("/proc/driver/nvidia/version") {
+        if let Some(maj) = parse_nvidia_driver_major(&proc_ver) {
+            return Some(maj);
+        }
+    }
+    None
+}
+
+/// Parses Darwin kernel release (e.g. "23.3.0" on macOS 14.3) into (major, minor).
+#[allow(dead_code)]
+pub fn parse_darwin_release_tuple(release: &str) -> Option<(u32, u32)> {
+    let mut parts = release.trim().split('.');
+    let major = parts.next()?.parse::<u32>().ok()?;
+    let minor = parts.next().and_then(|p| p.parse::<u32>().ok()).unwrap_or(0);
+    Some((major, minor))
+}
+
+/// Returns true when host Darwin kernel corresponds to macOS < 14.4 (Darwin < 23.4).
+#[allow(dead_code)]
+pub fn is_macos_below_14_4_from_parts(os_name: &str, darwin_release: &str) -> bool {
+    if os_name != "macos" {
+        return false;
+    }
+    match parse_darwin_release_tuple(darwin_release) {
+        Some((maj, min)) => maj < 23 || (maj == 23 && min < 4),
+        None => false,
+    }
+}
+
+/// Returns true on macOS < 14.4 (Sonoma 14.4 = Darwin 23.4, where Qt 6.12+ _os_sync_wait_on_address exists).
+pub fn is_host_macos_below_14_4() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = os::create_hidden_command("uname").arg("-r").output() {
+            if out.status.success() {
+                let rel = String::from_utf8_lossy(&out.stdout);
+                return is_macos_below_14_4_from_parts("macos", &rel);
+            }
+        }
+    }
+    false
+}
+
+/// Returns compatible PySide6 pip requirement for target host ("PySide6<6.10" on macOS < 14.4, else "PySide6").
+#[allow(dead_code)]
+pub fn pyside6_requirement_for_parts(os_name: &str, darwin_release: &str) -> &'static str {
+    if is_macos_below_14_4_from_parts(os_name, darwin_release) {
+        "PySide6<6.10"
+    } else {
+        "PySide6"
+    }
+}
+
+pub fn host_pyside6_requirement() -> &'static str {
+    if is_host_macos_below_14_4() {
+        "PySide6<6.10"
+    } else {
+        "PySide6"
+    }
+}
+
+fn has_nvidia_hardware_candidate() -> bool {
     #[cfg(target_os = "windows")]
     {
         if Path::new(r"C:\Windows\System32\nvcuda.dll").exists()
@@ -752,31 +848,17 @@ pub fn detect_nvidia_gpu() -> bool {
                 }
             }
         }
-        if let Ok(output) = os::create_hidden_command("nvidia-smi").output() {
-            if output.status.success() {
-                return true;
-            }
-        }
     }
     #[cfg(not(target_os = "windows"))]
     {
-        // 1. Direct Linux kernel driver device node & proc checks (instantaneous)
         if Path::new("/dev/nvidia0").exists() || Path::new("/proc/driver/nvidia").exists() {
             return true;
         }
-        // WSL2 CUDA check
         if Path::new("/usr/lib/wsl/lib/libcuda.so.1").exists()
             || Path::new("/usr/lib/wsl/lib/libcuda.so").exists()
         {
             return true;
         }
-        // 2. Query nvidia-smi tool
-        if let Ok(output) = os::create_hidden_command("nvidia-smi").output() {
-            if output.status.success() {
-                return true;
-            }
-        }
-        // 3. Fallback to PCI / hardware inventory
         if let Ok(output) = os::create_hidden_command("lspci").output() {
             if String::from_utf8_lossy(&output.stdout)
                 .to_lowercase()
@@ -798,6 +880,28 @@ pub fn detect_nvidia_gpu() -> bool {
         }
     }
     false
+}
+
+/// Detects NVIDIA GPU hardware AND CUDA 12 compatible driver (>= 525).
+pub fn detect_nvidia_gpu() -> bool {
+    if !has_nvidia_hardware_candidate() {
+        return nvidia_driver_major().is_some_and(|maj| maj >= MIN_NVIDIA_DRIVER_MAJOR);
+    }
+    match nvidia_driver_major() {
+        Some(maj) => maj >= MIN_NVIDIA_DRIVER_MAJOR,
+        None => {
+            #[cfg(target_os = "windows")]
+            {
+                Path::new(r"C:\Windows\System32\nvcuda.dll").exists()
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                Path::new("/dev/nvidia0").exists()
+                    || Path::new("/proc/driver/nvidia/version").exists()
+                    || Path::new("/usr/lib/wsl/lib/libcuda.so.1").exists()
+            }
+        }
+    }
 }
 
 /// Minimum dedicated VRAM required for Vulkan FP16 ggml-large-v3.bin (3.1 GB weights +
@@ -2784,6 +2888,146 @@ fn ensure_whisper_cpp(bin_dir: &Path, use_vulkan: bool, sender: &EventSender) ->
     installed
 }
 
+fn tier_name_for_sync(tier: HardwareTier) -> &'static str {
+    match tier {
+        HardwareTier::NvidiaCuda => "NvidiaCuda",
+        HardwareTier::VulkanGpu => "VulkanGpu",
+        HardwareTier::AppleSilicon => "AppleSilicon",
+        HardwareTier::StandardCpu => "StandardCpu",
+    }
+}
+
+fn is_macos_symbol_error_text(err_text: &str) -> bool {
+    let low = err_text.to_lowercase();
+    low.contains("symbol not found")
+        || low.contains("_os_sync_wait_on_address")
+        || low.contains("built for macos")
+        || low.contains("which is newer than running os")
+}
+
+fn probe_pyside6_widgets_real(v_py: &Path) -> Result<(), String> {
+    match os::create_hidden_command(v_py)
+        .env("QT_QPA_PLATFORM", "offscreen")
+        .args(["-c", "import PySide6.QtCore, PySide6.QtWidgets"])
+        .output()
+    {
+        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) => {
+            let err = format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&out.stderr),
+                String::from_utf8_lossy(&out.stdout)
+            );
+            Err(err.trim().to_string())
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn uninstall_pyside6_packages(v_py: &Path) {
+    let _ = os::create_hidden_command(v_py)
+        .args([
+            "-m",
+            "pip",
+            "uninstall",
+            "-y",
+            "PySide6",
+            "PySide6_Essentials",
+            "PySide6_Addons",
+            "shiboken6",
+        ])
+        .output();
+}
+
+/// Ensures PySide6.QtCore + PySide6.QtWidgets import cleanly, automatically downgrading to
+/// PySide6<6.10 (or <6.9) on macOS < 14.4 symbol-lookup errors (#014).
+fn ensure_pyside6_with_fallback(
+    v_py: &Path,
+    main_pct_start: u32,
+    main_pct_end: u32,
+    sender: &EventSender,
+) -> bool {
+    if let Ok(()) = probe_pyside6_widgets_real(v_py) {
+        if !is_host_macos_below_14_4() {
+            return true;
+        }
+        // On macOS < 14.4 also make sure PySide6 is strictly < 6.10
+        let ver_ok = os::create_hidden_command(v_py)
+            .args([
+                "-c",
+                "import PySide6; p=[int(x) for x in PySide6.__version__.split('.')[:2]]; assert tuple(p) < (6, 10)",
+            ])
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if ver_ok {
+            return true;
+        }
+    }
+
+    let primary_spec = host_pyside6_requirement();
+    emit_log(
+        sender,
+        "INFO",
+        &format!("Installing/repairing PySide6 framework ({})...", primary_spec),
+    );
+    let ok = run_pip_install_streaming(
+        v_py,
+        &["--upgrade", "--force-reinstall", primary_spec],
+        main_pct_start,
+        main_pct_end,
+        "Installing GUI framework...",
+        "Downloading and installing PySide6 Qt framework",
+        sender,
+    );
+    if !ok {
+        emit_log(sender, "WARN", "PySide6 pip installation returned non-zero status; probing import...");
+    }
+
+    match probe_pyside6_widgets_real(v_py) {
+        Ok(()) => true,
+        Err(err_text) if cfg!(target_os = "macos") || is_macos_symbol_error_text(&err_text) => {
+            emit_log(
+                sender,
+                "WARN",
+                "PySide6 macOS symbol mismatch detected; downgrading cleanly to PySide6<6.10...",
+            );
+            uninstall_pyside6_packages(v_py);
+            let _ = run_pip_install_streaming(
+                v_py,
+                &["PySide6<6.10"],
+                main_pct_start,
+                main_pct_end,
+                "Installing compatible GUI framework...",
+                "Downgrading PySide6 for macOS compatibility (< 6.10)",
+                sender,
+            );
+            if probe_pyside6_widgets_real(v_py).is_ok() {
+                return true;
+            }
+            emit_log(
+                sender,
+                "WARN",
+                "PySide6<6.10 still mismatched; trying final fallback PySide6<6.9...",
+            );
+            uninstall_pyside6_packages(v_py);
+            let _ = run_pip_install_streaming(
+                v_py,
+                &["PySide6<6.9"],
+                main_pct_start,
+                main_pct_end,
+                "Installing compatible GUI framework...",
+                "Installing PySide6 6.8 LTS for macOS compatibility",
+                sender,
+            );
+            probe_pyside6_widgets_real(v_py).is_ok()
+        }
+        Err(err_text) => {
+            emit_log(sender, "ERROR", &format!("PySide6 probe failed: {}", err_text));
+            false
+        }
+    }
+}
+
 /// Verifies presence and live importability of critical BadWords packages in venv.
 /// Returns list of pip requirement specifiers that failed to import or verify for `tier`.
 /// S2B 4-tier policy:
@@ -2793,14 +3037,19 @@ fn ensure_whisper_cpp(bin_dir: &Path, use_vulkan: bool, sender: &EventSender) ->
 fn check_missing_dependencies(v_py: &Path, tier: HardwareTier) -> Vec<String> {
     let mut missing = Vec::new();
 
-    // 1. PySide6 (real QtCore import guarded with QT_QPA_PLATFORM=offscreen for headless Linux/CI)
-    let pyside_ok = os::create_hidden_command(v_py)
-        .env("QT_QPA_PLATFORM", "offscreen")
-        .args(["-c", "import PySide6.QtCore"])
-        .output()
-        .is_ok_and(|o| o.status.success());
+    // 1. PySide6 (real QtCore + QtWidgets import guarded with QT_QPA_PLATFORM=offscreen)
+    let mut pyside_ok = probe_pyside6_widgets_real(v_py).is_ok();
+    if pyside_ok && is_host_macos_below_14_4() {
+        pyside_ok = os::create_hidden_command(v_py)
+            .args([
+                "-c",
+                "import PySide6; p=[int(x) for x in PySide6.__version__.split('.')[:2]]; assert tuple(p) < (6, 10)",
+            ])
+            .output()
+            .is_ok_and(|o| o.status.success());
+    }
     if !pyside_ok {
-        missing.push("PySide6".to_string());
+        missing.push(host_pyside6_requirement().to_string());
     }
 
     // 2. ONNX Runtime + numpy (hybrid CTC word aligner & Silero VAD on all platforms)
@@ -2860,7 +3109,7 @@ fn check_missing_dependencies(v_py: &Path, tier: HardwareTier) -> Vec<String> {
 
     // 8. faster-whisper + PyAV (< 19): required on NvidiaCuda, VulkanGpu (Option 1 CPU fallback),
     // and StandardCpu (primary cpu_fw engine). Skipped ONLY on AppleSilicon (MLX).
-    // HARD INVARIANT: nvidia-cublas-cu12 / nvidia-cudnn-cu12 ONLY on HardwareTier::NvidiaCuda!
+    // HARD INVARIANT: nvidia-cublas-cu12 / nvidia-cudnn-cu12 verified directly via real import on NvidiaCuda!
     if tier != HardwareTier::AppleSilicon {
         let whisper_ok = os::create_hidden_command(v_py)
             .args(["-c", "import faster_whisper, ctranslate2"])
@@ -2868,8 +3117,20 @@ fn check_missing_dependencies(v_py: &Path, tier: HardwareTier) -> Vec<String> {
             .is_ok_and(|o| o.status.success());
         if !whisper_ok {
             missing.push("faster-whisper".to_string());
-            if tier == HardwareTier::NvidiaCuda {
+        }
+        if tier == HardwareTier::NvidiaCuda {
+            let cublas_ok = os::create_hidden_command(v_py)
+                .args(["-c", "import nvidia.cublas"])
+                .output()
+                .is_ok_and(|o| o.status.success());
+            if !cublas_ok {
                 missing.push("nvidia-cublas-cu12".to_string());
+            }
+            let cudnn_ok = os::create_hidden_command(v_py)
+                .args(["-c", "import nvidia.cudnn"])
+                .output()
+                .is_ok_and(|o| o.status.success());
+            if !cudnn_ok {
                 missing.push("nvidia-cudnn-cu12".to_string());
             }
         }
@@ -2981,7 +3242,7 @@ fn setup_python_environment(
     if v_py.exists() {
         // Sub-step: pip, setuptools & wheel
         emit_log(sender, "INFO", "Upgrading pip, setuptools & wheel...");
-        run_pip_install_streaming(
+        if run_pip_install_streaming(
             &v_py,
             &["--upgrade", "pip", "setuptools", "wheel"],
             60,
@@ -2989,27 +3250,23 @@ fn setup_python_environment(
             "Configuring Python packages...",
             "Upgrading pip, setuptools & wheel",
             sender,
-        );
-        emit_log(sender, "OK", "Package manager tools updated.");
-
-        // Sub-step: PySide6 (real import probe guarded with QT_QPA_PLATFORM=offscreen)
-        let pyside_check = os::create_hidden_command(&v_py)
-            .env("QT_QPA_PLATFORM", "offscreen")
-            .args(["-c", "import PySide6.QtCore"])
-            .output()
-            .is_ok_and(|o| o.status.success());
-        if !pyside_check {
-            emit_log(sender, "INFO", "Installing/repairing PySide6 framework...");
-            run_pip_install_streaming(
-                &v_py,
-                &["--upgrade", "--force-reinstall", "PySide6"],
-                68,
-                78,
-                "Installing GUI framework...",
-                "Downloading and installing PySide6 Qt framework",
+        ) {
+            emit_log(sender, "OK", "Package manager tools updated.");
+        } else {
+            emit_log(
                 sender,
+                "WARN",
+                "pip/setuptools/wheel upgrade returned non-zero status; continuing with existing tools.",
             );
-            emit_log(sender, "OK", "PySide6 installed.");
+        }
+
+        // Sub-step: PySide6 (real QtCore + QtWidgets import + macOS < 14.4 symbol-safe pin)
+        if !ensure_pyside6_with_fallback(&v_py, 68, 78, sender) {
+            emit_log(
+                sender,
+                "WARN",
+                "PySide6 verification failed; retry step will attempt recovery.",
+            );
         } else {
             emit_progress_sub(
                 sender,
@@ -3023,7 +3280,7 @@ fn setup_python_environment(
 
         // Sub-step: Core ASR v2 packages (onnxruntime + CTC helpers + pypdf + certifi + huggingface_hub)
         emit_log(sender, "INFO", "Installing/upgrading ASR v2 ONNX runtime & core libraries...");
-        run_pip_install_streaming(
+        let core_ok = run_pip_install_streaming(
             &v_py,
             &[
                 "--upgrade",
@@ -3041,7 +3298,15 @@ fn setup_python_environment(
             "Downloading ONNX aligner runtime & core dependencies",
             sender,
         );
-        emit_log(sender, "OK", "ONNX Runtime, anyascii, num2words, PyPDF and certifi ready.");
+        if core_ok {
+            emit_log(sender, "OK", "ONNX Runtime, anyascii, num2words, PyPDF and certifi ready.");
+        } else {
+            emit_log(
+                sender,
+                "WARN",
+                "One or more core ASR v2 packages failed to install cleanly; verification will retry.",
+            );
+        }
 
         // Sub-step: Hardware Acceleration (4-tier S2B policy)
         // - NvidiaCuda: faster-whisper + av<19 + nvidia-cublas-cu12 + nvidia-cudnn-cu12
@@ -3053,7 +3318,7 @@ fn setup_python_environment(
                 "INFO",
                 "Installing/upgrading faster-whisper, av<19, nvidia-cublas-cu12 and nvidia-cudnn-cu12...",
             );
-            run_pip_install_streaming(
+            let cuda_ok = run_pip_install_streaming(
                 &v_py,
                 // av<19: PyAV 19 removed av.open(metadata_errors=...), which faster-whisper <= 1.2.1 still passes
                 &[
@@ -3069,18 +3334,26 @@ fn setup_python_environment(
                 "Downloading NVIDIA CUDA 12 libraries (cuBLAS, cuDNN)",
                 sender,
             );
-            emit_log(
-                sender,
-                "OK",
-                "NVIDIA CUDA 12 hardware acceleration packages installed.",
-            );
+            if cuda_ok {
+                emit_log(
+                    sender,
+                    "OK",
+                    "NVIDIA CUDA 12 hardware acceleration packages installed.",
+                );
+            } else {
+                emit_log(
+                    sender,
+                    "WARN",
+                    "NVIDIA CUDA 12 package installation reported an issue; verification will retry.",
+                );
+            }
         } else if tier != HardwareTier::AppleSilicon {
             emit_log(
                 sender,
                 "INFO",
                 "Installing lightweight CPU Faster-Whisper runtime (faster-whisper, av<19; zero CUDA/PyTorch)...",
             );
-            run_pip_install_streaming(
+            let cpu_fw_ok = run_pip_install_streaming(
                 &v_py,
                 // av<19: PyAV 19 removed av.open(metadata_errors=...), which faster-whisper <= 1.2.1 still passes
                 &["--upgrade", "faster-whisper", "av<19"],
@@ -3090,11 +3363,19 @@ fn setup_python_environment(
                 "Installing lightweight Faster-Whisper CPU runtime (no CUDA)",
                 sender,
             );
-            emit_log(
-                sender,
-                "OK",
-                "Lightweight Faster-Whisper CPU runtime installed (zero NVIDIA/CUDA bloat).",
-            );
+            if cpu_fw_ok {
+                emit_log(
+                    sender,
+                    "OK",
+                    "Lightweight Faster-Whisper CPU runtime installed (zero NVIDIA/CUDA bloat).",
+                );
+            } else {
+                emit_log(
+                    sender,
+                    "WARN",
+                    "Faster-Whisper CPU runtime installation reported an issue; verification will retry.",
+                );
+            }
         } else {
             emit_progress_sub(
                 sender,
@@ -3192,7 +3473,7 @@ fn setup_python_environment(
             for m in &missing {
                 repair_args.push(m.as_str());
             }
-            run_pip_install_streaming(
+            let retry_ok = run_pip_install_streaming(
                 &v_py,
                 &repair_args,
                 90,
@@ -3201,6 +3482,15 @@ fn setup_python_environment(
                 "Recovering failed package downloads",
                 sender,
             );
+            if !retry_ok {
+                emit_log(sender, "WARN", "Retry pip command exited with non-zero status.");
+            }
+
+            if is_host_macos_below_14_4()
+                || missing.iter().any(|m| m.starts_with("PySide6"))
+            {
+                let _ = ensure_pyside6_with_fallback(&v_py, 90, 92, sender);
+            }
 
             missing = check_missing_dependencies(&v_py, tier);
         }
@@ -3333,6 +3623,203 @@ fn reconfigure_relocated_python_environment(to_dir: &Path, sender: &EventSender)
     setup_python_environment(to_dir, None, tier, sender)
 }
 
+fn remove_part_files_recursively(dir: &Path) {
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                remove_part_files_recursively(&p);
+            } else if p.extension().is_some_and(|e| e == "part") {
+                let _ = fs::remove_file(&p);
+            }
+        }
+    }
+}
+
+/// Runs `setupfiles/asr_sync.py` to:
+/// 1) Sync ASR v2 pip packages & Decision 2A obsolete artifact cleanup
+/// 2) Pre-download default large-v3 + dual ONNX aligners + Silero VAD unless skipped/cancelled.
+fn run_asr_sync_and_predownload(
+    target_dir: &Path,
+    tier: HardwareTier,
+    prev_version: Option<&str>,
+    mode: &str,
+    skip_pip: bool,
+    skip_models: bool,
+    skip_flag: &Arc<AtomicBool>,
+    sender: &EventSender,
+) {
+    let script_path = target_dir.join("setupfiles").join("asr_sync.py");
+    if !script_path.is_file() {
+        emit_log(
+            sender,
+            "WARN",
+            "asr_sync.py helper not found; skipping ASR model sync/pre-download.",
+        );
+        return;
+    }
+
+    #[cfg(target_os = "windows")]
+    let v_py = target_dir.join("venv").join("Scripts").join("python.exe");
+    #[cfg(not(target_os = "windows"))]
+    let v_py = {
+        let p3 = target_dir.join("venv").join("bin").join("python3");
+        if p3.is_file() {
+            p3
+        } else {
+            target_dir.join("venv").join("bin").join("python")
+        }
+    };
+    if !v_py.is_file() {
+        emit_log(
+            sender,
+            "WARN",
+            "Virtual environment Python not found; skipping ASR model sync.",
+        );
+        return;
+    }
+
+    let wants_predownload = (mode == "predownload" || mode == "all") && !skip_models;
+    if wants_predownload {
+        if skip_flag.load(Ordering::Relaxed) {
+            emit_log(sender, "INFO", "AI model pre-download skipped by user.");
+            return;
+        }
+        emit_predownload_state(sender, true);
+        emit_progress_sub(
+            sender,
+            92,
+            0,
+            "Downloading AI models...",
+            "Preparing default large-v3 model & ONNX aligners",
+        );
+    }
+
+    let mut cmd = os::create_hidden_command(&v_py);
+    cmd.env("PYTHONUTF8", "1")
+        .env("PYTHONIOENCODING", "utf-8")
+        .arg(&script_path)
+        .arg("--install-dir")
+        .arg(target_dir)
+        .arg("--tier")
+        .arg(tier_name_for_sync(tier))
+        .arg("--mode")
+        .arg(mode);
+    if let Some(prev) = prev_version {
+        if !prev.trim().is_empty() {
+            cmd.arg("--prev-version").arg(prev.trim());
+        }
+    }
+    if skip_pip {
+        cmd.arg("--skip-pip");
+    }
+    if skip_models {
+        cmd.arg("--skip-models");
+    }
+    cmd.stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            if wants_predownload {
+                emit_predownload_state(sender, false);
+            }
+            emit_log(
+                sender,
+                "WARN",
+                &format!("Could not launch ASR model sync helper: {}. Models will download later.", e),
+            );
+            return;
+        }
+    };
+
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let sender_out = sender.clone();
+    let skip_out = Arc::clone(skip_flag);
+    let out_handle = std::thread::spawn(move || {
+        use std::io::BufRead;
+        if let Some(out) = stdout {
+            let reader = std::io::BufReader::new(out);
+            for line in reader.lines().map_while(Result::ok) {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if let Some(rest) = trimmed.strip_prefix("BW_DL_PROGRESS:") {
+                    let parts: Vec<&str> = rest.trim().splitn(4, '|').collect();
+                    if parts.len() == 4 {
+                        let ov = parts[0].trim().parse::<u32>().unwrap_or(0).min(100);
+                        let sub = parts[1].trim().parse::<u32>().unwrap_or(0).min(100);
+                        let stage = parts[2].trim();
+                        let detail = parts[3].trim();
+                        let mapped = 92 + ((ov * 7) / 100);
+                        if !skip_out.load(Ordering::Relaxed) {
+                            emit_progress_sub(&sender_out, mapped, sub, stage, detail);
+                        }
+                    }
+                } else if let Some(msg) = trimmed.strip_prefix("[WARN]") {
+                    emit_log(&sender_out, "WARN", msg.trim());
+                } else if let Some(msg) = trimmed.strip_prefix("[SYNC]") {
+                    emit_log(&sender_out, "INFO", msg.trim());
+                } else if let Some(msg) = trimmed.strip_prefix("[OK]") {
+                    emit_log(&sender_out, "OK", msg.trim());
+                } else if let Some(msg) = trimmed.strip_prefix("[INFO]") {
+                    emit_log(&sender_out, "INFO", msg.trim());
+                } else {
+                    emit_log(&sender_out, "INFO", trimmed);
+                }
+            }
+        }
+    });
+
+    let err_handle = std::thread::spawn(move || {
+        use std::io::Read;
+        let mut buf = String::new();
+        if let Some(mut err) = stderr {
+            let _ = err.read_to_string(&mut buf);
+        }
+        buf
+    });
+
+    let mut skipped_by_user = false;
+    loop {
+        if wants_predownload && skip_flag.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            skipped_by_user = true;
+            break;
+        }
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(120)),
+            Err(_) => break,
+        }
+    }
+    let _ = child.wait();
+    let _ = out_handle.join();
+    let err_text = err_handle.join().unwrap_or_default();
+
+    if skipped_by_user {
+        remove_part_files_recursively(&target_dir.join("models"));
+        emit_log(
+            sender,
+            "INFO",
+            "AI model pre-download skipped by user; models will be downloaded on first analysis.",
+        );
+    } else if !err_text.trim().is_empty() {
+        emit_log(
+            sender,
+            "WARN",
+            &format!("ASR sync note: {}", err_text.trim()),
+        );
+    }
+
+    if wants_predownload {
+        emit_predownload_state(sender, false);
+    }
+}
+
 /// Internal core installation engine supporting standard and developer installs
 fn run_install_core(
     target_dir: PathBuf,
@@ -3341,6 +3828,8 @@ fn run_install_core(
     is_dev: bool,
     branch: Option<String>,
     version: Option<String>,
+    skip_models: bool,
+    skip_flag: Arc<AtomicBool>,
     sender: EventSender,
 ) {
     std::thread::spawn(move || {
@@ -3357,7 +3846,13 @@ fn run_install_core(
             "Detecting Python runtime & GPU hardware",
         );
 
-        // 1. Hardware detection (S2B unified 4-tier classification)
+        // Capture existing version BEFORE deploying over target_dir (needed for Decision 2A migration).
+        let prev_version = read_app_version_from_dir(&target_dir);
+        if let Some(ref pv) = prev_version {
+            emit_log(&sender, "INFO", &format!("Detected existing BadWords version: {}", pv));
+        }
+
+        // 1. Hardware detection (S2B unified 4-tier classification + NVIDIA driver >= 525)
         let tier = detect_hardware_tier();
         let has_vulkan = tier == HardwareTier::VulkanGpu;
         let gpu_label = match tier {
@@ -3650,6 +4145,18 @@ fn run_install_core(
         mark_v4_complete(&target_dir);
         os::record_installed_location(&target_dir);
 
+        // 10. Sync ASR v2 environment cleanup (Decision 2A) + Pre-download default large-v3 & ONNX aligners (Decision 3A + 1A)
+        run_asr_sync_and_predownload(
+            &target_dir,
+            tier,
+            prev_version.as_deref(),
+            "all",
+            false,
+            skip_models,
+            &skip_flag,
+            &sender,
+        );
+
         emit_progress(
             &sender,
             100,
@@ -3672,12 +4179,14 @@ fn run_install_core(
     });
 }
 
-/// Executes standard installation or update
-pub fn run_install(
+/// Executes standard installation or update with optional model pre-download skip controls
+pub fn run_install_with_options(
     target_dir: PathBuf,
     create_desktop: bool,
     #[allow(unused_variables)] create_menu: bool,
     version: Option<String>,
+    skip_models: bool,
+    skip_flag: Arc<AtomicBool>,
     sender: EventSender,
 ) {
     run_install_core(
@@ -3687,16 +4196,39 @@ pub fn run_install(
         false,
         None,
         version,
+        skip_models,
+        skip_flag,
         sender,
     );
 }
 
-/// Executes developer installation (local repo or branch archive, disabling updater self-upgrade)
-pub fn run_dev_install(
+/// Executes standard installation or update
+pub fn run_install(
+    target_dir: PathBuf,
+    create_desktop: bool,
+    #[allow(unused_variables)] create_menu: bool,
+    version: Option<String>,
+    sender: EventSender,
+) {
+    run_install_with_options(
+        target_dir,
+        create_desktop,
+        create_menu,
+        version,
+        false,
+        Arc::new(AtomicBool::new(false)),
+        sender,
+    );
+}
+
+/// Executes developer installation with optional model pre-download skip controls
+pub fn run_dev_install_with_options(
     target_dir: PathBuf,
     create_desktop: bool,
     #[allow(unused_variables)] create_menu: bool,
     branch: Option<String>,
+    skip_models: bool,
+    skip_flag: Arc<AtomicBool>,
     sender: EventSender,
 ) {
     let clean_branch = match branch {
@@ -3710,12 +4242,39 @@ pub fn run_dev_install(
         true,
         clean_branch,
         None,
+        skip_models,
+        skip_flag,
         sender,
     );
 }
 
-/// Executes file verification and repair
-pub fn run_repair(mut target_dir: PathBuf, version: Option<String>, sender: EventSender) {
+/// Executes developer installation (local repo or branch archive, disabling updater self-upgrade)
+pub fn run_dev_install(
+    target_dir: PathBuf,
+    create_desktop: bool,
+    #[allow(unused_variables)] create_menu: bool,
+    branch: Option<String>,
+    sender: EventSender,
+) {
+    run_dev_install_with_options(
+        target_dir,
+        create_desktop,
+        create_menu,
+        branch,
+        false,
+        Arc::new(AtomicBool::new(false)),
+        sender,
+    );
+}
+
+/// Executes file verification and repair with optional model pre-download skip controls
+pub fn run_repair_with_options(
+    mut target_dir: PathBuf,
+    version: Option<String>,
+    skip_models: bool,
+    skip_flag: Arc<AtomicBool>,
+    sender: EventSender,
+) {
     std::thread::spawn(move || {
         emit_log(&sender, "INFO", "Starting verification and repair...");
         emit_progress(
@@ -3754,6 +4313,15 @@ pub fn run_repair(mut target_dir: PathBuf, version: Option<String>, sender: Even
                 );
                 return;
             }
+        }
+
+        // Capture prior version before deploying updated files (Decision 2A)
+        let prev_version = read_app_version_from_dir(&target_dir);
+
+        // Windows: enforce VC++ >= 14.40.33810.0 during repair too (#011)
+        #[cfg(target_os = "windows")]
+        {
+            os::windows::ensure_vc_redist(&sender);
         }
 
         // Re-deploy application core files (deploy helpers wipe obsolete files ONLY after valid package ready)
@@ -3816,7 +4384,14 @@ pub fn run_repair(mut target_dir: PathBuf, version: Option<String>, sender: Even
         #[cfg(target_os = "windows")]
         let v_py = venv_dir.join("Scripts").join("python.exe");
         #[cfg(not(target_os = "windows"))]
-        let v_py = venv_dir.join("bin").join("python");
+        let v_py = {
+            let p3 = venv_dir.join("bin").join("python3");
+            if p3.is_file() {
+                p3
+            } else {
+                venv_dir.join("bin").join("python")
+            }
+        };
 
         let tier = detect_hardware_tier();
         if tier == HardwareTier::VulkanGpu {
@@ -3845,22 +4420,87 @@ pub fn run_repair(mut target_dir: PathBuf, version: Option<String>, sender: Even
                 return;
             }
         } else {
+            // Sync/remove legacy torch or wrong-tier CUDA packages first
+            run_asr_sync_and_predownload(
+                &target_dir,
+                tier,
+                prev_version.as_deref(),
+                "sync",
+                false,
+                true,
+                &skip_flag,
+                &sender,
+            );
+
+            if !ensure_pyside6_with_fallback(&v_py, 65, 75, &sender) {
+                emit_log(&sender, "ERROR", "PySide6 GUI repair failed.");
+                emit_complete(
+                    &sender,
+                    "repair",
+                    false,
+                    "Failed to repair PySide6 GUI framework. Check internet connection.",
+                );
+                return;
+            }
+
             let mut missing = check_missing_dependencies(&v_py, tier);
-            if !missing.is_empty() {
-                emit_log(&sender, "WARN", &format!("Missing or corrupted packages detected during repair: {}. Retrying installation...", missing.join(", ")));
+            let mut attempt = 0usize;
+            while !missing.is_empty() && attempt < 2 {
+                attempt += 1;
+                emit_log(
+                    &sender,
+                    "WARN",
+                    &format!(
+                        "Missing or corrupted packages detected during repair: {}. Retrying installation (attempt {}/2)...",
+                        missing.join(", "),
+                        attempt
+                    ),
+                );
                 let missing_refs: Vec<&str> = missing.iter().map(|s| s.as_str()).collect();
-                let mut pip_cmd = os::create_hidden_command(&v_py);
-                pip_cmd.args(["-m", "pip", "install", "--no-cache-dir"]);
-                pip_cmd.args(&missing_refs);
-                let _ = pip_cmd.status();
+                let mut repair_args: Vec<&str> = vec!["--upgrade", "--force-reinstall"];
+                repair_args.extend(missing_refs);
+                let pip_ok = run_pip_install_streaming(
+                    &v_py,
+                    &repair_args,
+                    75,
+                    88,
+                    "Repairing missing packages...",
+                    "Downloading required Python dependencies",
+                    &sender,
+                );
+                if !pip_ok {
+                    emit_log(
+                        &sender,
+                        "WARN",
+                        "Repair pip installation exited with non-zero status; re-checking imports...",
+                    );
+                }
+                if is_host_macos_below_14_4()
+                    || missing.iter().any(|m| m.starts_with("PySide6"))
+                {
+                    let _ = ensure_pyside6_with_fallback(&v_py, 75, 88, &sender);
+                }
                 missing = check_missing_dependencies(&v_py, tier);
             }
 
             if !missing.is_empty() {
-                emit_log(&sender, "ERROR", &format!("Repair failed: Required packages missing or damaged: {}. Please check your internet connection.", missing.join(", ")));
-                emit_complete(&sender, "repair", false, "Failed to restore required packages due to network or installation error. Please check your internet connection.");
+                emit_log(
+                    &sender,
+                    "ERROR",
+                    &format!(
+                        "Repair failed: Required packages missing or damaged: {}. Please check your internet connection.",
+                        missing.join(", ")
+                    ),
+                );
+                emit_complete(
+                    &sender,
+                    "repair",
+                    false,
+                    "Failed to restore required packages due to network or installation error. Please check your internet connection.",
+                );
                 return;
             }
+            link_site_packages_for_resolve(&target_dir, &sender);
             emit_log(
                 &sender,
                 "OK",
@@ -3902,6 +4542,18 @@ pub fn run_repair(mut target_dir: PathBuf, version: Option<String>, sender: Even
         mark_v4_complete(&target_dir);
         os::record_installed_location(&target_dir);
 
+        // Pre-download missing default large-v3 & ONNX aligners if needed
+        run_asr_sync_and_predownload(
+            &target_dir,
+            tier,
+            prev_version.as_deref(),
+            "predownload",
+            true,
+            skip_models,
+            &skip_flag,
+            &sender,
+        );
+
         emit_progress(
             &sender,
             100,
@@ -3916,6 +4568,18 @@ pub fn run_repair(mut target_dir: PathBuf, version: Option<String>, sender: Even
             "BadWords has been successfully verified and repaired!",
         );
     });
+}
+
+/// Executes file verification and repair
+#[allow(dead_code)]
+pub fn run_repair(target_dir: PathBuf, version: Option<String>, sender: EventSender) {
+    run_repair_with_options(
+        target_dir,
+        version,
+        false,
+        Arc::new(AtomicBool::new(false)),
+        sender,
+    );
 }
 
 /// Executes moving the installation to a new directory
@@ -4779,40 +5443,40 @@ mod tests {
 
     #[test]
     fn test_hardware_tier_requirements() {
-        // Platform-specific calculations (S2B: full 3.1 GB large-v3 on VulkanGpu & StandardCpu)
+        // Platform-specific calculations (S6A: full 3.1 GB large-v3 + dual ONNX aligners + venv)
         assert_eq!(
             HardwareTier::required_gb_for("windows", HardwareTier::NvidiaCuda),
-            5.5
+            6.0
         );
         assert_eq!(
             HardwareTier::required_gb_for("windows", HardwareTier::VulkanGpu),
-            4.6
+            5.0
         );
         assert_eq!(
             HardwareTier::required_gb_for("windows", HardwareTier::StandardCpu),
-            4.4
+            4.8
         );
 
         assert_eq!(
             HardwareTier::required_gb_for("macos", HardwareTier::AppleSilicon),
-            4.2
+            4.6
         );
         assert_eq!(
             HardwareTier::required_gb_for("macos", HardwareTier::StandardCpu),
-            4.4
+            4.8
         );
 
         assert_eq!(
             HardwareTier::required_gb_for("linux", HardwareTier::NvidiaCuda),
-            4.9
+            5.3
         );
         assert_eq!(
             HardwareTier::required_gb_for("linux", HardwareTier::VulkanGpu),
-            4.2
+            4.6
         );
         assert_eq!(
             HardwareTier::required_gb_for("linux", HardwareTier::StandardCpu),
-            4.0
+            4.4
         );
 
         // Tags
@@ -5245,6 +5909,61 @@ GPU1:
             "# new 4.1.1"
         );
         assert!(target_dir.join("settings.json").is_file());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_nvidia_driver_major_parser_min_525() {
+        assert_eq!(parse_nvidia_driver_major("551.86\n"), Some(551));
+        assert_eq!(
+            parse_nvidia_driver_major("NVRM version: NVIDIA UNIX x86_64 Kernel Module  535.183.01  Sun May 12"),
+            Some(535)
+        );
+        assert_eq!(parse_nvidia_driver_major("470.239.06"), Some(470));
+        assert!(parse_nvidia_driver_major("524.99").unwrap() < MIN_NVIDIA_DRIVER_MAJOR);
+        assert!(parse_nvidia_driver_major("525.60").unwrap() >= MIN_NVIDIA_DRIVER_MAJOR);
+        assert_eq!(parse_nvidia_driver_major("no driver"), None);
+    }
+
+    #[test]
+    fn test_macos_below_14_4_pyside6_pin() {
+        // Darwin 23.3.0 = macOS 14.3, Darwin 22.6.0 = macOS 13.x, Darwin 21.6.0 = macOS 12.x -> pinned < 6.10
+        assert!(is_macos_below_14_4_from_parts("macos", "23.3.0"));
+        assert!(is_macos_below_14_4_from_parts("macos", "22.6.0"));
+        assert!(is_macos_below_14_4_from_parts("macos", "21.6.0"));
+        assert_eq!(pyside6_requirement_for_parts("macos", "23.3.0"), "PySide6<6.10");
+
+        // Darwin 23.4.0 = macOS 14.4, Darwin 24.1.0 = macOS 15.x -> unpinned PySide6
+        assert!(!is_macos_below_14_4_from_parts("macos", "23.4.0"));
+        assert!(!is_macos_below_14_4_from_parts("macos", "24.1.0"));
+        assert_eq!(pyside6_requirement_for_parts("macos", "23.4.0"), "PySide6");
+        assert!(!is_macos_below_14_4_from_parts("linux", "22.0.0"));
+    }
+
+    #[test]
+    fn test_windows_vcpp_version_check() {
+        assert!(!os::windows::is_vc_runtime_version_ok(None));
+        assert!(!os::windows::is_vc_runtime_version_ok(Some((14, 29, 30133, 0))));
+        assert!(!os::windows::is_vc_runtime_version_ok(Some((14, 38, 33135, 0))));
+        assert!(!os::windows::is_vc_runtime_version_ok(Some((14, 40, 33807, 0))));
+        assert!(os::windows::is_vc_runtime_version_ok(Some((14, 40, 33810, 0))));
+        assert!(os::windows::is_vc_runtime_version_ok(Some((14, 42, 34433, 0))));
+    }
+
+    #[test]
+    fn test_remove_part_files_recursively_on_skip() {
+        let root = std::env::temp_dir().join("badwords_test_part_cleanup");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("nested")).unwrap();
+        fs::write(root.join("ggml-large-v3.bin.part"), "partial").unwrap();
+        fs::write(root.join("nested").join("model.onnx.part"), "partial").unwrap();
+        fs::write(root.join("nested").join("silero_vad_v6.onnx"), "good").unwrap();
+
+        remove_part_files_recursively(&root);
+        assert!(!root.join("ggml-large-v3.bin.part").exists());
+        assert!(!root.join("nested").join("model.onnx.part").exists());
+        assert!(root.join("nested").join("silero_vad_v6.onnx").is_file());
 
         let _ = fs::remove_dir_all(&root);
     }

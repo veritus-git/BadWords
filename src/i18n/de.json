@@ -695,5 +695,7 @@
   "tt_audio_output_device": "Wählen Sie die Lautsprecher oder Kopfhörer für die BadWords-Audiovorschau. Auto wechselt automatisch beim Anschließen neuer Geräte.",
   "msg_low_ram_for_model": "Nicht genug freier Arbeitsspeicher ({avail_gb} GB verfügbar), um das Whisper-Modell '{model}' sicher zu laden. Schließe andere speicherintensive Programme oder wähle unter Einstellungen -> KI-Engine ein leichteres Modell (Small / Medium).",
   "banner_ai_cpu_only_warning": "Der CPU-Modus behält die volle Genauigkeit von Large v3 bei, ist jedoch deutlich langsamer und für lange Aufnahmen nicht empfohlen. Für schnellere Verarbeitung auf der CPU kannst du oben manuell ein leichteres Modell wählen (z. B. Small oder Medium).",
-  "status_downloading_cpu_fallback_model": "Ersatz-CPU-Modell wird heruntergeladen..."
+  "status_downloading_cpu_fallback_model": "Ersatz-CPU-Modell wird heruntergeladen...",
+  "status_model_downloaded_local": "Lokal heruntergeladen",
+  "status_model_needs_download": "Erfordert eine Internetverbindung zum Herunterladen bei der nächsten Analyse (~{size})"
 }

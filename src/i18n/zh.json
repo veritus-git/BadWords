@@ -695,5 +695,7 @@
   "tt_audio_output_device": "选择用于在 BadWords 中播放音频预览的扬声器或耳机。选择自动将在插入新设备时自动切换。",
   "msg_low_ram_for_model": "可用内存不足（当前可用 {avail_gb} GB），无法安全加载 Whisper 模型 '{model}'。请关闭其他占用大量内存的程序，或在 设置 -> AI 引擎 中选择更轻量的模型（Small / Medium）。",
   "banner_ai_cpu_only_warning": "CPU 模式可保留 Large v3 的完整准确度，但转录速度明显较慢，不建议用于长录音。如需在 CPU 上更快处理，可在上方手动选择较轻量的模型（例如 Small 或 Medium）。",
-  "status_downloading_cpu_fallback_model": "正在下载备用 CPU 模型..."
+  "status_downloading_cpu_fallback_model": "正在下载备用 CPU 模型...",
+  "status_model_downloaded_local": "已在本地下载",
+  "status_model_needs_download": "下次分析时需要互联网连接以下载 (~{size})"
 }

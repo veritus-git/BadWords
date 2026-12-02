@@ -290,8 +290,120 @@ pub fn remove_from_user_path(paths: &[&Path]) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Ensures Microsoft Visual C++ 2015-2022 Redistributable (x64) is present on fresh Windows 10/11 PCs
-/// so PySide6, ctranslate2, and PyAV native DLLs load cleanly on first launch.
+/// Minimum Visual C++ 2015-2022 Redistributable version required by onnxruntime / PySide6 (#011)
+pub const MIN_VCPP_VERSION: (u16, u16, u16, u16) = (14, 40, 33810, 0);
+
+/// Parses a dotted Windows file version string (`"14.40.33810.0"`) into a 4-tuple.
+pub fn parse_version_quad(raw: &str) -> Option<(u16, u16, u16, u16)> {
+    let mut parts = [0u16; 4];
+    let mut count = 0usize;
+    for tok in raw.trim().split('.') {
+        if count >= 4 {
+            break;
+        }
+        let digits: String = tok.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if digits.is_empty() {
+            return None;
+        }
+        parts[count] = digits.parse::<u16>().ok()?;
+        count += 1;
+    }
+    if count == 0 {
+        None
+    } else {
+        Some((parts[0], parts[1], parts[2], parts[3]))
+    }
+}
+
+/// Returns true iff `ver` is present and `>= 14.40.33810.0`.
+pub fn is_vc_runtime_version_ok(ver: Option<(u16, u16, u16, u16)>) -> bool {
+    match ver {
+        Some(v) => v >= MIN_VCPP_VERSION,
+        None => false,
+    }
+}
+
+#[cfg(target_os = "windows")]
+/// Reads PE `VS_FIXEDFILEINFO` file version quad from a DLL/EXE via Win32 `version.dll`.
+pub fn get_file_version_quad(path: &Path) -> Option<(u16, u16, u16, u16)> {
+    use std::ffi::c_void;
+    #[repr(C)]
+    struct VsFixedFileInfo {
+        dw_signature: u32,
+        dw_struc_version: u32,
+        dw_file_version_ms: u32,
+        dw_file_version_ls: u32,
+        dw_product_version_ms: u32,
+        dw_product_version_ls: u32,
+        dw_file_flags_mask: u32,
+        dw_file_flags: u32,
+        dw_file_os: u32,
+        dw_file_type: u32,
+        dw_file_subtype: u32,
+        dw_file_date_ms: u32,
+        dw_file_date_ls: u32,
+    }
+    #[link(name = "version")]
+    extern "system" {
+        fn GetFileVersionInfoSizeW(lptstr_filename: *const u16, lpdw_handle: *mut u32) -> u32;
+        fn GetFileVersionInfoW(
+            lptstr_filename: *const u16,
+            dw_handle: u32,
+            dw_len: u32,
+            lp_data: *mut c_void,
+        ) -> i32;
+        fn VerQueryValueW(
+            p_block: *const c_void,
+            lp_sub_block: *const u16,
+            lplp_buffer: *mut *mut c_void,
+            pu_len: *mut u32,
+        ) -> i32;
+    }
+
+    if !path.is_file() {
+        return None;
+    }
+    let path_w: Vec<u16> = path.to_string_lossy().encode_utf16().chain(std::iter::once(0)).collect();
+    let sub_w: Vec<u16> = "\\\0".encode_utf16().collect();
+    let mut handle: u32 = 0;
+    let size = unsafe { GetFileVersionInfoSizeW(path_w.as_ptr(), &mut handle) };
+    if size == 0 {
+        return None;
+    }
+    let mut buf = vec![0u8; size as usize];
+    let ok = unsafe {
+        GetFileVersionInfoW(path_w.as_ptr(), 0, size, buf.as_mut_ptr() as *mut c_void)
+    };
+    if ok == 0 {
+        return None;
+    }
+    let mut ptr: *mut c_void = std::ptr::null_mut();
+    let mut len: u32 = 0;
+    let q_ok = unsafe {
+        VerQueryValueW(
+            buf.as_ptr() as *const c_void,
+            sub_w.as_ptr(),
+            &mut ptr,
+            &mut len,
+        )
+    };
+    if q_ok == 0 || ptr.is_null() || (len as usize) < std::mem::size_of::<VsFixedFileInfo>() {
+        return None;
+    }
+    let info = unsafe { &*(ptr as *const VsFixedFileInfo) };
+    if info.dw_signature != 0xFEEF_04BD {
+        return None;
+    }
+    Some((
+        ((info.dw_file_version_ms >> 16) & 0xFFFF) as u16,
+        (info.dw_file_version_ms & 0xFFFF) as u16,
+        ((info.dw_file_version_ls >> 16) & 0xFFFF) as u16,
+        (info.dw_file_version_ls & 0xFFFF) as u16,
+    ))
+}
+
+/// Ensures Microsoft Visual C++ 2015-2022 Redistributable (x64) >= 14.40.33810.0 is present
+/// on Windows PCs so onnxruntime (Silero VAD), PySide6, and ctranslate2 never crash (#011).
 #[allow(dead_code)]
 pub fn ensure_vc_redist(sender: &crate::state::EventSender) {
     #[cfg(target_os = "windows")]
@@ -299,15 +411,27 @@ pub fn ensure_vc_redist(sender: &crate::state::EventSender) {
         let sys_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
         let sys32 = PathBuf::from(sys_root).join("System32");
         let has_vcruntime = sys32.join("vcruntime140.dll").is_file();
-        let has_msvcp = sys32.join("msvcp140.dll").is_file();
-        if has_vcruntime && has_msvcp {
+        let msvcp_path = sys32.join("msvcp140.dll");
+        let msvcp_ver = if msvcp_path.is_file() {
+            get_file_version_quad(&msvcp_path)
+        } else {
+            None
+        };
+        if has_vcruntime && is_vc_runtime_version_ok(msvcp_ver) {
             return;
         }
 
+        let ver_desc = match msvcp_ver {
+            Some((a, b, c, d)) => format!("{}.{}.{}.{} (< 14.40.33810.0)", a, b, c, d),
+            None => "missing".to_string(),
+        };
         crate::state::emit_log(
             sender,
             "INFO",
-            "Microsoft Visual C++ 2015-2022 Runtime not found in System32; downloading official vc_redist.x64.exe...",
+            &format!(
+                "Microsoft Visual C++ 2015-2022 Runtime msvcp140.dll is {}; downloading official vc_redist.x64.exe...",
+                ver_desc
+            ),
         );
         let temp_dir = std::env::temp_dir();
         let redist_exe = temp_dir.join("bw_vc_redist.x64.exe");

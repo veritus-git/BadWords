@@ -695,5 +695,7 @@
   "tt_audio_output_device": "Elige qué altavoces o auriculares reproducen la vista previa de audio de BadWords. Auto cambia automáticamente al conectar nuevos dispositivos.",
   "msg_low_ram_for_model": "No hay suficiente memoria RAM libre ({avail_gb} GB disponibles) para cargar de forma segura el modelo Whisper '{model}'. Cierra otras aplicaciones pesadas o elige un modelo más ligero (Small / Medium) en Ajustes -> Motor de IA.",
   "banner_ai_cpu_only_warning": "El modo CPU mantiene toda la precisión de Large v3, pero la transcripción es mucho más lenta y no se recomienda para grabaciones largas. Para ir más rápido en CPU, puedes elegir manualmente un modelo más ligero arriba (p. ej. Small o Medium).",
-  "status_downloading_cpu_fallback_model": "Descargando modelo CPU de respaldo..."
+  "status_downloading_cpu_fallback_model": "Descargando modelo CPU de respaldo...",
+  "status_model_downloaded_local": "Descargado localmente",
+  "status_model_needs_download": "Requiere conexión a internet para descargarse en el próximo análisis (~{size})"
 }

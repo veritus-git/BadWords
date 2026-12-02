@@ -15,6 +15,7 @@ required packages without importing heavy modules.
 
 import importlib.util
 import os
+import platform
 import re
 import sys
 
@@ -39,7 +40,41 @@ PIP_NAMES = {
     "pypdf": "pypdf",
     "certifi": "certifi",
     "huggingface_hub": "huggingface_hub",
+    "nvidia.cublas": "nvidia-cublas-cu12",
+    "nvidia.cudnn": "nvidia-cudnn-cu12",
 }
+
+
+def is_macos_below_14_4(sys_plat=None, darwin_release=None, mac_ver=None):
+    """Return True on macOS < 14.4 (Darwin < 23.4) where PySide6 >= 6.10 fails dyld."""
+    plat = sys.platform if sys_plat is None else str(sys_plat)
+    if plat != "darwin":
+        return False
+    if mac_ver is None and darwin_release is None:
+        try:
+            mac_ver = platform.mac_ver()[0]
+        except Exception:
+            mac_ver = ""
+        try:
+            darwin_release = platform.release()
+        except Exception:
+            darwin_release = ""
+    if mac_ver:
+        nums = [int(x) for x in re.findall(r"\d+", str(mac_ver))[:2]]
+        if nums:
+            return (nums[0], nums[1] if len(nums) > 1 else 0) < (14, 4)
+    if darwin_release:
+        nums = [int(x) for x in re.findall(r"\d+", str(darwin_release))[:2]]
+        if nums:
+            return (nums[0], nums[1] if len(nums) > 1 else 0) < (23, 4)
+    return False
+
+
+def pyside6_pip_spec(sys_plat=None, darwin_release=None, mac_ver=None):
+    """Return 'PySide6<6.10' on macOS < 14.4, else 'PySide6'."""
+    if is_macos_below_14_4(sys_plat=sys_plat, darwin_release=darwin_release, mac_ver=mac_ver):
+        return "PySide6<6.10"
+    return "PySide6"
 
 _POSIX_VER_RE = re.compile(r"python(\d+)\.(\d+)", re.IGNORECASE)
 _WIN_VER_RE = re.compile(r"[Pp]ython(\d)(\d{1,2})(?:[\\/]|$)")
@@ -120,7 +155,8 @@ def find_venv_python(src_dir):
 
 
 def missing_packages(names):
-    """Check package availability via find_spec without importing heavy modules."""
+    """Check package availability via find_spec without importing heavy modules.
+    On macOS < 14.4, also checks PySide6 wheel compatibility (< 6.10) to avoid #014 crash."""
     missing = []
     for name in names:
         try:
@@ -129,4 +165,13 @@ def missing_packages(names):
             spec = None
         if spec is None:
             missing.append(name)
+        elif name == "PySide6" and sys.platform == "darwin" and is_macos_below_14_4():
+            try:
+                import importlib.metadata as _im_meta
+                ver_s = _im_meta.version("PySide6")
+                nums = [int(x) for x in re.findall(r"\d+", ver_s)[:2]]
+                if nums and (nums[0], nums[1] if len(nums) > 1 else 0) >= (6, 10):
+                    missing.append(name)
+            except Exception:
+                pass
     return missing

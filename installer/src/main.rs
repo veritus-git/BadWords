@@ -199,6 +199,8 @@ fn run_headless_cli(args: &[String]) -> eframe::Result<()> {
 
     let create_dt = !args.iter().any(|a| a == "--no-desktop-shortcut");
     let create_menu = !args.iter().any(|a| a == "--no-menu-shortcut");
+    let skip_models = args.iter().any(|a| a == "--skip-models");
+    let skip_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(skip_models));
 
     let dev_branch = if let Some(idx) = args.iter().position(|a| a == "--branch") {
         if idx + 1 < args.len() {
@@ -227,17 +229,17 @@ fn run_headless_cli(args: &[String]) -> eframe::Result<()> {
         engine::run_uninstall(target_dir, false, tx);
     } else if args.iter().any(|a| a == "--repair") {
         println!("[CLI] Running headless repair on: {}", target_dir.display());
-        engine::run_repair(target_dir, target_ver, tx);
+        engine::run_repair_with_options(target_dir, target_ver, skip_models, skip_flag, tx);
     } else if args.iter().any(|a| a == "--reset") {
         println!("[CLI] Running headless reset on: {}", target_dir.display());
         let old_dir = os::detect_existing_install();
         engine::run_reset(target_dir, old_dir, create_dt, create_menu, target_ver, tx);
     } else if let Some(br) = dev_branch {
         println!("[CLI] Running headless developer install (branch: {}) to: {}", br, target_dir.display());
-        engine::run_dev_install(target_dir, create_dt, create_menu, Some(br), tx);
+        engine::run_dev_install_with_options(target_dir, create_dt, create_menu, Some(br), skip_models, skip_flag, tx);
     } else {
         println!("[CLI] Running headless install to: {}", target_dir.display());
-        engine::run_install(target_dir, create_dt, create_menu, target_ver, tx);
+        engine::run_install_with_options(target_dir, create_dt, create_menu, target_ver, skip_models, skip_flag, tx);
     }
 
     while let Ok(event) = rx.recv() {
@@ -447,6 +449,9 @@ struct InstallerApp {
     hardware_tier: engine::HardwareTier,
     scroll_to_selected_version: bool,
     scroll_to_selected_branch: bool,
+    predownload_active: bool,
+    skip_models_cli: bool,
+    skip_predownload: std::sync::Arc<std::sync::atomic::AtomicBool>,
     tx: Sender<IpcEvent>,
     rx: Receiver<IpcEvent>,
 }
@@ -523,6 +528,9 @@ impl InstallerApp {
             hardware_tier: engine::detect_hardware_tier(),
             scroll_to_selected_version: true,
             scroll_to_selected_branch: true,
+            predownload_active: false,
+            skip_models_cli: false,
+            skip_predownload: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             tx,
             rx,
         };
@@ -543,6 +551,7 @@ impl InstallerApp {
 
     fn new_with_args(args: &[String]) -> Self {
         let mut app = Self::new();
+        app.skip_models_cli = args.iter().any(|a| a == "--skip-models");
         if args.iter().any(|a| a == "--uninstall") {
             app.action = Some(InstallAction::Uninstall);
             let target = app.current_target_path();
@@ -795,22 +804,49 @@ impl InstallerApp {
         self.displayed_progress = 0.0;
         self.sub_progress = 0.0;
         self.displayed_sub_progress = 0.0;
+        self.predownload_active = false;
+        self.skip_predownload
+            .store(self.skip_models_cli, std::sync::atomic::Ordering::Relaxed);
         self.status_title = "Starting operation...".to_string();
         self.status_details = "Preparing tasks".to_string();
 
         let tx = self.tx.clone();
         let target = self.current_target_path();
+        let skip_flag = std::sync::Arc::clone(&self.skip_predownload);
+        let skip_models = self.skip_models_cli;
 
         match self.action {
             Some(InstallAction::InstallUpdate) => {
                 if self.is_dev_mode || self.selected_version.as_deref() == Some("LOCAL") {
-                    engine::run_dev_install(target, self.create_desktop_shortcut, self.create_start_menu_shortcut, self.selected_branch.clone(), tx);
+                    engine::run_dev_install_with_options(
+                        target,
+                        self.create_desktop_shortcut,
+                        self.create_start_menu_shortcut,
+                        self.selected_branch.clone(),
+                        skip_models,
+                        skip_flag,
+                        tx,
+                    );
                 } else {
-                    engine::run_install(target, self.create_desktop_shortcut, self.create_start_menu_shortcut, self.selected_version.clone(), tx);
+                    engine::run_install_with_options(
+                        target,
+                        self.create_desktop_shortcut,
+                        self.create_start_menu_shortcut,
+                        self.selected_version.clone(),
+                        skip_models,
+                        skip_flag,
+                        tx,
+                    );
                 }
             }
             Some(InstallAction::Repair) => {
-                engine::run_repair(target, self.selected_version.clone(), tx);
+                engine::run_repair_with_options(
+                    target,
+                    self.selected_version.clone(),
+                    skip_models,
+                    skip_flag,
+                    tx,
+                );
             }
             Some(InstallAction::Move) => {
                 let from_dir = self.detected_existing.clone().unwrap_or_else(os::default_install_dir);
@@ -1008,7 +1044,14 @@ impl eframe::App for InstallerApp {
                     level: "STEP".to_string(),
                     message: format!("{} - {} ({})", self.status_title, self.status_details, pct_str),
                 });
+            } else if event.event == "predownload_state" {
+                self.predownload_active = event
+                    .data
+                    .get("active")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
             } else if event.event == "complete" {
+                self.predownload_active = false;
                 self.progress = 1.0;
                 self.displayed_progress = 1.0;
                 self.sub_progress = 1.0;
@@ -2537,9 +2580,22 @@ impl eframe::App for InstallerApp {
                                                 }
 
                                                 Screen::Progress => {
-                                                    ui.add_enabled_ui(false, |ui| {
-                                                        let _ = ui.add_sized([100.0, 32.0], egui::Button::new(t.btn_cancel));
-                                                    });
+                                                    if self.predownload_active {
+                                                        let already_skipped = self
+                                                            .skip_predownload
+                                                            .load(std::sync::atomic::Ordering::Relaxed);
+                                                        ui.add_enabled_ui(!already_skipped, |ui| {
+                                                            if custom_button(ui, ctx, [215.0, 32.0], t.btn_skip_predownload) {
+                                                                self.skip_predownload
+                                                                    .store(true, std::sync::atomic::Ordering::Relaxed);
+                                                                self.predownload_active = false;
+                                                            }
+                                                        });
+                                                    } else {
+                                                        ui.add_enabled_ui(false, |ui| {
+                                                            let _ = ui.add_sized([100.0, 32.0], egui::Button::new(t.btn_cancel));
+                                                        });
+                                                    }
                                                 }
 
                                                 Screen::Complete => {

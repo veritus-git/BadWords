@@ -17,6 +17,7 @@ import os
 import platform
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import urllib.request
@@ -30,7 +31,9 @@ from startup.env_guard import (
     PIP_NAMES,
     SOFT_REQUIRED,
     find_venv_python,
+    is_macos_below_14_4,
     missing_packages,
+    pyside6_pip_spec,
 )
 from startup.fatal_dialog import show_fatal
 from startup.i18n_lite import t
@@ -51,6 +54,31 @@ def _hidden_sp_kwargs():
     return {}
 
 
+def _build_ssl_context():
+    """Build TLS context backed by certifi when installed (macOS/frozen-safe)."""
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
+def _maybe_nvidia_hardware():
+    """Zero-subprocess check for NVIDIA driver indicator on Windows/Linux."""
+    if sys.platform == "darwin":
+        return False
+    if sys.platform == "win32" or os.name == "nt":
+        sys32 = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+        return os.path.isfile(os.path.join(sys32, "nvcuda.dll")) or os.path.isfile(
+            r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe"
+        )
+    return (
+        os.path.exists("/dev/nvidia0")
+        or os.path.exists("/proc/driver/nvidia")
+        or os.path.exists("/usr/lib/wsl/lib/libcuda.so.1")
+    )
+
+
 def nvidia_driver_major():
     """Return installed NVIDIA driver major version, or None if unavailable/macOS."""
     if sys.platform == "darwin":
@@ -64,24 +92,30 @@ def nvidia_driver_major():
             if os.path.isfile(cand):
                 nvsmi = cand
                 break
-    if not nvsmi:
-        return None
-    try:
-        res = subprocess.run(
-            [nvsmi, "--query-gpu=driver_version", "--format=csv,noheader"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            **_hidden_sp_kwargs()
-        )
-        if res.returncode != 0 or not res.stdout:
-            return None
-        first_line = res.stdout.strip().splitlines()[0].strip()
-        m = re.search(r"(\d+)(?:\.\d+)?", first_line)
-        if m:
-            return int(m.group(1))
-    except Exception:
-        pass
+    if nvsmi:
+        try:
+            res = subprocess.run(
+                [nvsmi, "--query-gpu=driver_version", "--format=csv,noheader"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                **_hidden_sp_kwargs()
+            )
+            if res.returncode == 0 and res.stdout:
+                first_line = res.stdout.strip().splitlines()[0].strip()
+                m = re.search(r"(\d+)(?:\.\d+)?", first_line)
+                if m:
+                    return int(m.group(1))
+        except Exception:
+            pass
+    if os.name != "nt" and os.path.isfile("/proc/driver/nvidia/version"):
+        try:
+            with open("/proc/driver/nvidia/version", "r", encoding="utf-8", errors="ignore") as vf:
+                m = re.search(r"Kernel Module\s+(\d+)\.", vf.read())
+                if m:
+                    return int(m.group(1))
+        except Exception:
+            pass
     return None
 
 
@@ -91,16 +125,21 @@ def build_repair_command(venv_py, missing, driver_major=None):
         return None
     pkgs = []
     for name in missing:
-        pip_name = PIP_NAMES.get(name, name)
+        if name == "PySide6":
+            pip_name = pyside6_pip_spec()
+        else:
+            pip_name = PIP_NAMES.get(name, name)
         if pip_name not in pkgs:
             pkgs.append(pip_name)
     if (
-        "faster_whisper" in missing
-        and driver_major is not None
+        driver_major is not None
         and driver_major >= 525
         and sys.platform != "darwin"
+        and ("faster_whisper" in missing or "nvidia.cublas" in missing or "nvidia.cudnn" in missing)
     ):
-        pkgs.extend(["nvidia-cublas-cu12", "nvidia-cudnn-cu12"])
+        for nv_pkg in ("nvidia-cublas-cu12", "nvidia-cudnn-cu12"):
+            if nv_pkg not in pkgs:
+                pkgs.append(nv_pkg)
     if not pkgs:
         return None
     return [venv_py, "-m", "pip", "install", "--upgrade", "--disable-pip-version-check"] + pkgs
@@ -150,14 +189,15 @@ def estimate_repair_download_size(
 
 def has_internet(timeout=5):
     """Quick connectivity check to PyPI before attempting pip repair."""
+    ctx = _build_ssl_context()
     try:
         req = urllib.request.Request("https://pypi.org/simple/pip/", method="HEAD")
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
             return resp.getcode() < 500
     except Exception:
         try:
             req = urllib.request.Request("https://pypi.org/simple/pip/")
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
                 return resp.getcode() < 500
         except Exception:
             return False
@@ -490,12 +530,13 @@ def ensure_whisper_server_binary(src_dir):
         exe_name = "whisper-server"
 
     url = fallback
+    ssl_ctx = _build_ssl_context()
     try:
         req = urllib.request.Request(
             "https://api.github.com/repos/lemonade-sdk/whisper.cpp-rocm/releases/latest",
             headers={"User-Agent": "badwords-self-heal"},
         )
-        with urllib.request.urlopen(req, timeout=6) as resp:
+        with urllib.request.urlopen(req, timeout=6, context=ssl_ctx) as resp:
             import json
             rel = json.loads(resp.read().decode("utf-8"))
             for asset in rel.get("assets") or []:
@@ -510,7 +551,7 @@ def ensure_whisper_server_binary(src_dir):
     with tempfile.TemporaryDirectory() as tmp:
         arc = os.path.join(tmp, "wcpp.zip" if is_zip else "wcpp.tar.gz")
         req_dl = urllib.request.Request(url, headers={"User-Agent": "badwords-self-heal"})
-        with urllib.request.urlopen(req_dl, timeout=60) as resp:
+        with urllib.request.urlopen(req_dl, timeout=60, context=ssl_ctx) as resp:
             with open(arc, "wb") as out_f:
                 shutil.copyfileobj(resp, out_f)
         ext = os.path.join(tmp, "ext")
@@ -540,6 +581,53 @@ def ensure_whisper_server_binary(src_dir):
     return bool(_find_whisper_server(abs_src))
 
 
+def _run_wcpp_download_with_progress(abs_src, title, label, log_path):
+    """Download whisper-server with dark progress dialog when PySide6 is usable."""
+    try:
+        import PySide6.QtWidgets  # noqa: F401
+        from PySide6.QtCore import QThread, Signal
+        from PySide6.QtWidgets import QApplication
+
+        app = QApplication.instance()
+        if app is None:
+            app = QApplication(sys.argv if sys.argv else ["BadWords"])
+
+        class _WcppWorker(QThread):
+            finished_signal = Signal(bool, str)
+
+            def run(self):
+                try:
+                    ok = bool(ensure_whisper_server_binary(abs_src))
+                    self.finished_signal.emit(ok, "")
+                except Exception as exc:
+                    self.finished_signal.emit(False, str(exc))
+
+        dlg = build_dark_progress_dialog(title, label)
+        outcome = {"ok": False, "err": ""}
+        worker = _WcppWorker()
+
+        def _on_done(ok, err):
+            outcome["ok"] = bool(ok)
+            outcome["err"] = err or ""
+            dlg.accept()
+
+        worker.finished_signal.connect(_on_done)
+        worker.start()
+        dlg.exec()
+        worker.wait()
+        if outcome["err"]:
+            _append_log(log_path, "\n[SelfHeal whisper-server] " + outcome["err"] + "\n")
+        return bool(outcome["ok"]), outcome["err"]
+    except Exception:
+        try:
+            ok = bool(ensure_whisper_server_binary(abs_src))
+            return ok, ""
+        except Exception as exc:
+            err = str(exc)
+            _append_log(log_path, "\n[SelfHeal whisper-server] " + err + "\n")
+            return False, err
+
+
 def ensure_components(src_dir):
     """Check core packages and repair missing ones only with explicit user consent."""
     import importlib.util
@@ -559,9 +647,18 @@ def ensure_components(src_dir):
         else [pkg for pkg in FASTER_WHISPER_REQUIRED if importlib.util.find_spec(pkg) is None]
     )
 
+    nv_missing = []
+    if _maybe_nvidia_hardware():
+        for nv_mod in ("nvidia.cublas", "nvidia.cudnn"):
+            try:
+                if importlib.util.find_spec(nv_mod) is None:
+                    nv_missing.append(nv_mod)
+            except Exception:
+                nv_missing.append(nv_mod)
+
     # Fast path: skip GPU driver probing (nvidia-smi) before BootSplash when all required
     # Python packages are present and either whisper-server exists or machine is not VulkanGpu.
-    if not hard_missing and not soft_missing and not fw_missing:
+    if not hard_missing and not soft_missing and not fw_missing and not nv_missing:
         if sys.platform == "darwin" or has_wcpp:
             return
         if not _has_vulkan_adapter():
@@ -573,10 +670,14 @@ def ensure_components(src_dir):
 
     needs_gpu_eval = bool(
         sys.platform != "darwin"
-        and ("faster_whisper" in soft_missing or not has_wcpp)
+        and ("faster_whisper" in soft_missing or bool(nv_missing) or not has_wcpp)
     )
     drv_major = nvidia_driver_major() if needs_gpu_eval else None
     has_nvidia_cuda = bool(drv_major is not None and drv_major >= 525 and sys.platform != "darwin")
+    if has_nvidia_cuda:
+        for nv_mod in nv_missing:
+            if nv_mod not in soft_missing:
+                soft_missing.append(nv_mod)
 
     # Download whisper-server ONLY on modern dedicated VulkanGpu (>= 6 GB VRAM), NEVER on StandardCpu!
     wcpp_missing = (
@@ -678,9 +779,18 @@ def ensure_components(src_dir):
             sys.exit(EXIT_FATAL_REPORTED)
         return
 
+    log_path = primary_log_hint(abs_src)
+    if "PySide6" in all_missing and sys.platform == "darwin" and is_macos_below_14_4():
+        try:
+            subprocess.run(
+                [venv_py, "-m", "pip", "uninstall", "-y", "PySide6", "PySide6-Essentials", "PySide6-Addons", "shiboken6"],
+                capture_output=True, text=True, **_hidden_sp_kwargs()
+            )
+        except Exception:
+            pass
+
     cmd = build_repair_command(venv_py, all_missing, driver_major=drv_major) if all_missing else None
     if cmd:
-        log_path = primary_log_hint(abs_src)
         progress_label = t("heal_progress", src_dir=abs_src)
         code, out = _run_pip_repair(cmd, title, progress_label, log_path)
         if code != 0:
@@ -689,10 +799,19 @@ def ensure_components(src_dir):
             sys.exit(EXIT_FATAL_REPORTED)
 
     if wcpp_missing:
-        try:
-            ensure_whisper_server_binary(abs_src)
-        except Exception as exc:
-            _append_log(primary_log_hint(abs_src), f"\n[SelfHeal whisper-server] {exc}\n")
+        wcpp_label = "Downloading whisper-server Vulkan runtime..."
+        wcpp_ok, wcpp_err = _run_wcpp_download_with_progress(abs_src, title, wcpp_label, log_path)
+        if not wcpp_ok:
+            warn_msg = "Could not download whisper-server Vulkan runtime. Continuing in CPU mode."
+            if wcpp_err:
+                warn_msg = warn_msg + "\n\n" + wcpp_err
+            show_message(title, warn_msg, error=True)
+            if not cmd:
+                # Never restart in a loop when only external whisper-server download failed
+                return
+
+    if not cmd:
+        return
 
     if is_in_resolve_process():
         show_message(title, t("heal_done_resolve", src_dir=abs_src), error=False)

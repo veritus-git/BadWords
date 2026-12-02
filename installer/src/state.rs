@@ -76,3 +76,12 @@ pub fn emit_complete(sender: &EventSender, action: &str, success: bool, message:
         }),
     });
 }
+
+pub fn emit_predownload_state(sender: &EventSender, active: bool) {
+    let _ = sender.send(IpcEvent {
+        event: "predownload_state".to_string(),
+        data: serde_json::json!({
+            "active": active
+        }),
+    });
+}

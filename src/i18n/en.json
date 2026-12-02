@@ -695,5 +695,7 @@
   "tt_audio_output_device": "Choose which speakers or headphones play BadWords preview audio. Auto switches automatically when you plug in new devices.",
   "msg_low_ram_for_model": "Not enough free RAM ({avail_gb} GB available) to load Whisper model '{model}' safely. Close other heavy apps (such as browsers or DaVinci Resolve timelines) or choose a lighter model (Small / Medium) in Settings -> AI Engine.",
   "banner_ai_cpu_only_warning": "CPU mode keeps full Large v3 accuracy, but transcription is significantly slower and not recommended for long recordings. For faster processing on CPU, you can manually pick a lighter model above (e.g. Small or Medium).",
-  "status_downloading_cpu_fallback_model": "Downloading fallback CPU model..."
+  "status_downloading_cpu_fallback_model": "Downloading fallback CPU model...",
+  "status_model_downloaded_local": "Downloaded locally",
+  "status_model_needs_download": "Requires internet connection to download on next analysis (~{size})"
 }
