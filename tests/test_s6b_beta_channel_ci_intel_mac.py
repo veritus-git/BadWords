@@ -270,6 +270,12 @@ class TestS6BCiWebsiteProtectionAndBootstraps(unittest.TestCase):
         self.assertIn("github.event.release.prerelease != true", sync_wf)
         self.assertIn("!contains(github.event.release.tag_name, '-')", sync_wf)
 
+        inst_test_wf = (ROOT / ".github/workflows/installer_test.yml").read_text(encoding="utf-8")
+        self.assertIn("concurrency:", inst_test_wf)
+        self.assertIn("libegl1", inst_test_wf)
+        self.assertIn("libgl1", inst_test_wf)
+        self.assertIn("PySide6.QtCore, PySide6.QtWidgets", inst_test_wf)
+
     def test_bootstrap_scripts_ascii_prerelease_filter_and_syntax(self):
         win_bytes = (ROOT / "setupfiles/windows-setup.ps1").read_bytes()
         self.assertFalse(win_bytes.startswith(b"\xef\xbb\xbf"), "windows-setup.ps1 must NOT have UTF-8 BOM")

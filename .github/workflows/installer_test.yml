@@ -21,6 +21,10 @@ on:
       - '.github/workflows/installer_test.yml'
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test-installer-matrix:
     name: Test on ${{ matrix.os_name }}
@@ -64,7 +68,7 @@ jobs:
             printf "nameserver 1.1.1.1\nnameserver 8.8.8.8\n" | sudo tee /etc/resolv.conf
           fi
           for i in 1 2 3 4 5; do sudo apt-get update && break || sleep 4; done
-          sudo apt-get install -y --fix-missing ffmpeg xz-utils libxkbcommon-dev libx11-dev libasound2-dev libudev-dev libfontconfig1-dev libdbus-1-dev desktop-file-utils
+          sudo apt-get install -y --fix-missing ffmpeg xz-utils libxkbcommon-dev libxkbcommon-x11-0 libx11-dev libasound2-dev libudev-dev libfontconfig1-dev libdbus-1-dev libegl1 libgl1 libopengl0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xfixes0 libxcb-xinerama0 desktop-file-utils
 
       - name: Install System Dependencies (macOS)
         if: runner.os == 'macOS'
@@ -151,7 +155,7 @@ jobs:
             WCPP_BIN="$TEST_DIR/bin/whisper_cpp/whisper-server"
           fi
 
-          QT_QPA_PLATFORM=offscreen "$VENV_PY" -c "import PySide6.QtCore, numpy, onnxruntime, anyascii, num2words, huggingface_hub, pypdf, certifi; print('CI VERIFICATION: Core UI & ASR v2 dependencies loaded successfully!')"
+          QT_QPA_PLATFORM=offscreen "$VENV_PY" -c "import PySide6.QtCore, PySide6.QtWidgets, numpy, onnxruntime, anyascii, num2words, huggingface_hub, pypdf, certifi; print('CI VERIFICATION: Core UI & ASR v2 dependencies loaded successfully!')"
 
           if [ "${{ runner.os }}" = "macOS" ] && [ "$(uname -m)" = "arm64" ]; then
             "$VENV_PY" -c "import mlx, mlx_whisper; print('CI VERIFICATION: Apple Silicon MLX backend loaded!')"
@@ -247,7 +251,7 @@ jobs:
             printf "nameserver 1.1.1.1\nnameserver 8.8.8.8\n" | sudo tee /etc/resolv.conf
           fi
           for i in 1 2 3 4 5; do sudo apt-get update && break || sleep 4; done
-          sudo apt-get install -y --fix-missing ffmpeg xz-utils desktop-file-utils
+          sudo apt-get install -y --fix-missing ffmpeg xz-utils libxkbcommon-x11-0 libegl1 libgl1 libopengl0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xfixes0 libxcb-xinerama0 desktop-file-utils
 
       - name: Install System Dependencies (macOS)
         if: runner.os == 'macOS'
@@ -313,7 +317,7 @@ jobs:
             WCPP_BIN="$TEST_DIR/bin/whisper_cpp/whisper-server"
           fi
 
-          QT_QPA_PLATFORM=offscreen "$VENV_PY" -c "import PySide6.QtCore, numpy, onnxruntime, anyascii, num2words, huggingface_hub, pypdf, certifi; print('CI VERIFICATION: Core UI & ASR v2 dependencies loaded successfully!')"
+          QT_QPA_PLATFORM=offscreen "$VENV_PY" -c "import PySide6.QtCore, PySide6.QtWidgets, numpy, onnxruntime, anyascii, num2words, huggingface_hub, pypdf, certifi; print('CI VERIFICATION: Core UI & ASR v2 dependencies loaded successfully!')"
 
           if [ "${{ runner.os }}" = "macOS" ] && [ "$(uname -m)" = "arm64" ]; then
             "$VENV_PY" -c "import mlx, mlx_whisper; print('CI VERIFICATION: Apple Silicon MLX backend loaded!')"

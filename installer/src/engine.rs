@@ -3069,6 +3069,15 @@ fn is_macos_symbol_error_text(err_text: &str) -> bool {
         || low.contains("which is newer than running os")
 }
 
+fn is_linux_shared_lib_error_text(err_text: &str) -> bool {
+    let low = err_text.to_lowercase();
+    low.contains("cannot open shared object file")
+        || low.contains("libegl.so")
+        || low.contains("libgl.so")
+        || low.contains("libopengl.so")
+        || low.contains("libxkbcommon")
+}
+
 fn probe_pyside6_widgets_real(v_py: &Path) -> Result<(), String> {
     match os::create_hidden_command(v_py)
         .env("QT_QPA_PLATFORM", "offscreen")
@@ -3184,6 +3193,17 @@ fn ensure_pyside6_with_fallback(
                 sender,
             );
             probe_pyside6_widgets_real(v_py).is_ok()
+        }
+        Err(err_text) if cfg!(target_os = "linux") && is_linux_shared_lib_error_text(&err_text) => {
+            emit_log(
+                sender,
+                "ERROR",
+                &format!(
+                    "Missing Linux OS GUI runtime library while loading PySide6 ({}). Install desktop OpenGL/EGL packages (e.g. Debian/Ubuntu: sudo apt install libegl1 libgl1 libopengl0 libxkbcommon-x11-0).",
+                    err_text.lines().next().unwrap_or("shared library missing")
+                ),
+            );
+            false
         }
         Err(err_text) => {
             emit_log(sender, "ERROR", &format!("PySide6 probe failed: {}", err_text));
@@ -3660,21 +3680,44 @@ fn setup_python_environment(
         }
 
         if !missing.is_empty() {
-            emit_log(
-                sender,
-                "ERROR",
-                &format!(
-                    "Network error: Failed to download and verify required packages: {}. Please check your internet connection.",
-                    missing.join(", ")
-                ),
-            );
-            emit_progress_sub(
-                sender,
-                90,
-                0,
-                "Package verification failed",
-                "Network error: missing required libraries",
-            );
+            let linux_so_err = if cfg!(target_os = "linux") && missing.iter().any(|m| m.starts_with("PySide6")) {
+                probe_pyside6_widgets_real(&v_py).err().filter(|e| is_linux_shared_lib_error_text(e))
+            } else {
+                None
+            };
+            if let Some(so_err) = linux_so_err {
+                emit_log(
+                    sender,
+                    "ERROR",
+                    &format!(
+                        "Missing Linux system GUI runtime library for PySide6 ({}). Install desktop OpenGL/EGL packages (Debian/Ubuntu: sudo apt install libegl1 libgl1 libopengl0 libxkbcommon-x11-0).",
+                        so_err.lines().next().unwrap_or("shared library missing")
+                    ),
+                );
+                emit_progress_sub(
+                    sender,
+                    90,
+                    0,
+                    "System GUI library missing",
+                    "Install libegl1 / libgl1 on Linux and retry",
+                );
+            } else {
+                emit_log(
+                    sender,
+                    "ERROR",
+                    &format!(
+                        "Network error: Failed to download and verify required packages: {}. Please check your internet connection.",
+                        missing.join(", ")
+                    ),
+                );
+                emit_progress_sub(
+                    sender,
+                    90,
+                    0,
+                    "Package verification failed",
+                    "Network error: missing required libraries",
+                );
+            }
             return false;
         }
 
@@ -6208,5 +6251,18 @@ GPU1:
             classify_macos_hardware_tier("x86_64", "Apple M2", true),
             HardwareTier::AppleSilicon
         );
+    }
+
+    #[test]
+    fn test_s6b_linux_shared_lib_error_classification() {
+        assert!(is_linux_shared_lib_error_text(
+            "ImportError: libEGL.so.1: cannot open shared object file: No such file or directory"
+        ));
+        assert!(is_linux_shared_lib_error_text(
+            "libGL.so.1: cannot open shared object file"
+        ));
+        assert!(!is_linux_shared_lib_error_text(
+            "No module named 'PySide6'"
+        ));
     }
 }
