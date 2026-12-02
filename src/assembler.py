@@ -728,7 +728,8 @@ def assemble_via_drt(resolve_handler, original_tl_name, ops,
     import time
 
     if not temp_dir:
-        temp_dir = resolve_handler.os_doc.get_temp_folder() if hasattr(resolve_handler, 'os_doc') else '/tmp'
+        from osdoc import get_resolve_exchange_temp_dir
+        temp_dir = get_resolve_exchange_temp_dir(getattr(resolve_handler, 'os_doc', None), resolve_handler) if hasattr(resolve_handler, 'os_doc') else '/tmp'
     os.makedirs(temp_dir, exist_ok=True)
 
     safe_name = "".join(c for c in new_tl_name if c.isalnum() or c in '_- ')

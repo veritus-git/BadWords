@@ -329,6 +329,10 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         # ── CSD: remove native frame, enable translucency ──────────────────
         self.frameless_init(is_popup=False)
 
+        self._is_closing         = False
+        self._ref_worker         = None
+        self._timeline_worker    = None
+        self._track_worker       = None
         self.engine              = engine
         self.resolve_handler     = resolve_handler
         self.autosave_manager    = AutoSaveManager(self.engine, self.engine.os_doc.get_autosave_dir())
@@ -2236,7 +2240,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 tl_name = self._transcription_source.get("timeline_name")
                 if tl_name and (not xml_path or not os.path.exists(xml_path)):
                     try:
-                        temp_dir = self.engine.os_doc.get_temp_folder()
+                        from osdoc import get_resolve_exchange_temp_dir
+                        temp_dir = get_resolve_exchange_temp_dir(self.engine.os_doc, self.resolve_handler)
                         safe_name = "".join(c for c in tl_name if c.isalnum() or c in '_- ')
                         cand_xml = os.path.join(temp_dir, f"bws_source_{safe_name.replace(' ', '_')}.xml")
                         if self.resolve_handler.export_timeline_xml(tl_name, cand_xml):
@@ -2443,13 +2448,20 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         """Cancels a background QThread without blocking the GUI thread on .wait()."""
         if worker is None:
             return
-        for sig_name in ("ready", "proxy_ready", "proxy_failed", "progress", "status", "chunk_ready", "finished_ok", "error"):
-            sig = getattr(worker, sig_name, None)
-            if sig is not None:
-                try:
-                    sig.disconnect()
-                except Exception:
-                    pass
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            for sig_name in (
+                "ready", "proxy_ready", "proxy_failed", "progress", "status",
+                "chunk_ready", "finished_ok", "error", "done", "data_ready",
+                "finished_success", "finished_error", "status_updated",
+            ):
+                sig = getattr(worker, sig_name, None)
+                if sig is not None:
+                    try:
+                        sig.disconnect()
+                    except Exception:
+                        pass
         try:
             if hasattr(worker, "cancel"):
                 worker.cancel()
@@ -2981,9 +2993,13 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
     def _refresh_davinci_connection(self):
         """Attempts to reconnect to DaVinci Resolve asynchronously and update all badges/combos."""
+        if getattr(self, '_is_closing', False):
+            return
         from PySide6.QtCore import QThread
 
         if getattr(self, '_refreshing_connection', False):
+            return
+        if getattr(self, '_ref_worker', None) and self._ref_worker.isRunning():
             return
         self._refreshing_connection = True
 
@@ -2996,6 +3012,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 self._engine = engine
 
             def run(self):
+                if self.isInterruptionRequested():
+                    return
                 try:
                     rh = getattr(self._engine, 'resolve_handler', None)
                     if rh:
@@ -3007,9 +3025,11 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
         def _on_done():
             self._refreshing_connection = False
+            if getattr(self, '_is_closing', False):
+                return
             for btn in (getattr(self, 'btn_ref_source_0', None), getattr(self, 'btn_ref_source_1', None)):
                 if btn: btn.setEnabled(True)
-            self._populate_timeline_track_combos()
+            self._populate_timeline_track_combos(should_refresh=False)
             if hasattr(self, 'header_source_0') and self.header_source_0:
                 self.header_source_0.update_status()
             if hasattr(self, 'header_source_1') and self.header_source_1:
@@ -3026,14 +3046,20 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         self._ref_worker.finished.connect(_on_done)
         self._ref_worker.start()
 
-    def _populate_timeline_track_combos(self, *_args):
+    def _populate_timeline_track_combos(self, *_args, should_refresh: bool = None):
         """
         Queries the Resolve API for all timelines in the current project and
         populates both timeline dropdowns (combo_tl_0 / combo_tl_1) asynchronously.
         Guarantees zero UI lag / freezing on Windows.
         """
-        refresh_resolve = not bool(getattr(self, '_startup_skip_resolve_refresh', False))
+        if getattr(self, '_is_closing', False):
+            return
+        skip_startup = bool(getattr(self, '_startup_skip_resolve_refresh', False))
         self._startup_skip_resolve_refresh = False
+        if should_refresh is None:
+            refresh_resolve = not skip_startup
+        else:
+            refresh_resolve = bool(should_refresh)
         if getattr(self, 'current_source_type', 'resolve') == 'file':
             return
 
@@ -3055,6 +3081,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
             def run(self):
                 try:
+                    if self.isInterruptionRequested():
+                        return
                     rh = getattr(self._engine, 'resolve_handler', None)
                     os_doc = getattr(self._engine, 'os_doc', None)
                     if not rh:
@@ -3068,34 +3096,41 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
                     # Always refresh Resolve context on explicit Refresh (re-scans Bridge mailbox & pings active Bridge)
                     # so starting BadWords Bridge after BadWords connects immediately on Refresh, while avoiding a
-                    # redundant second ping milliseconds after InitThread on startup.
+                    # redundant second ping milliseconds after InitThread or _RefWorker.
                     refreshed_now = False
                     if self._should_refresh or not getattr(rh, '_initial_connect_done', False):
                         rh.refresh_context(silent=True)
                         refreshed_now = True
 
+                    if self.isInterruptionRequested():
+                        return
+
                     if not rh.is_connected():
                         self.data_ready.emit([], "", {})
                         return
 
-                    if refreshed_now and getattr(rh, 'backend', None) == 'bridge':
+                    if getattr(rh, 'backend', None) == 'bridge' and (refreshed_now or not self._should_refresh):
                         tls = list(getattr(rh, 'bridge_timelines', None) or [])
                         cur_tl = str(getattr(rh, 'bridge_timeline_name', '') or "")
                     else:
                         tls = rh.get_all_timelines() or []
                         cur_tl = rh.get_current_timeline_name() or ""
                     tracks_map = {}
-                    if tls:
+                    if tls and not self.isInterruptionRequested():
                         init_tl = cur_tl if (cur_tl and cur_tl in tls) else tls[0]
                         tracks_map[init_tl] = rh.get_audio_tracks(init_tl) or []
 
-                    self.data_ready.emit(tls, cur_tl, tracks_map)
+                    if not self.isInterruptionRequested():
+                        self.data_ready.emit(tls, cur_tl, tracks_map)
                 except Exception:
-                    self.data_ready.emit([], "", {})
+                    if not self.isInterruptionRequested():
+                        self.data_ready.emit([], "", {})
 
         self._timeline_worker = _TimelineWorker(self.engine, should_refresh=refresh_resolve)
 
         def _on_timelines_ready(timelines, current_tl_name, tracks_map):
+            if getattr(self, '_is_closing', False):
+                return
             try:
                 no_tl_label = self.txt("msg_no_timelines_detected")
 
@@ -3160,6 +3195,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 log_error(f"_populate_timeline_track_combos ready error: {e}")
 
         def _on_worker_finished():
+            if getattr(self, '_is_closing', False):
+                return
             for btn in (getattr(self, 'btn_ref_tl0', None), getattr(self, 'btn_ref_tl1', None)):
                 if btn: btn.setEnabled(True)
 
@@ -3183,6 +3220,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         Updates *track_combo* with audio tracks for *tl_name* asynchronously, and optionally
         mirrors the selection to *mirror_tl_combo*.
         """
+        if getattr(self, '_is_closing', False):
+            return
         try:
             if tl_name == self.txt("msg_no_timelines_detected"):
                 return
@@ -3198,6 +3237,11 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                     self._apply_audio_tracks_to_combo(tl_name, cached_tracks, other_track_combo)
             else:
                 from PySide6.QtCore import QThread, Signal
+                prev_tw = getattr(self, '_track_worker', None)
+                if prev_tw is not None:
+                    self._retire_background_worker(prev_tw)
+                    self._track_worker = None
+
                 class _TrackWorker(QThread):
                     done = Signal(str, list)
                     def __init__(self, handler, name):
@@ -3205,20 +3249,25 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                         self.h = handler
                         self.name = name
                     def run(self):
+                        if self.isInterruptionRequested():
+                            return
                         try:
                             res = self.h.get_audio_tracks(self.name) or []
-                            self.done.emit(self.name, res)
+                            if not self.isInterruptionRequested():
+                                self.done.emit(self.name, res)
                         except Exception:
-                            self.done.emit(self.name, [])
+                            if not self.isInterruptionRequested():
+                                self.done.emit(self.name, [])
 
-                worker = _TrackWorker(rh, tl_name)
+                self._track_worker = _TrackWorker(rh, tl_name)
                 def _on_track_done(name, tr):
+                    if getattr(self, '_is_closing', False):
+                        return
                     self._apply_audio_tracks_to_combo(name, tr, track_combo)
                     if other_track_combo:
                         self._apply_audio_tracks_to_combo(name, tr, other_track_combo)
-                worker.done.connect(_on_track_done)
-                worker.start()
-                self._track_query_worker = worker
+                self._track_worker.done.connect(_on_track_done)
+                self._track_worker.start()
 
             # Mirror the timeline selection to the other page's dropdown
             if mirror_tl_combo is not None:
@@ -5086,7 +5135,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             return
 
         import time
-        temp_dir = self.engine.os_doc.get_temp_folder()
+        from osdoc import get_resolve_exchange_temp_dir
+        temp_dir = get_resolve_exchange_temp_dir(self.engine.os_doc, getattr(self.engine, 'resolve_handler', None))
         os.makedirs(temp_dir, exist_ok=True)
         unique_id = f"BW_tl_proxy_{os.getpid()}_{int(time.time())}"
 
@@ -6454,7 +6504,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 except Exception:
                     pass
 
-            # Cancel any active engine subprocesses (fw_downloader / fw_runner / whisper-server) first
+            # Cancel any active engine subprocesses and Resolve Bridge polls first
             if hasattr(self, 'engine') and self.engine is not None:
                 _cancel_eng = getattr(self.engine, 'request_cancel_analysis', None)
                 if callable(_cancel_eng):
@@ -6462,11 +6512,40 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                         _cancel_eng()
                     except Exception:
                         pass
+                _rh_close = getattr(self.engine, 'resolve_handler', None)
+                _bc_close = getattr(_rh_close, 'bridge_client', None) if _rh_close is not None else None
+                if _bc_close is not None and hasattr(_bc_close, 'request_cancel'):
+                    try:
+                        _bc_close.request_cancel()
+                    except Exception:
+                        pass
 
-            # Cleanly cancel and join background QThreads so Qt never aborts on teardown (0xC0000409)
+            # Disconnect worker signals BEFORE joining so _RefWorker cannot spawn _TimelineWorker mid-shutdown
+            import warnings
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
+                for _w_attr, _sig_names in (
+                    ('_ref_worker', ('finished',)),
+                    ('_timeline_worker', ('data_ready', 'finished')),
+                    ('_track_worker', ('done', 'finished')),
+                ):
+                    _w_obj = getattr(self, _w_attr, None)
+                    if _w_obj is not None:
+                        for _sn in _sig_names:
+                            _sig_obj = getattr(_w_obj, _sn, None)
+                            if _sig_obj is not None:
+                                try:
+                                    _sig_obj.disconnect()
+                                except Exception:
+                                    pass
+
+            # Cleanly cancel and join background QThreads so Qt never aborts on teardown (0xC0000409 / SIGABRT)
+            # INVARIANT: _ref_worker must be joined BEFORE _timeline_worker.
             for _th_attr in (
                 '_analysis_worker', '_proxy_worker', '_clips_probe_worker',
-                '_resolve_proxy_worker', '_timeline_worker', '_ref_worker', '_assembly_thread'
+                '_resolve_proxy_worker', '_ref_worker', '_timeline_worker',
+                '_track_worker', '_analyze_thread', '_sbs_thread',
+                '_import_worker', '_silence_detect_worker', '_assembly_thread',
             ):
                 _th = getattr(self, _th_attr, None)
                 if _th is not None:
@@ -6480,6 +6559,24 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                                 _th.wait(300)
                     except Exception:
                         pass
+                    setattr(self, _th_attr, None)
+
+            _ut = getattr(self, '_update_thread', None)
+            if _ut is not None:
+                try:
+                    if _ut.isRunning():
+                        _ut.requestInterruption()
+                        if not _ut.wait(300):
+                            pool = getattr(BadWordsGUI, '_detached_bg_threads', None)
+                            if pool is None:
+                                pool = []
+                                BadWordsGUI._detached_bg_threads = pool
+                            _ut.setParent(None)
+                            pool.append(_ut)
+                            _ut.finished.connect(lambda t=_ut, p=pool: p.remove(t) if t in p else None)
+                except Exception:
+                    pass
+                self._update_thread = None
 
             for _rw in list(getattr(self, '_retiring_workers', []) or []):
                 try:
@@ -6497,6 +6594,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
             if getattr(self, '_settings_dialog', None) is not None:
                 try:
+                    if hasattr(self._settings_dialog, '_stop_background_tasks'):
+                        self._settings_dialog._stop_background_tasks()
                     self._settings_dialog.hide()
                     self._settings_dialog.deleteLater()
                 except Exception:

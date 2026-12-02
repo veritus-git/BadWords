@@ -297,6 +297,22 @@ local function get_all_mailbox_dirs()
         end
     end
 
+    local script_dir = get_script_dir()
+    local env_home = os.getenv("HOME") or ""
+    local is_mas_sandbox = (platform == "OSX") and (
+        (script_dir and script_dir:find("/Library/Containers/", 1, true) ~= nil)
+        or env_home:find("/Library/Containers/", 1, true) ~= nil
+    )
+
+    if is_mas_sandbox then
+        if script_dir then
+            add(script_dir .. sep .. "bridge")
+        end
+        if env_home ~= "" then
+            add(env_home .. "/Library/Application Support/BadWords/bridge")
+        end
+    end
+
     if SHORT_INSTALL_DIR and SHORT_INSTALL_DIR ~= "" and not SHORT_INSTALL_DIR:find("^__") then
         add(SHORT_INSTALL_DIR .. sep .. "bridge")
         add(SHORT_INSTALL_DIR .. sep .. ".." .. sep .. "bridge")
@@ -307,7 +323,6 @@ local function get_all_mailbox_dirs()
         add(INSTALL_DIR .. sep .. ".." .. sep .. "bridge")
     end
 
-    local script_dir = get_script_dir()
     if script_dir then
         add(script_dir .. sep .. "bridge")
     end
@@ -316,19 +331,26 @@ local function get_all_mailbox_dirs()
         add((os.getenv("LOCALAPPDATA") or "") .. "\\BadWords\\bridge")
         add([[C:\ProgramData\BadWords\bridge]])
     elseif platform == "OSX" then
-        add((os.getenv("HOME") or "") .. "/Library/Application Support/BadWords/bridge")
+        add(env_home .. "/Library/Application Support/BadWords/bridge")
     else
-        local xdg = os.getenv("XDG_DATA_HOME") or ((os.getenv("HOME") or "") .. "/.local/share")
+        local xdg = os.getenv("XDG_DATA_HOME") or (env_home .. "/.local/share")
         add(xdg .. "/BadWords/bridge")
     end
 
-    return dirs
+    return dirs, is_mas_sandbox
 end
 
-local all_mailbox_dirs = get_all_mailbox_dirs()
+local all_mailbox_dirs, is_mas_sandbox = get_all_mailbox_dirs()
 local mailbox_dir = all_mailbox_dirs[1] or (INSTALL_DIR .. sep .. "bridge")
 local request_file = mailbox_dir .. sep .. "request.lua"
-local fallback_request_file = ((platform == "Windows") and ((os.getenv("LOCALAPPDATA") or "") .. "\\BadWords\\bridge\\request.lua") or ((os.getenv("HOME") or "") .. "/.local/share/BadWords/bridge/request.lua"))
+local fallback_request_file
+if platform == "Windows" then
+    fallback_request_file = (os.getenv("LOCALAPPDATA") or "") .. "\\BadWords\\bridge\\request.lua"
+elseif platform == "OSX" then
+    fallback_request_file = (os.getenv("HOME") or "") .. "/Library/Application Support/BadWords/bridge/request.lua"
+else
+    fallback_request_file = (os.getenv("XDG_DATA_HOME") or ((os.getenv("HOME") or "") .. "/.local/share")) .. "/BadWords/bridge/request.lua"
+end
 
 local fu = rawget(_G, "fusion") or rawget(_G, "fu")
 if fu == nil then
@@ -348,26 +370,28 @@ end
 -- ---------------------------------------------------------------------------
 local function bridge_write(key, value)
     if not fu then return false end
-    for _ = 1, 5 do
+    for _ = 1, 3 do
         local ok, saved = pcall(function()
             fu:SetPrefs(key, value)
             return fu:SavePrefs()
         end)
-        if ok and saved then return true end
-        bmd.wait(0.05)
+        -- fu:SavePrefs() returns nil (not true) on success in DaVinci Resolve
+        if ok and saved ~= false then return true end
+        bmd.wait(0.03)
     end
     return false
 end
 
 local function bridge_ack(id)
     if not fu then return false end
-    for _ = 1, 5 do
+    for _ = 1, 3 do
         local ok, saved = pcall(function()
             fu:SetPrefs("Global.BadWordsBridge.Ack", id)
             return fu:SavePrefs()
         end)
-        if ok and saved then return true end
-        bmd.wait(0.05)
+        -- fu:SavePrefs() returns nil (not true) on success in DaVinci Resolve
+        if ok and saved ~= false then return true end
+        bmd.wait(0.03)
     end
     return false
 end
@@ -380,14 +404,15 @@ local function bridge_respond(id, body_table)
         return string.format("\\u%04x", 0xE000 + c:byte())
     end)
     local resp_str = id .. ":" .. base64_encode(safe)
-    for _ = 1, 5 do
+    for _ = 1, 3 do
         local ok, saved = pcall(function()
             fu:SetPrefs("Global.BadWordsBridge.Ack", id)
             fu:SetPrefs("Global.BadWordsBridge.Response", resp_str)
             return fu:SavePrefs()
         end)
-        if ok and saved then return true end
-        bmd.wait(0.05)
+        -- fu:SavePrefs() returns nil (not true) on success in DaVinci Resolve
+        if ok and saved ~= false then return true end
+        bmd.wait(0.03)
     end
     return false
 end
@@ -1107,7 +1132,6 @@ local function queue_and_start_video_proxy_render(proj, req)
                         ExportAudio = false, -- Video-only from Resolve; ResolveTimelineProxyWorker muxes the exact selected-tracks WAV via FFmpeg
                         ExportVideo = true,
                         SelectAllFrames = true,
-                        ReplaceExistingFilesInPlace = true,
                     }
                     if use_scaled then
                         r_settings.FormatWidth = 640
@@ -2100,22 +2124,29 @@ pcall(function()
     bridge_instance_id = tostring(math.floor(c * 1000)) .. "_" .. tostring(r)
 end)
 
--- Combine startup status + instance token into a single Fusion SavePrefs call
+-- Combine startup status + instance token + active MailboxDir into a single Fusion SavePrefs call
 if fu then
-    for _ = 1, 5 do
+    for _ = 1, 3 do
         local ok_s, saved_s = pcall(function()
             fu:SetPrefs("Global.BadWordsBridge.Instance", bridge_instance_id)
             fu:SetPrefs("Global.BadWordsBridge.Status", "Online")
+            fu:SetPrefs("Global.BadWordsBridge.MailboxDir", mailbox_dir)
             return fu:SavePrefs()
         end)
-        if ok_s and saved_s then break end
-        bmd.wait(0.05)
+        -- fu:SavePrefs() returns nil (not true) on success in DaVinci Resolve
+        if ok_s and saved_s ~= false then break end
+        bmd.wait(0.03)
     end
 end
 
 -- Signal bridge status to trigger QFileSystemWatcher immediately on BadWords app
+local env_home_for_status = os.getenv("HOME") or ""
 for _, d in ipairs(all_mailbox_dirs) do
-    if d and d ~= "" and not d:find("^__") then
+    local allow_write = (not is_mas_sandbox)
+        or (d == mailbox_dir)
+        or (d:find("/Library/Containers/", 1, true) ~= nil)
+        or (env_home_for_status ~= "" and d:sub(1, #env_home_for_status) == env_home_for_status)
+    if allow_write and d and d ~= "" and not d:find("^__") then
         pcall(function()
             if bmd and bmd.createdir and not bmd.direxists(d) then
                 bmd.createdir(d)
@@ -2179,15 +2210,15 @@ while not quitServer do
         end
 
         if ok and type(req) == "table" and type(req.id) == "string" then
-            -- Delete request.lua only after successfully reading a valid request table
-            pcall(function() os.remove(active_req_file) end)
             if req.id == last_request_id then
-                -- Request has already been processed; wait for next request
+                -- Request has already been processed; clean up stale file and wait for next request
+                pcall(function() os.remove(active_req_file) end)
                 bmd.wait(0.025)
             else
                 last_request_id = req.id
-                -- Acknowledge immediately so Python knows Resolve picked up the request
+                -- Acknowledge BEFORE removing request.lua so Python never sees request.lua vanish without Ack
                 bridge_ack(req.id)
+                pcall(function() os.remove(active_req_file) end)
 
                 local data = json.decode(req.body)
                 local result = nil

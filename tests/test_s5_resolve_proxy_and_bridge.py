@@ -234,7 +234,7 @@ class TestS5ResolveProxyAndBridge(unittest.TestCase):
         self.assertIn("DeleteRenderJob(job_id)", lua_src)
         self.assertIn("math.randomseed", lua_src)
         self.assertIn("return fu:SavePrefs()", lua_src)
-        self.assertIn("if ok and saved then return true end", lua_src)
+        self.assertIn("if ok and saved ~= false then return true end", lua_src)
         self.assertIn("bmd.wait(0.02)", lua_src)
         # Ensure request.lua removal only happens inside the valid-table branch
         m = re.search(

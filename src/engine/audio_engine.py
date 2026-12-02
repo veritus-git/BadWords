@@ -566,13 +566,14 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             update_status(self.txt("status_render"))
             update_progress(10)
 
-            temp_dir = self.os_doc.get_temp_folder()
-            os.makedirs(temp_dir, exist_ok=True)
-
             source_file = settings.get('source_file')
             source_files = settings.get('source_files')
             if not source_files and source_file:
                 source_files = [source_file]
+
+            from osdoc import get_resolve_exchange_temp_dir
+            temp_dir = self.os_doc.get_temp_folder() if source_files else get_resolve_exchange_temp_dir(self.os_doc, self.resolve_handler)
+            os.makedirs(temp_dir, exist_ok=True)
 
             clips_info = None
             proxy_video_path = None
@@ -894,7 +895,8 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             unique_id = f"BW_{os.getpid()}_{int(time.time())}_{random.randint(1000, 9999)}"
             update_progress(10)
 
-            temp_dir = self.os_doc.get_temp_folder()
+            from osdoc import get_resolve_exchange_temp_dir
+            temp_dir = self.os_doc.get_temp_folder() if clips_info else get_resolve_exchange_temp_dir(self.os_doc, self.resolve_handler)
             os.makedirs(temp_dir, exist_ok=True)
 
             wav_path = None
@@ -2520,7 +2522,8 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             if hasattr(self.resolve_handler, 'is_connected') and not self.resolve_handler.is_connected():
                 return None
 
-            temp_dir = self.os_doc.get_temp_folder()
+            from osdoc import get_resolve_exchange_temp_dir
+            temp_dir = get_resolve_exchange_temp_dir(self.os_doc, self.resolve_handler)
             os.makedirs(temp_dir, exist_ok=True)
             safe_name = "".join(c for c in timeline_name if c.isalnum() or c in '_- ')
             drt_path = os.path.join(temp_dir, f"bws_source_{safe_name.replace(' ', '_')}.drt")
@@ -2896,7 +2899,8 @@ except Exception as e:
             new_tl_name = f"{clean_name} BadWords Edit {next_idx}"
             safe_name = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in new_tl_name)
 
-            temp_dir = self.os_doc.get_temp_folder()
+            from osdoc import get_resolve_exchange_temp_dir
+            temp_dir = get_resolve_exchange_temp_dir(self.os_doc, self.resolve_handler)
             os.makedirs(temp_dir, exist_ok=True)
 
             # ── LOAD SETTINGS ─────────────────────────────────────────────────
@@ -3144,7 +3148,8 @@ except Exception as e:
                 if track_indices and not all_tracks_selected:
                     # Try to create filtered TL as before (old code reused)
                     try:
-                        tmp_dir = self.os_doc.get_temp_folder()
+                        from osdoc import get_resolve_exchange_temp_dir
+                        tmp_dir = get_resolve_exchange_temp_dir(self.os_doc, self.resolve_handler)
                         os.makedirs(tmp_dir, exist_ok=True)
                         s_safe = "".join(c for c in original_tl_name
                                          if c.isalnum() or c in '_-')

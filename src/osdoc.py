@@ -30,7 +30,9 @@ from config.runtime_data import (
     SessionTempManager,
     atomic_write_json,
     detect_dev_mode,
+    extract_mas_container_data_dir,
     get_macos_app_store_resolve_dirs,
+    get_mas_exchange_temp_dir,
     get_user_profile_data_dir,
     is_dir_writable,
     is_stream_redirected_to_file,
@@ -206,6 +208,33 @@ def load_preferences() -> dict:
         return merged
     except Exception:
         return {}
+
+
+def get_resolve_exchange_temp_dir(os_doc, resolve_handler=None) -> str:
+    """
+    MagicMock-safe helper returning a DaVinci Resolve-accessible temp folder.
+    Routes to the Mac App Store container (`.../Data/Library/Application Support/BadWords/temp`)
+    when MAS Resolve sandbox is active; otherwise delegates to `os_doc.get_temp_folder()`.
+    """
+    bc = getattr(resolve_handler, "bridge_client", None) if resolve_handler is not None else None
+    if bc is not None and hasattr(bc, "get_active_mas_temp_dir"):
+        try:
+            mas_dir = bc.get_active_mas_temp_dir()
+            if isinstance(mas_dir, str) and mas_dir:
+                os.makedirs(mas_dir, exist_ok=True)
+                return mas_dir
+        except Exception:
+            pass
+    if os_doc is not None and hasattr(os_doc, "get_resolve_temp_folder"):
+        try:
+            cand = os_doc.get_resolve_temp_folder(resolve_handler=resolve_handler)
+            if isinstance(cand, str) and cand:
+                return cand
+        except Exception:
+            pass
+    if os_doc is not None and hasattr(os_doc, "get_temp_folder"):
+        return os_doc.get_temp_folder()
+    return tempfile.gettempdir()
 
 # ==========================================
 # 2. OS DOCTOR CLASS
@@ -798,19 +827,27 @@ class OSDoctor:
         """Returns the standard path for DaVinci Resolve Scripting API modules and exports env vars."""
         paths = []
         if self.is_mac:
+            home_apps = os.path.join(self.home_dir, "Applications")
             paths.extend([
                 "/Library/Application Support/Blackmagic Design/DaVinci Resolve/Developer/Scripting/Modules",
                 "/Applications/DaVinci Resolve/DaVinci Resolve.app/Contents/Libraries/Fusion/Modules",
                 "/Applications/DaVinci Resolve Studio/DaVinci Resolve.app/Contents/Libraries/Fusion/Modules",
                 "/Applications/DaVinci Resolve Studio/DaVinci Resolve Studio.app/Contents/Libraries/Fusion/Modules",
+                "/Applications/DaVinci Resolve.app/Contents/Libraries/Fusion/Modules",
                 "/Applications/DaVinci Resolve.app/Contents/Resources/Developer/Scripting/Modules",
                 "/Applications/DaVinci Resolve Studio.app/Contents/Resources/Developer/Scripting/Modules",
+                os.path.join(home_apps, "DaVinci Resolve.app", "Contents", "Libraries", "Fusion", "Modules"),
+                os.path.join(home_apps, "DaVinci Resolve.app", "Contents", "Resources", "Developer", "Scripting", "Modules"),
             ])
+            for mas_resolve_dir in get_macos_app_store_resolve_dirs(self.home_dir):
+                paths.append(os.path.join(mas_resolve_dir, "Developer", "Scripting", "Modules"))
             if "RESOLVE_SCRIPT_LIB" not in os.environ:
                 candidates = [
                     "/Applications/DaVinci Resolve/DaVinci Resolve.app/Contents/Libraries/Fusion/fusionscript.so",
                     "/Applications/DaVinci Resolve Studio/DaVinci Resolve.app/Contents/Libraries/Fusion/fusionscript.so",
                     "/Applications/DaVinci Resolve Studio/DaVinci Resolve Studio.app/Contents/Libraries/Fusion/fusionscript.so",
+                    "/Applications/DaVinci Resolve.app/Contents/Libraries/Fusion/fusionscript.so",
+                    os.path.join(home_apps, "DaVinci Resolve.app", "Contents", "Libraries", "Fusion", "fusionscript.so"),
                     "/Library/Application Support/Blackmagic Design/DaVinci Resolve/Developer/Scripting/Libraries/fusionscript.so",
                 ]
                 for c in candidates:
@@ -818,9 +855,16 @@ class OSDoctor:
                         os.environ["RESOLVE_SCRIPT_LIB"] = c
                         break
             if "RESOLVE_SCRIPT_API" not in os.environ:
-                api_dir = "/Library/Application Support/Blackmagic Design/DaVinci Resolve/Developer/Scripting"
-                if os.path.isdir(api_dir):
-                    os.environ["RESOLVE_SCRIPT_API"] = api_dir
+                api_candidates = [
+                    "/Library/Application Support/Blackmagic Design/DaVinci Resolve/Developer/Scripting",
+                ] + [
+                    os.path.join(m, "Developer", "Scripting")
+                    for m in get_macos_app_store_resolve_dirs(self.home_dir)
+                ]
+                for api_dir in api_candidates:
+                    if os.path.isdir(api_dir):
+                        os.environ["RESOLVE_SCRIPT_API"] = api_dir
+                        break
 
         elif self.is_win:
             paths.append(os.path.join(
@@ -972,11 +1016,14 @@ class OSDoctor:
             # Studio 21.x also installs as "DaVinci Resolve/DaVinci Resolve.app" with an identical
             # Info.plist (no "Studio" in name or bundle id), so that path alone can't tell the
             # edition apart. Keep it "Unknown" so the native (Studio) connection is still tried.
+            home_apps = os.path.join(self.home_dir, "Applications")
             candidate_apps = [
                 ("/Applications/DaVinci Resolve Studio/DaVinci Resolve Studio.app", "Studio"),
                 ("/Applications/DaVinci Resolve Studio.app", "Studio"),
                 ("/Applications/DaVinci Resolve/DaVinci Resolve.app", "Unknown"),
                 ("/Applications/DaVinci Resolve.app", "Unknown"),
+                (os.path.join(home_apps, "DaVinci Resolve Studio.app"), "Studio"),
+                (os.path.join(home_apps, "DaVinci Resolve.app"), "Unknown"),
             ]
             chosen_app = None
             for app_path, ed in candidate_apps:
@@ -985,6 +1032,15 @@ class OSDoctor:
                     info["edition"] = ed
                     chosen_app = app_path
                     break
+
+            mas_dirs = get_macos_app_store_resolve_dirs(self.home_dir)
+            std_resolve_dir = os.path.join(
+                self.home_dir, "Library", "Application Support", "Blackmagic Design", "DaVinci Resolve"
+            )
+            has_mas_receipt = bool(chosen_app and os.path.exists(os.path.join(chosen_app, "Contents", "_MASReceipt")))
+            if not info["installed"] and mas_dirs:
+                info["installed"] = True
+            info["is_mas"] = bool(has_mas_receipt or (mas_dirs and not os.path.isdir(std_resolve_dir)))
 
             if chosen_app:
                 plist_path = os.path.join(chosen_app, "Contents", "Info.plist")
@@ -996,8 +1052,10 @@ class OSDoctor:
                             info["version"] = str(pl.get("CFBundleShortVersionString") or pl.get("CFBundleVersion") or "")
                             bid = str(pl.get("CFBundleIdentifier") or "").lower()
                             dname = str(pl.get("CFBundleDisplayName") or pl.get("CFBundleName") or "").lower()
-                            if "studio" in bid or "studio" in dname:
+                            if "studio" in bid or "studio" in dname or bid == "com.blackmagic-design.davinciresolveappstore":
                                 info["edition"] = "Studio"
+                            if "appstore" in bid or "lite" in bid:
+                                info["is_mas"] = True
                     except Exception as e:
                         log_warn(f"Failed to read Info.plist: {e}")
 
@@ -1146,10 +1204,19 @@ class OSDoctor:
                     dirs.append(os.path.join(base, "Blackmagic Design", "DaVinci Resolve", "Support", "Fusion", "Scripts", "Utility"))
                     dirs.append(os.path.join(base, "Blackmagic Design", "DaVinci Resolve", "Fusion", "Scripts", "Utility"))
         elif self.is_mac:
-            dirs.append(os.path.join(self.home_dir, "Library", "Application Support", "Blackmagic Design", "DaVinci Resolve", "Fusion", "Scripts", "Utility"))
-            for mas_resolve_dir in get_macos_app_store_resolve_dirs(self.home_dir):
+            std_resolve_dir = os.path.join(self.home_dir, "Library", "Application Support", "Blackmagic Design", "DaVinci Resolve")
+            std_util_dir = os.path.join(std_resolve_dir, "Fusion", "Scripts", "Utility")
+            mas_dirs = get_macos_app_store_resolve_dirs(self.home_dir)
+            sys_resolve_dir = os.path.join("/Library", "Application Support", "Blackmagic Design", "DaVinci Resolve")
+            sys_util_dir = os.path.join(sys_resolve_dir, "Fusion", "Scripts", "Utility")
+
+            # Do not add or create an artificial non-MAS directory when user only has MAS Resolve
+            if os.path.isdir(std_resolve_dir) or not mas_dirs:
+                dirs.append(std_util_dir)
+            for mas_resolve_dir in mas_dirs:
                 dirs.append(os.path.join(mas_resolve_dir, "Fusion", "Scripts", "Utility"))
-            dirs.append(os.path.join("/Library", "Application Support", "Blackmagic Design", "DaVinci Resolve", "Fusion", "Scripts", "Utility"))
+            if os.path.isdir(sys_resolve_dir):
+                dirs.append(sys_util_dir)
         elif self.is_linux:
             dirs.append(os.path.join(os.path.expanduser("~"), ".local", "share", "DaVinciResolve", "Fusion", "Scripts", "Utility"))
             dirs.append(os.path.join("/opt", "resolve", "libs", "Fusion", "Scripts", "Utility"))
@@ -1221,15 +1288,21 @@ class OSDoctor:
             lua_src = self._find_setupfile("BadWords Bridge.lua")
             wrapper_content = self.generate_davinci_wrapper_content()
 
+            def _is_mas_util_dir(path_str: str) -> bool:
+                return extract_mas_container_data_dir(path_str) is not None or "/Library/Containers/" in path_str.replace("\\", "/")
+
             # ── 1. BadWords.py Deployment ──────────────────────────────────────────
             if wrapper_content:
                 py_deployed = False
                 for ud in util_dirs:
+                    is_mas_dir = _is_mas_util_dir(ud)
                     if not os.path.isdir(ud):
                         try: os.makedirs(ud, exist_ok=True)
                         except Exception: continue
                     py_file = os.path.join(ud, "BadWords.py")
-                    if not py_deployed:
+                    # On macOS (and any MAS container), deploy harmlessly to every existing/MAS Resolve dir without deleting
+                    should_deploy_here = (not py_deployed) or self.is_mac or is_mas_dir
+                    if should_deploy_here:
                         try:
                             existing_content = ""
                             if os.path.isfile(py_file):
@@ -1255,13 +1328,15 @@ class OSDoctor:
 
             # ── 2. BadWords Bridge.lua Deployment ──────────────────────────────────
             primary_installed = False
+            mas_sync_logged = False
             for ud in util_dirs:
+                is_mas_dir = _is_mas_util_dir(ud)
                 if not os.path.isdir(ud):
                     try: os.makedirs(ud, exist_ok=True)
                     except Exception: continue
 
                 lua_file = os.path.join(ud, "BadWords Bridge.lua")
-                if is_studio:
+                if is_studio and not is_mas_dir:
                     if os.path.isfile(lua_file):
                         try:
                             os.remove(lua_file)
@@ -1270,15 +1345,23 @@ class OSDoctor:
                             pass
                 else:
                     if lua_src and os.path.isfile(lua_src):
-                        if not primary_installed:
+                        # Never delete Bridge.lua from MAS containers; deploy to every existing Resolve dir on macOS & MAS
+                        should_deploy_lua = (not primary_installed) or self.is_mac or is_mas_dir
+                        if should_deploy_lua:
                             try:
                                 bridge_dir = os.path.join(self.install_dir, "bridge")
                                 try: os.makedirs(bridge_dir, exist_ok=True)
                                 except Exception: pass
 
-                                if "/Library/Containers/" in ud.replace("\\", "/"):
+                                if is_mas_dir:
                                     try: os.makedirs(os.path.join(ud, "bridge"), exist_ok=True)
                                     except Exception: pass
+                                    if not mas_sync_logged:
+                                        mas_sync_logged = True
+                                        log_info(
+                                            "[MAS Sandbox] Deploying BadWords Bridge.lua inside Mac App Store Resolve container "
+                                            "(Apple Sandbox blocks BadWords.py menu launch and native Studio API; use Bridge mode or Blackmagic's standalone installer for native mode)."
+                                        )
 
                                 with open(lua_src, "r", encoding="utf-8") as lf:
                                     l_code = lf.read()
@@ -1629,6 +1712,46 @@ class OSDoctor:
     def get_temp_folder(self):
         os.makedirs(self.temp_dir, exist_ok=True)
         return self.temp_dir
+
+    def get_resolve_temp_folder(self, resolve_handler=None) -> str:
+        """
+        Returns a DaVinci Resolve-accessible exchange temp directory (for audio render, XML, proxy).
+        When Mac App Store Resolve is active, routes into `.../Data/Library/Application Support/BadWords/temp`
+        inside the MAS sandbox container so Resolve can read and write exchange files.
+        """
+        mas_temp = None
+        bc = getattr(resolve_handler, "bridge_client", None) if resolve_handler is not None else None
+        if bc is not None and hasattr(bc, "get_active_mas_temp_dir"):
+            try:
+                cand = bc.get_active_mas_temp_dir()
+                if isinstance(cand, str) and cand:
+                    mas_temp = cand
+            except Exception:
+                pass
+
+        if not mas_temp and self.is_mac:
+            try:
+                info = self.get_resolve_installation_info()
+                if isinstance(info, dict) and info.get("is_mas"):
+                    mas_dirs = get_macos_app_store_resolve_dirs(self.home_dir)
+                    if mas_dirs:
+                        mas_temp = get_mas_exchange_temp_dir(mas_dirs[0])
+            except Exception:
+                pass
+
+        if mas_temp:
+            try:
+                os.makedirs(mas_temp, exist_ok=True)
+                if not getattr(self, "_mas_temp_logged", False):
+                    self._mas_temp_logged = True
+                    log_info(
+                        f"[MAS Sandbox] Routing DaVinci Resolve exchange files (audio/XML/proxy) to MAS container: {mas_temp}"
+                    )
+                return mas_temp
+            except Exception as e:
+                log_warn(f"[MAS Sandbox] Could not create MAS exchange temp dir {mas_temp}: {e}")
+
+        return self.get_temp_folder()
         
     def get_saves_folder(self):
         os.makedirs(self.saves_dir, exist_ok=True)
@@ -1945,12 +2068,22 @@ class OSDoctor:
         try:
             import psutil
             names_lower = {n.lower() for n in proc_names}
-            for p in psutil.process_iter(['name']):
+            for p in psutil.process_iter(['name', 'exe', 'cmdline']):
                 try:
-                    pname = (p.info['name'] or '').lower()
-                    pbase = pname[:-4] if pname.endswith('.exe') else pname
-                    if pname in names_lower or pbase in names_lower or any(pbase == n for n in names_lower):
-                        return True
+                    cands = []
+                    pname = (p.info.get('name') or '').lower()
+                    if pname:
+                        cands.append(pname)
+                    pexe = (p.info.get('exe') or '').lower()
+                    if pexe:
+                        cands.append(os.path.basename(pexe))
+                    cmd = p.info.get('cmdline') or []
+                    if cmd and isinstance(cmd, (list, tuple)) and cmd[0]:
+                        cands.append(os.path.basename(str(cmd[0])).lower())
+                    for c in cands:
+                        base = c[:-4] if c.endswith('.exe') else c
+                        if c in names_lower or base in names_lower:
+                            return True
                 except (psutil.NoSuchProcess, psutil.AccessDenied):
                     pass
             return False
@@ -2009,11 +2142,23 @@ class OSDoctor:
         else:
             try:
                 import subprocess
+                names_lower = {n.lower() for n in proc_names}
                 out = subprocess.check_output(
-                    ["ps", "-A", "-o", "comm="],
+                    ["ps", "-A", "-o", "args="],
                     stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace"
-                ).lower()
-                return any(n.lower() in out for n in proc_names)
+                )
+                for line in out.splitlines():
+                    line_s = line.strip()
+                    if not line_s:
+                        continue
+                    # Match exact executable basename at end of path before args, or first whitespace token
+                    first_tok = line_s.split()[0].lower()
+                    if os.path.basename(first_tok) in names_lower:
+                        return True
+                    for n in names_lower:
+                        if f"/{n} " in line_s.lower() or line_s.lower().endswith(f"/{n}"):
+                            return True
+                return False
             except Exception:
                 return False
 

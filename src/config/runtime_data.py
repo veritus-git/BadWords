@@ -656,6 +656,30 @@ _MAS_KNOWN_BUNDLE_IDS = (
 )
 
 
+def extract_mas_container_data_dir(path_val: Optional[str]) -> Optional[str]:
+    """Extracts `.../Library/Containers/<bundle-id>/Data` if path_val lies inside a MAS sandbox container."""
+    if not path_val:
+        return None
+    norm = str(path_val).replace("\\", "/")
+    marker = "/Library/Containers/"
+    idx = norm.find(marker)
+    if idx == -1:
+        return None
+    rest = norm[idx + len(marker):]
+    parts = [p for p in rest.split("/") if p]
+    if len(parts) < 2 or parts[1] != "Data":
+        return None
+    return norm[:idx] + marker + parts[0] + "/Data"
+
+
+def get_mas_exchange_temp_dir(path_val: Optional[str]) -> Optional[str]:
+    """Returns `<container_data>/Library/Application Support/BadWords/temp` for a MAS Resolve container path."""
+    data_dir = extract_mas_container_data_dir(path_val)
+    if not data_dir:
+        return None
+    return os.path.join(data_dir, "Library", "Application Support", "BadWords", "temp")
+
+
 def get_macos_app_store_resolve_dirs(home_dir: Optional[str] = None) -> list:
     """
     Discovers existing Mac App Store (Apple App Sandbox) container directories for DaVinci Resolve:

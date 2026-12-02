@@ -51,7 +51,7 @@ Licensed under the MIT License. See LICENSE file in the project root for full li
 
 ## Checklista postepu napraw (`H1` - `H6`)
 
-- [ ] **H1** - DaVinci Resolve: naprawa Bridge + crash `#017` (`fu:SavePrefs()` nil + `QThread` SIGABRT), Proxy 360p (`ReplaceExistingFilesInPlace`) i wsparcie Mac App Store (`HF-01`, `HF-02`, `HF-03`)
+- [x] **H1** - DaVinci Resolve: naprawa Bridge + crash `#017` (`fu:SavePrefs()` nil + `QThread` SIGABRT), Proxy 360p (`ReplaceExistingFilesInPlace`) i wsparcie Mac App Store (`HF-01`, `HF-02`, `HF-03`)
 - [ ] **H2** - Eksport plikowy i Resolve XML: czyste rozdzielenie Mono 1ch vs Stereo 2ch, naprawa pustych plikow `email1` + ratowanie `.bws` oraz zapamietywanie ustawien `ExportDialog` (`HF-04`, `HF-05`, `HF-18`)
 - [ ] **H3** - Odtwarzanie i os czasu: plynny playhead 60-144 FPS bez pauzy `Skip cuts`, skrot `C` z przytrzymaniem, domyslne `Keep centered`, suwak glosnosci 0-200%, uklad dolnego paska i scalanie blokow `(...)` (`HF-06`, `HF-07`, `HF-08`, `HF-09`, `HF-10`, `HF-11`)
 - [ ] **H4** - Plynnosc okien i UI: usuniecie migotania przy resizingu na Windows, natychmiastowy pasek po `Analyze`, bezpieczny pre-load Ustawien, dokladny `%` pobierania modeli, natychmiastowa skala na macOS i ikona `BadWords.app` (`HF-12`, `HF-13`, `HF-14`, `HF-15`, `HF-16`, `HF-17`)

@@ -17,6 +17,7 @@ vector SVG icons, and embedded Ubuntu font consistency across all platforms.
 """
 
 import os
+import sys
 from PySide6.QtCore import Qt, QSize, QEasingCurve, QVariantAnimation, QPropertyAnimation, QRectF, QTimer, QCoreApplication, QEvent, QThread, Signal
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QStackedWidget,
@@ -479,6 +480,14 @@ class SourceHeaderWidget(QWidget):
             tip_key = "tt_source_info_free"
 
         tip = self.win.txt(tip_key) if hasattr(self.win, 'txt') else ""
+        is_mas_active = bool(
+            (rh and hasattr(rh, 'is_mas_sandbox_active') and rh.is_mas_sandbox_active() is True)
+            or (is_installed and bool(ed_info.get("is_mas", False)))
+        )
+        if is_mas_active and hasattr(self.win, 'txt'):
+            mas_note = self.win.txt("tt_source_info_mas_note")
+            if mas_note and mas_note != "tt_source_info_mas_note":
+                tip = f"{tip}<br><br>{mas_note}" if tip else mas_note
         if hasattr(self, 'info_icon') and self.info_icon:
             self.info_icon.show()
             self.info_icon.custom_tooltip_text = tip or ""
@@ -1480,26 +1489,49 @@ def build_welcome_view(win) -> QWidget:
         win._bridge_file_watcher = QFileSystemWatcher(win)
 
         handler = getattr(win.engine, 'resolve_handler', None)
+        watch_paths = []
         if handler and hasattr(handler, 'bridge_client') and handler.bridge_client:
             mb_dir = str(handler.bridge_client.mailbox_dir)
             if os.path.isdir(mb_dir):
-                win._bridge_file_watcher.addPath(mb_dir)
+                watch_paths.append(mb_dir)
+            if sys.platform == "darwin":
+                try:
+                    from config.runtime_data import get_macos_app_store_resolve_dirs
+                    for mas_r in get_macos_app_store_resolve_dirs():
+                        for sub in (
+                            os.path.join(mas_r, "Fusion", "Scripts", "Utility", "bridge"),
+                            os.path.join(os.path.dirname(os.path.dirname(mas_r)), "BadWords", "bridge"),
+                            os.path.join(mas_r, "Fusion", "Profiles"),
+                        ):
+                            if os.path.isdir(sub) and sub not in watch_paths:
+                                watch_paths.append(sub)
+                except Exception:
+                    pass
+        for wp in watch_paths:
+            try:
+                win._bridge_file_watcher.addPath(wp)
+            except Exception:
+                pass
 
         win._bridge_watch_timer = QTimer(win)
         win._bridge_watch_timer.setSingleShot(True)
         win._bridge_watch_timer.setInterval(1500)
 
         def _do_debounced_bridge_refresh():
+            if getattr(win, '_is_closing', False):
+                return
             if getattr(win, 'current_source_type', 'file') != 'resolve':
                 return
             h = getattr(win.engine, 'resolve_handler', None)
-            if h and not h.is_connected() and not getattr(win, '_is_refreshing_resolve', False):
+            if h and not h.is_connected() and not getattr(win, '_refreshing_connection', False):
                 if hasattr(win, '_refresh_davinci_connection'):
                     win._refresh_davinci_connection()
 
         win._bridge_watch_timer.timeout.connect(_do_debounced_bridge_refresh)
 
         def _on_bridge_event(path):
+            if getattr(win, '_is_closing', False):
+                return
             if getattr(win, 'current_source_type', 'file') != 'resolve':
                 return
             # Ignore request mailbox writes while BadWords itself is querying the bridge

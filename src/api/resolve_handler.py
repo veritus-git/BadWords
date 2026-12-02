@@ -284,6 +284,14 @@ class ResolveHandler:
                         self.bridge_start_frame = int(res.get("start_frame", 0))
                         self.bridge_timelines = res.get("timelines", [])
                         log_info(f"Connected to Resolve via BadWords Bridge. Project: {self.bridge_project_name}, FPS: {self.fps}")
+                        if self.is_mas_sandbox_active() and not getattr(self, "_mas_connect_logged", False):
+                            self._mas_connect_logged = True
+                            log_info(
+                                "[MAS Sandbox] Mac App Store DaVinci Resolve detected: "
+                                "Bridge mailbox and Resolve exchange files run inside the MAS sandbox container. "
+                                "Apple App Sandbox blocks direct BadWords.py menu execution and native Studio API; "
+                                "for native mode without sandbox restrictions, use Blackmagic Design's standalone installer."
+                            )
                         return
                 except Exception as b_err:
                     if not silent:
@@ -320,6 +328,24 @@ class ResolveHandler:
     def is_bridge_connected(self) -> bool:
         """Returns True if connected via Mailbox Bridge."""
         return bool(self.backend == 'bridge' and self.bridge_project_name)
+
+    def is_mas_sandbox_active(self) -> bool:
+        """Returns True when Resolve connection or local Resolve install is using a Mac App Store sandbox container."""
+        bc = getattr(self, "bridge_client", None)
+        if bc is not None and hasattr(bc, "is_mas_bridge_active"):
+            try:
+                if bc.is_mas_bridge_active() is True:
+                    return True
+            except Exception:
+                pass
+        if getattr(self, "os_doc", None) and hasattr(self.os_doc, "get_resolve_installation_info"):
+            try:
+                info = self.os_doc.get_resolve_installation_info()
+                if isinstance(info, dict) and info.get("is_mas") is True:
+                    return True
+            except Exception:
+                pass
+        return False
 
     def stop_bridge(self) -> bool:
         """Sends Exit command to BadWords Bridge to shut it down inside DaVinci Resolve."""
@@ -946,7 +972,7 @@ class ResolveHandler:
                 return False
         return True
 
-    def render_timeline_video_proxy(self, timeline_name: str, export_path: str, unique_id: str, progress_callback=None, is_cancelled_cb=None) -> str:
+    def render_timeline_video_proxy(self, timeline_name: str, export_path: str, unique_id: str, progress_callback=None, is_cancelled_cb=None, cleanup_existing: bool = False) -> str:
         """
         Renders an ultra-lightweight 360p video proxy in DaVinci Resolve
         for 100% visual fidelity of edited timelines (grades, Fusion titles, b-roll, cuts).
@@ -954,6 +980,14 @@ class ResolveHandler:
         Uses non-blocking Start/Poll/Cancel RPCs over Bridge so Bridge lock is never held
         across long renders and Assembly/Exit can interrupt rendering instantly.
         """
+        if cleanup_existing and export_path and unique_id:
+            for ext in (".mp4", ".mov", ".avi", ".mkv", ".mxf"):
+                cand = os.path.join(export_path, f"{unique_id}{ext}")
+                if os.path.isfile(cand):
+                    try:
+                        os.remove(cand)
+                    except Exception:
+                        pass
         if self.backend == 'bridge':
             skip_pairs = []
             skip_descs = []
@@ -1246,7 +1280,6 @@ class ResolveHandler:
                         "CustomName": unique_id,
                         "ExportVideo": True,
                         "ExportAudio": False,  # Video-only from Resolve; ResolveTimelineProxyWorker muxes the exact selected-tracks WAV via FFmpeg
-                        "ReplaceExistingFilesInPlace": True,
                     }
                     if use_scaled:
                         render_settings["FormatWidth"] = 640
@@ -2597,7 +2630,8 @@ class ResolveHandler:
         if getattr(self, '_drt_probe_cached', None) is True:
             return True
 
-        temp_probe_path = os.path.join(self.os_doc.get_temp_folder(), f"bw_drt_probe_{int(time.time())}.drt")
+        from osdoc import get_resolve_exchange_temp_dir
+        temp_probe_path = os.path.join(get_resolve_exchange_temp_dir(self.os_doc, self), f"bw_drt_probe_{int(time.time())}.drt")
         try:
             ok, _ = self.export_timeline_drt(timeline_name or "", temp_probe_path, timeout_secs=8.0)
             if ok:

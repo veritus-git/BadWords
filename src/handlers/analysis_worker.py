@@ -247,12 +247,21 @@ class ResolveTimelineProxyWorker(QThread):
                 if not self._is_cancelled:
                     self.progress.emit(p)
 
+            for ext in (".mp4", ".mov", ".avi", ".mkv", ".mxf"):
+                stale_proxy = os.path.join(self.export_path, f"{self.unique_id}{ext}")
+                if os.path.isfile(stale_proxy):
+                    try:
+                        os.remove(stale_proxy)
+                    except Exception:
+                        pass
+
             res_path = handler.render_timeline_video_proxy(
                 self.timeline_name,
                 self.export_path,
                 self.unique_id,
                 progress_callback=on_progress,
-                is_cancelled_cb=lambda: self._is_cancelled
+                is_cancelled_cb=lambda: self._is_cancelled,
+                cleanup_existing=True,
             )
             if self._is_cancelled:
                 return

@@ -312,7 +312,8 @@ class AudioExtractionMixin:
         if settings is None:
             settings = {}
         unique_id = f"BW_PREVIEW_{int(time.time())}"
-        temp_dir = self.os_doc.get_temp_folder()
+        from osdoc import get_resolve_exchange_temp_dir
+        temp_dir = get_resolve_exchange_temp_dir(self.os_doc, self.resolve_handler)
         os.makedirs(temp_dir, exist_ok=True)
 
         tl_name = settings.get('timeline_name') or ""

@@ -32,7 +32,9 @@ from typing import Optional, Dict, Any, Tuple, Union
 
 from config.runtime_data import (
     discover_sibling_installed_dir,
+    extract_mas_container_data_dir,
     get_macos_app_store_resolve_dirs,
+    get_mas_exchange_temp_dir,
 )
 
 # Logger fallbacks
@@ -49,9 +51,11 @@ class ResolveBridgeClient:
 
     def __init__(self, install_dir: Optional[Union[str, Path]] = None):
         self._lock = threading.RLock()
+        self._cancel_event = threading.Event()
         self._counter = 0
         self.install_dir = Path(install_dir) if install_dir else self._discover_install_dir()
-        self.mailbox_dir = self._get_mailbox_dir(self.install_dir)
+        prefs_mb = self.get_active_bridge_mailbox_dir()
+        self.mailbox_dir = self._get_mailbox_dir(self.install_dir, prefs_mailbox_dir=prefs_mb)
         try:
             self.mailbox_dir.mkdir(parents=True, exist_ok=True)
         except Exception as e:
@@ -61,6 +65,14 @@ class ResolveBridgeClient:
 
         self.request_file = self.mailbox_dir / "request.lua"
         self.request_tmp = self.mailbox_dir / "request.tmp"
+
+    def request_cancel(self) -> None:
+        """Signals any in-flight Bridge call to abort immediately (used during app shutdown)."""
+        self._cancel_event.set()
+
+    def reset_cancel(self) -> None:
+        """Clears the shutdown cancellation signal."""
+        self._cancel_event.clear()
 
     @staticmethod
     def _discover_install_dir() -> Optional[Path]:
@@ -91,10 +103,90 @@ class ResolveBridgeClient:
 
         return None
 
+    @staticmethod
+    def _extract_mas_container_data_dir(path_val: Optional[Union[str, Path]]) -> Optional[str]:
+        """Extracts `.../Library/Containers/<bundle-id>/Data` if path_val lies inside a MAS sandbox container."""
+        return extract_mas_container_data_dir(str(path_val) if path_val else None)
+
+    def get_active_bridge_mailbox_dir(self, home_dir: Optional[Union[str, Path]] = None) -> Optional[Path]:
+        """Reads published `Global.BadWordsBridge.MailboxDir` from active Fusion.prefs if valid."""
+        try:
+            prefs_path = self.find_fusion_prefs_path(home_dir=home_dir)
+            if not prefs_path or not prefs_path.is_file():
+                return None
+            content = self._read_file_shared(prefs_path)
+            if not content:
+                return None
+            raw_mb = self._extract_pref_value(content, "MailboxDir")
+            if not raw_mb:
+                return None
+            mb_str = raw_mb.replace("\\\\", "\\").strip()
+            if not mb_str or mb_str.startswith("__"):
+                return None
+            mb_path = Path(mb_str)
+            if mb_path.is_dir():
+                return mb_path
+            # For MAS containers, allow creating `<container>/.../bridge` when container Data dir exists
+            mas_data = self._extract_mas_container_data_dir(mb_path)
+            if mas_data and os.path.isdir(mas_data):
+                return mb_path
+        except Exception:
+            pass
+        return None
+
+    def is_mas_bridge_active(self) -> bool:
+        """Returns True when active Bridge mailbox or Fusion.prefs resides in a Mac App Store sandbox container."""
+        if self._extract_mas_container_data_dir(self.mailbox_dir):
+            return True
+        try:
+            prefs_path = self.find_fusion_prefs_path()
+            if prefs_path and self._extract_mas_container_data_dir(prefs_path):
+                return True
+        except Exception:
+            pass
+        return False
+
+    def get_active_mas_temp_dir(self) -> Optional[str]:
+        """
+        Returns the writable exchange temp directory inside an active Mac App Store container:
+            `.../Data/Library/Application Support/BadWords/temp`
+        or None if MAS sandbox is not active.
+        """
+        mas_temp = get_mas_exchange_temp_dir(str(self.mailbox_dir) if self.mailbox_dir else None)
+        if mas_temp:
+            return mas_temp
+        try:
+            prefs_path = self.find_fusion_prefs_path()
+            return get_mas_exchange_temp_dir(str(prefs_path) if prefs_path else None)
+        except Exception:
+            return None
+
     @classmethod
-    def _get_mailbox_dir(cls, install_dir: Optional[Union[str, Path]] = None) -> Path:
-        """Determines the mailbox directory placed inside the BadWords installation directory or Mac App Store container."""
+    def _get_mailbox_dir(
+        cls,
+        install_dir: Optional[Union[str, Path]] = None,
+        prefs_mailbox_dir: Optional[Union[str, Path]] = None,
+    ) -> Path:
+        """Determines the mailbox directory, prioritizing Fusion.prefs MailboxDir and MAS containers before install_dir/bridge."""
+        if prefs_mailbox_dir:
+            pmb = Path(prefs_mailbox_dir)
+            if pmb.is_dir() or cls._extract_mas_container_data_dir(pmb):
+                return pmb
+
         candidates = []
+        mas_candidates = []
+        if sys.platform == "darwin":
+            for mas_resolve in get_macos_app_store_resolve_dirs():
+                mas_p = Path(mas_resolve)
+                mas_candidates.append(mas_p / "Fusion" / "Scripts" / "Utility" / "bridge")
+                # Container Data/Library/Application Support/BadWords/bridge
+                mas_candidates.append(mas_p.parent.parent / "BadWords" / "bridge")
+
+        std_mac_resolve = Path.home() / "Library" / "Application Support" / "Blackmagic Design" / "DaVinci Resolve"
+        mas_only_mac = (sys.platform == "darwin" and bool(mas_candidates) and not std_mac_resolve.is_dir())
+        if mas_only_mac:
+            candidates.extend(mas_candidates)
+
         base_str = str(install_dir) if install_dir else ""
         if install_dir:
             p = Path(install_dir)
@@ -112,12 +204,8 @@ class ResolveBridgeClient:
             if support_dir:
                 candidates.append(support_dir / "Fusion" / "Scripts" / "Utility" / "bridge")
 
-        if sys.platform == "darwin":
-            for mas_resolve in get_macos_app_store_resolve_dirs():
-                mas_p = Path(mas_resolve)
-                candidates.append(mas_p / "Fusion" / "Scripts" / "Utility" / "bridge")
-                # Container Data/Library/Application Support/BadWords/bridge
-                candidates.append(mas_p.parent.parent / "BadWords" / "bridge")
+        if sys.platform == "darwin" and not mas_only_mac:
+            candidates.extend(mas_candidates)
 
         candidates.append(cls._get_fallback_mailbox_dir())
 
@@ -131,7 +219,7 @@ class ResolveBridgeClient:
             if c.is_dir():
                 return c
 
-        # 3. Create target in install_dir or fallback
+        # 3. Create target in install_dir / MAS container or fallback
         target = candidates[0] if candidates else cls._get_fallback_mailbox_dir()
         try:
             target.mkdir(parents=True, exist_ok=True)
@@ -367,10 +455,11 @@ class ResolveBridgeClient:
 
     def refresh_mailbox_dir(self) -> Path:
         """
-        Re-scans candidate mailbox directories so a BadWords Bridge started AFTER
-        the desktop app is discovered immediately without restarting BadWords.
+        Re-scans candidate mailbox directories and published Fusion.prefs MailboxDir
+        so a BadWords Bridge started AFTER the desktop app is discovered immediately.
         """
-        new_dir = self._get_mailbox_dir(self.install_dir)
+        prefs_mb = self.get_active_bridge_mailbox_dir()
+        new_dir = self._get_mailbox_dir(self.install_dir, prefs_mailbox_dir=prefs_mb)
         with self._lock:
             if new_dir != self.mailbox_dir:
                 try:
@@ -385,6 +474,8 @@ class ResolveBridgeClient:
 
     def is_bridge_alive(self, timeout_secs: float = 0.75) -> bool:
         """Quick check if DaVinci Resolve BadWords Bridge is alive and responding."""
+        if self._cancel_event.is_set():
+            return False
         try:
             self.refresh_mailbox_dir()
             res = self.call("Ping", timeout_secs=timeout_secs)
@@ -454,7 +545,13 @@ class ResolveBridgeClient:
         with open(path, "r", encoding="utf-8", errors="replace") as f:
             return f.read()
 
-    def call(self, func_name: str, args: Optional[Dict[str, Any]] = None, timeout_secs: float = 30.0) -> Dict[str, Any]:
+    def call(
+        self,
+        func_name: str,
+        args: Optional[Dict[str, Any]] = None,
+        timeout_secs: float = 30.0,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> Dict[str, Any]:
         """
         Sends a request to the BadWords Lua bridge inside DaVinci Resolve and waits for response.
         
@@ -462,15 +559,23 @@ class ResolveBridgeClient:
             func_name: The API function name in Lua handlers (e.g. 'GetTimelineInfo', 'RenderAudio').
             args: Dictionary of arguments for the function.
             timeout_secs: Maximum wait time in seconds before raising TimeoutError.
+            cancel_event: Optional external threading.Event to abort polling immediately.
             
         Returns:
             Decoded dictionary response.
         """
+        def _is_cancelled() -> bool:
+            return self._cancel_event.is_set() or (cancel_event is not None and cancel_event.is_set())
+
+        if _is_cancelled():
+            raise RuntimeError(f"Bridge request '{func_name}' cancelled.")
+
         prefs_path = self.find_fusion_prefs_path()
         if not prefs_path:
             raise RuntimeError("Could not find DaVinci Resolve Fusion.prefs profile.")
 
         req_id = self._next_request_id()
+        valid_req_ids = [req_id]
         payload = {"func": func_name}
         if args:
             payload.update(args)
@@ -496,34 +601,53 @@ class ResolveBridgeClient:
                 acked = False
                 retried = False
                 req_missing_since: Optional[float] = None
-                retry_grace = min(0.5, max(0.15, timeout_secs * 0.30))
+                if timeout_secs >= 1.5:
+                    retry_grace = min(2.0, max(1.2, timeout_secs * 0.35))
+                else:
+                    retry_grace = max(0.15, timeout_secs * 0.35)
+                poll_tick = 0
 
                 while time.time() < deadline:
-                    time.sleep(poll_interval)
+                    if _is_cancelled():
+                        raise RuntimeError(f"Bridge request '{func_name}' cancelled.")
+                    if cancel_event is not None:
+                        if cancel_event.wait(poll_interval) or self._cancel_event.is_set():
+                            raise RuntimeError(f"Bridge request '{func_name}' cancelled.")
+                    elif self._cancel_event.wait(poll_interval):
+                        raise RuntimeError(f"Bridge request '{func_name}' cancelled.")
+
+                    poll_tick += 1
+                    if not prefs_path or not prefs_path.is_file() or (poll_tick % 10 == 0):
+                        fresh_prefs = self.find_fusion_prefs_path()
+                        if fresh_prefs is not None:
+                            prefs_path = fresh_prefs
+
                     content = ""
                     try:
-                        if prefs_path.is_file():
+                        if prefs_path and prefs_path.is_file():
                             content = self._read_file_shared(prefs_path)
                     except Exception:
                         content = ""
 
                     if content:
-                        # Check for Response first
+                        # Check for Response first (accepting either original or retried req_id)
                         resp_val = self._extract_pref_value(content, "Response")
-                        if resp_val and resp_val.startswith(f"{req_id}:"):
-                            b64_part = resp_val[len(req_id) + 1:]
-                            try:
-                                decoded_bytes = base64.b64decode(b64_part)
-                                json_str = decoded_bytes.decode("utf-8", errors="replace")
-                                json_str = self._decode_response_string(json_str)
-                                return json.loads(json_str)
-                            except Exception as e:
-                                raise ValueError(f"Failed to parse bridge response: {e}")
+                        if resp_val:
+                            matched_rid = next((rid for rid in valid_req_ids if resp_val.startswith(f"{rid}:")), None)
+                            if matched_rid is not None:
+                                b64_part = resp_val[len(matched_rid) + 1:]
+                                try:
+                                    decoded_bytes = base64.b64decode(b64_part)
+                                    json_str = decoded_bytes.decode("utf-8", errors="replace")
+                                    json_str = self._decode_response_string(json_str)
+                                    return json.loads(json_str)
+                                except Exception as e:
+                                    raise ValueError(f"Failed to parse bridge response: {e}")
 
-                        # Check for Ack and grant full execution budget once Resolve picks up the request
+                        # Check for Ack (accepting either original or retried req_id)
                         if not acked:
                             ack_val = self._extract_pref_value(content, "Ack")
-                            if ack_val == req_id:
+                            if ack_val in valid_req_ids:
                                 acked = True
                                 req_missing_since = None
                                 deadline = max(deadline, time.time() + max(timeout_secs, 6.0))
@@ -540,6 +664,7 @@ class ResolveBridgeClient:
                                 retried = True
                                 req_missing_since = None
                                 req_id = self._next_request_id()
+                                valid_req_ids.append(req_id)
                                 lua_content = self._encode_request(req_id, body_json)
                                 _write_request_atomic(lua_content)
                                 deadline = max(deadline, time.time() + max(timeout_secs, 0.75))

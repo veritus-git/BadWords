@@ -380,6 +380,7 @@
   "tt_source_info_free": "<!-- raw -->选择媒体来源：您可以直接编辑本地磁盘上的音视频文件，或将 BadWords 作为 DaVinci Resolve 插件使用（支持直接在时间轴上执行剪切与片段着色）。<br><br><b>DaVinci Resolve 连接方式：</b><br>打开 DaVinci Resolve 并运行 <i>Workspace -> Scripts -> BadWords Bridge</i>。在早于 21.1 的 DaVinci Resolve 版本中，也可以直接从 Resolve 内启动 BadWords（<i>Workspace -> Scripts -> BadWords</i>）。",
   "tt_source_info_studio": "<!-- raw -->选择媒体来源：您可以直接编辑本地磁盘上的音视频文件，或将 BadWords 作为 DaVinci Resolve 插件使用（支持直接在时间轴上执行剪切与片段着色）。<br><br><b>DaVinci Resolve Studio 连接方式：</b><br>您可以直接启动 BadWords，或从 DaVinci Resolve 内部（<i>Workspace -> Scripts -> BadWords</i>）启动。请确保在 DaVinci Resolve 的 <i>Preferences -> System -> General -> External scripting using</i> 中设置为 <i>Local</i>。",
   "tt_source_info_not_installed": "<!-- raw -->选择媒体来源：您可以直接编辑本地磁盘上的音视频文件，或将 BadWords 作为 DaVinci Resolve 插件使用（支持直接在时间轴上执行剪切与片段着色）。<br><br><b>DaVinci Resolve：</b><br>专业视频剪辑软件。未在本系统检测到，建议安装 DaVinci Resolve 以获得完整的时间轴集成体验。",
+  "tt_source_info_mas_note": "<b>Mac App Store 沙盒限制:</b><br>Apple 应用沙盒限制 Mac App Store 版 DaVinci Resolve 启动 Python 脚本或外部 Studio API 连接。BadWords 会自动将 Bridge 与交换文件路由到沙盒容器内。如需完整原生模式，建议从 Blackmagic Design 官网下载。",
   "tt_assembly_locked_transcription": "转录完成前此选项已锁定",
   "lbl_timeline_ready": "A1：时间轴音频已就绪",
   "status_importing_project": "正在加载项目...",

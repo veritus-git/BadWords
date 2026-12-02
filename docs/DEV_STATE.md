@@ -1,6 +1,6 @@
 # BadWords Development State & Task Tracking
 
-> **Status**: Pre-Release Hotfix Stage 3 Ready (`4.2.0` - PO approved `D1-A..D7-A`; ready to execute `H1`..`H6` before tagging `v4.2.0`)
+> **Status**: Pre-Release Hotfix Stage 3 (`4.2.0` - `H1` DONE; next: `H2`..`H6` before tagging `v4.2.0`)
 > **Last Updated**: 2026-12-02
 > **Active Environment**: Development Workspace (`.dev_workspace/`)
 > **History**: full milestone record (items 1-22), old detailed Sec. 0 bullets and the full per-module test matrix are archived in [`docs/archive/DEV_STATE_HISTORY_v4_1.md`](archive/DEV_STATE_HISTORY_v4_1.md).
@@ -9,7 +9,7 @@
 
 ## 0. Current Focus & Roadmap Position
 
-- **Release Track**: `4.2.0` stabilization (`S0` -> `S8`) completed; **Stage 2** read-only root-cause audit of all 23 pre-release items (`HF-01`..`HF-23`) + crash report `#017` (`raport/open/2026-12-02_017_364d0b19_macos`) is DONE and PO approved all 7 decisions (`D1-A`..`D7-A` with sync/safety gates on `D2-A` & `D5-A`) in `docs/PRE_RELEASE_420_HOTFIX_PLAN.md`. Next step: **Stage 3** executes `H1` -> `H6`.
+- **Release Track**: `4.2.0` stabilization (`S0` -> `S8`) completed; **Stage 2** audit DONE and **Stage 3** executing `H1` (`[x]`) -> `H2`..`H6` in `docs/PRE_RELEASE_420_HOTFIX_PLAN.md`. `#017` fixed in `H1` (remains in `raport/open/` until macOS confirmation in `H6`).
 - **Stabilization Position**: **`S8` DONE 2026-12-02**. Fixed `#015` (macOS `QApplication` singleton reuse), `#016` (`utf-8`/`errors='replace'` + AST guard on 100% of `text=True` subprocesses across `src/` and `setupfiles/`), audio playback clock desync (`AudioPreviewWidget._get_audio_t()` anchored to `QMediaPlayer.position()`), and Settings/Analyze/DropZone GUI freezes (Settings open ~924 ms -> ~83.6 ms host / ~90.1 ms Fedora VM). Closed all 10 crash reports (`#007`-`#016`) in `raport/resolved/` (`raport/open/` empty). Bumped version to `4.2.0`.
 - **Cementing Roadmap (`ROADMAP_CEMENTING.md`)**: Stage 1 (v4.1) COMPLETED 4/4 + Independent Sec. 12 (`4.2.0` ASR v2 & NLE Timeline) **CEMENTED**. Next pending: **Point 5** (FFmpeg discovery, audio extraction, loudness normalization, silence detection & speech islands); updater replacement tracked in **Point 21**.
 - **Independent Productionized Work (`main`, 2026-11-29, `docs/CEMENTED.md` Sec. 12 - now BETA until `S8`)**:
@@ -37,7 +37,7 @@
 
 ## 3. Automated Test Suite (`python3 run_tests.py`)
 
-**256 Python tests** across 29 modules (`unittest`) + **35 Cargo tests** (`installer/`). Last verified (`S8`, 2026-12-02): **256/256 Python PASS** + **35/35 Cargo PASS** (`compileall` PASS, offscreen `gui` import PASS, GitHub CI `installer_test.yml` & `build-installer.yml` PASS across Windows `x86_64`, macOS Universal, Linux `x86_64`, Fedora 44 KDE VM `badwords-linux-kde` PASS). Per-module detail: archive Sec. 3.
+**262 Python tests** across 30 modules (`unittest`) + **35 Cargo tests** (`installer/`). Last verified (`H1`, 2026-12-02): **262/262 Python PASS** (`compileall` PASS, offscreen `gui` import PASS, live Linux DaVinci Resolve 21.0.3.7 Bridge `Ping`/`GetTimelineInfo`/`GetAudioTracks` PASS); Cargo **35/35 PASS** (unchanged in `H1`). Per-module detail: archive Sec. 3.
 
 | Area | Test Modules | Status |
 | :--- | :--- | :--- |
@@ -71,16 +71,17 @@ Items 1-22 (repo cleanup -> `4.1.0` / `4.1.1` / `4.1.2` releases, Points 1-4 cem
 - `2026-12-02` **S8 (`4.2.0` Final Stabilization & Cementing)**: Fixed `#015` (reusing `QApplication.instance()` in `main.py` + `_ensure_qt_app()` `_QT_APP_REF`), `#016` (forced `encoding="utf-8", errors="replace"` in `audio_engine.py` + AST audit fixing all 32 `text=True` subprocess calls in `src/` and all 26 in `setupfiles/{setup.py,updater.py}`), audio playback desync (`AudioPreviewWidget._get_audio_t()` anchored to `QMediaPlayer.position()` via `positionChanged` + `mediaStatusChanged` with priming, seek settling guarding `skip_cuts`, buffering freeze, bounded VSync lead), and global UI stalls (cached `_app_icon`/`_titlebar_icon` + `CustomTitleBar._pix_cache`, zero-`deepcopy` `txt()`, incremental `SettingsDialog` tab build, async AI backend banner probe, lazy cold audio-device scan, pre-warmed caches in `InitThread`, detached `_detached_bg_threads` cleanup, non-blocking `FileDropZone` duration probe, non-blocking `_retire_background_worker`, off-GUI-thread Resolve RPCs & media probing during `Analyze` / `Fast Silence`). Verified in `tests/test_s8_fixes_sync_perf_crashes.py`, `256/256` Python PASS, `35/35` Cargo PASS, CI Windows/macOS/Linux PASS, Fedora 44 KDE VM (`4.1.2 -> 4.2.0` update zero Repair, 90.1 ms Settings open, `.ogg -> .wav` + 2x Mono XML export PASS). Closed & moved `#007`-`#016` to `raport/resolved/`, updated `docs/CEMENTED.md` Sec. 12 -> `CEMENTED`, bumped version `4.2.0` (`app_constants.py`, `Cargo.toml`, `release_notes.json`, `CHANGELOG.md`).
 
 - `2026-12-02` **Pre-4.2.0 Hotfix Stage 2 (Audit & Plan)**: Completed read-only root-cause audit of all 23 items (`HF-01`..`HF-23`) + `#017`, `email1`, `self-raport`, and `pre420_hotfix_media`; authored `docs/PRE_RELEASE_420_HOTFIX_PLAN.md` with 7 PO decisions (`D1`-`D7`) and 6 micro-sessions (`H1`..`H6`). Docs-only (zero code/test edits).
+- `2026-12-02` **H1 (DaVinci Resolve Bridge + `#017`, 360p Proxy, MAS Resolve app-side)**: Fixed `fu:SavePrefs()` `nil` return handling (`saved ~= false`) and Ack-before-`request.lua`-removal + macOS `fallback_request_file` in `BadWords Bridge.lua`; added `retry_grace >= 1.2s` (for normal timeouts), original+retried `req_id` acceptance, `cancel_event`, and `Fusion.prefs` refresh in `resolve_bridge.py`; fixed `_refreshing_connection` in `welcome_view.py`; fixed `#017` QThread lifecycle in `main_window.py` (`_is_closing` guards, `_RefWorker` -> `_populate_timeline_track_combos(should_refresh=False)` eliminating double refresh, `_TrackWorker` retained/retired on `self._track_worker`, `closeEvent` Bridge cancel + signal disconnect + `_ref_worker` before `_timeline_worker` + all worker joins + Settings stop); fixed `is_process_running` on Linux (`GUI Thread` / `ScriptState` exe/cmdline check); removed `ReplaceExistingFilesInPlace` from Single Clip 360p proxy `render_settings` in `resolve_handler.py` & `BadWords Bridge.lua` with Python pre-render cleanup; implemented Decision `D1` Mac App Store support (`osdoc.py`, `runtime_data.py`, `resolve_bridge.py`, `BadWords Bridge.lua` `MailboxDir`, MAS container temp exchange routing, and 11-lang `tt_source_info_mas_note` at 703 keys). Verified in `tests/test_h1_resolve_bridge_proxy_mas.py` (6/6), `262/262` Python PASS, `compileall`, offscreen GUI import, and live DaVinci Resolve 21.0.3.7 Bridge connection.
 
 ---
 
 ## 5. Next Steps for Incoming Reviewer / Developer
 
-1. **Active Pre-Release Stage 3**: Decisions `D1-A`..`D7-A` are approved in `docs/PRE_RELEASE_420_HOTFIX_PLAN.md`; execute micro-sessions `H1` -> `H6` (closing `#017` and `HF-01`..`HF-23`) before tagging `v4.2.0`.
+1. **Active Pre-Release Stage 3**: `H1` DONE (`#017` moves to `raport/resolved/` in `H6` after macOS confirmation); next execute `H2` -> `H6` in `docs/PRE_RELEASE_420_HOTFIX_PLAN.md` before tagging `v4.2.0`.
 2. **KVM VMs**: Both `badwords-linux-kde` and `badwords-win11` are now configured by PO for automated verification (and `gh` CLI refreshed).
 3. **Next Cementing Roadmap Target**: **Point 5** (FFmpeg discovery, audio extraction, loudness normalization, silence detection & speech islands); updater replacement tracked in **Point 21**.
 4. **Baseline Verification Commands**:
-   - `python3 run_tests.py` (256 tests)
+   - `python3 run_tests.py` (262 tests)
    - `python3 -m compileall src`
    - `_BW_AUTO_HEAL_ATTEMPTED=1 PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -c "import gui; print('GUI OK')"`
    - `cd installer && cargo check && cargo test` (35 tests)
