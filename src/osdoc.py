@@ -2285,6 +2285,75 @@ class OSDoctor:
             except Exception:
                 return False
 
+    def cleanup_stale_bridge_processes(self, resolve_running: bool = True) -> int:
+        """
+        Terminates orphaned/duplicate `fuscript` processes running `BadWords Bridge.lua`.
+        When Resolve is closed, terminates all remaining Bridge processes; when Resolve is
+        running and multiple Bridge loops exist, keeps only the newest PID and terminates older ones.
+        """
+        killed = 0
+        try:
+            pids = []
+            try:
+                import psutil
+                for p in psutil.process_iter(['pid', 'name', 'cmdline', 'create_time']):
+                    try:
+                        pname = (p.info.get('name') or '').lower()
+                        cmd = p.info.get('cmdline') or []
+                        cmd_str = " ".join(str(x) for x in cmd)
+                        if ('fuscript' in pname or 'fuscript' in cmd_str.lower()) and 'badwords bridge.lua' in cmd_str.lower():
+                            pids.append((float(p.info.get('create_time') or 0.0), int(p.info['pid']), p))
+                    except (psutil.NoSuchProcess, psutil.AccessDenied):
+                        pass
+            except Exception:
+                pids = []
+
+            if not pids and not self.is_win:
+                try:
+                    import subprocess
+                    out = subprocess.check_output(
+                        ["ps", "-A", "-o", "pid=,args="],
+                        stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace"
+                    )
+                    for line in out.splitlines():
+                        ls = line.strip()
+                        if not ls:
+                            continue
+                        parts = ls.split(None, 1)
+                        if len(parts) == 2 and parts[0].isdigit():
+                            pid_i = int(parts[0])
+                            cmd_l = parts[1].lower()
+                            if 'fuscript' in cmd_l and 'badwords bridge.lua' in cmd_l:
+                                pids.append((float(pid_i), pid_i, None))
+                except Exception:
+                    pass
+
+            if not pids:
+                return 0
+            pids.sort(key=lambda t: (t[0], t[1]))
+            stale = pids if not resolve_running else pids[:-1]
+            for _ct, pid_i, p_obj in stale:
+                if pid_i == os.getpid():
+                    continue
+                try:
+                    if p_obj is not None:
+                        p_obj.terminate()
+                        try:
+                            p_obj.wait(timeout=0.5)
+                        except Exception:
+                            p_obj.kill()
+                    else:
+                        import signal
+                        os.kill(pid_i, signal.SIGTERM)
+                    killed += 1
+                except Exception:
+                    pass
+            if killed > 0:
+                log_info(f"[Bridge] Cleaned up {killed} stale/duplicate fuscript Bridge process(es).")
+        except Exception:
+            pass
+        return killed
+
     def needs_manual_model_install(self):
         """
         Forces model verification/download step on all operating systems.

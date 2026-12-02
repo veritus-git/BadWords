@@ -720,7 +720,7 @@ if os.path.exists(src_dir) and src_dir not in sys.path:
 
 {_HF_WIN_NO_SYMLINK_SNIPPET}
 
-_dl_state = {{"last_pct": -1, "tqdm_active": False, "stop": False}}
+_dl_state = {{"last_pct": -1, "tqdm_active": False, "stop": False, "bars": {{}}, "bars_lock": threading.Lock()}}
 
 def _emit_dl_pct(pct: int):
     p = max(0, min(100, int(pct)))
@@ -731,21 +731,56 @@ def _emit_dl_pct(pct: int):
 class _BwSilentTqdm:
     \"\"\"Pure-ASCII silent tqdm replacement emitting clean DL_PROGRESS lines without raw TTY glyphs.\"\"\"
     def __init__(self, *args, **kwargs):
+        self._iterable = args[0] if args else kwargs.get("iterable")
         self.total = float(kwargs.get("total") or 0)
         self.n = float(kwargs.get("initial") or 0)
         self._is_bytes = bool(kwargs.get("unit") in ("B", "iB", "bytes")) or (self.total > 1024 * 1024)
         self.disable = False
+        self._start_t = time.time()
+    @property
+    def format_dict(self):
+        elapsed = max(0.001, time.time() - self._start_t)
+        return {{
+            "n": self.n,
+            "total": self.total,
+            "elapsed": elapsed,
+            "rate": (self.n / elapsed) if self.n > 0 else None,
+            "unit": "B" if self._is_bytes else "it",
+        }}
     def update(self, n=1):
         self.n += float(n or 0)
         if self.total > 0 and self._is_bytes:
             _dl_state["tqdm_active"] = True
-            _emit_dl_pct(min(99, int((self.n * 100.0) / self.total)))
+            with _dl_state["bars_lock"]:
+                _dl_state["bars"][id(self)] = (min(self.n, self.total), self.total)
+                sum_n = sum(v[0] for v in _dl_state["bars"].values())
+                sum_tot = sum(v[1] for v in _dl_state["bars"].values())
+            denom = max(sum_tot, float({expected_dl_bytes}))
+            if denom > 0:
+                _emit_dl_pct(min(99, int((sum_n * 100.0) / denom)))
     def set_description(self, *args, **kwargs): pass
+    def set_description_str(self, *args, **kwargs): pass
     def set_postfix(self, *args, **kwargs): pass
+    def set_postfix_str(self, *args, **kwargs): pass
     def refresh(self, *args, **kwargs): pass
+    def reset(self, total=None):
+        self.n = 0.0
+        self._start_t = time.time()
+        if total is not None:
+            self.total = float(total or 0)
+    def clear(self, *args, **kwargs): pass
+    def display(self, *args, **kwargs): pass
+    def write(self, *args, **kwargs): pass
     def close(self): pass
+    def __iter__(self):
+        if self._iterable is not None:
+            for item in self._iterable:
+                yield item
+                self.update(1)
     def __enter__(self): return self
     def __exit__(self, *args): self.close()
+    def __getattr__(self, _name):
+        return lambda *a, **kw: None
     @classmethod
     def get_lock(cls):
         if not hasattr(cls, "_lock"):
@@ -757,25 +792,43 @@ class _BwSilentTqdm:
 
 def _byte_watcher_loop():
     watch_root = os.path.join({repr(safe_models_dir)}, {repr(watch_subdir)})
+    shared_blobs = os.path.join({repr(safe_models_dir)}, "blobs")
     expected = float({expected_dl_bytes})
     if expected <= 0:
         return
+    base_sz = None
     while not _dl_state["stop"]:
         time.sleep(0.5)
         if _dl_state["stop"] or _dl_state["tqdm_active"]:
             continue
         try:
-            if not os.path.isdir(watch_root):
-                continue
             total_sz = 0
-            for root_d, _dirs, files in os.walk(watch_root):
-                for fn in files:
-                    try:
-                        total_sz += os.path.getsize(os.path.join(root_d, fn))
-                    except Exception:
-                        pass
-            if total_sz > 0:
-                _emit_dl_pct(min(99, int((total_sz * 100.0) / expected)))
+            for scan_dir in (watch_root, shared_blobs):
+                if not os.path.isdir(scan_dir):
+                    continue
+                for root_d, dirs, files in os.walk(scan_dir):
+                    dirs[:] = [d for d in dirs if d != "xet"]
+                    for fn in files:
+                        if fn.endswith((".lock", ".json", ".txt")):
+                            continue
+                        fp = os.path.join(root_d, fn)
+                        try:
+                            if os.path.islink(fp):
+                                continue
+                            st = os.stat(fp)
+                            blocks = getattr(st, "st_blocks", None)
+                            if blocks is not None:
+                                sz = min(st.st_size, int(blocks) * 512)
+                            else:
+                                sz = st.st_size if st.st_size < expected * 0.98 else 0
+                            total_sz += sz
+                        except Exception:
+                            pass
+            if base_sz is None:
+                base_sz = total_sz
+            delta_sz = max(0, total_sz - base_sz)
+            if delta_sz > 0:
+                _emit_dl_pct(min(99, int((delta_sz * 100.0) / expected)))
         except Exception:
             pass
 

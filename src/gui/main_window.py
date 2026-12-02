@@ -5289,6 +5289,10 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         is_file_source = (snap_type == "file") if snap_type else (getattr(self, "current_source_type", "resolve") == "file")
         if is_file_source:
             return
+        # Never compete with GPU/CPU transcription; wait until transcription completes cleanly.
+        analyze_t = getattr(self, "analyze_thread", None)
+        if getattr(self, "_is_live_transcribing", False) or (analyze_t is not None and analyze_t.isRunning()):
+            return
         prefs = self.engine.load_preferences() if hasattr(self.engine, 'load_preferences') else {}
         if not prefs.get("resolve_render_timeline_proxy", config.DEFAULT_SETTINGS["resolve_render_timeline_proxy"]):
             ap = getattr(self, "audio_preview", None)

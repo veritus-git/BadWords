@@ -246,7 +246,7 @@ class TestMacosBridgeSearchFixes(unittest.TestCase):
         with open(os.path.join(_REPO_ROOT, "setupfiles", "BadWords Bridge.lua"), "r", encoding="utf-8") as f:
             lua_src = f.read()
         self.assertIn("find_timeline_by_name", lua_src)
-        self.assertIn("bridge_ack(req.id)", lua_src)
+        self.assertRegex(lua_src, r"bridge_ack\(req\.id(?:\s*,\s*req_dir)?\)")
 
     def test_macos_popups_scaling_and_settings_fullscreen_close(self):
         eng = _make_mock_engine()

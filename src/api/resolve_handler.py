@@ -215,6 +215,11 @@ class ResolveHandler:
                 resolve_proc_running = bool(
                     self.os_doc.is_process_running(["Resolve", "resolve", "DaVinci Resolve", "fuscript"])
                 )
+                if hasattr(self.os_doc, 'cleanup_stale_bridge_processes'):
+                    only_resolve_running = bool(
+                        self.os_doc.is_process_running(["Resolve", "resolve", "DaVinci Resolve"])
+                    )
+                    self.os_doc.cleanup_stale_bridge_processes(resolve_running=only_resolve_running)
 
             if not self.resolve and not is_free and resolve_proc_running:
                 if not hasattr(self, 'bmd') or not self.bmd:
@@ -773,6 +778,7 @@ class ResolveHandler:
             if self.resolve:
                 try:
                     self.resolve.OpenPage("deliver")
+                    time.sleep(0.15)
                 except Exception:
                     pass
             self.project.LoadRenderPreset("Audio Only")
@@ -1281,6 +1287,7 @@ class ResolveHandler:
             if self.resolve:
                 try:
                     self.resolve.OpenPage("deliver")
+                    time.sleep(0.15)
                 except Exception:
                     pass
 
@@ -1397,6 +1404,9 @@ class ResolveHandler:
             failed_descs = set()
             failed_pairs = set()
             succeeded_descs = set()
+            rej_set_fc = 0
+            rej_add_job = 0
+            rej_start = 0
 
             for f_arg, c_arg, c_desc in proxy_candidates:
                 if is_cancelled_cb and is_cancelled_cb():
@@ -1414,8 +1424,10 @@ class ResolveHandler:
 
                 try:
                     if not self.project.SetCurrentRenderFormatAndCodec(f_arg, c_arg):
+                        rej_set_fc += 1
                         continue
                 except Exception:
+                    rej_set_fc += 1
                     continue
 
                 if not self._verify_non_audio_render_format():
@@ -1462,6 +1474,7 @@ class ResolveHandler:
 
                     cand_pid = self.project.AddRenderJob()
                     if not cand_pid:
+                        rej_add_job += 1
                         continue
                     cand_started = False
                     try:
@@ -1477,6 +1490,7 @@ class ResolveHandler:
                         pid = cand_pid
                         started = True
                         break
+                    rej_start += 1
                     try:
                         self.project.DeleteRenderJob(cand_pid)
                     except Exception:
@@ -1564,7 +1578,10 @@ class ResolveHandler:
                     break
 
             if not target_file:
-                log_error("render_timeline_video_proxy: failed to render video proxy for any available format/codec")
+                log_error(
+                    f"render_timeline_video_proxy: failed to render video proxy for any available format/codec "
+                    f"(candidates={len(proxy_candidates)}, attempts={attempts}, rej_fc={rej_set_fc}, rej_add={rej_add_job}, rej_start={rej_start})"
+                )
                 return None
 
         except Exception as e:

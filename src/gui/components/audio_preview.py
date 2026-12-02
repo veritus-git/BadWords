@@ -1842,7 +1842,20 @@ class AudioPreviewWidget(QFrame):
             )
         else:
             self.video_preview_widget.show_proxy_disabled_banner(False)
-            if hasattr(self.main_window, "_maybe_start_resolve_timeline_proxy"):
+            analyze_t = getattr(self.main_window, "analyze_thread", None)
+            is_transcribing = bool(
+                getattr(self.main_window, "_is_live_transcribing", False)
+                or (analyze_t is not None and analyze_t.isRunning())
+            )
+            has_proxy_worker = bool(
+                getattr(self.main_window, "_resolve_proxy_worker", None)
+                and self.main_window._resolve_proxy_worker.isRunning()
+            )
+            if (
+                not is_transcribing
+                and not has_proxy_worker
+                and hasattr(self.main_window, "_maybe_start_resolve_timeline_proxy")
+            ):
                 self.main_window._maybe_start_resolve_timeline_proxy()
 
     def set_background_proxy_video(self, proxy_path: str):

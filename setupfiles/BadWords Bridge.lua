@@ -2277,42 +2277,89 @@ if fu then
     end
 end
 
--- Signal bridge status to trigger QFileSystemWatcher immediately on BadWords app
-local env_home_for_status = os.getenv("HOME") or ""
-for _, d in ipairs(all_mailbox_dirs) do
-    local allow_write = (not is_mas_sandbox)
-        or (d == mailbox_dir)
-        or (d:find("/Library/Containers/", 1, true) ~= nil)
-        or (env_home_for_status ~= "" and d:sub(1, #env_home_for_status) == env_home_for_status)
-    if allow_write and d and d ~= "" and not d:find("^__") then
-        pcall(function()
-            if bmd and bmd.createdir and not bmd.direxists(d) then
-                bmd.createdir(d)
-            end
-            local f = io and io.open and io.open(d .. sep .. "bridge_status.json", "w")
-            if f then
-                f:write('{"status":"online"}')
-                f:close()
-            end
-        end)
+-- Signal bridge status + active instance token to trigger QFileSystemWatcher immediately on BadWords app
+local function _write_bridge_instance_files(status_val)
+    local env_home_for_status = os.getenv("HOME") or ""
+    for _, d in ipairs(all_mailbox_dirs) do
+        local allow_write = (not is_mas_sandbox)
+            or (d == mailbox_dir)
+            or (d:find("/Library/Containers/", 1, true) ~= nil)
+            or (env_home_for_status ~= "" and d:sub(1, #env_home_for_status) == env_home_for_status)
+        if allow_write and d and d ~= "" and not d:find("^__") then
+            pcall(function()
+                if bmd and bmd.createdir and not bmd.direxists(d) then
+                    bmd.createdir(d)
+                end
+                if io and io.open then
+                    local f = io.open(d .. sep .. "bridge_status.json", "w")
+                    if f then
+                        f:write('{"status":"' .. tostring(status_val) .. '","instance":"' .. tostring(bridge_instance_id) .. '"}')
+                        f:close()
+                    end
+                    local f_inst = io.open(d .. sep .. "bridge_instance.txt", "w")
+                    if f_inst then
+                        f_inst:write(tostring(bridge_instance_id))
+                        f_inst:close()
+                    end
+                end
+            end)
+        end
     end
+end
+_write_bridge_instance_files("online")
+
+local function _is_instance_superseded()
+    if io and io.open then
+        for _, d in ipairs(all_mailbox_dirs) do
+            if d and d ~= "" and not d:find("^__") then
+                local f = io.open(d .. sep .. "bridge_instance.txt", "r")
+                if f then
+                    local tok = f:read("*a")
+                    f:close()
+                    if type(tok) == "string" then
+                        tok = tok:match("^%s*(.-)%s*$")
+                        if tok ~= "" and tok ~= bridge_instance_id then
+                            return true, false
+                        end
+                    end
+                    break
+                end
+            end
+        end
+    end
+    if not fu then return false, true end
+    local ok_i, active_inst = pcall(function() return fu:GetPrefs("Global.BadWordsBridge.Instance") end)
+    if not ok_i then
+        return false, true
+    end
+    if type(active_inst) == "string" and active_inst ~= "" and active_inst ~= bridge_instance_id then
+        return true, false
+    end
+    return false, false
 end
 
 local quitServer = false
 local last_request_id = ""
 local instance_check_ticks = 0
+local dead_fu_checks = 0
 
 while not quitServer do
     bmd.wait(0.025)
     instance_check_ticks = instance_check_ticks + 1
     if instance_check_ticks >= 40 then
         instance_check_ticks = 0
-        if fu then
-            local ok_i, active_inst = pcall(function() return fu:GetPrefs("Global.BadWordsBridge.Instance") end)
-            if ok_i and type(active_inst) == "string" and active_inst ~= "" and active_inst ~= bridge_instance_id then
-                print("[BadWords] Superseded by newer Bridge instance, exiting cleanly.")
+        local superseded, fu_dead = _is_instance_superseded()
+        if superseded then
+            print("[BadWords] Superseded by newer Bridge instance, exiting cleanly.")
+            quitServer = true
+        elseif fu_dead then
+            dead_fu_checks = dead_fu_checks + 1
+            if dead_fu_checks >= 4 then
+                print("[BadWords] Fusion/Resolve disconnected, exiting orphaned Bridge cleanly.")
                 quitServer = true
             end
+        else
+            dead_fu_checks = 0
         end
     end
 
@@ -2331,14 +2378,23 @@ while not quitServer do
     end
 
     if active_req_file then
-        -- Always check if a newer Bridge instance has taken over BEFORE touching request.lua
-        if fu then
-            local ok_i, active_inst = pcall(function() return fu:GetPrefs("Global.BadWordsBridge.Instance") end)
-            if ok_i and type(active_inst) == "string" and active_inst ~= "" and active_inst ~= bridge_instance_id then
-                print("[BadWords] Superseded by newer Bridge instance before request read, exiting cleanly.")
+        -- Always check if a newer Bridge instance took over or Fusion died BEFORE touching request.lua
+        local superseded_now, fu_dead_now = _is_instance_superseded()
+        if superseded_now then
+            print("[BadWords] Superseded by newer Bridge instance before request read, exiting cleanly.")
+            quitServer = true
+            break
+        end
+        if fu_dead_now then
+            dead_fu_checks = dead_fu_checks + 1
+            if dead_fu_checks >= 4 then
+                print("[BadWords] Fusion/Resolve unreachable on request, exiting orphaned Bridge cleanly.")
                 quitServer = true
                 break
             end
+            bmd.wait(0.05)
+        else
+            dead_fu_checks = 0
         end
 
         local ok, req = false, nil
@@ -2364,11 +2420,16 @@ while not quitServer do
                 pcall(function() os.remove(active_req_file) end)
                 bmd.wait(0.025)
             else
+                -- Acknowledge BEFORE removing request.lua; never delete request.lua if Ack failed!
+                local prev_last_id = last_request_id
                 last_request_id = req.id
-                -- Acknowledge BEFORE removing request.lua and give Fusion.prefs a short flush window
-                bridge_ack(req.id, req_dir)
-                bmd.wait(0.03)
-                pcall(function() os.remove(active_req_file) end)
+                local ack_ok = bridge_ack(req.id, req_dir)
+                if not ack_ok then
+                    last_request_id = prev_last_id
+                    bmd.wait(0.05)
+                else
+                    bmd.wait(0.03)
+                    pcall(function() os.remove(active_req_file) end)
 
                 local data = json.decode(req.body)
                 local result = nil
@@ -2396,6 +2457,7 @@ while not quitServer do
 
                 if control and control.quit then
                     quitServer = true
+                end
                 end
             end
         end

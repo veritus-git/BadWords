@@ -14,7 +14,7 @@ import time
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("_BW_AUTO_HEAL_ATTEMPTED", "1")
@@ -261,6 +261,116 @@ class TestPre420StabilizationHotfix(unittest.TestCase):
         setup_src = (REPO_ROOT / "setupfiles" / "setup.py").read_text(encoding="utf-8")
         self.assertNotIn("elif ARGS.install or ARGS.version:", setup_src)
         self.assertIn('elif ARGS.install or getattr(ARGS, "non_interactive", False):', setup_src)
+
+    def test_7_hf15_silent_tqdm_hf_xet_methods_and_aggregate_progress(self):
+        from engine.transcription import TranscriptionMixin
+        import ast
+        import io as _io
+
+        # Inspect generated fw_downloader script syntax & verify _BwSilentTqdm supports hf_xet methods
+        tm = TranscriptionMixin()
+        with tempfile.TemporaryDirectory() as td:
+            tm.models_dir = td
+            tm.libs_dir = td
+            tm.os_doc = MagicMock()
+            tm.os_doc.models_dir = td
+            tm.os_doc.libs_dir = td
+            tm.os_doc.get_temp_folder.return_value = td
+            tm.os_doc.get_short_path.side_effect = lambda p: p
+            tm.os_doc.get_subprocess_kwargs.return_value = {}
+            tm.os_doc.is_win = False
+            tm._FASTER_WHISPER_MODEL_REPOS = {"large-v3": "Systran/faster-whisper-large-v3"}
+            tm._get_python_executable = lambda: sys.executable
+            tm._is_analysis_cancelled = lambda: False
+            tm._register_subprocess = lambda _p: None
+            tm._terminate_subprocess = lambda _p: None
+            tm.txt = lambda k, d="": d or k
+
+            captured_scripts = []
+
+            class _DummyProc:
+                returncode = 0
+                stdout = _io.StringIO("DL_PROGRESS: 25\nDL_PROGRESS: 100\n")
+                def wait(self):
+                    return 0
+
+            def _capture_popen(cmd, **_kw):
+                captured_scripts.append(Path(cmd[1]).read_text(encoding="utf-8"))
+                return _DummyProc()
+
+            with patch("engine.transcription.subprocess.Popen", side_effect=_capture_popen):
+                ok = tm.download_whisper_model_interactive("large-v3", backend="cuda_fw")
+
+            self.assertTrue(ok)
+            self.assertEqual(len(captured_scripts), 1)
+            src = captured_scripts[0]
+            ast.parse(src)
+            self.assertIn("def set_postfix_str", src)
+            self.assertIn("def format_dict", src)
+            self.assertIn("st_blocks", src)
+            self.assertIn('bars_lock', src)
+
+            # Execute _BwSilentTqdm behavior directly from extracted class block
+            ns = {"time": time, "threading": threading}
+            block_start = src.index("_dl_state =")
+            block_end = src.index("def _byte_watcher_loop():")
+            class_code = src[block_start:block_end].replace('print(f"DL_PROGRESS: {p}", flush=True)', '_emitted.append(p)')
+            ns["_emitted"] = []
+            exec(class_code, ns)
+            cls = ns["_BwSilentTqdm"]
+            small_bar = cls(total=2_000_000, unit="B")
+            small_bar.update(2_000_000)
+            small_bar.set_postfix_str(str(small_bar.format_dict.get("rate")), refresh=False)
+            # Small 2 MB bar against large-v3 (~3.09 GB) must NOT jump straight to 99%
+            self.assertTrue(all(p < 5 for p in ns["_emitted"]), f"Unexpected jump: {ns['_emitted']}")
+
+    def test_8_bridge_zombie_cleanup_and_proxy_transcription_guard(self):
+        from osdoc import OSDoctor
+        import types
+
+        # A. OSDoctor.cleanup_stale_bridge_processes keeps newest when Resolve running, removes all when Resolve stopped
+        fake_procs = []
+        for idx, (pid_v, ctime) in enumerate([(101, 10.0), (102, 20.0), (103, 30.0)]):
+            p = MagicMock()
+            p.info = {
+                "pid": pid_v,
+                "name": "fuscript",
+                "cmdline": ["fuscript", "-q", "-l", "Lua", "/opt/BadWords Bridge.lua"],
+                "create_time": ctime,
+            }
+            fake_procs.append(p)
+
+        doc = OSDoctor.__new__(OSDoctor)
+        doc.is_win = False
+        import psutil
+        with patch.object(psutil, "process_iter", return_value=fake_procs):
+            killed = doc.cleanup_stale_bridge_processes(resolve_running=True)
+        self.assertEqual(killed, 2)
+        fake_procs[0].terminate.assert_called_once()
+        fake_procs[1].terminate.assert_called_once()
+        fake_procs[2].terminate.assert_not_called()
+
+        for p in fake_procs:
+            p.terminate.reset_mock()
+        with patch.object(psutil, "process_iter", return_value=fake_procs):
+            killed_all = doc.cleanup_stale_bridge_processes(resolve_running=False)
+        self.assertEqual(killed_all, 3)
+
+        # B. Lua Bridge never deletes request.lua without Ack and exits when Fusion disconnects
+        lua_src = (REPO_ROOT / "setupfiles" / "BadWords Bridge.lua").read_text(encoding="utf-8")
+        self.assertIn("dead_fu_checks", lua_src)
+        self.assertIn("local ack_ok = bridge_ack(req.id, req_dir)", lua_src)
+        self.assertIn("if not ack_ok then", lua_src)
+
+        # C. Proxy must NOT start while live transcription is active
+        from gui.main_window import BadWordsGUI
+        fake_win = MagicMock(spec=BadWordsGUI)
+        fake_win._transcription_source = {"source_type": "resolve", "timeline_name": "TL1"}
+        fake_win._is_live_transcribing = True
+        fake_win.analyze_thread = None
+        fake_win.engine = MagicMock()
+        BadWordsGUI._maybe_start_resolve_timeline_proxy(fake_win)
+        fake_win.engine.load_preferences.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -9,7 +9,8 @@
 
 ## 0. Current Focus & Roadmap Position
 
-- **Release Track**: `4.2.0` stabilization (`S0` -> `S8`) + `H1`/`H2`/`H3` + final pre-`4.2.0` critical stabilization hotfix **COMPLETED** (ready to tag `v4.2.0`). All crash reports (`#007`-`#018`) closed in `raport/resolved/` (`raport/open/` empty). Remaining non-blocking polish (`HF-12`, `HF-13` remainder, `HF-14`, `HF-16`, `HF-17`, `HF-19` remainder, `HF-20`, `HF-21`, `HF-22`) is cleanly documented in `docs/BACKLOG_421.md`.
+- **Release Track**: `4.2.0` stabilization (`S0` -> `S8`) + `H1`/`H2`/`H3` + pre-`4.2.0` critical stabilization & post-test hotfixes **COMPLETED** (ready to tag `v4.2.0`). All crash reports (`#007`-`#020`) closed in `raport/resolved/` (`raport/open/` empty). Remaining non-blocking polish (`HF-12`, `HF-13` remainder, `HF-14`, `HF-16`, `HF-17`, `HF-19` remainder, `HF-20`, `HF-21`, `HF-22`) is cleanly documented in `docs/BACKLOG_421.md`.
+- **Post-Test Hotfixes (2026-12-02 follow-up)**: Fixed `#019` (zombie `fuscript` `BadWords Bridge.lua` cleanup + Fusion disconnect exit `dead_fu_checks` + never deleting `request.lua` unless `bridge_ack` succeeded), `#020` (`_BwSilentTqdm`/`_WcppSilentTqdm`/`_OnnxSilentTqdm` full `hf_xet` API compatibility including `set_postfix_str`/`format_dict` + multi-bar/POSIX `st_blocks` byte counting so downloads never jump straight to `99%`), and blocked `ResolveTimelineProxyWorker` from launching mid-transcription when Settings closes + added Deliver `OpenPage` settle & render diagnostics.
 - **Stabilization Position**: **`S8` DONE 2026-12-02**. Fixed `#015` (macOS `QApplication` singleton reuse), `#016` (`utf-8`/`errors='replace'` + AST guard on 100% of `text=True` subprocesses across `src/` and `setupfiles/`), audio playback clock desync (`AudioPreviewWidget._get_audio_t()` anchored to `QMediaPlayer.position()`), and Settings/Analyze/DropZone GUI freezes (Settings open ~924 ms -> ~83.6 ms host / ~90.1 ms Fedora VM). Closed all 10 crash reports (`#007`-`#016`) in `raport/resolved/` (`raport/open/` empty). Bumped version to `4.2.0`.
 - **Cementing Roadmap (`ROADMAP_CEMENTING.md`)**: Stage 1 (v4.1) COMPLETED 4/4 + Independent Sec. 12 (`4.2.0` ASR v2 & NLE Timeline) **CEMENTED**. Next pending: **Point 5** (FFmpeg discovery, audio extraction, loudness normalization, silence detection & speech islands); updater replacement tracked in **Point 21**.
 - **Independent Productionized Work (`main`, 2026-11-29, `docs/CEMENTED.md` Sec. 12 - now BETA until `S8`)**:
@@ -37,7 +38,7 @@
 
 ## 3. Automated Test Suite (`python3 run_tests.py`)
 
-**280 Python tests** across 33 modules (`unittest`) + **35 Cargo tests** (`installer/`). Last verified (Pre-4.2.0 Critical Stabilization, 2026-12-02): **280/280 Python PASS**, **35/35 Cargo PASS**, `compileall` PASS, offscreen `gui` import PASS, 2 new proxy UI PNGs inspected. Per-module detail: archive Sec. 3.
+**282 Python tests** across 33 modules (`unittest`) + **35 Cargo tests** (`installer/`). Last verified (Pre-4.2.0 Post-Test Hotfixes, 2026-12-02): full suite `281/282` before assertion update + **16/16 PASS** (`test_macos_bridge_search_fixes` + `test_pre420_stabilization_hotfix`) after final edit, **35/35 Cargo PASS**, `compileall` PASS, offscreen `gui` import PASS. Per-module detail: archive Sec. 3.
 
 | Area | Test Modules | Status |
 | :--- | :--- | :--- |
