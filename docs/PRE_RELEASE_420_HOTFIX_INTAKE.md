@@ -14,10 +14,12 @@ Licensed under the MIT License. See LICENSE file in the project root for full li
 
 ## Załączone materiały dowodowe (lokalne, gitignored)
 
-1. **Zrzuty PO z ręcznych testów `4.2.0`**:
-   - `.dev_workspace/raports/pre420_hotfix_media/01_model_download_indeterminate.jpg` - ekran `"Downloading model..."` z nieokreślonym paskiem postępu.
-   - `.dev_workspace/raports/pre420_hotfix_media/02_resolve_proxy_black_placeholder.png` - czarny podgląd `"DaVinci Resolve Timeline"` po nieudanym renderze proxy.
-   - `.dev_workspace/raports/pre420_hotfix_media/03_macos_sigabrt_crash_dialog.jpg` - systemowe okno Apple `Raport problemu (BadWords)` (`EXC_CRASH (SIGABRT)`, `abort() called`, `main-thread`).
+1. **Zrzuty i logi PO z ręcznych testów `4.2.0`** (`.dev_workspace/raports/pre420_hotfix_media/`):
+   - `01_model_download_indeterminate.jpg` - ekran `"Downloading model..."` z nieokreślonym paskiem postępu (`HF-15`).
+   - `02_resolve_proxy_black_placeholder.png` - czarny podgląd `"DaVinci Resolve Timeline"` po nieudanym renderze proxy (`HF-03`).
+   - `03_macos_sigabrt_crash_dialog.jpg` - systemowe okno Apple `Raport problemu (BadWords)` (`EXC_CRASH (SIGABRT)`, `abort() called`, `main-thread`) (`HF-02`).
+   - `04_davinci_original_mono_tracks.png` - oryginalna oś czasu DaVinci (`A1`: `eng.wav`, `TESTOWY VOICEOVER.mov`, `eng.wav - Audio 1-L`; `A2`: `eng.wav - Audio 1-R` - jednokanałowe klipy Mono, które po złożeniu XML w DaVinci zamieniają się w 2-kanałowe Stereo, a w File Mode z `Preserve original audio tracks` tworzą 2 tracki Stereo) (`HF-04`).
+   - `linux_local_badwords_debug.log` (kopia z `/mnt/dump/BadWords FILES/badwords_debug.log`) - **kluczowy dowód dla `HF-03`**: zarówno w ścieżce Native (linie 386-411), jak i Bridge (linia 618) `SetRenderSettings` odrzuca słownik ustawień dla **każdego** kodeka (`DNxHRLB`, `KJP2K_*`, `scaled=True` i `scaled=False`), mimo że wcześniej na obu systemach (Linux i macOS) render proxy działał - podejrzany jeden z nowych kluczy w `render_settings` (np. `ReplaceExistingFilesInPlace` lub kombinacja kluczy w `SetRenderSettings` dodana w S5).
 2. **Otwarty raport crasha `#017` (macOS 15.5 / Resolve 20.3.2.9 / BadWords 4.2.0)**:
    - `raport/open/2026-12-02_017_364d0b19_macos/{summary.md,report.json,files/badwords_debug.log}`
    - W logu (17:51:23): `QThread: Destroyed while thread '' is still running` w `main_window.py:3074` (`_TimelineWorker.run` -> `resolve_handler.py:310` -> `resolve_bridge.py:502`) oraz powtarzające się `Bridge request 'Ping'/'GetTimelineInfo' disappeared without Ack; performing single clean retry`.
@@ -31,9 +33,6 @@ Licensed under the MIT License. See LICENSE file in the project root for full li
      - Przebieg 2 (`10:43`, w trakcie otwierane Settings/CUDA reg): `67.18s`
      - Przebieg 3 (`10:45`, ręcznie wymuszone `CPU`): `150.28s`
      - Przebieg 4 (`11:25`, ponownie `Auto` -> `cuda_fw`): `32.83s`
-5. **Opcjonalne brakujące załączniki do dołożenia przez PO (pomocne, nieblokujące Etapu 2)**:
-   - Zrzut ekranu z DaVinci pokazujący zaimportowane 2 ścieżki Stereo z XML (`HF-04`).
-   - Fragment `badwords_debug.log` z próby renderowania proxy 360p, która skończyła się czarnym oknem (`HF-03`).
 
 ---
 
@@ -106,7 +105,7 @@ ZASADY:
      - raport/open/2026-12-02_017_364d0b19_macos/{summary.md,report.json,files/badwords_debug.log}
      - .dev_workspace/raports/email1/email1.txt + screenshoty w attached-files/
      - .dev_workspace/raports/self-raport/{raport,logs/badwords_debug.log,logs/settings.json}
-     - .dev_workspace/raports/pre420_hotfix_media/ (3 zrzuty ekranu)
+     - .dev_workspace/raports/pre420_hotfix_media/ (4 zrzuty ekranu + linux_local_badwords_debug.log z błędami `SetRenderSettings rejected settings` dla proxy 360p)
 - NIE edytuj kodu źródłowego ani testów w tej sesji! Jedynym plikiem wynikowym ma być nowy plan: docs/PRE_RELEASE_420_HOTFIX_PLAN.md (plus ewentualna krótka wzmianka w docs/DEV_STATE.md).
 - Pamiętaj: zero długich myślników (tylko `-`), odpowiadaj po polsku prostym językiem (scenariusze użytkownika zamiast ścian kodu).
 
@@ -115,7 +114,7 @@ ZADANIE:
    - Zwróć szczególną uwagę na:
      * HF-01 (Mac App Store Resolve sandbox - oceń realistycznie co się da zrobić, a czego sandbox Apple nie przepuści),
      * HF-02 (#017 macOS Bridge `disappeared without Ack` + `QThread: Destroyed while thread is still running` SIGABRT),
-     * HF-03 (Resolve 360p Proxy kończące czarnym oknem),
+     * HF-03 (Resolve 360p Proxy - `SetRenderSettings rejected settings` na każdym kodeku zarówno w Native, jak i Bridge na Linux i macOS - zobacz `linux_local_badwords_debug.log` linie 385-411 i 617-619!),
      * HF-04 (rozdzielenie XML Mono 1ch vs Stereo 2ch w obu ścieżkach: standalone export oraz Resolve XML assembly),
      * HF-05 (email1 - puste XML/FCPXML/OTIO/EDL 1-2 KB, potwierdź przyczynę i jak odzyskać projekt .bws użytkownika),
      * HF-06 (płynność playheada 60-144 FPS + pauza na krawędzi `Skip cuts` na Windows),
