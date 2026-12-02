@@ -696,27 +696,64 @@ handlers.RenderAudio = function(req)
     end
 
     -- Configure Render Settings for WAV Audio (Decision 6A: never delete other user render jobs)
+    pcall(function() res_app:OpenPage("deliver") end)
     pcall(function() proj:LoadRenderPreset("Audio Only") end)
-    local r_settings = {
+    pcall(function() proj:SetCurrentRenderMode(1) end)
+    pcall(function()
+        local cur_fc = proj:GetCurrentRenderFormatAndCodec()
+        local cf = (type(cur_fc) == "table") and tostring(cur_fc.format or cur_fc.Format or ""):lower() or ""
+        if cf ~= "wav" and cf ~= "wave" then
+            local fmts = proj:GetRenderFormats() or {}
+            for k, v in pairs(fmts) do
+                if tostring(v):lower() == "wav" or tostring(k):lower() == "wave" then
+                    local codecs = proj:GetRenderCodecs(v) or proj:GetRenderCodecs(k) or {}
+                    local chosen_c = nil
+                    for _, cid in pairs(codecs) do
+                        if tostring(cid):lower():find("pcm") then chosen_c = cid; break end
+                    end
+                    if not chosen_c then
+                        for _, cid in pairs(codecs) do chosen_c = cid; break end
+                    end
+                    if chosen_c then
+                        proj:SetCurrentRenderFormatAndCodec(v, chosen_c)
+                    end
+                    break
+                end
+            end
+        end
+    end)
+
+    local core_settings = {
         TargetDir = export_path,
         CustomName = unique_id,
         ExportAudio = true,
         ExportVideo = false,
-        AudioCodec = "wav",
-        AudioBitDepth = 16,
-        AudioSampleRate = 48000
     }
 
     local tl_start_frame = tonumber(current_tl:GetStartFrame()) or 0
     if end_frame_override and tonumber(end_frame_override) and tonumber(end_frame_override) > 0 then
-        r_settings.SelectAllFrames = 0
-        r_settings.MarkIn = tl_start_frame
-        r_settings.MarkOut = tl_start_frame + tonumber(end_frame_override)
+        core_settings.SelectAllFrames = false
+        core_settings.MarkIn = tl_start_frame
+        core_settings.MarkOut = tl_start_frame + tonumber(end_frame_override)
     else
-        r_settings.SelectAllFrames = 1
+        core_settings.SelectAllFrames = true
     end
 
-    proj:SetRenderSettings(r_settings)
+    local ok_rs, res_rs = pcall(function() return proj:SetRenderSettings(core_settings) end)
+    if not ok_rs or res_rs == false then
+        pcall(function() proj:SetRenderSettings({ TargetDir = export_path, CustomName = unique_id }) end)
+        pcall(function() proj:SetRenderSettings({ ExportVideo = false, ExportAudio = true }) end)
+        if core_settings.SelectAllFrames == false then
+            pcall(function()
+                proj:SetRenderSettings({ SelectAllFrames = 0, MarkIn = core_settings.MarkIn, MarkOut = core_settings.MarkOut })
+            end)
+        else
+            pcall(function() proj:SetRenderSettings({ SelectAllFrames = 1 }) end)
+        end
+    end
+    pcall(function()
+        proj:SetRenderSettings({ AudioCodec = "wav", AudioBitDepth = 16, AudioSampleRate = 48000 })
+    end)
 
     local job_id = proj:AddRenderJob()
     if not job_id or job_id == "" then
@@ -779,6 +816,8 @@ handlers.RenderAudio = function(req)
         export_path .. sep .. unique_id .. ".mov",
         export_path .. sep .. unique_id .. ".mp4",
         export_path .. sep .. unique_id .. ".m4a",
+        export_path .. sep .. unique_id .. "_A01.wav",
+        export_path .. sep .. unique_id .. "_01.wav",
     }
     for _, cand in ipairs(candidates) do
         if bmd.fileexists(cand) then
@@ -786,7 +825,8 @@ handlers.RenderAudio = function(req)
         end
     end
 
-    return { ok = true, file_path = expected_wav }
+    -- Signal Python to verify/merge split channel renders (e.g. *_A01_L.wav + *_A01_R.wav)
+    return { ok = true, file_path = expected_wav, verify_in_dir = true }
 end
 
 handlers.CheckComplexVideo = function(req)
@@ -1102,10 +1142,12 @@ local function queue_and_start_video_proxy_render(proj, req)
     local last_err = "Failed to start video render"
     local max_attempts = 12
     local attempts = 0
+    local succeeded_desc = {}
     for _, cand in ipairs(candidates) do
         local pair_key = tostring(cand.fmt_arg or "") .. "::" .. tostring(cand.codec_id or "")
         local desc_key = tostring(cand.desc or "")
-        if not skip_pairs[pair_key] and not skip_descs[desc_key] then
+        local ext_desc_key = tostring(cand.ext or cand.fmt_arg or "") .. "::" .. desc_key
+        if not skip_pairs[pair_key] and not skip_descs[desc_key] and not succeeded_desc[ext_desc_key] then
             pcall(function() proj:SetCurrentRenderMode(1) end)
             pcall(function() proj:SetRenderSettings({ ExportVideo = true, ExportAudio = false }) end)
             local ok_call, ok_set = pcall(function()
@@ -1125,6 +1167,7 @@ local function queue_and_start_video_proxy_render(proj, req)
             end
             if format_valid then
                 attempts = attempts + 1
+                succeeded_desc[ext_desc_key] = true
                 for _, use_scaled in ipairs({ true, false }) do
                     local r_settings = {
                         TargetDir = export_path,
@@ -1133,13 +1176,29 @@ local function queue_and_start_video_proxy_render(proj, req)
                         ExportVideo = true,
                         SelectAllFrames = true,
                     }
-                    if use_scaled then
-                        r_settings.FormatWidth = 640
-                        r_settings.FormatHeight = 360
-                    end
                     local ok_rs_call, ok_rs_res = pcall(function() return proj:SetRenderSettings(r_settings) end)
                     if not ok_rs_call or ok_rs_res == false then
+                        -- Apply critical keys individually so an unsupported optional key never aborts a valid video codec
+                        ok_rs_call, ok_rs_res = pcall(function()
+                            return proj:SetRenderSettings({ TargetDir = export_path, CustomName = unique_id })
+                        end)
+                        pcall(function() proj:SetRenderSettings({ SelectAllFrames = 1 }) end)
+                        pcall(function() proj:SetRenderSettings({ ExportVideo = true }) end)
+                        pcall(function() proj:SetRenderSettings({ ExportAudio = false }) end)
+                    end
+                    local scale_ok = true
+                    if use_scaled and ok_rs_call and ok_rs_res ~= false then
+                        local ok_sc_call, ok_sc_res = pcall(function()
+                            return proj:SetRenderSettings({ FormatWidth = 640, FormatHeight = 360 })
+                        end)
+                        if not ok_sc_call or ok_sc_res == false then
+                            scale_ok = false
+                        end
+                    end
+                    if not ok_rs_call or ok_rs_res == false then
                         last_err = "SetRenderSettings rejected video proxy settings (format=" .. tostring(cand.fmt_arg) .. ", codec=" .. tostring(cand.codec_id) .. ")"
+                    elseif not scale_ok then
+                        last_err = "SetRenderSettings rejected 640x360 scaling (format=" .. tostring(cand.fmt_arg) .. ", codec=" .. tostring(cand.codec_id) .. ")"
                     else
                         local fc2_ok, cur_fc2 = pcall(function() return proj:GetCurrentRenderFormatAndCodec() end)
                         local still_audio = false

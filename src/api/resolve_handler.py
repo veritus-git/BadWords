@@ -210,7 +210,9 @@ class ResolveHandler:
             # (eliminates pointless 1.5-3.0s startup timeouts when DaVinci Resolve is not running).
             resolve_proc_running = True
             if not self.resolve and hasattr(self, 'os_doc') and self.os_doc and hasattr(self.os_doc, 'is_process_running'):
-                resolve_proc_running = bool(self.os_doc.is_process_running(["Resolve", "resolve", "fuscript"]))
+                resolve_proc_running = bool(
+                    self.os_doc.is_process_running(["Resolve", "resolve", "DaVinci Resolve", "fuscript"])
+                )
 
             if not self.resolve and not is_free and resolve_proc_running:
                 if not hasattr(self, 'bmd') or not self.bmd:
@@ -271,9 +273,9 @@ class ResolveHandler:
             # ══════════════════════════════════════════════════════════════════════
             # 2. RESOLVE FREE / BRIDGE FALLBACK (PRIORITY 2: EXTERNAL LAUNCH WITH BRIDGE)
             # ══════════════════════════════════════════════════════════════════════
-            if resolve_proc_running and self.bridge_client.is_bridge_alive(timeout_secs=1.5):
+            if resolve_proc_running and self.bridge_client.is_bridge_alive(timeout_secs=2.5):
                 try:
-                    res = self.bridge_client.call("GetTimelineInfo", timeout_secs=5.0)
+                    res = self.bridge_client.call("GetTimelineInfo", timeout_secs=6.0)
                     if res and res.get("ok"):
                         self.backend = 'bridge'
                         self.bridge_project_name = res.get("project", "")
@@ -593,6 +595,65 @@ class ResolveHandler:
         
         return f"{h:02d}:{m:02d}:{s:02d}:{f:02d}"
 
+    def _resolve_rendered_audio_output(self, export_path: str, unique_id: str, reported_path: str = None) -> str:
+        """
+        Verifies rendered audio file exists and has non-zero size. If Resolve split multi-channel
+        tracks into `<unique_id>_A01_L.wav` / `_A01_R.wav` (etc.), mixes them via FFmpeg into `<unique_id>.wav`.
+        """
+        if reported_path and os.path.isfile(reported_path) and os.path.getsize(reported_path) > 0:
+            return reported_path
+        if not export_path or not os.path.isdir(export_path):
+            return None
+
+        expected_wav = os.path.join(export_path, f"{unique_id}.wav")
+        if os.path.isfile(expected_wav) and os.path.getsize(expected_wav) > 0:
+            return expected_wav
+
+        audio_exts = (".wav", ".mov", ".mp4", ".m4a", ".aiff", ".flac")
+        matched = []
+        try:
+            for fn in sorted(os.listdir(export_path)):
+                if fn.startswith(unique_id) and fn.lower().endswith(audio_exts):
+                    fp = os.path.join(export_path, fn)
+                    if os.path.isfile(fp) and os.path.getsize(fp) > 0:
+                        matched.append(fp)
+        except Exception:
+            pass
+
+        if len(matched) == 1:
+            return matched[0]
+        if len(matched) > 1:
+            ffmpeg_cmd = "ffmpeg"
+            if getattr(self, "os_doc", None) and hasattr(self.os_doc, "get_ffmpeg_cmd"):
+                try:
+                    cmd = self.os_doc.get_ffmpeg_cmd()
+                    if isinstance(cmd, str) and cmd:
+                        ffmpeg_cmd = cmd
+                except Exception:
+                    pass
+            import subprocess
+            ff_args = [ffmpeg_cmd, "-y"]
+            for mp in matched:
+                ff_args.extend(["-i", mp])
+            ff_args.extend([
+                "-filter_complex",
+                f"amix=inputs={len(matched)}:duration=longest:normalize=0",
+                "-c:a", "pcm_s16le", "-ar", "48000",
+                expected_wav,
+            ])
+            try:
+                kwargs = self.os_doc.get_subprocess_kwargs() if (getattr(self, "os_doc", None) and hasattr(self.os_doc, "get_subprocess_kwargs")) else {}
+                res = subprocess.run(ff_args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=120, **kwargs)
+                if res.returncode == 0 and os.path.isfile(expected_wav) and os.path.getsize(expected_wav) > 0:
+                    log_info(f"render_audio: merged {len(matched)} split Resolve audio files into {expected_wav}")
+                    return expected_wav
+            except Exception as me:
+                log_warn(f"render_audio: FFmpeg merge of split Resolve audio files failed ({me}); using {matched[0]}")
+            return matched[0]
+
+        log_error(f"render_audio: Resolve produced no audio file matching '{unique_id}' in {export_path}")
+        return None
+
     def render_audio(self, unique_id, export_path, timeline_name=None, track_indices=None, end_frame_override=None, progress_callback=None):
         """
         Renders audio from the specified timeline to a WAV file.
@@ -607,7 +668,7 @@ class ResolveHandler:
                     "end_frame_override": end_frame_override
                 }, timeout_secs=300.0)
                 if res and res.get("ok"):
-                    return res.get("file_path")
+                    return self._resolve_rendered_audio_output(export_path, unique_id, res.get("file_path"))
                 else:
                     log_error(f"render_audio (bridge) failed: {res.get('error') if res else 'unknown'}")
             except Exception as e:
@@ -691,7 +752,16 @@ class ResolveHandler:
         _tl_end_for_restore   = None
 
         try:
+            if self.resolve:
+                try:
+                    self.resolve.OpenPage("deliver")
+                except Exception:
+                    pass
             self.project.LoadRenderPreset("Audio Only")
+            try:
+                self.project.SetCurrentRenderMode(1)
+            except Exception:
+                pass
 
             tl_start = render_timeline.GetStartFrame()
             tl_end   = render_timeline.GetEndFrame()
@@ -705,7 +775,7 @@ class ResolveHandler:
                 log_info(f"render_audio: limiting render to frame {abs_end_frame} "
                          f"(relative {end_frame_override}, tl_start={tl_start})")
 
-                self.project.SetRenderSettings({
+                core_audio_settings = {
                     "SelectAllFrames": 0,
                     "MarkIn":          tl_start,
                     "MarkOut":         abs_end_frame,
@@ -713,22 +783,29 @@ class ResolveHandler:
                     "CustomName":      unique_id,
                     "ExportVideo":     False,
                     "ExportAudio":     True,
-                    "AudioCodec":      "wav",
-                    "AudioBitDepth":   16,
-                    "AudioSampleRate": 48000,
-                })
+                }
                 mark_range_set = True
             else:
-                self.project.SetRenderSettings({
+                core_audio_settings = {
                     "SelectAllFrames": 1,
                     "TargetDir":       export_path,
                     "CustomName":      unique_id,
                     "ExportVideo":     False,
                     "ExportAudio":     True,
+                }
+
+            rs_audio_ok = self.project.SetRenderSettings(core_audio_settings)
+            if rs_audio_ok is False:
+                self.project.SetRenderSettings({"TargetDir": export_path, "CustomName": unique_id})
+                self.project.SetRenderSettings({"ExportVideo": False, "ExportAudio": True})
+            try:
+                self.project.SetRenderSettings({
                     "AudioCodec":      "wav",
                     "AudioBitDepth":   16,
                     "AudioSampleRate": 48000,
                 })
+            except Exception:
+                pass
 
             pid = self.project.AddRenderJob()
             started = self.project.StartRendering(pid)
@@ -824,7 +901,9 @@ class ResolveHandler:
                 except Exception as tl_err:
                     log_error(f"Could not restore original timeline: {tl_err}")
 
-        return target_file if render_ok else None
+        if not render_ok:
+            return None
+        return self._resolve_rendered_audio_output(export_path, unique_id, target_file)
 
     def has_complex_timeline_video(self, timeline_name: str = None) -> bool:
         """
@@ -1247,12 +1326,14 @@ class ResolveHandler:
             started_failures = 0
             failed_descs = set()
             failed_pairs = set()
+            succeeded_descs = set()
 
             for f_arg, c_arg, c_desc in proxy_candidates:
                 if is_cancelled_cb and is_cancelled_cb():
                     return None
                 pair_key = f"{f_arg}::{c_arg}"
-                if pair_key in failed_pairs or (c_desc and c_desc in failed_descs):
+                ext_desc_key = f"{f_arg}::{c_desc}"
+                if pair_key in failed_pairs or (c_desc and c_desc in failed_descs) or ext_desc_key in succeeded_descs:
                     continue
 
                 try:
@@ -1271,6 +1352,7 @@ class ResolveHandler:
                     continue
 
                 attempts += 1
+                succeeded_descs.add(ext_desc_key)
                 pid = None
                 started = False
                 for use_scaled in (True, False):
@@ -1281,16 +1363,30 @@ class ResolveHandler:
                         "ExportVideo": True,
                         "ExportAudio": False,  # Video-only from Resolve; ResolveTimelineProxyWorker muxes the exact selected-tracks WAV via FFmpeg
                     }
-                    if use_scaled:
-                        render_settings["FormatWidth"] = 640
-                        render_settings["FormatHeight"] = 360
                     try:
                         rs_ok = self.project.SetRenderSettings(render_settings)
                     except Exception:
                         rs_ok = False
                     if rs_ok is False:
+                        # Fall back to applying core path/mode keys individually so an ignored optional key never blocks rendering
+                        try:
+                            rs_ok = self.project.SetRenderSettings({"TargetDir": export_path, "CustomName": unique_id})
+                            self.project.SetRenderSettings({"SelectAllFrames": 1})
+                            self.project.SetRenderSettings({"ExportVideo": True})
+                            self.project.SetRenderSettings({"ExportAudio": False})
+                        except Exception:
+                            rs_ok = False
+                    if rs_ok is False:
                         log_warn(f"render_timeline_video_proxy: SetRenderSettings rejected settings (scaled={use_scaled}, format={f_arg}, codec={c_arg})")
                         continue
+                    if use_scaled:
+                        try:
+                            scale_ok = self.project.SetRenderSettings({"FormatWidth": 640, "FormatHeight": 360})
+                        except Exception:
+                            scale_ok = False
+                        if scale_ok is False:
+                            log_warn(f"render_timeline_video_proxy: SetRenderSettings rejected 640x360 scaling (format={f_arg}, codec={c_arg})")
+                            continue
                     if not self._verify_non_audio_render_format():
                         continue
 

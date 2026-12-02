@@ -483,6 +483,21 @@ class ResolveBridgeClient:
         except Exception:
             return False
 
+    def has_recent_bridge_status(self, max_age_secs: float = 600.0) -> bool:
+        """Returns True if Fusion.prefs or bridge_status.json indicates Bridge may already be online."""
+        try:
+            if (self.mailbox_dir / "bridge_status.json").is_file():
+                return True
+            prefs_path = self.find_fusion_prefs_path()
+            if prefs_path and prefs_path.is_file():
+                if (time.time() - prefs_path.stat().st_mtime) <= max_age_secs:
+                    content = self._read_file_shared(prefs_path)
+                    if content and self._extract_pref_value(content, "Status") == "Online":
+                        return True
+        except Exception:
+            pass
+        return False
+
     @staticmethod
     def _read_file_shared(path: Path) -> str:
         """

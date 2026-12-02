@@ -406,8 +406,9 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         # --- Auto-update check fires 1500 ms after first paint (after telemetry) ---
         QTimer.singleShot(1500, self._start_update_check)
 
-        # --- Populate timeline/track dropdowns synchronously since Resolve API is fast ---
-        self._startup_skip_resolve_refresh = True
+        # --- Populate timeline/track dropdowns asynchronously; skip redundant refresh ONLY if already connected ---
+        rh_init = getattr(self, 'resolve_handler', None)
+        self._startup_skip_resolve_refresh = bool(rh_init and rh_init.is_connected())
         self._populate_timeline_track_combos()
         self._startup_skip_resolve_refresh = False
 

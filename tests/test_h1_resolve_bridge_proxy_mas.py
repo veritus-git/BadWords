@@ -505,6 +505,81 @@ class TestH1ResolveBridgeProxyMas(unittest.TestCase):
         with patch("psutil.process_iter", return_value=[fake_systemd, fake_resolve]):
             self.assertTrue(doc.is_process_running(["Resolve", "resolve", "fuscript"]))
 
+    def test_7_macos_tcc_guard_no_containers_touch_when_standard_and_single_script_dir(self):
+        from config.runtime_data import get_macos_app_store_resolve_dirs
+        from osdoc import OSDoctor
+
+        with tempfile.TemporaryDirectory() as td:
+            fake_home = os.path.join(td, "home")
+            std_resolve = os.path.join(
+                fake_home, "Library", "Application Support", "Blackmagic Design", "DaVinci Resolve"
+            )
+            os.makedirs(std_resolve, exist_ok=True)
+            # Even if an old MAS container directory exists on disk, Standard-only must NOT touch Containers
+            old_mas = os.path.join(fake_home, "Library", "Containers", "com.blackmagic-design.DaVinciResolveLite")
+            os.makedirs(old_mas, exist_ok=True)
+
+            self.assertEqual(get_macos_app_store_resolve_dirs(home_dir=fake_home), [])
+
+            doc = OSDoctor.__new__(OSDoctor)
+            doc.is_dev = False
+            doc.is_mac = True
+            doc.is_win = False
+            doc.is_linux = False
+            doc.home_dir = fake_home
+            doc.install_dir = os.path.join(td, "BadWords")
+            doc.resources_dir = ""
+
+            util_dirs = doc.get_resolve_script_utility_dirs()
+            expected_std_util = os.path.join(std_resolve, "Fusion", "Scripts", "Utility")
+            self.assertEqual(util_dirs, [expected_std_util])
+
+    def test_8_render_audio_split_merge_and_proxy_split_setrendersettings_fallback(self):
+        from api.resolve_handler import ResolveHandler
+
+        rh = ResolveHandler.__new__(ResolveHandler)
+        rh.backend = "native"
+        rh.resolve = MagicMock()
+        rh.timeline = MagicMock()
+        rh.timeline.GetName.return_value = "TL1"
+        rh._resolve_target_timeline = MagicMock(return_value=rh.timeline)
+        rh.os_doc = None
+
+        # 8a. _resolve_rendered_audio_output returns None when 0 files exist (never lies with missing path)
+        with tempfile.TemporaryDirectory() as td:
+            self.assertIsNone(rh._resolve_rendered_audio_output(td, "missing_uid", os.path.join(td, "missing_uid.wav")))
+
+            # Single split file fallback returns the real file
+            split_single = os.path.join(td, "one_uid_A01.wav")
+            Path(split_single).write_bytes(b"RIFF1234WAVE")
+            self.assertEqual(rh._resolve_rendered_audio_output(td, "one_uid", os.path.join(td, "one_uid.wav")), split_single)
+
+        # 8b. Proxy succeeds when combined SetRenderSettings dict returns False, falling back to individual keys
+        proj = MagicMock()
+        proj.GetRenderPresetList.return_value = ["Custom Export", "Audio Only"]
+        proj.GetRenderFormats.return_value = {"QuickTime": "mov"}
+        proj.GetRenderCodecs.return_value = {"DNxHR LB": "DNxHRLB"}
+        proj.SetCurrentRenderFormatAndCodec.return_value = True
+        proj.GetCurrentRenderFormatAndCodec.return_value = {"format": "mov", "codec": "DNxHRLB"}
+        proj.AddRenderJob.return_value = "job-split"
+        proj.IsRenderingInProgress.return_value = False
+        proj.GetRenderJobStatus.return_value = {"JobStatus": "Complete"}
+
+        def picky_set_settings(d):
+            # Simulate Resolve returning False on multi-key dict, True on small individual dicts
+            if len(d) >= 4:
+                return False
+            return True
+
+        with tempfile.TemporaryDirectory() as td:
+            out_mov = os.path.join(td, "uid_split.mov")
+            proj.SetRenderSettings.side_effect = picky_set_settings
+            proj.StartRendering.side_effect = lambda *_a: (Path(out_mov).write_bytes(b"MOVDATA"), True)[1]
+            rh.project = proj
+
+            got = rh.render_timeline_video_proxy("TL1", td, "uid_split")
+            self.assertEqual(got, out_mov)
+
 
 if __name__ == "__main__":
     unittest.main()
