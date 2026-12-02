@@ -622,6 +622,31 @@ class OSDoctor:
             loaded["ui_scale_mode"] = "auto"
             needs_save = True
 
+        # One-time migration (D4) for HF-07: assign default 'C' to timeline_playhead_to_cursor
+        # if empty on upgrade and 'C' is not already bound to another shortcut.
+        if not loaded.get("_migrated_h3_shortcut_c"):
+            sc_dict = loaded.get("shortcuts")
+            if not isinstance(sc_dict, dict):
+                sc_dict = dict(defaults.get("shortcuts", {}))
+                loaded["shortcuts"] = sc_dict
+                needs_save = True
+            cur_c = sc_dict.get("timeline_playhead_to_cursor", "")
+            if cur_c is None or str(cur_c).strip() == "":
+                used_seqs = {
+                    str(v).strip().upper()
+                    for k, v in sc_dict.items()
+                    if k != "timeline_playhead_to_cursor" and v
+                }
+                if "C" not in used_seqs:
+                    sc_dict["timeline_playhead_to_cursor"] = "C"
+            loaded["_migrated_h3_shortcut_c"] = True
+            needs_save = True
+
+        # Guard HF-08: ensure preview_keep_centered defaults cleanly to True if null/missing
+        if loaded.get("preview_keep_centered") is None:
+            loaded["preview_keep_centered"] = True
+            needs_save = True
+
         # Deep-merge: add any keys that were introduced in a new version
         for key, default_val in defaults.items():
             if key not in loaded:

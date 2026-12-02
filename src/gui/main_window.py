@@ -1623,6 +1623,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         enable_shortcuts = active and not in_input and not in_settings and not in_inline and not in_other_win
 
         is_editor_page = bool(hasattr(self, '_stack') and self._stack.currentIndex() == 2)
+        if not enable_shortcuts or not is_editor_page:
+            self._cancel_cursor_follow()
         editor_only = getattr(self, '_editor_only_shortcuts', ())
         for sc in getattr(self, '_active_shortcuts', []):
             try:
@@ -1638,29 +1640,89 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 except RuntimeError:
                     pass
 
+    def _get_configured_shortcuts_dict(self) -> dict:
+        os_doc = getattr(getattr(self, 'engine', None), 'os_doc', None)
+        settings_dict = getattr(os_doc, 'settings', None) if os_doc is not None else None
+        if isinstance(settings_dict, dict) and isinstance(settings_dict.get('shortcuts'), dict):
+            return settings_dict.get('shortcuts', {})
+        if getattr(self, 'engine', None) is not None:
+            try:
+                prefs = self.engine.load_preferences() or {}
+                if isinstance(prefs.get('shortcuts'), dict):
+                    return prefs.get('shortcuts', {})
+            except Exception:
+                pass
+        return {}
+
+    def _cancel_cursor_follow(self) -> None:
+        if getattr(self, '_cursor_follow_active_key', None) is not None:
+            self._cursor_follow_active_key = None
+        wt = getattr(self, 'waveform_timeline', None)
+        if wt is not None and getattr(wt, '_cursor_follow_active', False):
+            try:
+                wt.end_cursor_follow()
+            except Exception:
+                pass
+
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         etype = event.type()
-        if etype == QEvent.Type.KeyPress:
-            if not self.isActiveWindow() or QApplication.activeWindow() is None:
+        if etype == QEvent.Type.WindowDeactivate:
+            self._cancel_cursor_follow()
+        elif etype == QEvent.Type.KeyRelease:
+            held_key = getattr(self, '_cursor_follow_active_key', None)
+            if held_key is not None:
+                if hasattr(event, 'isAutoRepeat') and event.isAutoRepeat():
+                    return True
+                try:
+                    kval = int(event.key())
+                    if kval == held_key or kval in (Qt.Key_Control, Qt.Key_Shift, Qt.Key_Alt, Qt.Key_Meta):
+                        if kval == held_key:
+                            self._cancel_cursor_follow()
+                            return True
+                        # If a modifier-based combo (e.g. Shift+C) lost its modifier, end follow too
+                        scs = self._get_configured_shortcuts_dict()
+                        c_seq = str(scs.get('timeline_playhead_to_cursor', 'C') or '').strip()
+                        if '+' in c_seq:
+                            self._cancel_cursor_follow()
+                except Exception:
+                    self._cancel_cursor_follow()
+        elif etype == QEvent.Type.KeyPress:
+            if not self.isActiveWindow() or QApplication.activeWindow() is not self:
                 return super().eventFilter(watched, event)
             if self._is_input_widget():
                 return super().eventFilter(watched, event)
-            if hasattr(self, 'audio_preview') and getattr(self.audio_preview, 'is_preview_active', lambda: False)():
-                try:
-                    os_doc = getattr(self.engine, 'os_doc', None)
-                    settings_dict = getattr(os_doc, 'settings', None) if os_doc is not None else None
-                    scs = settings_dict.get('shortcuts', {}) if isinstance(settings_dict, dict) else (
-                        (self.engine.load_preferences() or {}).get('shortcuts', {})
-                    )
+            canvas = getattr(self, 'text_canvas', None)
+            if canvas is not None and (
+                getattr(canvas, '_inline_editor', None) is not None
+                or getattr(canvas, '_inline_container', None) is not None
+            ):
+                return super().eventFilter(watched, event)
+            try:
+                scs = self._get_configured_shortcuts_dict()
+                key_val = event.key()
+                mods = event.modifiers()
+                mod_val = mods.value if hasattr(mods, 'value') else int(mods)
+                kp_mask = Qt.KeypadModifier.value if hasattr(Qt.KeypadModifier, 'value') else int(Qt.KeypadModifier)
+                combo = key_val | (mod_val & ~kp_mask)
+                seq_str = QKeySequence(combo).toString()
+
+                # HF-07: Dynamic tap / hold Playhead-to-Cursor shortcut (default 'C')
+                is_editor_page = bool(hasattr(self, '_stack') and self._stack.currentIndex() == 2)
+                c_key = str(scs.get('timeline_playhead_to_cursor', 'C') or '').strip()
+                if is_editor_page and c_key and seq_str and seq_str.lower() == c_key.lower():
+                    wt = getattr(self, 'waveform_timeline', None)
+                    if wt is not None and wt.isVisible() and getattr(wt, '_duration', 0.0) > 0:
+                        if hasattr(event, 'isAutoRepeat') and event.isAutoRepeat():
+                            return True
+                        if getattr(self, '_cursor_follow_active_key', None) is None:
+                            self._cursor_follow_active_key = int(key_val)
+                            wt.begin_cursor_follow()
+                        return True
+
+                if hasattr(self, 'audio_preview') and getattr(self.audio_preview, 'is_preview_active', lambda: False)():
                     play_key = scs.get('play_stop', 'Space')
                     back_key = scs.get('skip_backward', 'Left')
                     fwd_key  = scs.get('skip_forward', 'Right')
-
-                    key_val = event.key()
-                    mods = event.modifiers()
-                    mod_val = mods.value if hasattr(mods, 'value') else int(mods)
-                    combo = key_val | mod_val
-                    seq_str = QKeySequence(combo).toString()
 
                     if play_key and seq_str == play_key:
                         self.audio_preview.toggle_play()
@@ -1671,8 +1733,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                     elif fwd_key and seq_str == fwd_key:
                         self.audio_preview.skip_forward()
                         return True
-                except Exception:
-                    pass
+            except Exception:
+                pass
 
         elif etype == QEvent.Type.Enter:
             if watched == getattr(self, 'btn_analyze_standalone', None):
@@ -6106,7 +6168,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             _make('Ctrl++', safe_timeline_zoom_in)
         _make(shortcuts.get('timeline_zoom_out', 'Ctrl+-'), safe_timeline_zoom_out)
         _make(shortcuts.get('timeline_zoom_fit', 'Shift+Z'), safe_timeline_zoom_fit)
-        _make(shortcuts.get('timeline_playhead_to_cursor', ''), safe_timeline_playhead_to_cursor)
+        # Note: timeline_playhead_to_cursor ('C') is handled dynamically in eventFilter for tap + hold-C
         _make(shortcuts.get('timeline_toggle_snap', 'N'), safe_timeline_toggle_snap, editor_only=True)
         _make(shortcuts.get('timeline_prev_word', ','), safe_timeline_prev_word)
         _make(shortcuts.get('timeline_next_word', '.'), safe_timeline_next_word)
@@ -6194,6 +6256,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         """
         Switch the central QStackedWidget to *index*.
         """
+        if index != 2:
+            self._cancel_cursor_follow()
         self._stack.setCurrentIndex(index)
         if hasattr(self, 'top_island') and getattr(self.top_island, 'isVisible', lambda: False)():
             self.top_island._ensure_z_order()

@@ -38,6 +38,7 @@ class JumpSlider(QSlider):
         self._hovered = False
         self._dragging = False
         self._transcription_ratio = None
+        self._center_mark_ratio = None
         self._snap_step = max(1, int(snap_step))
 
     def sizeHint(self):
@@ -61,6 +62,11 @@ class JumpSlider(QSlider):
     def set_transcription_progress(self, ratio: float = None):
         """Sets transcription progress ratio (0.0 to 1.0) or None to clear."""
         self._transcription_ratio = max(0.0, min(1.0, float(ratio))) if ratio is not None else None
+        self.update()
+
+    def set_center_mark_ratio(self, ratio: float = None):
+        """Sets an optional subtle reference tick mark along the slider groove (e.g. 0.5 for 100%)."""
+        self._center_mark_ratio = max(0.0, min(1.0, float(ratio))) if ratio is not None else None
         self.update()
 
     def enterEvent(self, ev):
@@ -138,6 +144,14 @@ class JumpSlider(QSlider):
         if played_w > 0:
             painter.setBrush(QColor("#1ed760"))
             painter.drawRoundedRect(QRectF(0.0, cy - line_h / 2.0, played_w, line_h), radius, radius)
+
+        # 2.2. Optional subtle center reference notch (e.g. 100% on 0-200% volume slider)
+        if self._center_mark_ratio is not None:
+            mark_x = max(1.0, min(w - 1.0, w * self._center_mark_ratio))
+            mark_h = line_h + max(4.0, 5.0 * scale)
+            painter.setPen(QPen(QColor(255, 255, 255, 95), max(1.1, 1.3 * scale), Qt.SolidLine, Qt.RoundCap))
+            painter.drawLine(QPointF(mark_x, cy - mark_h / 2.0), QPointF(mark_x, cy + mark_h / 2.0))
+            painter.setPen(Qt.NoPen)
 
         # 2.5. Transcription boundary tick mark (kreseczka showing transcription extent)
         if self._transcription_ratio is not None:

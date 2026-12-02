@@ -19,6 +19,7 @@ Integrates:
 from __future__ import annotations
 
 import bisect
+import math
 import os
 import time
 import subprocess
@@ -27,7 +28,8 @@ import re
 import threading
 from typing import Optional, List, Dict, Any, Tuple
 
-from PySide6.QtCore import Qt, QTimer, QUrl, QRectF, QPointF, QSize, Signal, QPropertyAnimation, QVariantAnimation, QEasingCurve, QEvent
+import numpy as np
+from PySide6.QtCore import Qt, QTimer, QUrl, QRectF, QPoint, QPointF, QSize, Signal, QPropertyAnimation, QVariantAnimation, QEasingCurve, QEvent
 from PySide6.QtGui import (
     QPainter,
     QColor,
@@ -47,7 +49,12 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
 )
-from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QMediaDevices, QAudioDevice
+from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QMediaDevices, QAudioDevice, QAudioFormat
+try:
+    from PySide6.QtMultimedia import QAudioBufferOutput, QAudioSink
+except ImportError:
+    QAudioBufferOutput = None
+    QAudioSink = None
 
 import config
 from gui.widgets.buttons import ToggleSwitch, AnimatedPlayerButton, AudioToggleTab, SpeedDropdown
@@ -256,6 +263,65 @@ def resolve_audio_output_device(device_id: Optional[str]) -> Optional[QAudioDevi
     except Exception:
         pass
     return None
+
+
+class _WsolaTimeStretch:
+    """Lightweight numpy WSOLA pitch-preserving time-stretcher for 101-200% boost at non-1.0x speeds."""
+
+    def __init__(self, channels: int, sample_rate: int):
+        self.channels = max(1, int(channels))
+        self.sample_rate = max(8000, int(sample_rate))
+        self.hop_out = max(128, int(round(self.sample_rate * 0.016)))
+        self.win_len = self.hop_out * 2
+        self.fade_in = np.linspace(0.0, 1.0, self.hop_out, dtype=np.float32)[:, None]
+        self.fade_out = 1.0 - self.fade_in
+        self.in_buf = np.zeros((0, self.channels), dtype=np.float32)
+        self.in_cursor = 0.0
+        self.tail = np.zeros((self.hop_out, self.channels), dtype=np.float32)
+        self.have_tail = False
+
+    def reset(self) -> None:
+        self.in_buf = np.zeros((0, self.channels), dtype=np.float32)
+        self.in_cursor = 0.0
+        self.tail[:] = 0.0
+        self.have_tail = False
+
+    def process(self, frames: np.ndarray, rate: float) -> np.ndarray:
+        if frames.shape[0] == 0 or abs(rate - 1.0) < 0.01:
+            return frames
+        self.in_buf = np.concatenate([self.in_buf, frames], axis=0) if self.in_buf.shape[0] else frames.copy()
+        hop_in = self.hop_out * max(0.25, min(4.0, float(rate)))
+        search = max(32, self.hop_out // 3)
+        out_chunks: List[np.ndarray] = []
+        n_avail = self.in_buf.shape[0]
+        while self.in_cursor + self.win_len + search < n_avail:
+            pos = int(round(self.in_cursor))
+            if self.have_tail:
+                lo = max(0, pos - search // 2)
+                hi = min(n_avail - self.win_len, pos + search // 2)
+                best_pos = pos
+                if hi > lo:
+                    ref = self.tail[:, 0]
+                    best_score = -1e18
+                    for cand in range(lo, hi + 1, 2):
+                        seg = self.in_buf[cand:cand + self.hop_out, 0]
+                        score = float(np.dot(ref, seg))
+                        if score > best_score:
+                            best_score = score
+                            best_pos = cand
+                seg_head = self.in_buf[best_pos:best_pos + self.hop_out]
+                out_chunks.append(self.tail * self.fade_out + seg_head * self.fade_in)
+                self.tail = self.in_buf[best_pos + self.hop_out:best_pos + self.win_len].copy()
+            else:
+                out_chunks.append(self.in_buf[pos:pos + self.hop_out].copy())
+                self.tail = self.in_buf[pos + self.hop_out:pos + self.win_len].copy()
+                self.have_tail = True
+            self.in_cursor += hop_in
+        drop = max(0, int(self.in_cursor) - search)
+        if drop > 0:
+            self.in_buf = self.in_buf[drop:]
+            self.in_cursor -= drop
+        return np.concatenate(out_chunks, axis=0) if out_chunks else np.zeros((0, self.channels), dtype=np.float32)
 
 
 class AudioPreviewWidget(QFrame):
@@ -516,7 +582,10 @@ class AudioPreviewWidget(QFrame):
         tc_pill_lay.addWidget(self.lbl_timecode)
         left_layout.addWidget(tc_pill, 0, Qt.AlignVCenter)
 
+        prefs = getattr(self.main_window, "engine", None) and self.main_window.engine.load_preferences() or {}
+        keep_centered_pref = bool(prefs.get("preview_keep_centered", True))
         self.tgl_centered = ToggleSwitch(parent=self)
+        self.tgl_centered.setChecked(keep_centered_pref, animated=False)
         self.tgl_centered.toggled.connect(self._on_tgl_centered_changed)
         left_layout.addWidget(self.tgl_centered, 0, Qt.AlignVCenter)
 
@@ -533,7 +602,6 @@ class AudioPreviewWidget(QFrame):
         tools_lay.setSpacing(config.S(2))
 
         self.btn_skip_cuts = PreviewToggleBtn("skip_cuts", parent=tools_pill)
-        prefs = getattr(self.main_window, "engine", None) and self.main_window.engine.load_preferences() or {}
         skip_cuts_pref = bool(prefs.get("preview_skip_cuts", False))
         self.skip_cuts = skip_cuts_pref
         self.btn_skip_cuts.setChecked(skip_cuts_pref)
@@ -634,7 +702,7 @@ class AudioPreviewWidget(QFrame):
         center_layout.addLayout(play_layout)
         center_layout.addLayout(seek_layout)
 
-        # --- Right Section: Universal Vector Zoom Pill + Speed + Volume + View Toggles Pill ---
+        # --- Right Section: Universal Vector Zoom Pill + View Toggles Pill + Speed + Volume (0-200%) ---
         right_widget = QWidget()
         right_widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self._right_controls_widget = right_widget
@@ -685,24 +753,7 @@ class AudioPreviewWidget(QFrame):
         zoom_lay.addWidget(self.btn_zoom_in)
         right_layout.addWidget(zoom_pill, 0, Qt.AlignVCenter)
 
-        self.cb_speed = SpeedDropdown()
-        self.cb_speed.addItems(["0.5x", "0.75x", "1.0x", "1.25x", "1.5x", "2.0x", "3.0x"])
-        self.cb_speed.setCurrentText("1.0x")
-        self.cb_speed.setFixedWidth(config.S(56))
-        right_layout.addWidget(self.cb_speed, 0, Qt.AlignVCenter)
-
-        self.lbl_vol_icon = QLabel()
-        self.lbl_vol_icon.setFixedSize(config.S(18), config.S(18))
-        self.lbl_vol_icon.setAlignment(Qt.AlignCenter)
-        right_layout.addWidget(self.lbl_vol_icon, 0, Qt.AlignVCenter)
-
-        self.slider_vol = JumpSlider(Qt.Horizontal)
-        self.slider_vol.setRange(0, 100)
-        self.slider_vol.setValue(100)
-        self.slider_vol.setFixedWidth(config.S(64))
-        right_layout.addWidget(self.slider_vol, 0, Qt.AlignVCenter)
-
-        # Balanced right-side view toggles pill (Video + Timeline)
+        # Balanced right-side view toggles pill (Video + Timeline) placed between Zoom and Speed
         view_pill = QFrame(right_widget)
         view_pill.setObjectName("DockPillGroup")
         view_pill.setFixedHeight(config.S(28))
@@ -723,6 +774,29 @@ class AudioPreviewWidget(QFrame):
         view_lay.addWidget(self.btn_toggle_timeline)
 
         right_layout.addWidget(view_pill, 0, Qt.AlignVCenter)
+
+        self.cb_speed = SpeedDropdown()
+        self.cb_speed.addItems(["0.5x", "0.75x", "1.0x", "1.25x", "1.5x", "2.0x", "3.0x"])
+        self.cb_speed.setCurrentText("1.0x")
+        self.cb_speed.setFixedWidth(config.S(56))
+        right_layout.addWidget(self.cb_speed, 0, Qt.AlignVCenter)
+
+        self.lbl_vol_icon = QLabel()
+        self.lbl_vol_icon.setFixedSize(config.S(18), config.S(18))
+        self.lbl_vol_icon.setAlignment(Qt.AlignCenter)
+        right_layout.addWidget(self.lbl_vol_icon, 0, Qt.AlignVCenter)
+
+        try:
+            saved_vol = max(0, min(200, int(prefs.get("preview_audio_volume", 100))))
+        except Exception:
+            saved_vol = 100
+        self.slider_vol = JumpSlider(Qt.Horizontal)
+        self.slider_vol.setRange(0, 200)
+        self.slider_vol.setValue(saved_vol)
+        self.slider_vol.set_center_mark_ratio(0.5)
+        self.slider_vol.setFixedWidth(config.S(72))
+        self.slider_vol.installEventFilter(self)
+        right_layout.addWidget(self.slider_vol, 0, Qt.AlignVCenter)
 
         controls_layout.addWidget(left_widget, 1)
         controls_layout.addWidget(center_widget, 2)
@@ -786,15 +860,48 @@ class AudioPreviewWidget(QFrame):
             self.audio_output = None
 
         # Signal Connections
+        self._local_vol_tooltip = None
+        self._vol_hovered = False
+        self._vol_save_timer = QTimer(self)
+        self._vol_save_timer.setSingleShot(True)
+        self._vol_save_timer.setInterval(250)
+        self._vol_save_timer.timeout.connect(self._flush_volume_pref)
+        self._pactl_vol_timer = QTimer(self)
+        self._pactl_vol_timer.setSingleShot(True)
+        self._pactl_vol_timer.setInterval(200)
+        self._pactl_vol_timer.timeout.connect(self._flush_system_volume)
+        self._pending_pactl_vol = saved_vol
+
+        # Software boost pipeline (>100% volume via QAudioBufferOutput + numpy soft limiter -> QAudioSink)
+        self._boost_volume_pct = int(saved_vol)
+        self._boost_rate = 1.0
+        self._audio_buffer_output = None
+        self._audio_sink = None
+        self._audio_sink_io = None
+        self._sink_format = None
+        self._boost_wsola = None
+        self._boost_pcm_queue = bytearray()
+        self._boost_drain_timer = QTimer(self)
+        self._boost_drain_timer.setTimerType(Qt.PreciseTimer)
+        self._boost_drain_timer.setInterval(8)
+        self._boost_drain_timer.timeout.connect(self._drain_boost_sink)
+        if QAudioBufferOutput is not None and self.player is not None:
+            try:
+                self._audio_buffer_output = QAudioBufferOutput(self)
+                self._audio_buffer_output.audioBufferReceived.connect(self._on_boost_audio_buffer)
+            except Exception:
+                self._audio_buffer_output = None
+
         self.btn_play.clicked.connect(self.toggle_play)
         self.btn_prev.clicked.connect(self.skip_backward)
         self.btn_next.clicked.connect(self.skip_forward)
         self.slider_vol.valueChanged.connect(self._on_volume_changed)
         self.cb_speed.currentTextChanged.connect(self.change_speed)
-        self._on_volume_changed(100)
+        self._on_volume_changed(saved_vol, save_pref=False)
 
         from gui.vsync import subscribe_timer
         self.update_timer = QTimer(self)
+        self.update_timer.setTimerType(Qt.PreciseTimer)
         subscribe_timer(self.update_timer)
         self.update_timer.timeout.connect(self.sync_playback)
 
@@ -816,6 +923,14 @@ class AudioPreviewWidget(QFrame):
         self._clock_baseline_ms = -1
         self._clock_anchor_pos_s = 0.0
         self._clock_anchor_wall_t = 0.0
+        self._vis_t = 0.0
+        self._vis_wall_t = 0.0
+        self._pos_tick_interval_s = 0.055
+        self._pos_tick_count = 0
+        self._last_pos_tick_wall_t = 0.0
+        self._last_pos_tick_media_s = -1.0
+        self._skip_cut_settle_until = 0.0
+        self._skip_cut_cooldowns: Dict[Tuple[int, int], float] = {}
         self._last_player_pos_ms = -1
         self._seek_target_ms = -1
         self._seek_pending_until = 0.0
@@ -1072,10 +1187,59 @@ class AudioPreviewWidget(QFrame):
                 l_nat = int(l_lay.minimumSize().width())
             c_w.setMaximumWidth(min(config.S(640), max(center_min, avail - l_nat - r_nat)))
 
+    def _get_vol_tooltip(self):
+        mw = getattr(self, "main_window", None)
+        tip = getattr(mw, "shared_tooltip", None) if mw is not None else None
+        if tip is not None:
+            return tip
+        if self._local_vol_tooltip is None:
+            try:
+                from gui.widgets.labels import IDETooltip
+                self._local_vol_tooltip = IDETooltip()
+                self._local_vol_tooltip.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+                self._local_vol_tooltip.setWindowFlag(Qt.WindowTransparentForInput, True)
+            except Exception:
+                self._local_vol_tooltip = None
+        return self._local_vol_tooltip
+
+    def _show_vol_tooltip(self, val: int) -> None:
+        sl = getattr(self, "slider_vol", None)
+        if sl is None or not sl.isVisible():
+            return
+        tip = self._get_vol_tooltip()
+        if tip is None:
+            return
+        rng = max(1, sl.maximum() - sl.minimum())
+        ratio = max(0.0, min(1.0, (val - sl.minimum()) / float(rng)))
+        hx = int(round(sl.width() * ratio))
+        gpos = sl.mapToGlobal(QPoint(hx, -config.S(16)))
+        tip.show_global(f"{int(val)}%", gpos)
+
+    def _hide_vol_tooltip(self) -> None:
+        tip = self._get_vol_tooltip()
+        if tip is not None:
+            try:
+                tip.hide()
+            except Exception:
+                pass
+
     def eventFilter(self, watched, event):
         mw = getattr(self, "main_window", None)
         etype = event.type()
-        if mw and etype == QEvent.Wheel:
+        if watched == getattr(self, "slider_vol", None):
+            if etype in (QEvent.Enter, QEvent.HoverEnter, QEvent.MouseButtonPress):
+                self._vol_hovered = True
+                self._show_vol_tooltip(self.slider_vol.value())
+            elif etype == QEvent.MouseMove and getattr(self.slider_vol, "_dragging", False):
+                self._show_vol_tooltip(self.slider_vol.value())
+            elif etype in (QEvent.Leave, QEvent.HoverLeave):
+                self._vol_hovered = False
+                if not getattr(self.slider_vol, "_dragging", False):
+                    self._hide_vol_tooltip()
+            elif etype == QEvent.MouseButtonRelease:
+                if not self._vol_hovered:
+                    self._hide_vol_tooltip()
+        elif mw and etype == QEvent.Wheel:
             sa = getattr(mw, "scroll_area", None)
             if sa is not None and watched in (sa, sa.viewport(), sa.verticalScrollBar()):
                 self._on_manual_transcript_scroll()
@@ -1112,6 +1276,7 @@ class AudioPreviewWidget(QFrame):
     def export_state_for_rebuild(self) -> dict:
         """Captures media/playback/waveform state and cleanly halts player/timers prior to UI scale rebuild."""
         wt = getattr(self, "waveform_timeline", None)
+        self._teardown_boost_sink()
         player = getattr(self, "player", None)
         audio_out = getattr(self, "audio_output", None)
         pos_ms = 0
@@ -1125,6 +1290,8 @@ class AudioPreviewWidget(QFrame):
                 player.pause()
                 player.stop()
                 player.setSource(QUrl())
+                if hasattr(player, "setAudioBufferOutput"):
+                    player.setAudioBufferOutput(None)
                 if hasattr(player, "setVideoSink"):
                     player.setVideoSink(None)
                 player.setVideoOutput(None)
@@ -1142,6 +1309,11 @@ class AudioPreviewWidget(QFrame):
                 self.update_timer.stop()
             except Exception:
                 pass
+        try:
+            if getattr(self, "slider_vol", None) is not None:
+                self.slider_vol.removeEventFilter(self)
+        except Exception:
+            pass
         try:
             parent_w = self.parentWidget()
             if parent_w is not None:
@@ -1178,7 +1350,7 @@ class AudioPreviewWidget(QFrame):
             "rate": rate,
             "volume": self.slider_vol.value() if hasattr(self, "slider_vol") else 100,
             "speed_text": self.cb_speed.currentText() if hasattr(self, "cb_speed") else "1.0x",
-            "centered": self.tgl_centered.isChecked() if hasattr(self, "tgl_centered") else False,
+            "centered": self.tgl_centered.isChecked() if hasattr(self, "tgl_centered") else True,
             "waveform": {
                 "_peaks": getattr(wt, "_peaks", None) if wt else None,
                 "_audio_path": getattr(wt, "_audio_path", None) if wt else None,
@@ -1224,9 +1396,15 @@ class AudioPreviewWidget(QFrame):
             self.btn_skip_cuts.setChecked(bool(state.get("skip_cuts", False)))
         self.skip_cuts = bool(state.get("skip_cuts", False))
         if hasattr(self, "tgl_centered"):
-            self.tgl_centered.setChecked(bool(state.get("centered", False)), animated=False)
+            self.tgl_centered.blockSignals(True)
+            self.tgl_centered.setChecked(bool(state.get("centered", True)), animated=False)
+            self.tgl_centered.blockSignals(False)
         if hasattr(self, "slider_vol"):
-            self.slider_vol.setValue(int(state.get("volume", 100)))
+            vol_val = max(0, min(200, int(state.get("volume", 100))))
+            self.slider_vol.blockSignals(True)
+            self.slider_vol.setValue(vol_val)
+            self.slider_vol.blockSignals(False)
+            self._on_volume_changed(vol_val, save_pref=False)
         if hasattr(self, "cb_speed"):
             spd = state.get("speed_text", "1.0x")
             self.cb_speed.setCurrentText(spd)
@@ -1695,7 +1873,7 @@ class AudioPreviewWidget(QFrame):
     # Playback Controls & Sync
     # -------------------------------------------------------------------------
 
-    def set_position_ms(self, ms: int, force_word_idx: Optional[int] = None) -> None:
+    def set_position_ms(self, ms: int, force_word_idx: Optional[int] = None, is_skip_cut: bool = False) -> None:
         dur = self.get_total_duration()
         if dur > 0:
             ms = max(0, min(int(round(dur * 1000)), int(ms)))
@@ -1707,15 +1885,36 @@ class AudioPreviewWidget(QFrame):
         self._real_start_time = time.time()
         self._clock_anchor_pos_s = self._start_pos_s
         self._clock_anchor_wall_t = now_mono
+        self._vis_t = self._start_pos_s
+        self._vis_wall_t = now_mono
         self._seek_target_ms = int(ms)
-        self._seek_pending_until = now_mono + 0.50
-        self._seek_settling = True
         self._clock_baseline_ms = int(ms)
         self._last_player_pos_ms = int(ms)
-        if self.player is not None:
-            if self.player.playbackState() == QMediaPlayer.PlayingState:
+        self._pos_tick_count = 0
+        self._last_pos_tick_wall_t = 0.0
+        self._last_pos_tick_media_s = -1.0
+
+        self._reset_boost_sink()
+
+        is_playing = bool(self.player is not None and self.player.playbackState() == QMediaPlayer.PlayingState)
+        if is_skip_cut:
+            # Warm Skip-Cuts jump: do NOT freeze on _clock_priming or transient BufferingMedia;
+            # let playhead advance smoothly from c_end during the ~0.35s seek settle window.
+            self._seek_pending_until = now_mono + 0.35
+            self._skip_cut_settle_until = now_mono + 0.35
+            self._seek_settling = True
+            if is_playing:
+                self._clock_sync_active = True
+            self._clock_priming = False
+        else:
+            self._seek_pending_until = now_mono + 0.50
+            self._skip_cut_settle_until = 0.0
+            self._seek_settling = True
+            if is_playing:
                 self._clock_sync_active = True
                 self._clock_priming = True
+
+        if self.player is not None:
             self.player.setPosition(ms)
         self._at_timeline_end = bool(dur > 0 and self._start_pos_s >= max(0.0, dur - 0.05))
 
@@ -1746,12 +1945,17 @@ class AudioPreviewWidget(QFrame):
         return 0.0
 
     def _on_media_status_changed(self, status) -> None:
-        if status in (QMediaPlayer.BufferingMedia, QMediaPlayer.StalledMedia):
+        if status == QMediaPlayer.BufferingMedia:
+            if time.monotonic() < float(getattr(self, "_skip_cut_settle_until", 0.0) or 0.0):
+                return
+            self._clock_priming = True
+            self._clock_anchor_wall_t = time.monotonic()
+        elif status == QMediaPlayer.StalledMedia:
             self._clock_priming = True
             self._clock_anchor_wall_t = time.monotonic()
 
     def _on_player_position_changed(self, pos_ms: int) -> None:
-        """Anchors the VSync playhead clock to QMediaPlayer's real audio output position."""
+        """Anchors the adaptive PLL VSync clock to QMediaPlayer's real audio output position."""
         if not getattr(self, "_clock_sync_active", False):
             return
         if self.player is None or self.player.playbackState() != QMediaPlayer.PlayingState:
@@ -1766,6 +1970,7 @@ class AudioPreviewWidget(QFrame):
         now_mono = time.monotonic()
         seek_until = float(getattr(self, "_seek_pending_until", 0.0) or 0.0)
         seek_target = int(getattr(self, "_seek_target_ms", -1))
+        in_skip_settle = bool(now_mono < float(getattr(self, "_skip_cut_settle_until", 0.0) or 0.0))
 
         if getattr(self, "_seek_settling", False):
             if seek_target >= 0 and abs(pos_ms - seek_target) > 150:
@@ -1775,15 +1980,20 @@ class AudioPreviewWidget(QFrame):
                 # Seek timer expired; accept wherever the player actually landed
                 self._seek_settling = False
                 self._seek_pending_until = 0.0
+                self._skip_cut_settle_until = 0.0
             else:
                 # Reached seek target region; wait until audio actually advances past landing ms
                 if pos_ms == getattr(self, "_clock_baseline_ms", -1) and now_mono < seek_until:
                     self._clock_anchor_pos_s = pos_ms / 1000.0
                     self._clock_anchor_wall_t = now_mono
+                    if not in_skip_settle:
+                        self._vis_t = self._clock_anchor_pos_s
+                        self._vis_wall_t = now_mono
                     self._last_player_pos_ms = pos_ms
                     return
                 self._seek_settling = False
                 self._seek_pending_until = 0.0
+                self._skip_cut_settle_until = 0.0
 
         if getattr(self, "_clock_priming", False):
             baseline = int(getattr(self, "_clock_baseline_ms", -1))
@@ -1791,7 +2001,40 @@ class AudioPreviewWidget(QFrame):
                 return
             self._clock_priming = False
 
-        self._clock_anchor_pos_s = pos_ms / 1000.0
+        pos_s = pos_ms / 1000.0
+        rate = float(self.player.playbackRate() or 1.0)
+        last_tick_w = float(getattr(self, "_last_pos_tick_wall_t", 0.0) or 0.0)
+        last_tick_m = float(getattr(self, "_last_pos_tick_media_s", -1.0))
+
+        # Measure real advancing positionChanged cadence (conservative 0.055s until >=2 advancing ticks)
+        if last_tick_w > 0.0 and pos_s > last_tick_m + 0.004:
+            dt_wall = now_mono - last_tick_w
+            if 0.008 <= dt_wall <= 0.45:
+                self._pos_tick_count = int(getattr(self, "_pos_tick_count", 0)) + 1
+                prev_iv = float(getattr(self, "_pos_tick_interval_s", 0.055) or 0.055)
+                if self._pos_tick_count == 2:
+                    self._pos_tick_interval_s = max(0.055, min(0.25, 0.5 * prev_iv + 0.5 * dt_wall))
+                elif self._pos_tick_count >= 3:
+                    self._pos_tick_interval_s = max(0.045, min(0.25, 0.65 * prev_iv + 0.35 * dt_wall))
+            self._last_pos_tick_wall_t = now_mono
+            self._last_pos_tick_media_s = pos_s
+        elif last_tick_w <= 0.0:
+            self._pos_tick_count = 1
+            self._pos_tick_interval_s = 0.055
+            self._last_pos_tick_wall_t = now_mono
+            self._last_pos_tick_media_s = pos_s
+
+        # Smooth PLL update: prevent micro-backsteps when visual interpolation slightly overshoots tick
+        cur_vis_wall = float(getattr(self, "_vis_wall_t", 0.0) or 0.0)
+        cur_vis_base = float(getattr(self, "_vis_t", pos_s))
+        cur_vis = (cur_vis_base + max(0.0, now_mono - cur_vis_wall) * rate) if cur_vis_wall > 0.0 else pos_s
+        if 0.0 < (cur_vis - pos_s) <= 0.045 * rate:
+            self._vis_t = cur_vis
+        else:
+            self._vis_t = pos_s
+        self._vis_wall_t = now_mono
+
+        self._clock_anchor_pos_s = pos_s
         self._clock_anchor_wall_t = now_mono
         self._last_player_pos_ms = pos_ms
 
@@ -1814,18 +2057,35 @@ class AudioPreviewWidget(QFrame):
 
         if getattr(self, "_clock_priming", False):
             return float(getattr(self, "_clock_anchor_pos_s", 0.0))
+
+        now_mono = time.monotonic()
+        in_skip_settle = bool(now_mono < float(getattr(self, "_skip_cut_settle_until", 0.0) or 0.0))
         try:
-            if self.player.mediaStatus() in (QMediaPlayer.BufferingMedia, QMediaPlayer.StalledMedia):
+            mstatus = self.player.mediaStatus()
+            if mstatus == QMediaPlayer.StalledMedia or (mstatus == QMediaPlayer.BufferingMedia and not in_skip_settle):
                 return float(getattr(self, "_clock_anchor_pos_s", 0.0))
         except Exception:
             pass
 
         rate = float(self.player.playbackRate() or 1.0)
-        elapsed = max(0.0, time.monotonic() - float(getattr(self, "_clock_anchor_wall_t", 0.0)))
-        # Bounded VSync interpolation between positionChanged ticks so playhead stays 60-144 FPS
-        # without ever drifting ahead if audio output lags or stalls.
-        max_lead = max(0.045, 0.060 * rate)
-        return float(getattr(self, "_clock_anchor_pos_s", 0.0)) + min(max_lead, elapsed * rate)
+        anchor_s = float(getattr(self, "_clock_anchor_pos_s", 0.0))
+        tick_count = int(getattr(self, "_pos_tick_count", 0))
+        # Adaptive PLL lead window: starts conservatively at 60ms (protecting S8 single-tick stall guard),
+        # then widens cleanly up to 0.25s * rate after >=2 real advancing positionChanged ticks.
+        if tick_count >= 2:
+            tick_iv = float(getattr(self, "_pos_tick_interval_s", 0.055) or 0.055)
+            adaptive_win = min(0.25, max(0.060, tick_iv * 1.35))
+        else:
+            adaptive_win = 0.060
+        max_lead = max(0.045, adaptive_win * rate)
+
+        vis_wall = float(getattr(self, "_vis_wall_t", 0.0) or 0.0)
+        if vis_wall > 0.0:
+            vis_raw = float(getattr(self, "_vis_t", anchor_s)) + max(0.0, now_mono - vis_wall) * rate
+        else:
+            vis_raw = anchor_s + max(0.0, now_mono - float(getattr(self, "_clock_anchor_wall_t", now_mono))) * rate
+
+        return max(anchor_s, min(anchor_s + max_lead, vis_raw))
 
     def _on_audio_outputs_changed(self) -> None:
         """Handles dynamic headphone/speaker plug-in or default-sink changes (especially on Linux Pulse/PipeWire)."""
@@ -1859,12 +2119,13 @@ class AudioPreviewWidget(QFrame):
 
         was_playing = (self.player.playbackState() == QMediaPlayer.PlayingState)
         cur_pos_ms = int(self.player.position() or 0)
-        cur_vol = (self.slider_vol.value() / 100.0) if hasattr(self, "slider_vol") and self.slider_vol else 1.0
+        vol_pct = int(self.slider_vol.value()) if hasattr(self, "slider_vol") and self.slider_vol else 100
         was_muted = bool(cur_out.isMuted()) if cur_out is not None else False
 
+        self._teardown_boost_sink()
         try:
             new_out = QAudioOutput(target_dev, self)
-            new_out.setVolume(cur_vol)
+            new_out.setVolume(0.0 if vol_pct > 100 else (vol_pct / 100.0))
             new_out.setMuted(was_muted)
             self.player.setAudioOutput(new_out)
             if cur_out is not None and cur_out is not new_out:
@@ -1876,14 +2137,21 @@ class AudioPreviewWidget(QFrame):
             if was_playing:
                 if cur_pos_ms > 0:
                     self.player.setPosition(cur_pos_ms)
+                now_mono = time.monotonic()
                 self._clock_sync_active = True
                 self._clock_priming = True
                 self._clock_baseline_ms = int(cur_pos_ms)
                 self._last_player_pos_ms = int(cur_pos_ms)
                 self._clock_anchor_pos_s = cur_pos_ms / 1000.0
-                self._clock_anchor_wall_t = time.monotonic()
+                self._clock_anchor_wall_t = now_mono
+                self._vis_t = self._clock_anchor_pos_s
+                self._vis_wall_t = now_mono
+                self._pos_tick_count = 0
+                self._last_pos_tick_wall_t = 0.0
+                self._last_pos_tick_media_s = -1.0
                 self._seek_target_ms = int(cur_pos_ms)
-                self._seek_pending_until = time.monotonic() + 0.50
+                self._seek_pending_until = now_mono + 0.50
+                self._skip_cut_settle_until = 0.0
                 self._seek_settling = True
                 self.player.play()
             return True
@@ -1936,12 +2204,22 @@ class AudioPreviewWidget(QFrame):
         if hasattr(self, "waveform_timeline") and self.waveform_timeline:
             self.waveform_timeline.ensure_playhead_visible_on_play()
         cur_pos_ms = int(self.player.position() or 0)
+        now_mono = time.monotonic()
+        self._reset_boost_sink()
         self._clock_sync_active = True
         self._clock_priming = True
         self._clock_baseline_ms = cur_pos_ms
         self._last_player_pos_ms = cur_pos_ms
         self._clock_anchor_pos_s = float(self._start_pos_s)
-        self._clock_anchor_wall_t = time.monotonic()
+        self._clock_anchor_wall_t = now_mono
+        self._vis_t = float(self._start_pos_s)
+        self._vis_wall_t = now_mono
+        self._pos_tick_interval_s = 0.055
+        self._pos_tick_count = 0
+        self._last_pos_tick_wall_t = 0.0
+        self._last_pos_tick_media_s = -1.0
+        self._skip_cut_settle_until = 0.0
+        self._skip_cut_cooldowns.clear()
         self._seek_settling = False
         self._seek_pending_until = 0.0
         self._real_start_time = time.time()
@@ -1959,6 +2237,8 @@ class AudioPreviewWidget(QFrame):
         self._clock_sync_active = False
         self._clock_priming = False
         self._seek_settling = False
+        self._skip_cut_settle_until = 0.0
+        self._reset_boost_sink()
         self._at_timeline_end = bool(dur > 0 and self._start_pos_s >= max(0.0, dur - 0.05))
         self.player.pause()
 
@@ -2032,18 +2312,19 @@ class AudioPreviewWidget(QFrame):
             self.btn_play.update_icon("player_pause")
             self.update_timer.start()
             vol = self.slider_vol.value()
-            if getattr(self, "audio_output", None) is not None:
-                self.audio_output.setVolume(vol / 100.0)
+            self._apply_volume_routing(vol)
             self._force_system_volume(vol)
         else:
             self.btn_play.update_icon("player_play")
             self.update_timer.stop()
+            self._reset_boost_sink()
             if state == QMediaPlayer.StoppedState:
                 self._at_timeline_end = False
                 self._start_pos_s = 0.0
                 self._clock_sync_active = False
                 self._clock_priming = False
                 self._seek_settling = False
+                self._skip_cut_settle_until = 0.0
                 self._clear_highlights()
                 self.waveform_timeline.set_playhead_time(0.0)
                 self._refresh_seek_time_labels(0.0)
@@ -2062,10 +2343,41 @@ class AudioPreviewWidget(QFrame):
         curr_t = self._get_audio_t()
         self.set_position_ms(int(max(0.0, curr_t - 3.0) * 1000))
 
-    def _on_volume_changed(self, v: int) -> None:
+    def _apply_volume_routing(self, v: int) -> None:
+        """Routes 0-100% natively via QAudioOutput, and 101-200% via QAudioBufferOutput -> QAudioSink."""
+        v = max(0, min(200, int(v)))
+        self._boost_volume_pct = v
+        use_boost = bool(v > 100 and self._audio_buffer_output is not None and QAudioSink is not None)
         if getattr(self, "audio_output", None) is not None:
-            self.audio_output.setVolume(v / 100.0)
+            self.audio_output.setVolume(0.0 if use_boost else (v / 100.0))
+        if self.player is not None and hasattr(self.player, "setAudioBufferOutput"):
+            try:
+                cur_abo = self.player.audioBufferOutput() if hasattr(self.player, "audioBufferOutput") else None
+                if use_boost and cur_abo is not self._audio_buffer_output:
+                    self.player.setAudioBufferOutput(self._audio_buffer_output)
+                elif (not use_boost) and cur_abo is not None:
+                    self.player.setAudioBufferOutput(None)
+            except Exception:
+                pass
+        if not use_boost:
+            self._teardown_boost_sink()
+
+    def _flush_volume_pref(self) -> None:
+        if self.main_window and hasattr(self.main_window, "engine") and self.main_window.engine:
+            try:
+                val = int(self.slider_vol.value()) if hasattr(self, "slider_vol") else 100
+                self.main_window.engine.save_preferences({"preview_audio_volume": max(0, min(200, val))})
+            except Exception:
+                pass
+
+    def _on_volume_changed(self, v: int, save_pref: bool = True) -> None:
+        v = max(0, min(200, int(v)))
+        self._apply_volume_routing(v)
         self._force_system_volume(v)
+        if save_pref and hasattr(self, "_vol_save_timer"):
+            self._vol_save_timer.start()
+        if getattr(self, "_vol_hovered", False) or (hasattr(self, "slider_vol") and getattr(self.slider_vol, "_dragging", False)):
+            self._show_vol_tooltip(v)
         from gui.utils import get_layout_icon_path
 
         if v > 70:
@@ -2090,12 +2402,19 @@ class AudioPreviewWidget(QFrame):
             new_rate = float(text[:-1])
         except ValueError:
             return
+        self._boost_rate = float(new_rate)
+        if self._boost_wsola is not None:
+            self._boost_wsola.reset()
+        self._reset_boost_sink()
         if self.player.playbackState() == QMediaPlayer.PlayingState:
+            now_mono = time.monotonic()
             cur_t = self._get_audio_t()
             self._start_pos_s = cur_t
             self._real_start_time = time.time()
             self._clock_anchor_pos_s = cur_t
-            self._clock_anchor_wall_t = time.monotonic()
+            self._clock_anchor_wall_t = now_mono
+            self._vis_t = cur_t
+            self._vis_wall_t = now_mono
         self.player.setPlaybackRate(new_rate)
 
     def is_playing(self) -> bool:
@@ -2175,6 +2494,11 @@ class AudioPreviewWidget(QFrame):
         self._on_manual_transcript_scroll(action)
 
     def _on_tgl_centered_changed(self, state: bool) -> None:
+        if self.main_window and hasattr(self.main_window, "engine") and self.main_window.engine:
+            try:
+                self.main_window.engine.save_preferences({"preview_keep_centered": bool(state)})
+            except Exception:
+                pass
         self.resume_follow()
         if state:
             self._center_current_word()
@@ -2253,7 +2577,9 @@ class AudioPreviewWidget(QFrame):
 
     def _on_waveform_seek_requested(self, timestamp_s: float, sync_resolve: bool = False) -> None:
         """Receives playhead click/scrub from WaveformTimelineWidget for 60 FPS local playback and video sync."""
-        self.resume_follow()
+        wt = getattr(self, "waveform_timeline", None)
+        if not (wt is not None and getattr(wt, "_cursor_follow_active", False)):
+            self.resume_follow()
         dur = self.get_total_duration()
         if dur > 0:
             timestamp_s = max(0.0, min(dur, timestamp_s))
@@ -2542,6 +2868,8 @@ class AudioPreviewWidget(QFrame):
         self._clock_sync_active = False
         self._clock_priming = False
         self._seek_settling = False
+        self._skip_cut_settle_until = 0.0
+        self._reset_boost_sink()
         self._at_timeline_end = True
         target_ms = int(round(dur * 1000))
         if self.player is not None and abs(self.player.position() - target_ms) > 20:
@@ -2555,7 +2883,7 @@ class AudioPreviewWidget(QFrame):
             self.waveform_timeline.set_playhead_time(dur)
 
     def sync_playback(self) -> None:
-        """60 FPS synchronization tick for playhead, waveform, video, and words."""
+        """60-144 FPS synchronization tick for playhead, waveform, video, and words."""
         if getattr(self, "is_collapsed", False):
             self._clear_highlights()
             return
@@ -2575,7 +2903,8 @@ class AudioPreviewWidget(QFrame):
             audio_t = dur
 
         # Real-time skipping of cut sections during active playback
-        skip_seek_active = bool(getattr(self, "_seek_settling", False) and time.monotonic() < float(getattr(self, "_seek_pending_until", 0.0) or 0.0))
+        now_mono = time.monotonic()
+        skip_seek_active = bool(getattr(self, "_seek_settling", False) and now_mono < float(getattr(self, "_seek_pending_until", 0.0) or 0.0))
         if getattr(self, "skip_cuts", False) and is_playing and not skip_seek_active:
             cut_intervals = self.get_cut_intervals()
             if cut_intervals:
@@ -2584,13 +2913,20 @@ class AudioPreviewWidget(QFrame):
                         if dur > 0 and c_end >= dur - 0.05:
                             self._stop_at_timeline_end(dur)
                             return
-                        target_ms = int(c_end * 1000)
-                        # De-click buffer protection: temporarily mute audio output right before seeking
-                        # to eliminate acoustic pop/click caused by buffer interruption mid-wave
-                        if getattr(self, "audio_output", None):
+                        cut_key = (int(round(c_start * 1000)), int(round(c_end * 1000)))
+                        if self._skip_cut_cooldowns.get(cut_key, 0.0) > now_mono:
+                            continue
+                        self._skip_cut_cooldowns[cut_key] = now_mono + 0.25
+                        if len(self._skip_cut_cooldowns) > 32:
+                            self._skip_cut_cooldowns = {k: v for k, v in self._skip_cut_cooldowns.items() if v > now_mono}
+                        target_ms = int(math.ceil(c_end * 1000.0)) + 2
+                        # De-click buffer protection when using native QAudioOutput (<= 100%)
+                        use_boost = bool(getattr(self, "_boost_volume_pct", 100) > 100 and self._audio_buffer_output is not None)
+                        if (not use_boost) and getattr(self, "audio_output", None):
                             self.audio_output.setMuted(True)
-                        self.set_position_ms(target_ms)
-                        QTimer.singleShot(35, lambda: self.audio_output.setMuted(False) if getattr(self, "audio_output", None) else None)
+                        self.set_position_ms(target_ms, is_skip_cut=True)
+                        if not use_boost:
+                            QTimer.singleShot(35, lambda: self.audio_output.setMuted(False) if getattr(self, "audio_output", None) else None)
                         return
 
         orig_t = self._audio_to_original_time(audio_t) if self.clean_ops else audio_t
@@ -2600,13 +2936,6 @@ class AudioPreviewWidget(QFrame):
             self._last_timecode_str = tc_str
             self.lbl_timecode.setText(tc_str)
         self._refresh_seek_time_labels(audio_t)
-
-        # Update seek slider position in final (post-cut) timeline coordinates
-        if not self._seek_dragging and dur > 0 and self.slider_seek:
-            slider_val = self._compute_seek_slider_value(audio_t)
-            if slider_val != self._last_seek_val:
-                self._last_seek_val = slider_val
-                self.slider_seek.setValue(slider_val)
 
         # Synchronize Waveform Timeline playhead
         if hasattr(self, "waveform_timeline") and self.waveform_timeline:
@@ -2629,6 +2958,9 @@ class AudioPreviewWidget(QFrame):
 
     def _apply_soft_keep_centered_on_word_change(self) -> None:
         """Handles soft Keep centered ONLY when the active word actually changed."""
+        wt = getattr(self, "waveform_timeline", None)
+        if wt is not None and getattr(wt, "_cursor_follow_active", False):
+            return
         if not (getattr(self, "tgl_centered", None) and self.tgl_centered.isChecked()):
             return
         if getattr(self, "current_word_idx", -1) < 0:
@@ -2655,9 +2987,17 @@ class AudioPreviewWidget(QFrame):
         default_off = 0.0 if is_asr_v2 else float(getattr(self, "_cached_legacy_offset", 0.133))
         eff_starts: List[float] = []
         word_indices: List[int] = []
+        prev_was_inaud = False
         for i, w_item in enumerate(words):
             if not isinstance(w_item, dict) or w_item.get("type") == "silence":
                 continue
+            is_inaud = bool(w_item.get("is_inaudible") or w_item.get("type") == "inaudible")
+            if is_inaud:
+                if prev_was_inaud:
+                    continue
+                prev_was_inaud = True
+            else:
+                prev_was_inaud = False
             start_moved = bool(
                 w_item.get("manual_locked_start")
                 or w_item.get("manual_edited_start")
@@ -2713,13 +3053,202 @@ class AudioPreviewWidget(QFrame):
                 w.pop("_audio_active", None)
             canvas.update()
 
+    def _reset_boost_sink(self) -> None:
+        if hasattr(self, "_boost_pcm_queue"):
+            self._boost_pcm_queue.clear()
+        if getattr(self, "_boost_wsola", None) is not None:
+            self._boost_wsola.reset()
+        sink = getattr(self, "_audio_sink", None)
+        if sink is not None:
+            try:
+                sink.reset()
+            except Exception:
+                pass
+
+    def _teardown_boost_sink(self) -> None:
+        if hasattr(self, "_boost_drain_timer") and self._boost_drain_timer.isActive():
+            self._boost_drain_timer.stop()
+        if hasattr(self, "_boost_pcm_queue"):
+            self._boost_pcm_queue.clear()
+        self._boost_wsola = None
+        sink = getattr(self, "_audio_sink", None)
+        self._audio_sink = None
+        self._audio_sink_io = None
+        self._sink_format = None
+        if sink is not None:
+            try:
+                sink.stop()
+                sink.deleteLater()
+            except Exception:
+                pass
+
+    def _ensure_boost_sink(self, fmt: QAudioFormat) -> bool:
+        if QAudioSink is None or not fmt.isValid():
+            return False
+        cur_fmt = getattr(self, "_sink_format", None)
+        if (
+            self._audio_sink is not None
+            and cur_fmt is not None
+            and cur_fmt.sampleRate() == fmt.sampleRate()
+            and cur_fmt.channelCount() == fmt.channelCount()
+            and cur_fmt.sampleFormat() == fmt.sampleFormat()
+        ):
+            return True
+
+        self._teardown_boost_sink()
+        dev = resolve_audio_output_device(self._selected_audio_device_id)
+        if dev is None or dev.isNull():
+            return False
+        sink_fmt = QAudioFormat(fmt)
+        if not dev.isFormatSupported(sink_fmt):
+            sink_fmt.setSampleFormat(QAudioFormat.SampleFormat.Int16)
+            if not dev.isFormatSupported(sink_fmt):
+                sink_fmt = dev.nearestFormat(sink_fmt)
+        try:
+            sink = QAudioSink(dev, sink_fmt, self)
+            sr = max(8000, int(sink_fmt.sampleRate() or 44100))
+            ch = max(1, int(sink_fmt.channelCount() or 2))
+            bps = max(1, int(sink_fmt.bytesPerSample() or 2))
+            # Low hardware buffer (45ms <= 50ms PO limit) to keep speaker output locked to playhead
+            buf_bytes = max(1024, int(sr * ch * bps * 0.045))
+            sink.setBufferSize(buf_bytes)
+            io_dev = sink.start()
+            if io_dev is None:
+                sink.deleteLater()
+                return False
+            self._audio_sink = sink
+            self._audio_sink_io = io_dev
+            self._sink_format = sink_fmt
+            self._boost_wsola = _WsolaTimeStretch(ch, int(fmt.sampleRate() or sr))
+            self._boost_drain_timer.start()
+            return True
+        except Exception:
+            self._teardown_boost_sink()
+            return False
+
+    def _drain_boost_sink(self) -> None:
+        sink = getattr(self, "_audio_sink", None)
+        io_dev = getattr(self, "_audio_sink_io", None)
+        q = getattr(self, "_boost_pcm_queue", None)
+        if sink is None or io_dev is None or not q:
+            return
+        try:
+            free = int(sink.bytesFree())
+            if free > 0:
+                n = min(free, len(q))
+                written = int(io_dev.write(bytes(q[:n])))
+                if written > 0:
+                    del q[:written]
+        except Exception:
+            pass
+
+    @staticmethod
+    def _decode_pcm_to_float32(raw: bytes, sample_fmt: QAudioFormat.SampleFormat, channels: int) -> Optional[np.ndarray]:
+        if not raw or channels <= 0:
+            return None
+        if sample_fmt == QAudioFormat.SampleFormat.Int16:
+            arr = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+        elif sample_fmt == QAudioFormat.SampleFormat.Float:
+            arr = np.frombuffer(raw, dtype=np.float32).copy()
+        elif sample_fmt == QAudioFormat.SampleFormat.Int32:
+            arr = np.frombuffer(raw, dtype=np.int32).astype(np.float32) / 2147483648.0
+        elif sample_fmt == QAudioFormat.SampleFormat.UInt8:
+            arr = (np.frombuffer(raw, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
+        else:
+            return None
+        n_frames = arr.size // channels
+        if n_frames <= 0:
+            return None
+        return arr[: n_frames * channels].reshape(n_frames, channels)
+
+    @staticmethod
+    def _encode_float32_to_pcm(frames: np.ndarray, sample_fmt: QAudioFormat.SampleFormat) -> bytes:
+        if frames.shape[0] == 0:
+            return b""
+        if sample_fmt == QAudioFormat.SampleFormat.Float:
+            return np.clip(frames, -1.0, 1.0).astype(np.float32).tobytes()
+        if sample_fmt == QAudioFormat.SampleFormat.Int32:
+            return (np.clip(frames, -1.0, 1.0) * 2147483647.0).astype(np.int32).tobytes()
+        if sample_fmt == QAudioFormat.SampleFormat.UInt8:
+            return (np.clip(frames, -1.0, 1.0) * 127.0 + 128.0).astype(np.uint8).tobytes()
+        return (np.clip(frames, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
+
+    def _on_boost_audio_buffer(self, buf) -> None:
+        if getattr(self, "_boost_volume_pct", 100) <= 100:
+            return
+        if self.player is None or self.player.playbackState() != QMediaPlayer.PlayingState:
+            return
+        if getattr(self, "_seek_settling", False) and getattr(self, "_seek_target_ms", -1) >= 0:
+            if time.monotonic() < float(getattr(self, "_seek_pending_until", 0.0) or 0.0):
+                try:
+                    st_us = int(buf.startTime())
+                    if st_us >= 0 and abs((st_us / 1000.0) - self._seek_target_ms) > 250.0:
+                        return
+                except Exception:
+                    pass
+        try:
+            fmt = buf.format()
+            if not self._ensure_boost_sink(fmt):
+                return
+            sink_fmt = self._sink_format or fmt
+            ch_in = max(1, int(fmt.channelCount() or 1))
+            ch_out = max(1, int(sink_fmt.channelCount() or ch_in))
+            arr = self._decode_pcm_to_float32(bytes(buf.data()), fmt.sampleFormat(), ch_in)
+            if arr is None:
+                return
+            if ch_in != ch_out:
+                if ch_in == 1 and ch_out >= 2:
+                    arr = np.repeat(arr, ch_out, axis=1)
+                elif ch_in > ch_out:
+                    arr = arr[:, :ch_out]
+                else:
+                    pad = np.zeros((arr.shape[0], ch_out - ch_in), dtype=np.float32)
+                    arr = np.concatenate([arr, pad], axis=1)
+
+            rate = float(self.player.playbackRate() or getattr(self, "_boost_rate", 1.0) or 1.0)
+            if self._boost_wsola is not None and abs(rate - 1.0) >= 0.01:
+                arr = self._boost_wsola.process(arr, rate)
+                if arr.shape[0] == 0:
+                    return
+
+            gain = max(1.0, float(self._boost_volume_pct) / 100.0)
+            y = arr * gain
+            # Smooth knee soft-limiter: 100% linear below 0.75, soft tanh compression above 0.75
+            abs_y = np.abs(y)
+            over = abs_y > 0.75
+            if np.any(over):
+                y[over] = np.sign(y[over]) * (0.75 + 0.249 * np.tanh((abs_y[over] - 0.75) / 0.25))
+
+            pcm_bytes = self._encode_float32_to_pcm(y, sink_fmt.sampleFormat())
+            if pcm_bytes:
+                self._boost_pcm_queue.extend(pcm_bytes)
+                # Cap FIFO backlog to <= 120ms so audio can never accumulate lag behind playhead
+                sr = max(8000, int(sink_fmt.sampleRate() or 44100))
+                bps = max(1, int(sink_fmt.bytesPerSample() or 2))
+                frame_b = ch_out * bps
+                max_q = max(frame_b, int(sr * 0.120) * frame_b)
+                if len(self._boost_pcm_queue) > max_q:
+                    excess = ((len(self._boost_pcm_queue) - max_q) // frame_b) * frame_b
+                    if excess > 0:
+                        del self._boost_pcm_queue[:excess]
+                self._drain_boost_sink()
+        except Exception:
+            pass
+
     def closeEvent(self, event) -> None:
         try:
+            self._hide_vol_tooltip()
             if hasattr(self, "update_timer") and self.update_timer is not None:
                 self.update_timer.stop()
             if getattr(self, "player", None) is not None:
+                try:
+                    if hasattr(self.player, "setAudioBufferOutput"):
+                        self.player.setAudioBufferOutput(None)
+                except Exception:
+                    pass
                 self.player.stop()
                 self.player.setSource(QUrl())
+            self._teardown_boost_sink()
             wt = getattr(self, "waveform_timeline", None)
             if wt is not None:
                 if hasattr(wt, "_hide_bw_tooltip"):
@@ -2734,11 +3263,25 @@ class AudioPreviewWidget(QFrame):
     def _force_system_volume(self, v: int) -> None:
         if os.name != "posix":
             return
+        # Debounced & strictly capped at <=100% so PulseAudio/PipeWire never double-amplifies >100% software gain.
+        self._pending_pactl_vol = max(0, min(100, int(v)))
+        if hasattr(self, "_pactl_vol_timer"):
+            self._pactl_vol_timer.start()
+
+    def _flush_system_volume(self) -> None:
+        if os.name != "posix":
+            return
+        target_v = max(0, min(100, int(getattr(self, "_pending_pactl_vol", 100))))
+
         def _task():
             try:
-                time.sleep(0.1)
                 script_name = os.path.basename(sys.argv[0])
-                out = subprocess.check_output(["pactl", "list", "sink-inputs"], text=True, encoding="utf-8", errors="replace")
+                out = subprocess.check_output(
+                    ["pactl", "list", "sink-inputs"],
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                )
                 current_id = None
                 for line in out.splitlines():
                     if "Sink Input" in line or "odpływ wejścia" in line:
@@ -2746,7 +3289,8 @@ class AudioPreviewWidget(QFrame):
                         if m:
                             current_id = m.group(1)
                     if script_name in line and current_id:
-                        subprocess.call(["pactl", "set-sink-input-volume", current_id, f"{v}%"])
+                        subprocess.call(["pactl", "set-sink-input-volume", current_id, f"{target_v}%"])
             except Exception:
                 pass
+
         threading.Thread(target=_task, daemon=True).start()

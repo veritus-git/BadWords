@@ -163,6 +163,13 @@ class WaveformTimelineWidget(QWidget):
         self._pan_start_view_t: float = 0.0
         self._hover_x: Optional[float] = None
         self._hover_pos: Optional[QPointF] = None
+        self._cursor_follow_active: bool = False
+        self._cursor_follow_last_seek_mono: float = 0.0
+        self._cursor_follow_pending_x: Optional[float] = None
+        self._cursor_follow_throttle_timer = QTimer(self)
+        self._cursor_follow_throttle_timer.setSingleShot(True)
+        self._cursor_follow_throttle_timer.setInterval(16)
+        self._cursor_follow_throttle_timer.timeout.connect(self._flush_cursor_follow_seek)
         self._worker: Optional[WaveformWorker] = None
 
         # Zoom & Viewport Pan State
@@ -182,6 +189,7 @@ class WaveformTimelineWidget(QWidget):
         self._cached_words_len: int = -1
         self._cached_words_gen: int = -1
         self._cached_real_words: List[Dict[str, Any]] = []
+        self._cached_word_groups: List[List[Dict[str, Any]]] = []
         self._cached_word_starts: List[float] = []
         self._cached_default_off: float = 0.0
         self._show_word_bounds: bool = True
@@ -456,6 +464,10 @@ class WaveformTimelineWidget(QWidget):
         self._snap_indicator = None
         self._is_scrubbing = False
         self._is_panning = False
+        self._cursor_follow_active = False
+        self._cursor_follow_pending_x = None
+        if hasattr(self, "_cursor_follow_throttle_timer") and self._cursor_follow_throttle_timer is not None:
+            self._cursor_follow_throttle_timer.stop()
         self._padlock_hitboxes.clear()
         self._line_hitboxes.clear()
         self._word_span_hitboxes.clear()
@@ -474,6 +486,7 @@ class WaveformTimelineWidget(QWidget):
         self._cached_words_len = -1
         self._cached_words_gen = -1
         self._cached_real_words = []
+        self._cached_word_groups = []
         self._cached_word_starts = []
         self._cut_ranges.clear()
         self._timeline_segments = []
@@ -611,7 +624,7 @@ class WaveformTimelineWidget(QWidget):
             self.update()
 
     def jump_playhead_to_cursor(self, sync_resolve: bool = False) -> bool:
-        """Jumps the playhead directly to the timestamp under the mouse cursor (DaVinci / Q shortcut)."""
+        """Jumps the playhead directly to the timestamp under the mouse cursor (DaVinci / C shortcut)."""
         if self._duration <= 0:
             return False
         clip_rect = self._get_clip_rect()
@@ -630,6 +643,65 @@ class WaveformTimelineWidget(QWidget):
 
         self._update_from_mouse_x(float(pos_x), sync_resolve=sync_resolve)
         return True
+
+    def begin_cursor_follow(self) -> bool:
+        """Starts hold-C continuous cursor-following playhead mode (pauses Keep centered page-scroll)."""
+        if self._duration <= 0:
+            return False
+        self._cursor_follow_active = True
+        self._cursor_follow_pending_x = None
+        self._cursor_follow_last_seek_mono = time.monotonic()
+        return self.jump_playhead_to_cursor(sync_resolve=False)
+
+    def end_cursor_follow(self) -> None:
+        """Ends hold-C cursor-following playhead mode and flushes any pending throttled seek."""
+        if not getattr(self, "_cursor_follow_active", False):
+            return
+        if hasattr(self, "_cursor_follow_throttle_timer") and self._cursor_follow_throttle_timer is not None:
+            self._cursor_follow_throttle_timer.stop()
+        pending_x = self._cursor_follow_pending_x
+        self._cursor_follow_pending_x = None
+        self._cursor_follow_active = False
+        if pending_x is not None and self._duration > 0:
+            self._update_from_mouse_x(float(pending_x), sync_resolve=False)
+
+    def _flush_cursor_follow_seek(self) -> None:
+        if not getattr(self, "_cursor_follow_active", False):
+            self._cursor_follow_pending_x = None
+            return
+        pending_x = self._cursor_follow_pending_x
+        if pending_x is not None and self._duration > 0:
+            self._cursor_follow_pending_x = None
+            self._cursor_follow_last_seek_mono = time.monotonic()
+            self._update_from_mouse_x(float(pending_x), sync_resolve=False)
+
+    def _apply_cursor_follow_x(self, mouse_x: float) -> None:
+        """Updates visual playhead immediately and throttles player seek_requested to ~16ms."""
+        clip_rect = self._get_clip_rect()
+        rx = clip_rect.x()
+        rw = clip_rect.width()
+        if rw <= 0 or self._duration <= 0:
+            return
+        vis_dur = self.visible_duration()
+        pct = max(0.0, min(1.0, (mouse_x - rx) / rw))
+        target_t = max(0.0, min(self._duration, self._view_start_time + (pct * vis_dur)))
+        is_transcribing = bool(self.main_window and getattr(self.main_window, '_is_live_transcribing', False))
+        if is_transcribing and self._transcribed_until_s is not None:
+            target_t = min(self._transcribed_until_s, target_t)
+        self._playhead_time = target_t
+        self.update()
+
+        now_mono = time.monotonic()
+        if now_mono - float(getattr(self, "_cursor_follow_last_seek_mono", 0.0)) >= 0.016:
+            self._cursor_follow_pending_x = None
+            if hasattr(self, "_cursor_follow_throttle_timer") and self._cursor_follow_throttle_timer.isActive():
+                self._cursor_follow_throttle_timer.stop()
+            self._cursor_follow_last_seek_mono = now_mono
+            self.seek_requested.emit(target_t, False)
+        else:
+            self._cursor_follow_pending_x = float(mouse_x)
+            if hasattr(self, "_cursor_follow_throttle_timer") and not self._cursor_follow_throttle_timer.isActive():
+                self._cursor_follow_throttle_timer.start()
 
     def _recalculate_cut_ranges(self) -> None:
         """Extracts solid clip segments and cut ranges directly from engine calculation."""
@@ -799,6 +871,7 @@ class WaveformTimelineWidget(QWidget):
                 and not self._is_scrubbing
                 and not self._is_panning
                 and self._active_drag is None
+                and not getattr(self, "_cursor_follow_active", False)
             ):
                 keep_centered = False
                 follow_paused = False
@@ -1007,14 +1080,11 @@ class WaveformTimelineWidget(QWidget):
             self.update()
 
     def jump_to_adjacent_word(self, direction: int) -> bool:
-        """Moves playhead to the previous (-1) or next (+1) transcript word start."""
+        """Moves playhead to the previous (-1) or next (+1) visible transcript word start (skips merged (...) sub-parts)."""
         if not self._words_data or self._duration <= 0:
             return False
-        starts = sorted({
-            float(w.get("anchor_start", float(w.get("start", 0.0)) + self._cached_default_offset))
-            for w in self._words_data
-            if isinstance(w, dict) and w.get("type") != "silence"
-        })
+        _, disp_starts, _ = self._get_indexed_word_handles_cache()
+        starts = sorted(set(disp_starts))
         if not starts:
             return False
         cur = self._playhead_time
@@ -1912,8 +1982,23 @@ class WaveformTimelineWidget(QWidget):
             if "orig_end" not in target_w:
                 target_w["orig_end"] = round(float(target_w.get("end", float(target_w.get("start", 0.0)) + 0.05)), 4)
 
+    @staticmethod
+    def _is_inaudible_word(w: Any) -> bool:
+        return isinstance(w, dict) and bool(w.get("is_inaudible") or w.get("type") == "inaudible")
+
+    @staticmethod
+    def _handle_extra_undo_words(handle: Dict[str, Any]) -> List[Dict[str, Any]]:
+        extra: List[Dict[str, Any]] = []
+        if isinstance(handle.get("prev_word"), dict):
+            extra.append(handle["prev_word"])
+        for key in ("inaudible_group", "prev_inaudible_group"):
+            grp = handle.get(key)
+            if isinstance(grp, list):
+                extra.extend(w for w in grp if isinstance(w, dict))
+        return extra
+
     def _handle_can_reset(self, handle: Dict[str, Any]) -> bool:
-        """Returns True if any target edge of handle has a recorded BadWords original timestamp or lock."""
+        """Returns True if any target edge (or merged (...) sub-part) has a recorded original timestamp or lock."""
         for tw, edge in handle.get("targets", []):
             if edge == "start":
                 if "orig_start" in tw and abs(float(tw.get("start", 0.0)) - float(tw["orig_start"])) > 1e-4:
@@ -1924,6 +2009,30 @@ class WaveformTimelineWidget(QWidget):
                 if "orig_end" in tw and abs(float(tw.get("end", 0.0)) - float(tw["orig_end"])) > 1e-4:
                     return True
                 if tw.get("manual_locked_end"):
+                    return True
+
+        is_end_h = (handle.get("kind") == "end")
+        grp = handle.get("inaudible_group")
+        if isinstance(grp, list) and len(grp) > 1:
+            for j, gw in enumerate(grp):
+                if j > 0:
+                    if "orig_start" in gw and abs(float(gw.get("start", 0.0)) - float(gw["orig_start"])) > 1e-4:
+                        return True
+                    if gw.get("manual_locked_start"):
+                        return True
+                if is_end_h or j < len(grp) - 1:
+                    if "orig_end" in gw and abs(float(gw.get("end", 0.0)) - float(gw["orig_end"])) > 1e-4:
+                        return True
+                    if gw.get("manual_locked_end"):
+                        return True
+
+        pgrp = handle.get("prev_inaudible_group")
+        if isinstance(pgrp, list) and len(pgrp) > 1:
+            for j, gw in enumerate(pgrp):
+                if j > 0:
+                    if "orig_start" in gw and abs(float(gw.get("start", 0.0)) - float(gw["orig_start"])) > 1e-4:
+                        return True
+                if "orig_end" in gw and abs(float(gw.get("end", 0.0)) - float(gw["orig_end"])) > 1e-4:
                     return True
         return bool(handle.get("is_locked") or handle.get("is_edited"))
 
@@ -2268,7 +2377,7 @@ class WaveformTimelineWidget(QWidget):
         return self._collect_silence_handles(vis_dur, t_start, t_end, clip_rect.x(), rw)
 
     def _get_indexed_word_handles_cache(self) -> Tuple[List[Dict[str, Any]], List[float], float]:
-        """Returns cached (real_words, sorted_disp_starts, default_off) for O(log N) viewport slicing."""
+        """Returns cached (view_words, sorted_disp_starts, default_off), merging consecutive (...) in view layer only."""
         words = self._words_data or []
         if (
             self._cached_words_ref is words
@@ -2277,25 +2386,35 @@ class WaveformTimelineWidget(QWidget):
         ):
             return self._cached_real_words, self._cached_word_starts, self._cached_default_off
 
-        real_words = [
+        raw_real = [
             w for w in words
             if isinstance(w, dict)
             and w.get("type") != "silence"
             and (str(w.get("text", "")).strip() or float(w.get("end", 0.0)) > float(w.get("start", 0.0)))
         ]
-        if not real_words:
+        if not raw_real:
             self._cached_words_ref = words
             self._cached_words_len = len(words)
             self._cached_words_gen = self._words_cache_gen
             self._cached_real_words = []
+            self._cached_word_groups = []
             self._cached_word_starts = []
             self._cached_default_off = 0.0
             return [], [], 0.0
 
+        # HF-11: Collapse consecutive is_inaudible entries exclusively in the view layer (never mutate words_data!)
+        groups: List[List[Dict[str, Any]]] = []
+        for w in raw_real:
+            if self._is_inaudible_word(w) and groups and self._is_inaudible_word(groups[-1][0]):
+                groups[-1].append(w)
+            else:
+                groups.append([w])
+        real_words = [g[0] for g in groups]
+
         head_asr_ver = words[0].get("meta_asr_version") if (words and isinstance(words[0], dict)) else None
         has_v2 = bool(
             head_asr_ver == 2
-            or (head_asr_ver is None and real_words[0].get("meta_asr_version") == 2)
+            or (head_asr_ver is None and raw_real[0].get("meta_asr_version") == 2)
         )
         default_off = 0.0 if has_v2 else self._cached_default_offset
         disp_starts: List[float] = []
@@ -2309,6 +2428,7 @@ class WaveformTimelineWidget(QWidget):
         self._cached_words_len = len(words)
         self._cached_words_gen = self._words_cache_gen
         self._cached_real_words = real_words
+        self._cached_word_groups = groups
         self._cached_word_starts = disp_starts
         self._cached_default_off = default_off
         return real_words, disp_starts, default_off
@@ -2317,6 +2437,7 @@ class WaveformTimelineWidget(QWidget):
         """
         1A WYSIWYG Cut & Word Boundaries:
         - Uses binary search on cached word timestamps to inspect ONLY words overlapping [t_start, t_end].
+        - Merges consecutive is_inaudible entries into a single (...) view block without mutating words_data.
         - When Word cuts is ON (vis_dur <= 28s): shows visible word start boundaries + word pills.
         - When Word cuts is OFF (vis_dur <= 120s): exposes ONLY outer color-cut transition
           edges within the visible window so real cut boundaries are always trimmable at 60-144 FPS.
@@ -2330,6 +2451,9 @@ class WaveformTimelineWidget(QWidget):
             return []
 
         real_words, disp_starts, default_off = self._get_indexed_word_handles_cache()
+        groups = getattr(self, "_cached_word_groups", None)
+        if not groups or len(groups) != len(real_words):
+            groups = [[w] for w in real_words]
         n_words = len(real_words)
         if n_words == 0:
             return []
@@ -2375,12 +2499,16 @@ class WaveformTimelineWidget(QWidget):
         win_pad = 0.05
 
         for idx in candidate_indices:
-            w = real_words[idx]
-            prev_w = real_words[idx - 1] if idx > 0 else None
-            next_w = real_words[idx + 1] if idx + 1 < n_words else None
+            group = groups[idx]
+            w = group[0]
+            last_in_group = group[-1]
+            prev_group = groups[idx - 1] if idx > 0 else None
+            prev_w = prev_group[-1] if prev_group else None
+            next_group = groups[idx + 1] if idx + 1 < n_words else None
+            next_w = next_group[0] if next_group else None
 
             raw_s = float(w.get("start", 0.0))
-            raw_e = float(w.get("end", raw_s + 0.05))
+            raw_e = float(last_in_group.get("end", raw_s + 0.05))
             start_edited = self._is_word_edge_edited(w, "start")
             disp_s = raw_s if start_edited else float(w.get("anchor_start", raw_s + default_off))
 
@@ -2393,8 +2521,9 @@ class WaveformTimelineWidget(QWidget):
                 next_start_s = self._duration if self._duration > 0 else max(raw_e, disp_s + 0.1)
 
             handle_id = f"{idx}:start"
+            end_handle_id = f"{idx}:end"
             if max(disp_s, next_start_s) < t_start - win_pad or disp_s > t_end + win_pad:
-                if active_drag_id != handle_id:
+                if active_drag_id not in (handle_id, end_handle_id):
                     continue
 
             if cut_edges_only:
@@ -2412,16 +2541,48 @@ class WaveformTimelineWidget(QWidget):
                 prev_status = str(prev_w.get("status") or "normal").lower() if prev_w is not None else "normal"
                 is_cut_edge = bool(prev_w is not None and w_status != prev_status)
 
-            if prev_w is not None:
-                prev_exact = self._is_word_edge_edited(prev_w, "start")
-                prev_start_s = float(prev_w.get("start", 0.0)) if prev_exact else float(
-                    prev_w.get("anchor_start", float(prev_w.get("start", 0.0)) + default_off)
+            if prev_group is not None:
+                prev_first = prev_group[0]
+                prev_exact = self._is_word_edge_edited(prev_first, "start")
+                prev_start_s = float(prev_first.get("start", 0.0)) if prev_exact else float(
+                    prev_first.get("anchor_start", float(prev_first.get("start", 0.0)) + default_off)
                 )
-                min_t = prev_start_s + self._MIN_WORD_DUR_S
+                k_prev = len(prev_group)
+                if k_prev == 1:
+                    min_t = prev_start_s + self._MIN_WORD_DUR_S
+                else:
+                    span_prev = max(0.0, disp_s - prev_start_s)
+                    part_floor_prev = (
+                        self._MIN_WORD_DUR_S
+                        if (span_prev >= k_prev * self._MIN_WORD_DUR_S + 0.005)
+                        else max(0.002, span_prev / (k_prev + 1.0))
+                    )
+                    min_t = prev_start_s + k_prev * part_floor_prev
+                    for pw in prev_group:
+                        if pw.get("manual_locked_end"):
+                            min_t = max(min_t, float(pw.get("end", min_t)))
+                        if pw is not prev_first and pw.get("manual_locked_start"):
+                            min_t = max(min_t, float(pw.get("start", min_t)) + part_floor_prev)
             else:
                 min_t = 0.0
 
-            max_t = next_start_s - self._MIN_WORD_DUR_S
+            k_cur = len(group)
+            if k_cur == 1:
+                max_t = next_start_s - self._MIN_WORD_DUR_S
+            else:
+                span_cur = max(0.0, next_start_s - min_t)
+                part_floor_cur = (
+                    self._MIN_WORD_DUR_S
+                    if (span_cur >= k_cur * self._MIN_WORD_DUR_S + 0.005)
+                    else max(0.002, span_cur / (k_cur + 1.0))
+                )
+                max_t = next_start_s - k_cur * part_floor_cur
+                for gw in group:
+                    if gw is not w and gw.get("manual_locked_start"):
+                        max_t = min(max_t, float(gw.get("start", max_t)) - part_floor_cur)
+                    if gw.get("manual_locked_end"):
+                        max_t = min(max_t, float(gw.get("end", max_t)) - part_floor_cur)
+
             if max_t < min_t:
                 mid = 0.5 * (min_t + max_t)
                 min_t = max_t = max(0.0, mid)
@@ -2437,14 +2598,18 @@ class WaveformTimelineWidget(QWidget):
             is_edited = bool(
                 start_edited
                 or (is_coupled and prev_w is not None and self._is_word_edge_edited(prev_w, "end"))
+                or (k_cur > 1 and any(self._is_word_edge_edited(gw, "start") or self._is_word_edge_edited(gw, "end") for gw in group[:-1] if gw is not w))
             )
             kind = "seam" if is_coupled else "start"
 
             x_s = rx + ((disp_s - t_start) / vis_dur) * rw
             x_span_end = rx + ((max(disp_s, next_start_s) - t_start) / vis_dur) * rw
-            lbl = "" if cut_edges_only else (str(w.get("text", "")).strip() or "(...)")
+            is_inaud_block = self._is_inaudible_word(w)
+            lbl = "" if cut_edges_only else ("(...)" if is_inaud_block else (str(w.get("text", "")).strip() or "(...)"))
+            inaud_grp_ref = group if k_cur > 1 else None
+            prev_inaud_ref = prev_group if (prev_group and len(prev_group) > 1) else None
             handles.append({
-                "id": f"{idx}:start",
+                "id": handle_id,
                 "idx": idx,
                 "kind": kind,
                 "is_silence": False,
@@ -2461,12 +2626,67 @@ class WaveformTimelineWidget(QWidget):
                 "targets": targets,
                 "prev_word": prev_w,
                 "primary_word": w,
+                "inaudible_group": inaud_grp_ref,
+                "prev_inaudible_group": prev_inaud_ref,
                 "is_locked": is_locked,
                 "is_edited": is_edited,
                 "is_grace": False,
                 "label": lbl,
                 "next_anchor_s": next_start_s if next_w is not None else None,
             })
+
+            # For trailing or uncoupled multi-part (...) blocks, expose explicit right-edge handle
+            if (not cut_edges_only) and k_cur > 1 and (
+                next_w is None or (next_start_s - raw_e > self._COUPLED_GAP_S)
+            ):
+                has_sil_at_end = any(
+                    seg.get("type") in ("silence_cut", "silence_mark")
+                    and abs(float(seg.get("start_s", -999.0)) - raw_e) <= self._COUPLED_GAP_S
+                    for seg in self._timeline_segments
+                )
+                if not has_sil_at_end and (t_start - win_pad <= raw_e <= t_end + win_pad or active_drag_id == end_handle_id):
+                    part_floor_end = (
+                        self._MIN_WORD_DUR_S
+                        if (max(0.0, raw_e - disp_s) >= k_cur * self._MIN_WORD_DUR_S + 0.005)
+                        else max(0.002, max(0.0, raw_e - disp_s) / (k_cur + 1.0))
+                    )
+                    end_min_t = disp_s + k_cur * part_floor_end
+                    for gw in group:
+                        if gw is not last_in_group and gw.get("manual_locked_end"):
+                            end_min_t = max(end_min_t, float(gw.get("end", end_min_t)) + part_floor_end)
+                        if gw.get("manual_locked_start"):
+                            end_min_t = max(end_min_t, float(gw.get("start", end_min_t)) + part_floor_end)
+                    end_max_t = next_start_s
+                    if end_max_t < end_min_t:
+                        end_min_t = end_max_t = max(0.0, 0.5 * (end_min_t + end_max_t))
+                    x_e = rx + ((raw_e - t_start) / vis_dur) * rw
+                    handles.append({
+                        "id": end_handle_id,
+                        "idx": idx,
+                        "kind": "end",
+                        "is_silence": False,
+                        "is_cut_edge": False,
+                        "cut_edges_only": False,
+                        "time": raw_e,
+                        "word_start": disp_s,
+                        "word_end": raw_e,
+                        "x": x_e,
+                        "word_x0": x_s,
+                        "word_x1": x_e,
+                        "min_t": end_min_t,
+                        "max_t": end_max_t,
+                        "targets": [(last_in_group, "end")],
+                        "prev_word": prev_w,
+                        "primary_word": last_in_group,
+                        "inaudible_group": group,
+                        "prev_inaudible_group": group,
+                        "is_locked": bool(last_in_group.get("manual_locked_end")),
+                        "is_edited": bool(self._is_word_edge_edited(last_in_group, "end")),
+                        "is_grace": False,
+                        "label": "",
+                        "owner_label": "(...)",
+                        "next_anchor_s": None,
+                    })
 
         return handles
 
@@ -2525,13 +2745,60 @@ class WaveformTimelineWidget(QWidget):
                 target_w["manual_edited_end"] = True
             target_w["manual_time_edited"] = True
 
-        # Ensure previous word's end never exceeds this word's moved start
-        prev_w = handle.get("prev_word")
-        if prev_w is not None and float(prev_w.get("end", 0.0)) > clamped:
-            self._ensure_original_timestamps(prev_w, "end")
-            prev_w["end"] = clamped
-            prev_w["manual_edited_end"] = True
-            prev_w["manual_time_edited"] = True
+        # HF-11: Monotonic forward push through merged (...) group when left edge moves right
+        inaud_grp = handle.get("inaudible_group")
+        if handle.get("kind") != "end" and isinstance(inaud_grp, list) and len(inaud_grp) > 1:
+            k_g = len(inaud_grp)
+            last_end_g = float(inaud_grp[-1].get("end", clamped))
+            part_floor = min(self._MIN_WORD_DUR_S, max(0.002, (float(handle.get("word_end", last_end_g)) - clamped) / max(1, k_g)))
+            cursor = clamped
+            for j, gw in enumerate(inaud_grp):
+                if j > 0 and float(gw.get("start", 0.0)) < cursor:
+                    self._ensure_original_timestamps(gw, "start")
+                    gw["start"] = round(cursor, 4)
+                    gw["anchor_start"] = round(cursor, 4)
+                    gw["manual_edited_start"] = True
+                    gw["manual_time_edited"] = True
+                cur_s = float(gw.get("start", cursor))
+                min_e = cur_s + part_floor
+                if float(gw.get("end", 0.0)) < min_e:
+                    self._ensure_original_timestamps(gw, "end")
+                    gw["end"] = round(min_e, 4)
+                    gw["manual_edited_end"] = True
+                    gw["manual_time_edited"] = True
+                cursor = float(gw.get("end", min_e))
+
+        # HF-11: Monotonic backward compression through preceding (...) group when right edge moves left
+        prev_grp = handle.get("prev_inaudible_group")
+        if isinstance(prev_grp, list) and len(prev_grp) > 1:
+            k_p = len(prev_grp)
+            first_s_p = float(prev_grp[0].get("start", 0.0))
+            part_floor_p = min(self._MIN_WORD_DUR_S, max(0.002, (clamped - first_s_p) / max(1, k_p)))
+            cursor = clamped
+            for j in range(k_p - 1, -1, -1):
+                pw = prev_grp[j]
+                if float(pw.get("end", 0.0)) > cursor:
+                    self._ensure_original_timestamps(pw, "end")
+                    pw["end"] = round(cursor, 4)
+                    pw["manual_edited_end"] = True
+                    pw["manual_time_edited"] = True
+                cur_e = float(pw.get("end", cursor))
+                max_s = cur_e - part_floor_p
+                if j > 0 and float(pw.get("start", 0.0)) > max_s:
+                    self._ensure_original_timestamps(pw, "start")
+                    pw["start"] = round(max_s, 4)
+                    pw["anchor_start"] = round(max_s, 4)
+                    pw["manual_edited_start"] = True
+                    pw["manual_time_edited"] = True
+                cursor = float(pw.get("start", max_s))
+        else:
+            # Ensure previous word's end never exceeds this word's moved start
+            prev_w = handle.get("prev_word")
+            if prev_w is not None and float(prev_w.get("end", 0.0)) > clamped:
+                self._ensure_original_timestamps(prev_w, "end")
+                prev_w["end"] = clamped
+                prev_w["manual_edited_end"] = True
+                prev_w["manual_time_edited"] = True
 
         handle["time"] = clamped
         handle["is_edited"] = True
@@ -2563,7 +2830,7 @@ class WaveformTimelineWidget(QWidget):
             self.toggle_lock_silence_segment(handle["silence_seg"])
             return
 
-        pre_snap = self._capture_timing_undo(handle["targets"])
+        pre_snap = self._capture_timing_undo(handle["targets"], extra_words=self._handle_extra_undo_words(handle))
         is_locked = bool(handle.get("is_locked"))
 
         if not is_locked:
@@ -2597,48 +2864,77 @@ class WaveformTimelineWidget(QWidget):
         self._schedule_autosave()
         self.update()
 
+    def _reset_word_edge_raw(self, target_w: Dict[str, Any], edge: str) -> bool:
+        changed = False
+        self._pending_lock_edges.pop((id(target_w), edge), None)
+        if edge == "start":
+            if "orig_start" in target_w:
+                # Do NOT clamp raw orig_start against shifted (+133ms) display min_t/max_t on 4.1.x .bws
+                restored = round(max(0.0, float(target_w["orig_start"])), 4)
+                if abs(float(target_w.get("start", 0.0)) - restored) > 1e-5:
+                    changed = True
+                target_w["start"] = restored
+                orig_anc = float(target_w.get("orig_anchor_start", restored))
+                target_w["anchor_start"] = round(max(0.0, orig_anc), 4)
+            if target_w.get("manual_edited_start"):
+                changed = True
+            target_w.pop("manual_edited_start", None)
+            if target_w.get("manual_locked_start"):
+                target_w["manual_locked_start"] = False
+                changed = True
+        else:
+            if "orig_end" in target_w:
+                restored = round(max(0.0, float(target_w["orig_end"])), 4)
+                if abs(float(target_w.get("end", 0.0)) - restored) > 1e-5:
+                    changed = True
+                target_w["end"] = restored
+            if target_w.get("manual_edited_end"):
+                changed = True
+            target_w.pop("manual_edited_end", None)
+            if target_w.get("manual_locked_end"):
+                target_w["manual_locked_end"] = False
+                changed = True
+        target_w["manual_time_edited"] = bool(
+            self._is_word_edge_edited(target_w, "start") or self._is_word_edge_edited(target_w, "end")
+        )
+        return changed
+
     def reset_boundary_to_original(self, handle: Dict[str, Any]) -> bool:
-        """Resets a manually moved/locked word boundary back to its original BadWords ASR timestamp."""
+        """Resets a manually moved/locked word boundary (and any merged (...) sub-parts) back to BadWords ASR timestamps."""
         targets = handle.get("targets") or []
         if not targets:
             return False
-        pre_snap = self._capture_timing_undo(targets)
+        pre_snap = self._capture_timing_undo(targets, extra_words=self._handle_extra_undo_words(handle))
         changed = False
 
         for target_w, edge in targets:
-            self._pending_lock_edges.pop((id(target_w), edge), None)
-            if edge == "start":
-                if "orig_start" in target_w:
-                    # Do NOT clamp raw orig_start against shifted (+133ms) display min_t/max_t on 4.1.x .bws
-                    restored = round(max(0.0, float(target_w["orig_start"])), 4)
-                    if abs(float(target_w.get("start", 0.0)) - restored) > 1e-5:
-                        changed = True
-                    target_w["start"] = restored
-                    orig_anc = float(target_w.get("orig_anchor_start", restored))
-                    target_w["anchor_start"] = round(max(0.0, orig_anc), 4)
-                if target_w.get("manual_edited_start"):
-                    changed = True
-                target_w.pop("manual_edited_start", None)
-                if target_w.get("manual_locked_start"):
-                    target_w["manual_locked_start"] = False
-                    changed = True
-            else:
-                if "orig_end" in target_w:
-                    restored = round(max(0.0, float(target_w["orig_end"])), 4)
-                    if abs(float(target_w.get("end", 0.0)) - restored) > 1e-5:
-                        changed = True
-                    target_w["end"] = restored
-                if target_w.get("manual_edited_end"):
-                    changed = True
-                target_w.pop("manual_edited_end", None)
-                if target_w.get("manual_locked_end"):
-                    target_w["manual_locked_end"] = False
-                    changed = True
+            if self._reset_word_edge_raw(target_w, edge):
+                changed = True
 
-            # Clear manual_time_edited if neither edge remains locked or shifted from original
-            target_w["manual_time_edited"] = bool(
-                self._is_word_edge_edited(target_w, "start") or self._is_word_edge_edited(target_w, "end")
-            )
+        # Reset internal sub-parts of merged (...) groups affected by this boundary
+        is_end_h = (handle.get("kind") == "end")
+        grp = handle.get("inaudible_group")
+        if isinstance(grp, list) and len(grp) > 1:
+            for j, gw in enumerate(grp):
+                if j > 0 and not gw.get("manual_locked_start"):
+                    if self._reset_word_edge_raw(gw, "start"):
+                        changed = True
+                can_reset_end = is_end_h or (j < len(grp) - 1) or (
+                    "orig_end" in gw and float(gw.get("end", 0.0)) > float(gw["orig_end"]) + 1e-4
+                )
+                if can_reset_end and not gw.get("manual_locked_end"):
+                    if self._reset_word_edge_raw(gw, "end"):
+                        changed = True
+
+        pgrp = handle.get("prev_inaudible_group")
+        if isinstance(pgrp, list) and len(pgrp) > 1 and not is_end_h:
+            for j, gw in enumerate(pgrp):
+                if j > 0 and not gw.get("manual_locked_start"):
+                    if self._reset_word_edge_raw(gw, "start"):
+                        changed = True
+                if not gw.get("manual_locked_end"):
+                    if self._reset_word_edge_raw(gw, "end"):
+                        changed = True
 
         if not self._pending_lock_edges:
             self._auto_lock_timer.stop()
@@ -2688,7 +2984,7 @@ class WaveformTimelineWidget(QWidget):
             self._push_silence_undo(pre_sil)
             self._schedule_autosave()
             return abs(new_t - float(match["min_t"])) >= -1e-6
-        pre_snap = self._capture_timing_undo(match["targets"], extra_words=[match.get("prev_word")])
+        pre_snap = self._capture_timing_undo(match["targets"], extra_words=self._handle_extra_undo_words(match))
         new_t = self._apply_handle_time(match, target_time_s, arm_grace=False, defer_recalc=False)
         if pre_snap:
             self._push_timing_undo(pre_snap)
@@ -3313,7 +3609,7 @@ class WaveformTimelineWidget(QWidget):
                                 "press_x": pos.x(),
                             }
                         else:
-                            pre_snap = self._capture_timing_undo(handle["targets"], extra_words=[handle.get("prev_word")])
+                            pre_snap = self._capture_timing_undo(handle["targets"], extra_words=self._handle_extra_undo_words(handle))
                             self._active_drag = {
                                 "handle": handle,
                                 "pre_undo": pre_snap,
@@ -3380,6 +3676,15 @@ class WaveformTimelineWidget(QWidget):
             self._hover_x = pos_x
             self._update_from_mouse_x(pos_x, sync_resolve=False)
             return
+
+        # 3.5. Active hold-C cursor following (smooth 60-144 FPS visual + 16ms throttled seek)
+        if getattr(self, "_cursor_follow_active", False) and self._duration > 0:
+            in_tl = ruler_rect.contains(pos) or work_rect.contains(pos) or clip_rect.contains(pos)
+            if in_tl:
+                self._hover_x = pos_x
+                self._apply_cursor_follow_x(pos_x)
+                self.setCursor(Qt.PointingHandCursor if ruler_rect.contains(pos) else Qt.ArrowCursor)
+                return
 
         # 4. Hover inspection (padlocks in ruler, boundary lines & 1A word/suppressed spans in clip, background scrub line)
         in_interactive = ruler_rect.contains(pos) or work_rect.contains(pos) or clip_rect.contains(pos)

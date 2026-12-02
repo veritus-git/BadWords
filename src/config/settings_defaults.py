@@ -113,7 +113,7 @@ DEFAULT_SETTINGS = {
         "timeline_zoom_in":            "Ctrl+=",
         "timeline_zoom_out":           "Ctrl+-",
         "timeline_zoom_fit":           "Shift+Z",
-        "timeline_playhead_to_cursor": "",
+        "timeline_playhead_to_cursor": "C",
         "timeline_toggle_snap":        "N",
         "timeline_prev_word":          ",",
         "timeline_next_word":          ".",
@@ -123,6 +123,8 @@ DEFAULT_SETTINGS = {
     "timeline_snap_enabled": True,
     "timeline_dock_height":  0,
     "timeline_track_height": 0,
+    "preview_keep_centered": True,
+    "preview_audio_volume":  100,
     # ── Custom markers ───────────────────────────────────────────────────────
     "custom_markers":       [],
     # ── Assembly / XML Pipeline ──────────────────────────────────────────────

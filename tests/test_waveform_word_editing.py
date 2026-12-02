@@ -702,9 +702,9 @@ class TestWaveformAndWordEditing(unittest.TestCase):
             mw._prefs["auto_cut_colors"] = []
             wt._recalculate_cut_ranges()
 
-            # DaVinci Playhead-to-Cursor helper jumps straight to hovered X (unassigned by default in Settings)
+            # DaVinci Playhead-to-Cursor helper jumps straight to hovered X (default 'C' in Settings)
             from config.settings_defaults import DEFAULT_SETTINGS
-            self.assertEqual(DEFAULT_SETTINGS["shortcuts"]["timeline_playhead_to_cursor"], "")
+            self.assertEqual(DEFAULT_SETTINGS["shortcuts"]["timeline_playhead_to_cursor"], "C")
             self.assertEqual(DEFAULT_SETTINGS["shortcuts"]["shuttle_reverse"], "J")
             self.assertEqual(DEFAULT_SETTINGS["shortcuts"]["shuttle_stop"], "K")
             self.assertEqual(DEFAULT_SETTINGS["shortcuts"]["shuttle_forward"], "L")

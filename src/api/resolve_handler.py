@@ -58,6 +58,8 @@ class ResolveHandler:
         self.bridge_start_frame = 0
         self.bridge_timelines = []
         self._tracks_cache = {}
+        self._cached_start_frame = None
+        self._cached_start_frame_tl_id = None
 
         # Dedicated async queue and worker to execute UI playhead/timeline requests without blocking Qt GUI
         self._async_queue = queue.Queue()
@@ -317,6 +319,8 @@ class ResolveHandler:
     def refresh_context(self, silent: bool = False):
         """Re-fetches current project/timeline in case user switched them."""
         self._tracks_cache = {}
+        self._cached_start_frame = None
+        self._cached_start_frame_tl_id = None
         self._connect(silent=silent)
 
     def is_connected(self) -> bool:
@@ -452,12 +456,19 @@ class ResolveHandler:
         return False
 
     def get_timeline_start_frame(self):
-        """Gets the starting timecode of the timeline in frames."""
+        """Gets the starting timecode of the timeline in frames (cached to avoid 144 Hz GUI IPC)."""
         if self.backend == 'bridge':
             return self.bridge_start_frame
-        if not self.timeline: return 0
+        if not self.timeline:
+            return 0
+        tl_id = id(self.timeline)
+        if self._cached_start_frame is not None and self._cached_start_frame_tl_id == tl_id:
+            return self._cached_start_frame
         try:
-            return int(self.timeline.GetStartFrame())
+            start_f = int(self.timeline.GetStartFrame())
+            self._cached_start_frame = start_f
+            self._cached_start_frame_tl_id = tl_id
+            return start_f
         except Exception as e:
             log_error(f"get_timeline_start_frame: {e}")
             return 86400  # Fallback 01:00:00:00 at 24fps
@@ -517,6 +528,8 @@ class ResolveHandler:
                 res = self.bridge_client.call("SetCurrentTimeline", {"timeline_name": timeline_name}, timeout_secs=3.0)
                 if res and res.get("ok"):
                     self.bridge_timeline_name = timeline_name
+                    self._cached_start_frame = None
+                    self._cached_start_frame_tl_id = None
                     return True
                 return False
             except Exception as e:
@@ -529,6 +542,9 @@ class ResolveHandler:
         try:
             curr_tl = self.project.GetCurrentTimeline()
             if curr_tl and curr_tl.GetName() == timeline_name:
+                if self.timeline is not curr_tl:
+                    self._cached_start_frame = None
+                    self._cached_start_frame_tl_id = None
                 self.timeline = curr_tl
                 return True
 
@@ -538,6 +554,8 @@ class ResolveHandler:
                 if tl and tl.GetName() == timeline_name:
                     self.project.SetCurrentTimeline(tl)
                     self.timeline = tl
+                    self._cached_start_frame = None
+                    self._cached_start_frame_tl_id = None
                     return True
         except Exception as e:
             log_error(f"set_current_timeline error: {e}")
