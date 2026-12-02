@@ -35,11 +35,11 @@ class TestAlgorithms(unittest.TestCase):
         self.assertNotEqual(statuses[6], 'repeat')
 
     def test_manual_status_priority_over_algo_status(self):
-        """Verify that user manual overrides (manual_status) are never overwritten by analyze_repeats."""
+        """Verify manual color overrides survive analyze_repeats, while post-Eraser 'normal' can be re-marked."""
         words = [
-            {'id': 1, 'text': 'I', 'start': 1.0, 'end': 1.2, 'status': 'normal', 'manual_status': 'normal'},
-            {'id': 2, 'text': 'think', 'start': 1.3, 'end': 1.6, 'status': None},
-            {'id': 3, 'text': 'that', 'start': 1.7, 'end': 1.9, 'status': None},
+            {'id': 1, 'text': 'I', 'start': 1.0, 'end': 1.2, 'status': 'bad', 'manual_status': 'bad'},
+            {'id': 2, 'text': 'think', 'start': 1.3, 'end': 1.6, 'status': 'custom_pink', 'manual_status': 'custom_pink'},
+            {'id': 3, 'text': 'that', 'start': 1.7, 'end': 1.9, 'status': 'normal', 'manual_status': 'normal'},
             {'id': 4, 'text': 'I', 'start': 2.5, 'end': 2.7, 'status': None},
             {'id': 5, 'text': 'think', 'start': 2.8, 'end': 3.1, 'status': None},
             {'id': 6, 'text': 'that', 'start': 3.2, 'end': 3.4, 'status': None},
@@ -47,9 +47,14 @@ class TestAlgorithms(unittest.TestCase):
 
         algorithms.analyze_repeats(words)
 
-        # Word 1 has manual_status='normal', so it MUST remain 'normal'
-        self.assertEqual(words[0]['status'], 'normal')
-        self.assertEqual(words[0]['manual_status'], 'normal')
+        # Manual colors ('bad', 'custom_pink') MUST NOT be overwritten by analyze_repeats
+        self.assertEqual(words[0]['status'], 'bad')
+        self.assertEqual(words[0]['manual_status'], 'bad')
+        self.assertEqual(words[1]['status'], 'custom_pink')
+        self.assertEqual(words[1]['manual_status'], 'custom_pink')
+        # Post-Eraser 'normal' CAN be re-marked on explicit Standalone re-run
+        self.assertEqual(words[2]['status'], 'repeat')
+        self.assertIsNone(words[2]['manual_status'])
 
     def test_propagate_status_change_standard_word(self):
         """Verify propagate_status_change sets base layer manual_status."""

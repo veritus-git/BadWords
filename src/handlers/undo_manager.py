@@ -20,6 +20,10 @@ class UndoManager:
         self.undo_stack = deque(maxlen=self.max_size)
         self.redo_stack = deque(maxlen=self.max_size)
 
+    def clear(self):
+        self.undo_stack.clear()
+        self.redo_stack.clear()
+
     def push(self, action):
         if not action or not action.get('changes'):
             return

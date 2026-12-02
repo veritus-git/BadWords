@@ -1553,25 +1553,62 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         from PySide6.QtWidgets import QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox, QComboBox
         if isinstance(w, (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox, QComboBox)):
             return True
-        meta = w.metaObject()
-        while meta:
-            cname = meta.className()
-            if any(k in cname for k in ('Edit', 'Input', 'Spin', 'Text', 'Search')):
+        cur = w
+        while cur is not None:
+            if cur.objectName() in ('InlineWordEditBox', 'InlineWordEdit', 'SearchContainer'):
                 return True
-            meta = meta.superClass()
+            meta = cur.metaObject()
+            while meta:
+                cname = meta.className()
+                if any(k in cname for k in ('Edit', 'Input', 'Spin', 'Text', 'Search')):
+                    return True
+                meta = meta.superClass()
+            if cur is self:
+                break
+            cur = cur.parentWidget()
         return False
 
     def _update_shortcut_enabled_states(self):
         from PySide6.QtWidgets import QApplication
-        active = self.isActiveWindow() and QApplication.activeWindow() is not None
-        in_input = self._is_input_widget()
-        enable_shortcuts = active and not in_input
+        active_win = QApplication.activeWindow()
+        focus_w = QApplication.focusWidget()
+        settings_dlg = getattr(self, '_settings_dialog', None)
+        in_settings = bool(
+            settings_dlg is not None and (
+                (hasattr(settings_dlg, 'isVisible') and settings_dlg.isVisible() and active_win is settings_dlg)
+                or (focus_w is not None and (focus_w is settings_dlg or settings_dlg.isAncestorOf(focus_w)))
+            )
+        )
+        canvas = getattr(self, 'text_canvas', None)
+        in_inline = bool(
+            canvas is not None and (
+                getattr(canvas, '_inline_editor', None) is not None
+                or getattr(canvas, '_inline_container', None) is not None
+            )
+        )
+        in_other_win = bool(
+            (active_win is not None and active_win is not self)
+            or (focus_w is not None and focus_w.window() is not self)
+        )
+        active = self.isActiveWindow() and active_win is self
+        in_input = self._is_input_widget(focus_w)
+        enable_shortcuts = active and not in_input and not in_settings and not in_inline and not in_other_win
 
+        is_editor_page = bool(hasattr(self, '_stack') and self._stack.currentIndex() == 2)
+        editor_only = getattr(self, '_editor_only_shortcuts', ())
         for sc in getattr(self, '_active_shortcuts', []):
             try:
-                sc.setEnabled(enable_shortcuts)
+                sc.setEnabled(enable_shortcuts and (is_editor_page or sc not in editor_only))
             except RuntimeError:
                 pass
+
+        for attr in ('sc_undo', 'sc_redo', 'sc_redo_y', 'sc_redo_shift_z', 'sc_export'):
+            sc = getattr(self, attr, None)
+            if sc is not None:
+                try:
+                    sc.setEnabled(enable_shortcuts)
+                except RuntimeError:
+                    pass
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         etype = event.type()
@@ -1982,6 +2019,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 
         if target_idx == -1: return
         self._current_chapter_idx = target_idx
+        if getattr(self, 'undo_manager', None) is not None:
+            self.undo_manager.clear()
         
         import copy
         ch = self._chapters[target_idx]
@@ -2077,8 +2116,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             
         clean_data = []
         for w in self.text_canvas.words_data:
-            # Only keep native Python types, strip UI markers like _rect, _ts_rect, _display_text
-            clean_w = {k: v for k, v in w.items() if not k.startswith('_')}
+            # Keep native Python types and _is_hallucination flag; strip transient UI markers like _rect, _ts_rect, _display_text
+            clean_w = {k: v for k, v in w.items() if not k.startswith('_') or k == '_is_hallucination'}
             clean_data.append(clean_w)
         return clean_data
 
@@ -2099,7 +2138,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         return {
             "words_data":     clean_words,
             "chapters":       [
-                {**ch, "words": [{k: v for k, v in w.items() if not k.startswith('_')} for w in ch.get("words", [])]}
+                {**ch, "words": [{k: v for k, v in w.items() if not k.startswith('_') or k == '_is_hallucination'} for w in ch.get("words", [])]}
                 for ch in getattr(self, '_chapters', [])
             ],
             "current_chapter_idx": getattr(self, '_current_chapter_idx', -1),
@@ -2395,6 +2434,63 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             from osdoc import log_error as _le
             _le(f"_on_import_project initialization error: {e}")
 
+    def _reset_session_media_state(
+        self,
+        clear_clips_info: bool = True,
+        clear_bws_extras: bool = True,
+        clear_undo: bool = True,
+    ):
+        """Stops leftover media/proxy workers and clears stale session state across project switches."""
+        for _w_attr in ('_resolve_proxy_worker', '_proxy_worker', '_clips_probe_worker'):
+            _w = getattr(self, _w_attr, None)
+            if _w is not None:
+                try:
+                    if hasattr(_w, 'cancel'):
+                        _w.cancel()
+                    if _w.isRunning():
+                        _w.wait(500)
+                except Exception:
+                    pass
+                setattr(self, _w_attr, None)
+
+        if hasattr(self, 'engine') and self.engine is not None:
+            self.engine.current_proxy_video_path = None
+            self.engine.current_analysis_audio_path = None
+            self.engine.last_audio_path = None
+            if clear_clips_info:
+                self.engine.current_clips_info = None
+
+        self._current_clips_layout = []
+        if clear_bws_extras:
+            self._assembly_recipe = None
+            self._media_inventory = None
+            self._extracted_drt_path = None
+            self._extracted_xml_path = None
+
+        ap = getattr(self, 'audio_preview', None)
+        if ap is not None:
+            try:
+                if getattr(ap, 'player', None) is not None:
+                    from PySide6.QtCore import QUrl
+                    ap.player.stop()
+                    ap.player.setSource(QUrl())
+            except Exception:
+                pass
+            ap.original_audio_path = None
+            ap._source_audio_path = None
+            ap._source_video_path = None
+            ap.clean_ops = None
+            ap_wf = getattr(ap, 'waveform_timeline', None)
+            if ap_wf is not None and hasattr(ap_wf, 'reset_view_for_new_session'):
+                ap_wf.reset_view_for_new_session()
+
+        wf = getattr(self, 'waveform_timeline', None)
+        if wf is not None and wf is not getattr(ap, 'waveform_timeline', None) and hasattr(wf, 'reset_view_for_new_session'):
+            wf.reset_view_for_new_session()
+
+        if clear_undo and getattr(self, 'undo_manager', None) is not None:
+            self.undo_manager.clear()
+
     def _apply_imported_project(self, state: dict, meta: dict):
         try:
             if hasattr(self, 'bar_processing'):
@@ -2428,45 +2524,53 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
             from_main_window = getattr(self, '_pre_import_stack_idx', 0) != 2
 
+            prev_source = getattr(self, '_transcription_source', None)
+            prev_source_type = getattr(self, 'current_source_type', 'resolve')
+            prev_recipe = getattr(self, '_assembly_recipe', None)
+            prev_inventory = getattr(self, '_media_inventory', None)
+            prev_drt = getattr(self, '_extracted_drt_path', None)
+            prev_xml = getattr(self, '_extracted_xml_path', None)
+
+            def _restore_prev_on_cancel():
+                self._transcription_source = prev_source
+                self.current_source_type = prev_source_type
+                self._assembly_recipe = prev_recipe
+                self._media_inventory = prev_inventory
+                self._extracted_drt_path = prev_drt
+                self._extracted_xml_path = prev_xml
+                self.go_to_page(getattr(self, '_pre_import_stack_idx', 0))
+                if hasattr(self, '_panel_left'): self._panel_left.hide()
+                if hasattr(self, '_panel_right'): self._panel_right.hide()
+
             # --- Restore Source Snapshot ---
             imported_snapshot = state.get('transcription_source')
             if not imported_snapshot and 'settings' in state:
                 imported_snapshot = (state.get('settings') or {}).get('transcription_source')
-                
+
             if imported_snapshot:
                 self._transcription_source = imported_snapshot
+                snap_st = imported_snapshot.get('source_type')
+                if snap_st in ('file', 'resolve'):
+                    self.current_source_type = snap_st
+                elif imported_snapshot.get('source_file') or imported_snapshot.get('source_files'):
+                    self.current_source_type = 'file'
+                else:
+                    self.current_source_type = 'resolve'
                 track_names = imported_snapshot.get('track_names', [])
                 all_tl_tracks = imported_snapshot.get('all_tracks', True)
                 tracks_str = self.txt('txt_all') if (not track_names or all_tl_tracks) else ', '.join(sorted(track_names))
             else:
+                self._transcription_source = None
+                self.current_source_type = 'resolve'
                 tracks_str = self.txt('txt_all')
 
-            # --- Restore Analysis Time ---
-            analysis_time = state.get('analysis_time', "")
-            if analysis_time and hasattr(self, 'lbl_analysis_duration'):
-                import re
-                time_match = re.search(r'\d+:\d+', analysis_time)
-                if time_match:
-                    raw_time = time_match.group(0)
-                else:
-                    raw_time = analysis_time
-                self._last_analysis_time_raw = raw_time
-                
-                if len(raw_time) > 0 and raw_time[0].isdigit():
-                    self.lbl_analysis_duration.setText(self.txt("txt_analyzed_in").replace("{time}", raw_time))
-                else:
-                    self.lbl_analysis_duration.setText(raw_time)
-                self.lbl_analysis_duration.setVisible(True)
-            elif hasattr(self, 'lbl_analysis_duration'):
-                self.lbl_analysis_duration.setVisible(False)
-                
-            # --- BWS EXTRA HANDLING ---
+            # --- BWS EXTRA HANDLING (validate BEFORE wiping active session) ---
             if bws_extras:
                 self._assembly_recipe = bws_extras.get("assembly_recipe")
                 self._media_inventory = bws_extras.get("media_inventory")
                 self._extracted_drt_path = bws_extras.get("drt_path")
                 self._extracted_xml_path = bws_extras.get("xml_path")
-                
+
                 # Check media inventory
                 if missing_media:
                     files_str = ""
@@ -2474,9 +2578,9 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                         files_str += f"- {m.get('basename', 'Unknown')}\n"
                     if len(missing_media) > 5:
                         files_str += f"... [+ {len(missing_media)-5}]\n"
-                        
+
                     msg_text = self.txt("bws_media_missing_desc").replace("{files}", files_str.strip())
-                    
+
                     msg_box = WorkspaceWarningOverlay(
                         self._stack,
                         self.txt("bws_media_missing_title"),
@@ -2486,15 +2590,13 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                     )
                     res = msg_box.exec()
                     if res != QDialog.Accepted:
-                        self.go_to_page(getattr(self, '_pre_import_stack_idx', 0))
-                        if hasattr(self, '_panel_left'): self._panel_left.hide()
-                        if hasattr(self, '_panel_right'): self._panel_right.hide()
+                        _restore_prev_on_cancel()
                         return
-            
+
                 # Check timeline fingerprint
                 if bws_extras.get("timeline_fingerprint") and getattr(self, 'resolve_handler', None) and self.resolve_handler.is_connected():
                     if found_tl and is_exact:
-                        if target_name and target_name != found_tl:
+                        if target_name and target_name != found_tl and self._transcription_source is not None:
                             self._transcription_source["timeline_name"] = found_tl
                             if hasattr(self, '_title_bar'):
                                 self._title_bar.set_source_info(found_tl, tracks_str)
@@ -2511,9 +2613,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                             )
                             res = msg_box.exec()
                             if res == -1:  # Cancel
-                                self.go_to_page(getattr(self, '_pre_import_stack_idx', 0))
-                                if hasattr(self, '_panel_left'): self._panel_left.hide()
-                                if hasattr(self, '_panel_right'): self._panel_right.hide()
+                                _restore_prev_on_cancel()
                                 return
                             if res != QDialog.Accepted and cand_import_path:
                                 self._import_bws_timeline_fallback(target_name, tracks_str)
@@ -2528,12 +2628,62 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                                 )
                                 res = msg_box.exec()
                                 if res == -1:
-                                    self.go_to_page(getattr(self, '_pre_import_stack_idx', 0))
-                                    if hasattr(self, '_panel_left'): self._panel_left.hide()
-                                    if hasattr(self, '_panel_right'): self._panel_right.hide()
+                                    _restore_prev_on_cancel()
                                     return
                                 if res == QDialog.Accepted:
                                     self._import_bws_timeline_fallback(target_name, tracks_str)
+
+            # Committed to loading the imported project: isolate from previous session media/workers/undo
+            self._reset_session_media_state(
+                clear_clips_info=True,
+                clear_bws_extras=not bool(bws_extras),
+                clear_undo=True,
+            )
+
+            # --- Restore Analysis Time ---
+            analysis_time = state.get('analysis_time', "")
+            if analysis_time and hasattr(self, 'lbl_analysis_duration'):
+                import re
+                time_match = re.search(r'\d+:\d+', analysis_time)
+                if time_match:
+                    raw_time = time_match.group(0)
+                else:
+                    raw_time = analysis_time
+                self._last_analysis_time_raw = raw_time
+
+                if len(raw_time) > 0 and raw_time[0].isdigit():
+                    self.lbl_analysis_duration.setText(self.txt("txt_analyzed_in").replace("{time}", raw_time))
+                else:
+                    self.lbl_analysis_duration.setText(raw_time)
+                self.lbl_analysis_duration.setVisible(True)
+            elif hasattr(self, 'lbl_analysis_duration'):
+                self.lbl_analysis_duration.setVisible(False)
+
+            # Restore imported clips_info / clips_layout only if present on the imported project
+            words = state.get('words_data', []) or []
+            if words and isinstance(words[0], dict):
+                imp_clips = words[0].get('clips_info')
+                if imp_clips and hasattr(self, 'engine') and self.engine is not None:
+                    import copy
+                    self.engine.current_clips_info = copy.deepcopy(imp_clips)
+                    if len(imp_clips) > 1:
+                        cur_t = 0.0
+                        layout = []
+                        for c in imp_clips:
+                            dur = float(c.get("duration", 0.0))
+                            name = c.get("name") or os.path.basename(c.get("path", ""))
+                            layout.append({
+                                "name": name,
+                                "start": cur_t,
+                                "end": cur_t + dur,
+                                "start_s": cur_t,
+                                "end_s": cur_t + dur,
+                            })
+                            cur_t += dur
+                        self._current_clips_layout = layout
+                imp_proxy = words[0].get('proxy_video_path')
+                if imp_proxy and os.path.isfile(imp_proxy) and hasattr(self, 'engine') and self.engine is not None:
+                    self.engine.current_proxy_video_path = imp_proxy
                     
             # --- Restore SBS Cache ---
             sbs_cache = state.get('sbs_cache')
@@ -2588,10 +2738,18 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                     self.audio_preview.original_audio_path = extracted_audio
                     if hasattr(self.audio_preview, 'waveform_timeline'):
                         self.audio_preview.waveform_timeline.load_from_audio(extracted_audio)
+                        if getattr(self, '_current_clips_layout', None):
+                            self.audio_preview.waveform_timeline.set_clips_layout(self._current_clips_layout)
                         self.audio_preview.waveform_timeline.set_words_data(state.get('words_data', []))
                     self.audio_preview.check_audio_availability()
                 elif not from_main_window:
                     self.audio_preview.check_audio_availability()
+
+            is_file_imp = (self.current_source_type == 'file')
+            if hasattr(self, 'btn_assemble') and self.btn_assemble is not None:
+                self.btn_assemble.set_export_mode(is_file_imp)
+            if hasattr(self, '_update_assembly_file_mode'):
+                self._update_assembly_file_mode(is_file_imp)
 
             # Rebuild title from snapshot using new title bar mode
             if getattr(self, '_transcription_source', None):
@@ -2709,6 +2867,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 base = 'bad'
             elif word_obj.get('algo_status') == 'repeat':
                 base = 'repeat'
+            elif word_obj.get('algo_status') == 'bad':
+                base = 'bad'
             else:
                 base = 'normal'
 
@@ -3068,10 +3228,11 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
     def _on_fast_silence(self):
         """Fast Silence Cut: runs FFmpeg pipeline then opens the Editor (Page 2) with silence cuts."""
-        # ── Source validation ─────────────────────────────────────────────────
+        # ── Source validation (strictly BEFORE go_to_page(1) so error never traps user on spinner) ──
         is_file_source = getattr(self, 'current_source_type', 'resolve') == 'file'
         source_file_path = None
         source_files = []
+        selected_tl_name = ""
         if is_file_source:
             if hasattr(self, 'drop_zone_1'):
                 source_files = self.drop_zone_1.get_files()
@@ -3099,7 +3260,9 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             selected_tl = getattr(self, 'combo_tl_1', None)
             selected_tl_name = selected_tl.text() if selected_tl else ""
             no_tl = self.txt("msg_no_timelines_detected")
-            if not selected_tl_name or selected_tl_name == no_tl:
+            select_txt = self.txt("txt_select", "Select...")
+            valid_tls = getattr(selected_tl, 'options_list', []) if selected_tl else []
+            if not selected_tl_name or selected_tl_name in (no_tl, select_txt, "Select...") or (valid_tls and selected_tl_name not in valid_tls):
                 dlg = CustomMsgBox(self, "BadWords", self.txt("msg_no_timelines_detected"), self.txt("btn_ok"))
                 dlg.exec()
                 return
@@ -3127,9 +3290,18 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         _p['silence_min_dur']      = min_dur_val
         self.engine.save_preferences(_p)
 
+        # Clean up previous session media/workers/waveform/undo state like _on_start_analysis
+        self._reset_session_media_state(clear_clips_info=True, clear_bws_extras=True, clear_undo=True)
+
         # ── Switch to Processing Page ─────────────────────────────────────────
+        self._pre_analysis_panels_state = (
+            getattr(self, '_panel_left', None) is not None and self._panel_left.isVisible(),
+            getattr(self, '_panel_right', None) is not None and self._panel_right.isVisible()
+        )
         if hasattr(self, '_panel_left'): self._panel_left.hide()
         if hasattr(self, '_panel_right'): self._panel_right.hide()
+        for btn in self.findChildren(SidebarButton):
+            btn.set_active(False)
 
         self.go_to_page(1)
         if hasattr(self, 'bar_processing'):
@@ -3137,30 +3309,9 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         if hasattr(self, 'lbl_processing_status'):
             self.lbl_processing_status.setText(self.txt("txt_initializing_fast_silence"))
 
-        # Read selected timeline and tracks
-        selected_tl = getattr(self, 'combo_tl_1', None)
-        selected_tl_name = selected_tl.text() if selected_tl else ""
-        no_tl = self.txt("msg_no_timelines_detected")
-        select_txt = self.txt("txt_select", "Select...")
-        valid_tls = getattr(selected_tl, 'options_list', []) if selected_tl else []
-
-        if not is_file_source:
-            rh = getattr(self.engine, 'resolve_handler', None)
-            if not rh or not rh.is_connected():
-                dlg = CustomMsgBox(self, "BadWords", self.txt("msg_resolve_not_connected"), self.txt("btn_ok"))
-                dlg.exec()
-                return
-            if not selected_tl_name or selected_tl_name in (no_tl, select_txt, "Select...") or (valid_tls and selected_tl_name not in valid_tls):
-                dlg = CustomMsgBox(self, "BadWords", self.txt("msg_no_timelines_detected"), self.txt("btn_ok"))
-                dlg.exec()
-                return
-
-        if selected_tl_name == no_tl or selected_tl_name == select_txt:
-            selected_tl_name = ""
-
         selected_tracks_combo = getattr(self, 'combo_tr_1', None)
         selected_track_names = list(selected_tracks_combo.selected_items) if selected_tracks_combo else []
-        track_indices = self._track_names_to_indices(selected_tl_name, selected_track_names)
+        track_indices = [] if is_file_source else self._track_names_to_indices(selected_tl_name, selected_track_names)
 
         curr_tl_name = selected_tl_name
         if not curr_tl_name and not is_file_source:
@@ -4484,23 +4635,9 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 dlg.exec()
                 return
 
-        # 0. Stop any leftover background proxy / probe workers and reset session media state
-        for _w_attr in ('_resolve_proxy_worker', '_proxy_worker', '_clips_probe_worker'):
-            _w = getattr(self, _w_attr, None)
-            if _w is not None:
-                try:
-                    if hasattr(_w, 'cancel'):
-                        _w.cancel()
-                    if _w.isRunning():
-                        _w.wait(500)
-                except Exception:
-                    pass
-                setattr(self, _w_attr, None)
-
-        self.engine.current_proxy_video_path = None
-        self.engine.current_analysis_audio_path = None
+        # 0. Stop any leftover background proxy / probe workers and reset session media & undo state
+        self._reset_session_media_state(clear_clips_info=True, clear_bws_extras=True, clear_undo=True)
         if is_file_source:
-            self.engine.current_clips_info = None
             selected_tl_name = ""
             selected_track_names = []
             self._transcription_source = {
@@ -4537,11 +4674,6 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             self.bar_processing.set_value(-1)
         if hasattr(self, 'lbl_processing_status'):
             self.lbl_processing_status.setText(self.txt("status_whisper_init", "Initializing transcription..."))
-
-        # Reset waveform timeline session view cleanly for the brand-new analysis
-        _wf_pre = getattr(self, 'waveform_timeline', None) or getattr(getattr(self, 'audio_preview', None), 'waveform_timeline', None)
-        if _wf_pre and hasattr(_wf_pre, 'reset_view_for_new_session'):
-            _wf_pre.reset_view_for_new_session()
 
         # ── First-run hint: fast filesystem-only check (ZERO subprocess / CUDA probe on GUI thread!) ──
         _prefs_hint = self.engine.load_preferences() or {}
@@ -5486,6 +5618,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 dlg.showNormal()
             dlg.raise_()
             dlg.activateWindow()
+        self._update_shortcut_enabled_states()
 
     def _build_marker_radio_buttons(self):
         # Clear layout
@@ -5646,6 +5779,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             except RuntimeError:
                 pass
         self._active_shortcuts = []
+        self._editor_only_shortcuts = set()
 
         prefs = self.engine.load_preferences() or {}
         shortcuts = {**config.DEFAULT_SETTINGS.get('shortcuts', {}), **prefs.get('shortcuts', {})}
@@ -5653,7 +5787,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         # Keys that are informational only - never register as QShortcut
         DISPLAY_ONLY_KEYS = {'jump_to_word'}
 
-        def _make(seq, slot):
+        def _make(seq, slot, editor_only: bool = False):
             """Helper: register one QShortcut with ApplicationShortcut context."""
             if not seq or seq in ('', 'Ctrl+RMB'):
                 return
@@ -5661,6 +5795,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 sc = QShortcut(QKeySequence(seq), self, context=Qt.ApplicationShortcut)
                 sc.activated.connect(slot)
                 self._active_shortcuts.append(sc)
+                if editor_only:
+                    self._editor_only_shortcuts.add(sc)
             except Exception:
                 pass
 
@@ -5769,6 +5905,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         def safe_timeline_toggle_snap():
             if self._is_input_widget():
                 return
+            if not hasattr(self, '_stack') or self._stack.currentIndex() != 2:
+                return
             ap = getattr(self, 'audio_preview', None)
             if ap is not None and hasattr(ap, 'btn_snap_magnet'):
                 ap.btn_snap_magnet.setChecked(not ap.btn_snap_magnet.isChecked())
@@ -5793,7 +5931,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         _make(shortcuts.get('timeline_zoom_out', 'Ctrl+-'), safe_timeline_zoom_out)
         _make(shortcuts.get('timeline_zoom_fit', 'Shift+Z'), safe_timeline_zoom_fit)
         _make(shortcuts.get('timeline_playhead_to_cursor', ''), safe_timeline_playhead_to_cursor)
-        _make(shortcuts.get('timeline_toggle_snap', 'N'), safe_timeline_toggle_snap)
+        _make(shortcuts.get('timeline_toggle_snap', 'N'), safe_timeline_toggle_snap, editor_only=True)
         _make(shortcuts.get('timeline_prev_word', ','), safe_timeline_prev_word)
         _make(shortcuts.get('timeline_next_word', '.'), safe_timeline_next_word)
         _make(shortcuts.get('timeline_go_start', 'Home'), safe_timeline_home)
@@ -5867,6 +6005,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 dlg.showNormal()
             dlg.raise_()
             dlg.activateWindow()
+        self._update_shortcut_enabled_states()
 
 
 
@@ -5926,6 +6065,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                     self._mac_menu_transcript.menuAction().setVisible(True)
                     self._mac_menu_source.menuAction().setVisible(True)
                     self._mac_menu_edits.menuAction().setVisible(True)
+        self._update_shortcut_enabled_states()
 
     # ------------------------------------------------------------------
     # Telemetry

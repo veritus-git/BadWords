@@ -425,7 +425,44 @@ class WaveformTimelineWidget(QWidget):
         self.update()
 
     def reset_view_for_new_session(self) -> None:
-        """Resets waveform data, zoom, and viewport cleanly when starting a brand-new analysis."""
+        """Resets waveform data, zoom, clip layout, lock timers, worker, and viewport cleanly when starting a new session."""
+        if self._worker is not None:
+            try:
+                self._worker.peaks_ready.disconnect()
+            except Exception:
+                pass
+            try:
+                self._worker.error.disconnect()
+            except Exception:
+                pass
+            try:
+                if self._worker.isRunning():
+                    self._worker.requestInterruption()
+                    self._worker.wait(250)
+            except Exception:
+                pass
+            self._worker = None
+        if hasattr(self, "_auto_lock_timer") and self._auto_lock_timer is not None:
+            self._auto_lock_timer.stop()
+        if hasattr(self, "_tooltip_timer") and self._tooltip_timer is not None:
+            self._tooltip_timer.stop()
+        if hasattr(self, "_save_height_timer") and self._save_height_timer is not None:
+            self._save_height_timer.stop()
+        self._pending_lock_edges.clear()
+        self._active_drag = None
+        self._hover_handle = None
+        self._hover_word_idx = None
+        self._hover_suppressed_id = None
+        self._snap_indicator = None
+        self._is_scrubbing = False
+        self._is_panning = False
+        self._padlock_hitboxes.clear()
+        self._line_hitboxes.clear()
+        self._word_span_hitboxes.clear()
+        self._silence_span_hitboxes.clear()
+        self._suppressed_span_hitboxes.clear()
+        self._clips_layout = []
+        self._prev_zoom_state = None
         self._audio_path = None
         self._peaks = None
         self._wf_unit_pixmap = None
@@ -433,6 +470,11 @@ class WaveformTimelineWidget(QWidget):
         self._bg_backdrop_pixmap = None
         self._bg_backdrop_key = None
         self._words_data = []
+        self._cached_words_ref = None
+        self._cached_words_len = -1
+        self._cached_words_gen = -1
+        self._cached_real_words = []
+        self._cached_word_starts = []
         self._cut_ranges.clear()
         self._timeline_segments = []
         self._duration = 0.0
@@ -528,7 +570,17 @@ class WaveformTimelineWidget(QWidget):
                     self._duration = max_end
             except Exception:
                 pass
-        if self._words_data and isinstance(self._words_data[0], dict) and self._words_data[0].get("meta_asr_version") == 2:
+        head_asr_ver = (
+            self._words_data[0].get("meta_asr_version")
+            if (self._words_data and isinstance(self._words_data[0], dict))
+            else None
+        )
+        if head_asr_ver is None and self._words_data:
+            for _w0 in self._words_data:
+                if isinstance(_w0, dict) and _w0.get("type") != "silence":
+                    head_asr_ver = _w0.get("meta_asr_version")
+                    break
+        if head_asr_ver == 2:
             self._cached_default_offset = 0.0
         elif self.main_window and hasattr(self.main_window, "engine") and self.main_window.engine:
             try:
@@ -1599,36 +1651,8 @@ class WaveformTimelineWidget(QWidget):
         event.accept()
 
     def keyPressEvent(self, event) -> None:
-        key = event.key()
-        mods = event.modifiers()
-        if key in (Qt.Key_Plus, Qt.Key_Equal):
-            self.zoom_in()
-            event.accept()
-            return
-        if key == Qt.Key_Minus:
-            self.zoom_out()
-            event.accept()
-            return
-        if key == Qt.Key_Z and (mods & Qt.ShiftModifier) and not (mods & Qt.ControlModifier):
-            self.zoom_fit()
-            event.accept()
-            return
-        if key == Qt.Key_Comma:
-            self.jump_to_adjacent_word(-1)
-            event.accept()
-            return
-        if key == Qt.Key_Period:
-            self.jump_to_adjacent_word(1)
-            event.accept()
-            return
-        if key == Qt.Key_Home and self._duration > 0:
-            self.jump_to_start()
-            event.accept()
-            return
-        if key == Qt.Key_End and self._duration > 0:
-            self.jump_to_end()
-            event.accept()
-            return
+        # Timeline shortcuts are handled solely by configurable Settings QShortcuts
+        # in BadWordsGUI so user remappings never collide with hardcoded keys.
         super().keyPressEvent(event)
 
     def paintEvent(self, event) -> None:
@@ -1837,13 +1861,24 @@ class WaveformTimelineWidget(QWidget):
         self._schedule_autosave()
         self.update()
 
-    def _capture_timing_undo(self, targets: List[Tuple[Dict[str, Any], str]]) -> Dict[Any, Dict[str, Any]]:
+    def _capture_timing_undo(
+        self,
+        targets: List[Tuple[Dict[str, Any], str]],
+        extra_words: Optional[List[Optional[Dict[str, Any]]]] = None,
+    ) -> Dict[Any, Dict[str, Any]]:
         snap: Dict[Any, Dict[str, Any]] = {}
         for tw, _ in targets:
             wid = tw.get("id")
             if wid is None or wid in snap:
                 continue
             snap[wid] = {k: tw.get(k) for k in self._TIMING_UNDO_KEYS if k in tw}
+        for ew in (extra_words or ()):
+            if not isinstance(ew, dict):
+                continue
+            wid = ew.get("id")
+            if wid is None or wid in snap:
+                continue
+            snap[wid] = {k: ew.get(k) for k in self._TIMING_UNDO_KEYS if k in ew}
         return snap
 
     def _push_timing_undo(self, pre_snap: Dict[Any, Dict[str, Any]]) -> None:
@@ -1911,7 +1946,7 @@ class WaveformTimelineWidget(QWidget):
 
         # 2. Original BadWords ASR timestamp snap
         for tw, edge in handle.get("targets", []):
-            orig_k = "orig_start" if edge == "start" else "orig_end"
+            orig_k = "orig_anchor_start" if (edge == "start" and "orig_anchor_start" in tw) else ("orig_start" if edge == "start" else "orig_end")
             if orig_k in tw:
                 ot = float(tw[orig_k])
                 if min_t <= ot <= max_t:
@@ -2250,9 +2285,10 @@ class WaveformTimelineWidget(QWidget):
             self._cached_default_off = 0.0
             return [], [], 0.0
 
+        head_asr_ver = words[0].get("meta_asr_version") if (words and isinstance(words[0], dict)) else None
         has_v2 = bool(
-            (words and isinstance(words[0], dict) and words[0].get("meta_asr_version") == 2)
-            or real_words[0].get("meta_asr_version") == 2
+            head_asr_ver == 2
+            or (head_asr_ver is None and real_words[0].get("meta_asr_version") == 2)
         )
         default_off = 0.0 if has_v2 else self._cached_default_offset
         disp_starts: List[float] = []
@@ -2561,19 +2597,18 @@ class WaveformTimelineWidget(QWidget):
             return False
         pre_snap = self._capture_timing_undo(targets)
         changed = False
-        min_t = float(handle.get("min_t", 0.0))
-        max_t = float(handle.get("max_t", self._duration if self._duration > 0 else 1e9))
 
         for target_w, edge in targets:
             self._pending_lock_edges.pop((id(target_w), edge), None)
             if edge == "start":
                 if "orig_start" in target_w:
-                    restored = round(max(min_t, min(max_t, float(target_w["orig_start"]))), 4)
+                    # Do NOT clamp raw orig_start against shifted (+133ms) display min_t/max_t on 4.1.x .bws
+                    restored = round(max(0.0, float(target_w["orig_start"])), 4)
                     if abs(float(target_w.get("start", 0.0)) - restored) > 1e-5:
                         changed = True
                     target_w["start"] = restored
                     orig_anc = float(target_w.get("orig_anchor_start", restored))
-                    target_w["anchor_start"] = round(max(min_t, min(max_t, orig_anc)), 4)
+                    target_w["anchor_start"] = round(max(0.0, orig_anc), 4)
                 if target_w.get("manual_edited_start"):
                     changed = True
                 target_w.pop("manual_edited_start", None)
@@ -2582,7 +2617,7 @@ class WaveformTimelineWidget(QWidget):
                     changed = True
             else:
                 if "orig_end" in target_w:
-                    restored = round(max(min_t, min(max_t, float(target_w["orig_end"]))), 4)
+                    restored = round(max(0.0, float(target_w["orig_end"])), 4)
                     if abs(float(target_w.get("end", 0.0)) - restored) > 1e-5:
                         changed = True
                     target_w["end"] = restored
@@ -2646,7 +2681,7 @@ class WaveformTimelineWidget(QWidget):
             self._push_silence_undo(pre_sil)
             self._schedule_autosave()
             return abs(new_t - float(match["min_t"])) >= -1e-6
-        pre_snap = self._capture_timing_undo(match["targets"])
+        pre_snap = self._capture_timing_undo(match["targets"], extra_words=[match.get("prev_word")])
         new_t = self._apply_handle_time(match, target_time_s, arm_grace=False, defer_recalc=False)
         if pre_snap:
             self._push_timing_undo(pre_snap)
@@ -3271,7 +3306,7 @@ class WaveformTimelineWidget(QWidget):
                                 "press_x": pos.x(),
                             }
                         else:
-                            pre_snap = self._capture_timing_undo(handle["targets"])
+                            pre_snap = self._capture_timing_undo(handle["targets"], extra_words=[handle.get("prev_word")])
                             self._active_drag = {
                                 "handle": handle,
                                 "pre_undo": pre_snap,

@@ -1699,7 +1699,10 @@ class TranscriptionCanvas(QWidget):
         rem_start = float(self.words_data[idx].get('start', 0.0))
         rem_end = float(self.words_data[end_idx].get('end', rem_start))
         was_seg_start = any(bool(self.words_data[k].get('is_segment_start')) for k in range(idx, end_idx + 1))
-        head_meta = {k: v for k, v in self.words_data[0].items() if str(k).startswith('meta_')} if idx == 0 else {}
+        head_meta = {
+            k: v for k, v in self.words_data[0].items()
+            if str(k).startswith('meta_') or k in ('clips_info', 'proxy_video_path')
+        } if idx == 0 else {}
 
         # 3B neighbor timestamp stitching:
         # Extend previous word's end to removed end; if no previous word, extend next word's start backward.
@@ -1717,6 +1720,8 @@ class TranscriptionCanvas(QWidget):
             new_s = round(min(float(next_w.get('start', rem_end)), rem_start), 4)
             next_w['start'] = new_s
             next_w['anchor_start'] = new_s
+            next_w['manual_edited_start'] = True
+            next_w['manual_time_edited'] = True
 
         if was_seg_start and next_idx is not None:
             self.words_data[next_idx]['is_segment_start'] = True
@@ -2060,11 +2065,15 @@ class TranscriptionCanvas(QWidget):
                 del self.words_data[idx + 1 : end_idx + 1]
         else:
             spans = self._compute_split_timestamps(tokens, orig_s, orig_e)
-            head_meta = {k: v for k, v in word_obj.items() if str(k).startswith('meta_')} if idx == 0 else {}
+            head_meta = {
+                k: v for k, v in word_obj.items()
+                if str(k).startswith('meta_') or k in ('clips_info', 'proxy_video_path')
+            } if idx == 0 else {}
             base_manual_status = None if is_inaud else word_obj.get('manual_status')
             base_algo = 'normal' if is_inaud else word_obj.get('algo_status', 'normal')
             base_is_bad = False if is_inaud else bool(word_obj.get('is_bad', False))
-            last_locked_end = bool(self.words_data[end_idx].get('manual_locked_end'))
+            last_src_w = self.words_data[end_idx]
+            last_locked_end = bool(last_src_w.get('manual_locked_end'))
 
             replacement = []
             for j, (tok, (s_j, e_j)) in enumerate(zip(tokens, spans)):
@@ -2087,12 +2096,26 @@ class TranscriptionCanvas(QWidget):
                     nw['overlay_suppressed'] = True
                 if j == 0 and head_meta:
                     nw.update(head_meta)
-                if j == 0 and word_obj.get('manual_locked_start'):
-                    nw['manual_locked_start'] = True
-                    nw['manual_time_edited'] = True
-                if j == len(tokens) - 1 and last_locked_end:
-                    nw['manual_locked_end'] = True
-                    nw['manual_time_edited'] = True
+                if j == 0:
+                    if 'orig_start' in word_obj:
+                        nw['orig_start'] = word_obj['orig_start']
+                    if 'orig_anchor_start' in word_obj:
+                        nw['orig_anchor_start'] = word_obj['orig_anchor_start']
+                    if word_obj.get('manual_edited_start'):
+                        nw['manual_edited_start'] = True
+                        nw['manual_time_edited'] = True
+                    if word_obj.get('manual_locked_start'):
+                        nw['manual_locked_start'] = True
+                        nw['manual_time_edited'] = True
+                if j == len(tokens) - 1:
+                    if 'orig_end' in last_src_w:
+                        nw['orig_end'] = last_src_w['orig_end']
+                    if last_src_w.get('manual_edited_end'):
+                        nw['manual_edited_end'] = True
+                        nw['manual_time_edited'] = True
+                    if last_locked_end:
+                        nw['manual_locked_end'] = True
+                        nw['manual_time_edited'] = True
                 if layer_engine:
                     layer_engine(nw)
                 replacement.append(nw)

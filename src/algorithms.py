@@ -293,6 +293,7 @@ class CompareEngineBase:
             w['is_auto'] = False
             w['is_retake'] = False
             w['algo_status'] = None
+            w['overlay_suppressed'] = False
             
             # W transkrypcie Whisper daje czyste słowa, ale upewnijmy się
             clean = w['text'].strip(".,?!:;\"'()[]{}").lower()
@@ -400,6 +401,7 @@ class CompareEngineBase:
             w['is_auto'] = False
             w['manual_status'] = None  # Reset manual override on fresh analysis
             w['algo_status'] = None    # Reset algo memory
+            w['overlay_suppressed'] = False
             
             if status != 'normal':
                 w['status'] = status
@@ -1238,7 +1240,7 @@ class CompareEngine(CompareEngineBase):
             if is_retake:
                 for idx in gap_indices:
                     if 0 <= idx < self.t_len:
-                        self.mark_range(idx, idx, 'repeat')
+                        self.mark_range(idx, idx, 'repeat', is_auto=True)
                         real_idx = self.trans_indices[idx]
                         self.words_data[real_idx]['is_retake'] = True
 
@@ -1531,10 +1533,12 @@ def analyze_repeats(words_data, show_inaudible=True, algo_settings=None):
     for w in words_data:
         if w.get('_is_hallucination') or w.get('type') in ['silence', 'inaudible'] or w.get('is_inaudible'):
             continue
-        if w.get('status') == 'repeat':
+        if w.get('status') == 'repeat' or w.get('algo_status') == 'repeat':
             w['status'] = w.get('manual_status')
-            w['selected'] = (w['status'] in ['bad', 'inaudible', 'typo'])
+            w['selected'] = bool(w['status']) and w['status'] != 'normal'
             w['is_auto'] = False
+            if w.get('algo_status') == 'repeat':
+                w['algo_status'] = None
 
     # 2. Build flow with raw text preservation for punctuation analysis
     flow = []
@@ -1713,8 +1717,11 @@ def analyze_repeats(words_data, show_inaudible=True, algo_settings=None):
     for fi in marked_indices:
         real_idx = flow[fi]['real_idx']
         w = words_data[real_idx]
-        if w.get('manual_status') and w['manual_status'] != 'repeat':
+        m_stat = w.get('manual_status')
+        if m_stat and m_stat not in ('repeat', 'normal'):
             continue
+        if m_stat == 'normal':
+            w['manual_status'] = None
         w['status'] = 'repeat'
         w['selected'] = False
         w['is_auto'] = True
