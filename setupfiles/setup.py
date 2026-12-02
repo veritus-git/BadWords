@@ -658,6 +658,31 @@ def _is_windows_vcpp_ready_cli(system32_dir=None):
     return os.path.isfile(os.path.join(sys32, "vcruntime140.dll")) and os.path.isfile(os.path.join(sys32, "msvcp140.dll"))
 
 
+def _is_apple_silicon_host(sys_plat=None, machine=None, check_rosetta=True):
+    """True only on Apple Silicon Macs (native arm64 or Rosetta 2), False on Intel Mac x86_64 and other OSes."""
+    plat_v = (sys.platform if sys_plat is None else str(sys_plat)).lower()
+    if plat_v != "darwin" and "mac" not in plat_v:
+        return False
+    import platform as _plat
+    mach = (machine if machine is not None else _plat.machine()).strip().lower()
+    if mach in ("arm64", "aarch64"):
+        return True
+    if check_rosetta and machine is None and sys_plat is None:
+        try:
+            r = subprocess.run(["sysctl", "-n", "sysctl.proc_translated"], capture_output=True, text=True, timeout=2)
+            if r.returncode == 0 and r.stdout.strip() == "1":
+                return True
+        except Exception:
+            pass
+        try:
+            r2 = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True, timeout=2)
+            if r2.returncode == 0 and "apple" in (r2.stdout or "").lower():
+                return True
+        except Exception:
+            pass
+    return False
+
+
 def _check_missing_dependencies(venv_py, check_nvidia=False, nvidia_pkgs="", check_faster_whisper=None):
     """Check if critical BadWords dependencies can be imported cleanly in the venv.
     Uses real `import PySide6.QtCore, PySide6.QtWidgets` (with QT_QPA_PLATFORM=offscreen) to catch
@@ -666,8 +691,7 @@ def _check_missing_dependencies(venv_py, check_nvidia=False, nvidia_pkgs="", che
     S2B 4-tier policy: faster-whisper + av<19 (+ ctranslate2) are required on NvidiaCuda,
     VulkanGpu, and StandardCpu (skipped ONLY on AppleSilicon); nvidia-* ONLY on NvidiaCuda."""
     if check_faster_whisper is None:
-        import platform as _plat
-        _is_arm_mac = (sys.platform == "darwin" and _plat.machine().lower() in ("arm64", "aarch64"))
+        _is_arm_mac = _is_apple_silicon_host()
         check_faster_whisper = bool(check_nvidia or not _is_arm_mac)
 
     missing = []
@@ -985,6 +1009,9 @@ def _ensure_wcpp_binary(bin_dir, has_vulkan, plat):
         suffix = "windows-vulkan-x64.zip" if has_vulkan else "windows-cpu-x64.zip"
         is_zip = True
     elif "mac" in plat or "darwin" in plat:
+        if not _is_apple_silicon_host(sys_plat=plat):
+            log_info("Intel Mac (x86_64) uses CPU Faster-Whisper; skipping arm64 whisper-server binary.")
+            return False
         suffix = "darwin-metal-arm64.tar.gz"
         is_zip = False
     elif has_vulkan:
@@ -1631,6 +1658,44 @@ def download(url, dest):
         return r.returncode == 0 and os.path.isfile(dest)
     return False
 
+def is_prerelease_tag(tag):
+    """Returns True when a tag carries a prerelease suffix (-beta, -alpha, -rc, -pre, -dev)."""
+    clean = str(tag or "").strip().lstrip("vV")
+    if "-" not in clean:
+        return False
+    suffix = clean.split("-", 1)[1].strip().lower()
+    if not suffix:
+        return False
+    return (
+        suffix.startswith(("beta", "alpha", "rc", "pre", "dev"))
+        or "beta" in suffix
+        or "alpha" in suffix
+        or "rc" in suffix
+    )
+
+
+def parse_version_key(tag):
+    """Parses tag into a comparable SemVer tuple so 4.1.2 < 4.2.0-beta < 4.2.0-beta.2 < 4.2.0."""
+    clean = str(tag or "").strip().lstrip("vV")
+    if not clean:
+        return (0, 0, 0, 0, ())
+    m = re.match(r"^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:[-_.+]?([A-Za-z0-9._-]+))?$", clean)
+    if not m:
+        return (0, 0, 0, 0, ())
+    nums = (int(m.group(1)), int(m.group(2) or 0), int(m.group(3) or 0))
+    pre_raw = (m.group(4) or "").strip()
+    if not pre_raw:
+        return nums + (1, ())
+    stage_rank = {"dev": "0dev", "a": "1alpha", "alpha": "1alpha", "b": "2beta", "beta": "2beta", "pre": "3pre", "rc": "4rc"}
+    tokens = []
+    for tok in re.findall(r"\d+|[a-z]+", pre_raw.lower()):
+        if tok.isdigit():
+            tokens.append((0, int(tok), ""))
+        else:
+            tokens.append((1, 0, stage_rank.get(tok, f"5{tok}")))
+    return nums + (0, tuple(tokens))
+
+
 def get_latest_tag(force_main=False):
     """Return (tag, zip_url, source_repo). Uses release asset ZIP (stable structure)."""
     if force_main:
@@ -1682,15 +1747,18 @@ def get_latest_tag(force_main=False):
     except Exception:
         pass
 
-    # --- GitLab fallback ---
+    # --- GitLab fallback (prefer latest stable release, skip -beta/-alpha/-rc) ---
     try:
         GL_API = "https://gitlab.com/api/v4/projects/badwords%2FBadWords/releases"
         req = urllib.request.Request(GL_API, headers={"User-Agent": UA})
         with urllib.request.urlopen(req, timeout=15) as r:
             data = json.load(r)
             if isinstance(data, list) and data:
-                tag = data[0]["tag_name"]
-                return tag, f"https://gitlab.com/badwords/BadWords/-/archive/{tag}/BadWords-{tag}.zip", "GitLab"
+                stable = [rel for rel in data if isinstance(rel, dict) and rel.get("tag_name") and not is_prerelease_tag(rel.get("tag_name"))]
+                chosen = max(stable, key=lambda rel: parse_version_key(rel.get("tag_name")), default=None) if stable else data[0]
+                tag = chosen.get("tag_name", "") if isinstance(chosen, dict) else ""
+                if tag:
+                    return tag, f"https://gitlab.com/badwords/BadWords/-/archive/{tag}/BadWords-{tag}.zip", "GitLab"
     except Exception:
         pass
 
@@ -1741,43 +1809,59 @@ def fetch_git_branches():
 
     return ["main", "dev-v4"]
 
-def fetch_git_versions():
-    """Fetches list of git release tags (>= 4.0.0) from GitHub / GitLab, sorted descending."""
+def parse_releases_metadata(data, source="github"):
+    """Normalizes GitHub/GitLab release payload into sorted v4+ entries with prerelease flags."""
+    entries = {}
+    if not isinstance(data, list):
+        return []
+    for rel in data:
+        if not isinstance(rel, dict):
+            continue
+        if source == "github" and rel.get("draft", False):
+            continue
+        tag = str(rel.get("tag_name") or "").strip()
+        if not tag or parse_version_key(tag)[0] < 4:
+            continue
+        is_pre = bool(rel.get("prerelease", False)) or is_prerelease_tag(tag)
+        if tag in entries:
+            entries[tag]["prerelease"] = entries[tag]["prerelease"] or is_pre
+        else:
+            entries[tag] = {"tag": tag, "prerelease": is_pre}
+    return sorted(entries.values(), key=lambda r: parse_version_key(r["tag"]), reverse=True)
+
+
+def fetch_git_releases():
+    """Fetches list of git release metadata (>= 4.0.0) from GitHub / GitLab, sorted descending."""
     UA = "BadWords-Installer/2.0 (https://github.com/veritus-git/BadWords)"
     GH_RELEASES = "https://api.github.com/repos/veritus-git/BadWords/releases"
-    import json, urllib.request, re
+    GL_RELEASES = "https://gitlab.com/api/v4/projects/badwords%2FBadWords/releases"
+    import json, urllib.request
 
-    raw_tags = []
-    try:
-        req = urllib.request.Request(GH_RELEASES, headers={"User-Agent": UA})
-        with urllib.request.urlopen(req, timeout=10) as r:
-            data = json.load(r)
-            if isinstance(data, list):
-                raw_tags = [b["tag_name"] for b in data if isinstance(b, dict) and "tag_name" in b and not b.get("draft", False)]
-    except Exception:
-        pass
-
-    if not raw_tags and shutil.which("curl"):
+    for source, url in (("github", GH_RELEASES), ("gitlab", GL_RELEASES)):
         try:
-            r = subprocess.run(["curl", "-fsSL", "--max-time", "10", "-H", f"User-Agent: {UA}", GH_RELEASES],
-                               capture_output=True, text=True)
-            if r.returncode == 0 and r.stdout:
-                data = json.loads(r.stdout)
-                if isinstance(data, list):
-                    raw_tags = [b["tag_name"] for b in data if isinstance(b, dict) and "tag_name" in b and not b.get("draft", False)]
+            req = urllib.request.Request(url, headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                parsed = parse_releases_metadata(json.load(r), source=source)
+                if parsed:
+                    return parsed
         except Exception:
             pass
+        if shutil.which("curl"):
+            try:
+                r = subprocess.run(["curl", "-fsSL", "--max-time", "10", "-H", f"User-Agent: {UA}", url],
+                                   capture_output=True, text=True)
+                if r.returncode == 0 and r.stdout:
+                    parsed = parse_releases_metadata(json.loads(r.stdout), source=source)
+                    if parsed:
+                        return parsed
+            except Exception:
+                pass
+    return []
 
-    def parse_t(t):
-        clean = re.sub(r"^[vV]", "", str(t).strip())
-        m = re.match(r"^(\d+)\.(\d+)(?:\.(\d+))?", clean)
-        if m:
-            return (int(m.group(1)), int(m.group(2)), int(m.group(3)) if m.group(3) else 0)
-        return (0, 0, 0)
 
-    v4_tags = [t for t in raw_tags if parse_t(t)[0] >= 4]
-    v4_tags = sorted(list(set(v4_tags)), key=parse_t, reverse=True)
-    return v4_tags
+def fetch_git_versions():
+    """Fetches list of git release tags (>= 4.0.0) from GitHub / GitLab, sorted descending."""
+    return [r["tag"] for r in fetch_git_releases()]
 
 def detect_existing_install(default_dir, resolve_script_dirs):
     """Detect existing installation via system registration (Registry/.desktop), Resolve wrappers, or default dir."""
@@ -2760,19 +2844,29 @@ def option_install_update(force_main=False, preset_path=None, title="── Stan
                 ans_v = readline_with_esc()
                 if ans_v.strip().lower() == "v":
                     sp_v = Spinner("Fetching release versions from repository").start()
-                    versions = fetch_git_versions()
+                    releases = fetch_git_releases()
                     sp_v.done(ok=True)
                     console.print()
                     console.print(Text(f"{PAD}Available versions (>= v4.0.0):", style="bold white"), no_wrap=True)
-                    for idx, ver in enumerate(versions, 1):
+                    seen_latest_stable = False
+                    for idx, rel_info in enumerate(releases, 1):
+                        ver = rel_info["tag"]
+                        is_pre = bool(rel_info.get("prerelease", False))
                         tag_clean = ver if ver.startswith("v") else f"v{ver}"
-                        console.print(Text(f"{PAD}[{idx}] {tag_clean}", style="cyan"), no_wrap=True)
+                        if is_pre:
+                            lbl = "BETA" if "beta" in ver.lower() else "PRERELEASE"
+                            console.print(Text(f"{PAD}[{idx}] {tag_clean} [{lbl}]", style="yellow"), no_wrap=True)
+                        elif not seen_latest_stable:
+                            seen_latest_stable = True
+                            console.print(Text(f"{PAD}[{idx}] {tag_clean} [LATEST]", style="green"), no_wrap=True)
+                        else:
+                            console.print(Text(f"{PAD}[{idx}] {tag_clean}", style="cyan"), no_wrap=True)
                     console.print()
-                    console.print(Text(f"{PAD}Select version [1-{len(versions)}, Enter for latest]: ", style="green"), end="", no_wrap=True)
+                    console.print(Text(f"{PAD}Select version [1-{len(releases)}, Enter for latest stable]: ", style="green"), end="", no_wrap=True)
                     sys.stdout.flush()
                     v_input = readline_with_esc().strip()
-                    if v_input and v_input.isdigit() and 1 <= int(v_input) <= len(versions):
-                        version_tag = versions[int(v_input) - 1]
+                    if v_input and v_input.isdigit() and 1 <= int(v_input) <= len(releases):
+                        version_tag = releases[int(v_input) - 1]["tag"]
                         version_url = f"https://github.com/veritus-git/BadWords/archive/refs/tags/{version_tag}.zip"
                         log_ok(f"Selected version: {version_tag}")
             except UserCancelled:
@@ -2962,8 +3056,7 @@ def option_install_update(force_main=False, preset_path=None, title="── Stan
         has_vulkan = False
         is_apple_silicon = False
         if "mac" in PLAT or "darwin" in PLAT:
-            import platform
-            is_apple_silicon = platform.machine().lower() in ("arm64", "aarch64")
+            is_apple_silicon = _is_apple_silicon_host(sys_plat=PLAT)
             mode_name = "Apple Silicon (MLX)" if is_apple_silicon else "Intel Mac CPU (Faster-Whisper int8)"
         else:
             has_vulkan = _detect_vulkan_gpu_cli(has_nvidia=has_nvidia, plat=PLAT)
@@ -3499,8 +3592,7 @@ def option_install_update(force_main=False, preset_path=None, title="── Stan
         # Apple Silicon: GPU transcription engine (mlx-whisper), used for Device Auto/GPU.
         # Installed without PyTorch: torch is only used by mlx-whisper's model converter, not for
         # transcription (~630 MB saved). Optional: if it fails, BadWords keeps using the CPU engine.
-        import platform
-        if ("mac" in PLAT or "darwin" in PLAT) and platform.machine().lower() == "arm64":
+        if ("mac" in PLAT or "darwin" in PLAT) and is_apple_silicon:
             mlx_ok = _pip_run("install", "--upgrade", "--no-deps", "mlx-whisper", "-q",
                               label="Installing Apple GPU engine (MLX)")
             mlx_ok = mlx_ok and _pip_run("install", "--upgrade", "mlx", "numba", "scipy", "tiktoken",

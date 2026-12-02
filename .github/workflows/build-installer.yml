@@ -14,8 +14,12 @@ on:
       - 'src/config/app_constants.py'
       - '.github/workflows/build-installer.yml'
   release:
-    types: [published, created]
+    types: [published]
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && github.event_name != 'release' }}
 
 permissions:
   contents: write
@@ -144,5 +148,6 @@ jobs:
         with:
           files: dist/*
           tag_name: ${{ github.ref_name }}
+          prerelease: ${{ contains(github.ref_name, '-') || github.event.release.prerelease == true }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

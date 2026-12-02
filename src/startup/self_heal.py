@@ -399,7 +399,30 @@ def _find_whisper_server(src_dir):
 
 
 def _is_apple_silicon():
-    return sys.platform == "darwin" and platform.machine().lower() in ("arm64", "aarch64")
+    if sys.platform != "darwin":
+        return False
+    mach = (platform.machine() or "").strip().lower()
+    if mach in ("arm64", "aarch64"):
+        return True
+    try:
+        r = subprocess.run(
+            ["sysctl", "-n", "sysctl.proc_translated"],
+            capture_output=True, text=True, timeout=2,
+        )
+        if r.returncode == 0 and r.stdout.strip() == "1":
+            return True
+    except Exception:
+        pass
+    try:
+        r2 = subprocess.run(
+            ["sysctl", "-n", "machdep.cpu.brand_string"],
+            capture_output=True, text=True, timeout=2,
+        )
+        if r2.returncode == 0 and "apple" in (r2.stdout or "").lower():
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def _has_vulkan_adapter():
@@ -519,6 +542,9 @@ def ensure_whisper_server_binary(src_dir):
         is_zip = True
         exe_name = "whisper-server.exe"
     elif sys.platform == "darwin":
+        if not _is_apple_silicon():
+            # Intel Mac (x86_64) uses CPU faster-whisper; never download arm64 whisper-server binary.
+            return False
         suffix = "darwin-metal-arm64.tar.gz"
         fallback = f"https://github.com/lemonade-sdk/whisper.cpp-rocm/releases/download/v1.8.4/whisper-v1.8.4-{suffix}"
         is_zip = False

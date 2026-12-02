@@ -452,12 +452,10 @@
   "btn_rename": "Cambiar nombre",
   "hint_fmt_edl_audio_warning": "¡DaVinci Resolve no admite la importación de CMX 3600 EDL para proyectos de solo audio (requiere pista de video). Para archivos de audio (.wav), use FCP 7 XML (.xml) u OpenTimelineIO (.otio)!",
   "lbl_mouse_lmb_mode": "Botón izquierdo del ratón (LMB)",
-  "lbl_mouse_rmb_mode": "Botón derecho del ratón (RMB)",
   "opt_mouse_box": "Selección por marco (área)",
   "opt_mouse_brush": "Pintado con pincel",
   "opt_mouse_none": "Desactivado",
   "tt_mouse_lmb_mode": "Comportamiento del botón izquierdo. La selección por marco permite arrastrar un cuadro estilo escritorio sobre las palabras.",
-  "tt_mouse_rmb_mode": "Comportamiento del botón derecho. El pincel marca las palabras continuamente al pasar el cursor sobre ellas.",
   "lbl_resolve_render_timeline_proxy": "Renderizar proxy de previsualización de línea de tiempo DaVinci",
   "tt_resolve_render_timeline_proxy": "Cuando se detectan ediciones complejas, recursos b-roll, títulos o transiciones en DaVinci, se renderiza un proxy ligero de 360p en segundo plano tras finalizar Whisper.",
   "status_rendering_resolve_proxy": "Renderizando previsualización de línea de tiempo DaVinci...",
@@ -697,5 +695,10 @@
   "banner_ai_cpu_only_warning": "El modo CPU mantiene toda la precisión de Large v3, pero la transcripción es mucho más lenta y no se recomienda para grabaciones largas. Para ir más rápido en CPU, puedes elegir manualmente un modelo más ligero arriba (p. ej. Small o Medium).",
   "status_downloading_cpu_fallback_model": "Descargando modelo CPU de respaldo...",
   "status_model_downloaded_local": "Descargado localmente",
-  "status_model_needs_download": "Requiere conexión a internet para descargarse en el próximo análisis (~{size})"
+  "status_model_needs_download": "Requiere conexión a internet para descargarse en el próximo análisis (~{size})",
+  "lbl_update_include_beta": "Notificarme también sobre versiones beta",
+  "tt_update_include_beta": "Buscar también compilaciones beta preliminares (por ejemplo, -beta) además de las estables. Si ya ejecutas una beta, se buscan automáticamente.",
+  "update_notify_beta_sub": "Hay una nueva versión de prueba (BETA) de BadWords disponible!",
+  "update_beta_warning": "Aviso: Esta es una compilación BETA preliminar para pruebas. Para uso diario en producción, mantente en la última versión estable.",
+  "update_view_release_notes_gh": "Ver notas de la versión en GitHub"
 }

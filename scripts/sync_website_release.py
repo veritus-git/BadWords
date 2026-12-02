@@ -45,6 +45,12 @@ def sanitize_ascii_dashes(text: str) -> str:
     return text.replace("\u2014", "-").replace("\u2013", "-")
 
 
+def is_prerelease_version(version: str) -> bool:
+    """Returns True for any prerelease/beta tag (e.g. 4.2.0-beta, v4.2.0-rc.1, any tag with '-')."""
+    clean = str(version or "").strip().lstrip("vV")
+    return "-" in clean
+
+
 def fetch_github_release(tag: str = "") -> dict:
     url = (
         f"https://api.github.com/repos/veritus-git/BadWords/releases/tags/{tag}"
@@ -138,6 +144,10 @@ def make_short_summary(changes: list, max_len: int = 175) -> str:
 
 
 def sync_all(version: str, iso_date: str, fetch_sizes: bool, bump_cache: str):
+    if is_prerelease_version(version):
+        raise ValueError(
+            f"Hard block: refusing to overwrite production website with prerelease version '{version}'."
+        )
     changes = read_release_notes()
     dot_date = datetime.date.fromisoformat(iso_date).strftime("%d.%m.%Y")
     rel_json = fetch_github_release(f"v{version}") if fetch_sizes else {}
@@ -145,6 +155,10 @@ def sync_all(version: str, iso_date: str, fetch_sizes: bool, bump_cache: str):
         rel_json = fetch_github_release(version)
     if fetch_sizes and not rel_json:
         rel_json = fetch_github_release()
+    if rel_json and rel_json.get("prerelease"):
+        raise ValueError(
+            f"Hard block: GitHub release '{rel_json.get('tag_name', version)}' has prerelease=true; refusing to overwrite production website."
+        )
     sizes = extract_asset_sizes_mb(rel_json)
 
     # 1. Update HTML version strings, dates, binary sizes, and cache-busters
@@ -243,7 +257,19 @@ def main():
     args = parser.parse_args()
 
     ver = args.version.lstrip("vV").strip() if args.version else read_app_version()
-    sync_all(ver, args.date, args.fetch_sizes, args.bump_cache)
+    if is_prerelease_version(ver):
+        import sys
+        print(
+            f"[BLOCKED] Refusing to sync production website with prerelease version '{ver}'.",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+    try:
+        sync_all(ver, args.date, args.fetch_sizes, args.bump_cache)
+    except ValueError as exc:
+        import sys
+        print(f"[BLOCKED] {exc}", file=sys.stderr)
+        sys.exit(2)
 
 
 if __name__ == "__main__":

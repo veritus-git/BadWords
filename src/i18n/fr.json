@@ -452,12 +452,10 @@
   "btn_rename": "Renommer",
   "hint_fmt_edl_audio_warning": "DaVinci Resolve ne prend pas en charge l'importation de listes CMX 3600 EDL pour les projets purement audio (piste vidéo requise). Pour les fichiers audio (.wav), utilisez FCP 7 XML (.xml) ou OpenTimelineIO (.otio) !",
   "lbl_mouse_lmb_mode": "Bouton gauche de la souris (LMB)",
-  "lbl_mouse_rmb_mode": "Bouton droit de la souris (RMB)",
   "opt_mouse_box": "Sélection par cadre (zone)",
   "opt_mouse_brush": "Marquage au pinceau",
   "opt_mouse_none": "Désactivé",
   "tt_mouse_lmb_mode": "Comportement du bouton gauche. La sélection par cadre permet d'étirer un rectangle de sélection comme sur le bureau.",
-  "tt_mouse_rmb_mode": "Comportement du bouton droit. Le pinceau colore les mots en continu lors du survol.",
   "lbl_resolve_render_timeline_proxy": "Générer le proxy d'aperçu vidéo de timeline DaVinci",
   "tt_resolve_render_timeline_proxy": "Lorsque des coupes, titres, pistes b-roll ou transitions sont détectés sur DaVinci, un proxy léger 360p est généré en arrière-plan après Whisper.",
   "status_rendering_resolve_proxy": "Génération de l'aperçu vidéo de la timeline DaVinci...",
@@ -656,7 +654,7 @@
   "ctx_unlock_boundary": "Deverrouiller la limite",
   "ctx_reset_word_timing": "Reinitialiser au reglage BadWords",
   "ctx_zoom_fit": "Ajuster la timeline (Shift+Z)",
-  "sec_sc_timeline": "Timeline (DaVinci Resolve)",
+  "sec_sc_timeline": "Chronologie (DaVinci Resolve)",
   "shortcut_timeline_zoom_in": "Zoomer la timeline",
   "shortcut_timeline_zoom_out": "Dezoomer la timeline",
   "shortcut_timeline_zoom_fit": "Ajuster la timeline",
@@ -697,5 +695,10 @@
   "banner_ai_cpu_only_warning": "Le mode CPU conserve toute la précision de Large v3, mais la transcription est nettement plus lente et déconseillée pour les longs enregistrements. Pour un traitement plus rapide sur CPU, vous pouvez choisir manuellement un modèle plus léger ci-dessus (ex. Small ou Medium).",
   "status_downloading_cpu_fallback_model": "Téléchargement du modèle CPU de secours...",
   "status_model_downloaded_local": "Téléchargé localement",
-  "status_model_needs_download": "Nécessite une connexion Internet pour le téléchargement lors de la prochaine analyse (~{size})"
+  "status_model_needs_download": "Nécessite une connexion Internet pour le téléchargement lors de la prochaine analyse (~{size})",
+  "lbl_update_include_beta": "Me notifier aussi des versions beta",
+  "tt_update_include_beta": "Vérifier également les versions de test (ex. -beta) en plus des versions stables. Si vous utilisez déjà une beta, les mises à jour beta sont vérifiées automatiquement.",
+  "update_notify_beta_sub": "Une nouvelle version de test (BETA) de BadWords est disponible !",
+  "update_beta_warning": "Attention : il s'agit d'une version préliminaire BETA destinée aux tests. Pour un usage quotidien en production, restez sur la dernière version stable.",
+  "update_view_release_notes_gh": "Voir les notes de version sur GitHub"
 }

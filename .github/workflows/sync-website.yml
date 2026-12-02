@@ -16,9 +16,16 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: sync-website-main
+  cancel-in-progress: false
+
 jobs:
   sync-website:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: >-
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') &&
+      (github.event_name != 'release' || (github.event.release.prerelease != true && !contains(github.event.release.tag_name, '-'))) &&
+      !contains(github.event.inputs.version, '-')
     runs-on: ubuntu-latest
 
     steps:
@@ -32,10 +39,26 @@ jobs:
         run: |
           CACHE_VER="$(date -u +%Y%m%d%H%M)"
           VER_ARG=""
+          TARGET_VER=""
           if [ -n "${{ github.event.inputs.version }}" ]; then
-            VER_ARG="--version ${{ github.event.inputs.version }}"
+            TARGET_VER="${{ github.event.inputs.version }}"
+            VER_ARG="--version $TARGET_VER"
           elif [ "${{ github.event_name }}" = "release" ]; then
-            VER_ARG="--version ${{ github.event.release.tag_name }}"
+            TARGET_VER="${{ github.event.release.tag_name }}"
+            VER_ARG="--version $TARGET_VER"
+          elif [ "${{ github.event_name }}" = "workflow_run" ]; then
+            HEAD_REF="${{ github.event.workflow_run.head_branch }}"
+            if [[ "$HEAD_REF" == *-* ]]; then
+              echo "Skipping website sync: workflow_run ref '$HEAD_REF' is a prerelease/feature tag."
+              exit 0
+            fi
+          fi
+          if [ -z "$TARGET_VER" ]; then
+            TARGET_VER="$(python3 -c 'import re; t=open("src/config/app_constants.py").read(); m=re.search(r"^_DEFAULT_VERSION\s*=\s*\"([^\"]+)\"", t, re.M); print(m.group(1) if m else "")')"
+          fi
+          if [[ "$TARGET_VER" == *-* ]]; then
+            echo "Skipping website sync: target version '$TARGET_VER' is a prerelease/beta."
+            exit 0
           fi
           python3 scripts/sync_website_release.py $VER_ARG --fetch-sizes --bump-cache "$CACHE_VER"
 

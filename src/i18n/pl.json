@@ -452,12 +452,10 @@
   "btn_rename": "Zmień nazwę",
   "hint_fmt_edl_audio_warning": "DaVinci Resolve nie obsługuje importu list CMX 3600 EDL dla projektów czysto dźwiękowych (brak ścieżki wideo). Dla plików audio (.wav) wybierz format FCP 7 XML (.xml) lub OpenTimelineIO (.otio)!",
   "lbl_mouse_lmb_mode": "Lewy przycisk myszy (LPM)",
-  "lbl_mouse_rmb_mode": "Prawy przycisk myszy (PPM)",
   "opt_mouse_box": "Zaznaczanie ramką (obszarowe)",
   "opt_mouse_brush": "Malowanie pędzlem",
   "opt_mouse_none": "Wyłączone",
   "tt_mouse_lmb_mode": "Działanie lewego przycisku myszy w transkrypcji. Zaznaczanie ramką pozwala objąć słowa prostokątem w stylu pulpitu Windows.",
-  "tt_mouse_rmb_mode": "Działanie prawego przycisku myszy w transkrypcji. Malowanie pędzlem koloruje słowa po najechaniu kursorem.",
   "lbl_resolve_render_timeline_proxy": "Renderuj podgląd wideo osi czasu (DaVinci)",
   "tt_resolve_render_timeline_proxy": "Gdy na osi czasu DaVinci zostaną wykryte cięcia, napisy, dodatkowe ścieżki wideo lub przejścia, w tle po zakończeniu Whisper wygenerowane zostanie lekkie proxy 360p, aby podgląd odzwierciedlał rzeczywisty montaż.",
   "status_rendering_resolve_proxy": "Renderowanie podglądu osi czasu DaVinci...",
@@ -697,5 +695,10 @@
   "banner_ai_cpu_only_warning": "Tryb CPU zachowuje pełną jakość modelu Large v3, ale transkrypcja jest znacznie wolniejsza i niezalecana do długich nagrań. Dla szybszej pracy na CPU możesz ręcznie wybrać lżejszy model powyżej (np. Small lub Medium).",
   "status_downloading_cpu_fallback_model": "Pobieranie zapasowego modelu CPU...",
   "status_model_downloaded_local": "Pobrany lokalnie",
-  "status_model_needs_download": "Wymaga połączenia z internetem do pobrania przy kolejnej analizie (~{size})"
+  "status_model_needs_download": "Wymaga połączenia z internetem do pobrania przy kolejnej analizie (~{size})",
+  "lbl_update_include_beta": "Powiadamiaj też o wersjach beta",
+  "tt_update_include_beta": "Sprawdzaj również przedpremierowe wydania testowe (np. -beta) obok wersji stabilnych. Jeśli używasz już wersji beta, aktualizacje beta są sprawdzane automatycznie.",
+  "update_notify_beta_sub": "Dostępna jest nowa testowa wersja BadWords (BETA)!",
+  "update_beta_warning": "Uwaga: to przedpremierowa wersja testowa (BETA). Do codziennej pracy produkcyjnej zalecamy pozostanie przy najnowszym wydaniu stabilnym.",
+  "update_view_release_notes_gh": "Zobacz pełną listę zmian na GitHub"
 }

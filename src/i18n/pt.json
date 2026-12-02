@@ -452,12 +452,10 @@
   "btn_rename": "Renomear",
   "hint_fmt_edl_audio_warning": "O DaVinci Resolve não suporta importação de CMX 3600 EDL para projetos somente de áudio (requer faixa de vídeo). Para arquivos de áudio (.wav), use FCP 7 XML (.xml) ou OpenTimelineIO (.otio)!",
   "lbl_mouse_lmb_mode": "Botão esquerdo do mouse (LMB)",
-  "lbl_mouse_rmb_mode": "Botão direito do mouse (RMB)",
   "opt_mouse_box": "Seleção por retângulo (área)",
   "opt_mouse_brush": "Pintura com pincel",
   "opt_mouse_none": "Desativado",
   "tt_mouse_lmb_mode": "Comportamento do botão esquerdo. A seleção por retângulo permite arrastrar uma caixa estilo área de trabalho sobre as palavras.",
-  "tt_mouse_rmb_mode": "Comportamento do botão direito. A pintura com pincel marca as palavras continuamente ao passar o cursor sobre elas.",
   "lbl_resolve_render_timeline_proxy": "Renderizar proxy de pré-visualização de timeline DaVinci",
   "tt_resolve_render_timeline_proxy": "Quando edições complexas, b-roll, títulos ou transições são detectados na timeline do DaVinci, um proxy leve de 360p é renderizado em segundo plano após o Whisper.",
   "status_rendering_resolve_proxy": "Renderizando pré-visualização de timeline do DaVinci...",
@@ -697,5 +695,10 @@
   "banner_ai_cpu_only_warning": "O modo CPU mantém toda a precisão do Large v3, mas a transcrição é muito mais lenta e não recomendada para gravações longas. Para processar mais rápido na CPU, você pode escolher manualmente um modelo mais leve acima (ex. Small ou Medium).",
   "status_downloading_cpu_fallback_model": "Baixando modelo CPU alternativo...",
   "status_model_downloaded_local": "Baixado localmente",
-  "status_model_needs_download": "Requer conexão com a internet para baixar na próxima análise (~{size})"
+  "status_model_needs_download": "Requer conexão com a internet para baixar na próxima análise (~{size})",
+  "lbl_update_include_beta": "Notificar também sobre versões beta",
+  "tt_update_include_beta": "Verificar também versões beta de pré-lançamento (ex.: -beta) além das estáveis. Se você já estiver usando uma beta, as atualizações beta serão verificadas automaticamente.",
+  "update_notify_beta_sub": "Uma nova versão de teste (BETA) do BadWords está disponível!",
+  "update_beta_warning": "Aviso: esta é uma versão BETA de pré-lançamento para testes. Para uso diário em produção, permaneça na versão estável mais recente.",
+  "update_view_release_notes_gh": "Ver notas da versão no GitHub"
 }

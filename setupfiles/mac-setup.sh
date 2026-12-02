@@ -12,6 +12,7 @@ set -uo pipefail
 REPO_OWNER="veritus-git"
 REPO_NAME="BadWords"
 TAG="${BADWORDS_TAG:-latest}"
+RESOLVED_TAG=""
 BIN_NAME="badwords-setup-macos"
 
 INSTALLER_URL="https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/main/setupfiles/setup.py"
@@ -123,16 +124,67 @@ invoke_python_fallback() {
     mkdir -p "$PKG_DIR"
     "$PYTHON_BIN" -m pip install rich --target "$PKG_DIR" --quiet 2>/dev/null || true
 
-    # Download setup.py
+    # Download setup.py from target release tag (never blindly main)
     SETUP_PY="$BW_TMP/setup.py"
     downloaded=false
+    SETUP_TARGET_TAG=""
     if [ -f "$LOCAL_SETUP" ]; then
         cp "$LOCAL_SETUP" "$SETUP_PY"
         downloaded=true
-    elif curl -fsSL --max-time 30 "$INSTALLER_URL" -o "$SETUP_PY" 2>/dev/null; then
-        downloaded=true
-    elif curl -fsSL --max-time 30 "$INSTALLER_URL_FB" -o "$SETUP_PY" 2>/dev/null; then
-        downloaded=true
+    else
+        if [ "$TAG" != "latest" ]; then
+            SETUP_TARGET_TAG="$TAG"
+        elif [ -n "$RESOLVED_TAG" ]; then
+            SETUP_TARGET_TAG="$RESOLVED_TAG"
+        else
+            SETUP_TARGET_TAG=$("$PYTHON_BIN" -c '
+import json, urllib.request
+def _is_pre(t):
+    c = str(t or "").strip().lstrip("vV")
+    if "-" not in c: return False
+    s = c.split("-", 1)[1].lower()
+    return any(k in s for k in ("beta", "alpha", "rc", "pre", "dev"))
+for url, mode in (
+    ("https://api.github.com/repos/veritus-git/BadWords/releases/latest", "gh_one"),
+    ("https://api.github.com/repos/veritus-git/BadWords/releases", "gh_list"),
+    ("https://gitlab.com/api/v4/projects/badwords%2FBadWords/releases", "gl_list"),
+):
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "BadWords-Bootstrapper"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            d = json.load(r)
+        if mode == "gh_one" and isinstance(d, dict) and not d.get("draft") and not d.get("prerelease"):
+            if d.get("tag_name"): print(d["tag_name"]); break
+        elif mode == "gh_list" and isinstance(d, list):
+            st = [x for x in d if isinstance(x, dict) and not x.get("draft") and not x.get("prerelease") and x.get("tag_name")]
+            if st: print(st[0]["tag_name"]); break
+        elif mode == "gl_list" and isinstance(d, list):
+            st = [x for x in d if isinstance(x, dict) and x.get("tag_name") and not _is_pre(x.get("tag_name"))]
+            if st: print(st[0]["tag_name"]); break
+    except Exception:
+        pass
+' 2>/dev/null || true)
+        fi
+
+        SETUP_REFS=()
+        if [ -n "$SETUP_TARGET_TAG" ]; then
+            CLEAN_REF="${SETUP_TARGET_TAG#v}"
+            CLEAN_REF="${CLEAN_REF#V}"
+            SETUP_REFS+=("$SETUP_TARGET_TAG")
+            [ "$CLEAN_REF" != "$SETUP_TARGET_TAG" ] && SETUP_REFS+=("$CLEAN_REF")
+            [ "v$CLEAN_REF" != "$SETUP_TARGET_TAG" ] && SETUP_REFS+=("v$CLEAN_REF")
+        fi
+        SETUP_REFS+=("main")
+
+        for ref in "${SETUP_REFS[@]}"; do
+            gh_raw="https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${ref}/setupfiles/setup.py"
+            gl_raw="https://gitlab.com/badwords/BadWords/-/raw/${ref}/setupfiles/setup.py"
+            if curl -fsSL --max-time 30 "$gh_raw" -o "$SETUP_PY" 2>/dev/null && [ -s "$SETUP_PY" ]; then
+                downloaded=true; break
+            elif curl -fsSL --max-time 30 "$gl_raw" -o "$SETUP_PY" 2>/dev/null && [ -s "$SETUP_PY" ]; then
+                downloaded=true; break
+            fi
+        done
     fi
 
     if [ "$downloaded" = false ]; then
@@ -143,6 +195,9 @@ invoke_python_fallback() {
     export PYTHONPATH="$PKG_DIR"
     clear
     local args=(--platform macos --bootstrap-python "$PYTHON_BIN")
+    if [ -n "$SETUP_TARGET_TAG" ]; then
+        args+=(--version "$SETUP_TARGET_TAG")
+    fi
     if [ -n "$LOCAL_REPO" ]; then
         args+=(--local-repo "$LOCAL_REPO")
     fi
@@ -202,9 +257,45 @@ downloaded=false
 if curl -fSL --progress-bar "$DOWNLOAD_URL" -o "$TARGET_BIN" 2>/dev/null; then
     downloaded=true
 else
-    FALLBACK_URL=$(curl -s "https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases" | grep "browser_download_url.*${BIN_NAME}" | head -1 | cut -d : -f 2,3 | tr -d '\" ' || true)
-    if [ -n "$FALLBACK_URL" ]; then
-        curl -fSL --progress-bar "$FALLBACK_URL" -o "$TARGET_BIN" && downloaded=true
+    FALLBACK_INFO=""
+    if command -v python3 &>/dev/null; then
+        FALLBACK_INFO=$(curl -fsSL --max-time 15 "https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases" 2>/dev/null | python3 -c '
+import json, sys
+tag_req = sys.argv[1]
+bin_name = sys.argv[2]
+try:
+    rels = json.load(sys.stdin)
+except Exception:
+    rels = []
+for rel in (rels if isinstance(rels, list) else []):
+    if rel.get("draft"): continue
+    t = str(rel.get("tag_name") or "").strip()
+    if tag_req == "latest":
+        if rel.get("prerelease"): continue
+    else:
+        c = tag_req.lstrip("vV")
+        if t not in (tag_req, c, "v" + c): continue
+    for a in (rel.get("assets") or []):
+        if a.get("name") == bin_name and a.get("browser_download_url"):
+            print(t + "|" + a["browser_download_url"])
+            sys.exit(0)
+' "$TAG" "$BIN_NAME" 2>/dev/null || true)
+    else
+        if [ "$TAG" = "latest" ]; then
+            _LATEST_JSON=$(curl -fsSL --max-time 15 "https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest" 2>/dev/null || true)
+            _L_TAG=$(echo "$_LATEST_JSON" | grep -m1 '"tag_name"' | sed 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/' || true)
+            _L_URL=$(echo "$_LATEST_JSON" | grep -m1 "browser_download_url.*${BIN_NAME}" | sed 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/' || true)
+            if [ -n "$_L_URL" ]; then
+                FALLBACK_INFO="${_L_TAG}|${_L_URL}"
+            fi
+        fi
+    fi
+    if [ -n "$FALLBACK_INFO" ]; then
+        RESOLVED_TAG="${FALLBACK_INFO%%|*}"
+        FALLBACK_URL="${FALLBACK_INFO#*|}"
+        if [ -n "$FALLBACK_URL" ]; then
+            curl -fSL --progress-bar "$FALLBACK_URL" -o "$TARGET_BIN" && downloaded=true
+        fi
     fi
 fi
 

@@ -6157,11 +6157,14 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             prefs  = self.engine.load_preferences() or {}
             notify = bool(prefs.get('auto_check_updates', True))
             auto   = bool(prefs.get('auto_update_on_start', False))
+            include_beta = bool(prefs.get('update_include_beta', False))
 
             if not notify:
                 return
 
-            self._update_thread = UpdateCheckThread(config.VERSION, parent=self)
+            self._update_thread = UpdateCheckThread(
+                config.VERSION, include_beta=include_beta, parent=self
+            )
 
             if auto:
                 # Silent auto-update: no popup, no blocking, no os.execv
@@ -6267,6 +6270,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 cmd = [venv_py, tmp]
                 if install_dir:
                     cmd.extend(['--install-dir', install_dir])
+                if latest_ver and str(latest_ver).strip():
+                    cmd.extend(['--version', str(latest_ver).strip()])
 
                 sp_kwargs = self.engine.os_doc.get_subprocess_kwargs() if hasattr(self.engine, 'os_doc') else {}
                 if not sp_kwargs and is_win:
@@ -6310,9 +6315,11 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
     def _show_update_dialog(self, latest_ver: str, gh_url: str, gl_url: str, release_notes: str = ""):
         """Show the UpdateNotifyDialog on the main (GUI) thread."""
         try:
+            from gui.dialogs.update_dialog import is_prerelease_version
             is_win = self.engine.os_doc.is_win
             is_mac = getattr(self.engine.os_doc, 'is_mac', False)
             install_dir = self.engine.os_doc.install_dir
+            is_pre = bool(getattr(getattr(self, '_update_thread', None), 'latest_is_prerelease', False)) or is_prerelease_version(latest_ver)
             dlg = UpdateNotifyDialog(
                 parent=self,
                 lang=self.lang,
@@ -6324,6 +6331,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 is_mac=is_mac,
                 install_dir=install_dir,
                 release_notes=release_notes,
+                is_prerelease=is_pre,
             )
             dlg.exec()
         except Exception as e:

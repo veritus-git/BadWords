@@ -1388,6 +1388,23 @@ pub fn detect_vulkan_gpu() -> bool {
     false
 }
 
+/// Classifies macOS host hardware tier (Apple Silicon vs Intel Mac x86_64).
+#[allow(dead_code)]
+pub fn classify_macos_hardware_tier(
+    arch: &str,
+    cpu_brand: &str,
+    proc_translated: bool,
+) -> HardwareTier {
+    let arch_low = arch.trim().to_ascii_lowercase();
+    if arch_low == "aarch64" || arch_low == "arm64" || proc_translated {
+        return HardwareTier::AppleSilicon;
+    }
+    if cpu_brand.to_ascii_lowercase().contains("apple") {
+        return HardwareTier::AppleSilicon;
+    }
+    HardwareTier::StandardCpu
+}
+
 /// Detects the target hardware tier for the current machine
 pub fn detect_hardware_tier() -> HardwareTier {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -1397,16 +1414,19 @@ pub fn detect_hardware_tier() -> HardwareTier {
 
     #[cfg(target_os = "macos")]
     {
-        // Check for Apple Silicon if running in translated x86_64 mode
-        if let Ok(output) = os::create_hidden_command("sysctl")
+        // Check for Apple Silicon if running in translated x86_64 mode (Rosetta 2)
+        let proc_translated = os::create_hidden_command("sysctl")
+            .args(["-n", "sysctl.proc_translated"])
+            .output()
+            .ok()
+            .is_some_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "1");
+        let brand = os::create_hidden_command("sysctl")
             .args(["-n", "machdep.cpu.brand_string"])
             .output()
-        {
-            let brand = String::from_utf8_lossy(&output.stdout).to_lowercase();
-            if brand.contains("apple") {
-                return HardwareTier::AppleSilicon;
-            }
-        }
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+            .unwrap_or_default();
+        return classify_macos_hardware_tier(std::env::consts::ARCH, &brand, proc_translated);
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -1417,9 +1437,8 @@ pub fn detect_hardware_tier() -> HardwareTier {
         if detect_vulkan_gpu() {
             return HardwareTier::VulkanGpu;
         }
+        HardwareTier::StandardCpu
     }
-
-    HardwareTier::StandardCpu
 }
 
 /// Locates local source repository if available
@@ -1872,7 +1891,7 @@ pub fn fetch_latest_github_release() -> Option<(String, String)> {
     Some((tag, zip_url))
 }
 
-/// Queries GitLab API for releases if GitHub API fails
+/// Queries GitLab API for the latest stable release if GitHub API fails
 pub fn fetch_latest_gitlab_release() -> Option<(String, String)> {
     let resp = ureq::get("https://gitlab.com/api/v4/projects/badwords%2FBadWords/releases")
         .set("User-Agent", "badwords-installer")
@@ -1881,8 +1900,16 @@ pub fn fetch_latest_gitlab_release() -> Option<(String, String)> {
         .ok()?;
 
     let json: serde_json::Value = resp.into_json().ok()?;
-    let first = json.as_array()?.first()?;
-    let tag = first.get("tag_name").and_then(|v| v.as_str())?.to_string();
+    let arr = json.as_array()?;
+    let chosen = arr
+        .iter()
+        .find(|rel| {
+            rel.get("tag_name")
+                .and_then(|v| v.as_str())
+                .is_some_and(|t| !is_prerelease_tag(t))
+        })
+        .or_else(|| arr.first())?;
+    let tag = chosen.get("tag_name").and_then(|v| v.as_str())?.to_string();
     let zip_url =
         format!("https://gitlab.com/badwords/BadWords/-/archive/{tag}/BadWords-{tag}.zip");
     Some((tag, zip_url))
@@ -2202,9 +2229,164 @@ fn deploy_version_files(target_dir: &Path, version: &str, sender: &EventSender) 
     ok
 }
 
-/// Fetches the list of git release tags (>= 4.0.0) from GitHub or GitLab API
-pub fn fetch_git_versions() -> Vec<String> {
-    let mut tags: Vec<String> = Vec::new();
+/// Metadata about a discovered release version (stable vs prerelease/beta)
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ReleaseVersion {
+    pub tag_name: String,
+    pub is_prerelease: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PreIdent {
+    Num(u32),
+    Word(String),
+}
+
+/// Returns true when a git tag carries a prerelease suffix such as `-beta`, `-alpha`, or `-rc`.
+pub fn is_prerelease_tag(tag: &str) -> bool {
+    let clean = tag.trim().trim_start_matches(|c| c == 'v' || c == 'V');
+    if let Some((_, suffix)) = clean.split_once('-') {
+        let low = suffix.trim().to_ascii_lowercase();
+        if low.is_empty() {
+            return false;
+        }
+        return low.starts_with("beta")
+            || low.starts_with("alpha")
+            || low.starts_with("rc")
+            || low.starts_with("pre")
+            || low.starts_with("dev")
+            || low.contains("beta")
+            || low.contains("alpha")
+            || low.contains("rc");
+    }
+    false
+}
+
+/// Parses a version tag so `4.1.2 < 4.2.0-beta < 4.2.0-beta.2 < 4.2.0`.
+pub fn parse_semver_key(tag: &str) -> (u32, u32, u32, u8, Vec<PreIdent>) {
+    let clean = tag.trim().trim_start_matches(|c| c == 'v' || c == 'V');
+    if clean.is_empty() {
+        return (0, 0, 0, 0, Vec::new());
+    }
+    let (core, pre_raw) = match clean.find(|c: char| !c.is_ascii_digit() && c != '.') {
+        Some(idx) => (
+            &clean[..idx],
+            Some(clean[idx..].trim_start_matches(['-', '_', '.', '+'])),
+        ),
+        None => (clean, None),
+    };
+    let mut nums = [0u32; 3];
+    for (i, part) in core.split('.').filter(|s| !s.is_empty()).take(3).enumerate() {
+        if let Ok(v) = part.parse::<u32>() {
+            nums[i] = v;
+        }
+    }
+    let pre_str = pre_raw.unwrap_or("").trim();
+    if pre_str.is_empty() {
+        return (nums[0], nums[1], nums[2], 1, Vec::new());
+    }
+    let mut tokens = Vec::new();
+    let bytes = pre_str.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            if let Ok(n) = pre_str[start..i].parse::<u32>() {
+                tokens.push(PreIdent::Num(n));
+            }
+        } else if bytes[i].is_ascii_alphabetic() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+                i += 1;
+            }
+            let w = pre_str[start..i].to_ascii_lowercase();
+            let norm = match w.as_str() {
+                "dev" => "0dev".to_string(),
+                "a" | "alpha" => "1alpha".to_string(),
+                "b" | "beta" => "2beta".to_string(),
+                "pre" => "3pre".to_string(),
+                "rc" => "4rc".to_string(),
+                _ => format!("5{}", w),
+            };
+            tokens.push(PreIdent::Word(norm));
+        } else {
+            i += 1;
+        }
+    }
+    (nums[0], nums[1], nums[2], 0, tokens)
+}
+
+pub fn parse_github_releases_json(arr: &[serde_json::Value]) -> Vec<ReleaseVersion> {
+    arr.iter()
+        .filter(|rel| !rel.get("draft").and_then(|d| d.as_bool()).unwrap_or(false))
+        .filter_map(|rel| {
+            let tag = rel.get("tag_name").and_then(|n| n.as_str())?.trim().to_string();
+            if tag.is_empty() {
+                return None;
+            }
+            let api_pre = rel
+                .get("prerelease")
+                .and_then(|p| p.as_bool())
+                .unwrap_or(false);
+            Some(ReleaseVersion {
+                is_prerelease: api_pre || is_prerelease_tag(&tag),
+                tag_name: tag,
+            })
+        })
+        .collect()
+}
+
+pub fn parse_gitlab_releases_json(arr: &[serde_json::Value]) -> Vec<ReleaseVersion> {
+    arr.iter()
+        .filter_map(|rel| {
+            let tag = rel.get("tag_name").and_then(|n| n.as_str())?.trim().to_string();
+            if tag.is_empty() {
+                return None;
+            }
+            Some(ReleaseVersion {
+                is_prerelease: is_prerelease_tag(&tag),
+                tag_name: tag,
+            })
+        })
+        .collect()
+}
+
+pub fn normalize_and_sort_v4_releases(raw: Vec<ReleaseVersion>) -> Vec<ReleaseVersion> {
+    let mut v4: Vec<ReleaseVersion> = Vec::new();
+    for item in raw {
+        let clean = item.tag_name.trim_start_matches(|c| c == 'v' || c == 'V');
+        let maj_ok = clean
+            .split('.')
+            .next()
+            .and_then(|m| m.parse::<u32>().ok())
+            .is_some_and(|maj| maj >= 4);
+        if !maj_ok {
+            continue;
+        }
+        let is_pre = item.is_prerelease || is_prerelease_tag(&item.tag_name);
+        if let Some(existing) = v4.iter_mut().find(|x| x.tag_name == item.tag_name) {
+            existing.is_prerelease |= is_pre;
+        } else {
+            v4.push(ReleaseVersion {
+                tag_name: item.tag_name,
+                is_prerelease: is_pre,
+            });
+        }
+    }
+    v4.sort_by(|a, b| {
+        let ka = parse_semver_key(&a.tag_name);
+        let kb = parse_semver_key(&b.tag_name);
+        kb.cmp(&ka).then_with(|| a.is_prerelease.cmp(&b.is_prerelease))
+    });
+    v4
+}
+
+/// Fetches the sorted list of release versions (>= 4.0.0) with prerelease metadata.
+pub fn fetch_git_releases() -> Vec<ReleaseVersion> {
+    let mut raw_list: Vec<ReleaseVersion> = Vec::new();
     if let Ok(resp) = ureq::get("https://api.github.com/repos/veritus-git/BadWords/releases")
         .set("User-Agent", "badwords-installer")
         .timeout(std::time::Duration::from_secs(6))
@@ -2212,20 +2394,12 @@ pub fn fetch_git_versions() -> Vec<String> {
     {
         if let Ok(json) = resp.into_json::<serde_json::Value>() {
             if let Some(arr) = json.as_array() {
-                tags = arr
-                    .iter()
-                    .filter(|rel| !rel.get("draft").and_then(|d| d.as_bool()).unwrap_or(false))
-                    .filter_map(|rel| {
-                        rel.get("tag_name")
-                            .and_then(|n| n.as_str())
-                            .map(|s| s.to_string())
-                    })
-                    .collect();
+                raw_list = parse_github_releases_json(arr);
             }
         }
     }
 
-    if tags.is_empty() {
+    if raw_list.is_empty() {
         if let Ok(output) = os::create_hidden_command("curl")
             .args([
                 "-s",
@@ -2238,24 +2412,14 @@ pub fn fetch_git_versions() -> Vec<String> {
             if output.status.success() {
                 if let Ok(json) = serde_json::from_slice::<serde_json::Value>(&output.stdout) {
                     if let Some(arr) = json.as_array() {
-                        tags = arr
-                            .iter()
-                            .filter(|rel| {
-                                !rel.get("draft").and_then(|d| d.as_bool()).unwrap_or(false)
-                            })
-                            .filter_map(|rel| {
-                                rel.get("tag_name")
-                                    .and_then(|n| n.as_str())
-                                    .map(|s| s.to_string())
-                            })
-                            .collect();
+                        raw_list = parse_github_releases_json(arr);
                     }
                 }
             }
         }
     }
 
-    if tags.is_empty() {
+    if raw_list.is_empty() {
         if let Ok(resp) =
             ureq::get("https://gitlab.com/api/v4/projects/badwords%2FBadWords/releases")
                 .set("User-Agent", "badwords-installer")
@@ -2264,37 +2428,29 @@ pub fn fetch_git_versions() -> Vec<String> {
         {
             if let Ok(json) = resp.into_json::<serde_json::Value>() {
                 if let Some(arr) = json.as_array() {
-                    tags = arr
-                        .iter()
-                        .filter_map(|b| {
-                            b.get("tag_name")
-                                .and_then(|n| n.as_str())
-                                .map(|s| s.to_string())
-                        })
-                        .collect();
+                    raw_list = parse_gitlab_releases_json(arr);
                 }
             }
         }
     }
 
-    if tags.is_empty() {
-        tags = vec!["4.0.0".to_string()];
+    if raw_list.is_empty() {
+        raw_list.push(ReleaseVersion {
+            tag_name: "4.0.0".to_string(),
+            is_prerelease: false,
+        });
     }
 
-    let mut v4_tags: Vec<String> = Vec::new();
+    normalize_and_sort_v4_releases(raw_list)
+}
 
-    for t in tags {
-        let clean = t.trim_start_matches(|c| c == 'v' || c == 'V');
-        if let Some(maj_str) = clean.split('.').next() {
-            if let Ok(maj) = maj_str.parse::<u32>() {
-                if maj >= 4 && !v4_tags.contains(&t) {
-                    v4_tags.push(t);
-                }
-            }
-        }
-    }
-
-    v4_tags
+/// Fetches the list of git release tags (>= 4.0.0) from GitHub or GitLab API
+#[allow(dead_code)]
+pub fn fetch_git_versions() -> Vec<String> {
+    fetch_git_releases()
+        .into_iter()
+        .map(|r| r.tag_name)
+        .collect()
 }
 
 /// Configures developer mode marker and settings.json flag
@@ -2762,6 +2918,14 @@ fn ensure_whisper_cpp(bin_dir: &Path, use_vulkan: bool, sender: &EventSender) ->
             )
         }
     } else if cfg!(target_os = "macos") {
+        if detect_hardware_tier() != HardwareTier::AppleSilicon {
+            emit_log(
+                sender,
+                "INFO",
+                "Intel Mac (x86_64) uses CPU Faster-Whisper; skipping arm64 whisper-server binary.",
+            );
+            return false;
+        }
         (
             "darwin-metal-arm64.tar.gz",
             "https://github.com/lemonade-sdk/whisper.cpp-rocm/releases/download/v1.8.4/whisper-v1.8.4-darwin-metal-arm64.tar.gz",
@@ -5966,5 +6130,83 @@ GPU1:
         assert!(root.join("nested").join("silero_vad_v6.onnx").is_file());
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_s6b_semver_ordering_with_prereleases() {
+        let mut versions = vec![
+            "v4.1.2",
+            "v4.2.0",
+            "v4.2.0-beta.2",
+            "v4.2.0-beta",
+            "v4.2.0-alpha.1",
+            "v4.2.0-rc.1",
+        ];
+        versions.sort_by(|a, b| parse_semver_key(a).cmp(&parse_semver_key(b)));
+        assert_eq!(
+            versions,
+            vec![
+                "v4.1.2",
+                "v4.2.0-alpha.1",
+                "v4.2.0-beta",
+                "v4.2.0-beta.2",
+                "v4.2.0-rc.1",
+                "v4.2.0",
+            ]
+        );
+    }
+
+    #[test]
+    fn test_s6b_github_and_gitlab_release_parsing_and_prerelease_detection() {
+        let gh_json = serde_json::json!([
+            {"tag_name": "v4.2.0-beta.2", "prerelease": true, "draft": false},
+            {"tag_name": "v4.2.0-rc.1", "prerelease": false, "draft": false},
+            {"tag_name": "v4.2.1-draft", "prerelease": false, "draft": true},
+            {"tag_name": "v4.1.2", "prerelease": false, "draft": false},
+            {"tag_name": "v3.2.4", "prerelease": false, "draft": false}
+        ]);
+        let parsed_gh = normalize_and_sort_v4_releases(parse_github_releases_json(gh_json.as_array().unwrap()));
+        assert_eq!(parsed_gh.len(), 3);
+        // Sorted descending, with stable v4.2.0 missing and v4.2.0-rc.1 < v4.2.0-beta.2 < v4.1.2 descending:
+        assert_eq!(parsed_gh[0].tag_name, "v4.2.0-rc.1");
+        assert!(parsed_gh[0].is_prerelease, "-rc tag must be treated as prerelease");
+        assert_eq!(parsed_gh[1].tag_name, "v4.2.0-beta.2");
+        assert!(parsed_gh[1].is_prerelease);
+        assert_eq!(parsed_gh[2].tag_name, "v4.1.2");
+        assert!(!parsed_gh[2].is_prerelease);
+
+        let gl_json = serde_json::json!([
+            {"tag_name": "v4.2.0-beta"},
+            {"tag_name": "v4.1.2"},
+            {"tag_name": "v4.2.0-alpha"}
+        ]);
+        let parsed_gl = normalize_and_sort_v4_releases(parse_gitlab_releases_json(gl_json.as_array().unwrap()));
+        assert_eq!(parsed_gl.len(), 3);
+        assert_eq!(parsed_gl[0].tag_name, "v4.2.0-beta");
+        assert!(parsed_gl[0].is_prerelease);
+        assert_eq!(parsed_gl[1].tag_name, "v4.2.0-alpha");
+        assert!(parsed_gl[1].is_prerelease);
+        assert_eq!(parsed_gl[2].tag_name, "v4.1.2");
+        assert!(!parsed_gl[2].is_prerelease);
+    }
+
+    #[test]
+    fn test_s6b_intel_mac_x86_64_vs_apple_silicon() {
+        assert_eq!(
+            classify_macos_hardware_tier("x86_64", "Intel(R) Core(TM) i9-9880H CPU @ 2.30GHz", false),
+            HardwareTier::StandardCpu
+        );
+        assert_eq!(
+            classify_macos_hardware_tier("arm64", "Apple M3 Pro", false),
+            HardwareTier::AppleSilicon
+        );
+        assert_eq!(
+            classify_macos_hardware_tier("aarch64", "Apple M1", false),
+            HardwareTier::AppleSilicon
+        );
+        assert_eq!(
+            classify_macos_hardware_tier("x86_64", "Apple M2", true),
+            HardwareTier::AppleSilicon
+        );
     }
 }

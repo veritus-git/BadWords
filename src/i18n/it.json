@@ -452,12 +452,10 @@
   "btn_rename": "Rinomina",
   "hint_fmt_edl_audio_warning": "DaVinci Resolve non supporta l'importazione di CMX 3600 EDL per progetti solo audio (richiede traccia video). Per i file audio (.wav), usa FCP 7 XML (.xml) o OpenTimelineIO (.otio)!",
   "lbl_mouse_lmb_mode": "Tasto sinistro del mouse (LMB)",
-  "lbl_mouse_rmb_mode": "Tasto destro del mouse (RMB)",
   "opt_mouse_box": "Selezione a rettangolo (area)",
   "opt_mouse_brush": "Pennello di marcatura",
   "opt_mouse_none": "Disabilitato",
   "tt_mouse_lmb_mode": "Comportamento del tasto sinistro. La selezione a rettangolo consente di trascinare un riquadro in stile desktop sulle parole.",
-  "tt_mouse_rmb_mode": "Comportamento del tasto destro. Il pennello evidenzia le parole continuamente al passaggio del cursore.",
   "lbl_resolve_render_timeline_proxy": "Genera proxy anteprima video timeline DaVinci",
   "tt_resolve_render_timeline_proxy": "Quando vengono rilevati tagli complessi, b-roll, titoli o transizioni sulla timeline DaVinci, viene renderizzato un proxy leggero a 360p in background dopo Whisper.",
   "status_rendering_resolve_proxy": "Rendering anteprima video timeline DaVinci...",
@@ -656,7 +654,7 @@
   "ctx_unlock_boundary": "Sblocca limite",
   "ctx_reset_word_timing": "Ripristina valore BadWords",
   "ctx_zoom_fit": "Adatta timeline (Shift+Z)",
-  "sec_sc_timeline": "Timeline (DaVinci Resolve)",
+  "sec_sc_timeline": "Linea temporale (DaVinci Resolve)",
   "shortcut_timeline_zoom_in": "Ingrandisci timeline",
   "shortcut_timeline_zoom_out": "Riduci timeline",
   "shortcut_timeline_zoom_fit": "Adatta timeline",
@@ -697,5 +695,10 @@
   "banner_ai_cpu_only_warning": "La modalità CPU mantiene tutta la precisione di Large v3, ma la trascrizione è molto più lenta e sconsigliata per registrazioni lunghe. Per elaborare più velocemente su CPU, puoi scegliere manualmente un modello più leggero sopra (es. Small o Medium).",
   "status_downloading_cpu_fallback_model": "Download del modello CPU di riserva...",
   "status_model_downloaded_local": "Scaricato localmente",
-  "status_model_needs_download": "Richiede una connessione Internet per il download alla prossima analisi (~{size})"
+  "status_model_needs_download": "Richiede una connessione Internet per il download alla prossima analisi (~{size})",
+  "lbl_update_include_beta": "Avvisami anche delle versioni beta",
+  "tt_update_include_beta": "Controlla anche le versioni preliminari (es. -beta) oltre a quelle stabili. Se usi già una versione beta, gli aggiornamenti beta vengono controllati automaticamente.",
+  "update_notify_beta_sub": "È disponibile una nuova versione di test (BETA) di BadWords!",
+  "update_beta_warning": "Attenzione: questa è una build BETA preliminare per i test. Per il lavoro quotidiano in produzione, resta sull'ultima versione stabile.",
+  "update_view_release_notes_gh": "Vedi le note di rilascio su GitHub"
 }

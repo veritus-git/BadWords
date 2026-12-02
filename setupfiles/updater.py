@@ -244,11 +244,41 @@ def _pyside6_pkg_spec(sys_plat=None, darwin_release=None, mac_ver=None) -> str:
     return "PySide6"
 
 
+def is_apple_silicon_host(sys_plat=None, machine=None, check_rosetta=True) -> bool:
+    """True only on Apple Silicon Macs (arm64/aarch64 or Rosetta 2), False on Intel Mac x86_64."""
+    plat_v = (sys.platform if sys_plat is None else str(sys_plat)).lower()
+    if plat_v != "darwin":
+        return False
+    import platform as _plat
+    mach = (machine if machine is not None else _plat.machine()).strip().lower()
+    if mach in ("arm64", "aarch64"):
+        return True
+    if check_rosetta and machine is None and sys_plat is None:
+        try:
+            r = subprocess.run(
+                ["sysctl", "-n", "sysctl.proc_translated"],
+                capture_output=True, text=True, timeout=2, **_sp_hidden_kwargs()
+            )
+            if r.returncode == 0 and r.stdout.strip() == "1":
+                return True
+        except Exception:
+            pass
+        try:
+            r2 = subprocess.run(
+                ["sysctl", "-n", "machdep.cpu.brand_string"],
+                capture_output=True, text=True, timeout=2, **_sp_hidden_kwargs()
+            )
+            if r2.returncode == 0 and "apple" in (r2.stdout or "").lower():
+                return True
+        except Exception:
+            pass
+    return False
+
+
 def _probe_venv_imports(venv_py: str, include_nvidia: bool = False, include_faster_whisper: bool = None) -> dict:
     """Probes live importability of core packages in venv without failing on headless Linux."""
     if include_faster_whisper is None:
-        import platform as _plat
-        _is_arm_mac = (sys.platform == "darwin" and _plat.machine().lower() in ("arm64", "aarch64"))
+        _is_arm_mac = is_apple_silicon_host()
         include_faster_whisper = bool(include_nvidia or not _is_arm_mac)
     env = os.environ.copy()
     env.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -297,8 +327,7 @@ def _resolve_updater_packages(
       - AppleSilicon: upgrade core (MLX upgraded separately); remove faster-whisper/ctranslate2/av/nvidia-*
     """
     if is_apple_silicon is None:
-        import platform as _plat
-        is_apple_silicon = (sys.platform == "darwin" and _plat.machine().lower() in ("arm64", "aarch64"))
+        is_apple_silicon = is_apple_silicon_host()
 
     upgrade = ["numpy", "onnxruntime", "anyascii", "num2words", "huggingface_hub", "pypdf", "certifi"]
     remove = []
@@ -520,37 +549,68 @@ def fetch_json(url, timeout=10):
     with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
+def is_prerelease_tag(tag) -> bool:
+    """Returns True when tag carries a prerelease suffix (-beta, -alpha, -rc, -pre, -dev)."""
+    clean = str(tag or "").strip().lstrip("vV")
+    if "-" not in clean:
+        return False
+    suffix = clean.split("-", 1)[1].strip().lower()
+    if not suffix:
+        return False
+    return (
+        suffix.startswith(("beta", "alpha", "rc", "pre", "dev"))
+        or "beta" in suffix
+        or "alpha" in suffix
+        or "rc" in suffix
+    )
+
+
 def parse_version(tag):
+    """
+    Parses a version tag into a comparable SemVer tuple so:
+      4.1.2 < 4.2.0-alpha < 4.2.0-beta < 4.2.0-beta.2 < 4.2.0-rc.1 < 4.2.0
+    """
     if not tag:
-        return (0, 0, 0)
-    tag = str(tag).strip().lstrip('v').lstrip('V')
-    try:
-        parts = [int(x) for x in tag.split('.') if x.isdigit()]
-        while len(parts) < 3:
-            parts.append(0)
-        return tuple(parts[:3])
-    except Exception:
-        return (0, 0, 0)
+        return (0, 0, 0, 0, ())
+    clean = str(tag).strip().lstrip("vV")
+    if not clean:
+        return (0, 0, 0, 0, ())
+    m = re.match(r"^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:[-_.+]?([A-Za-z0-9._-]+))?$", clean)
+    if not m:
+        return (0, 0, 0, 0, ())
+    nums = (int(m.group(1)), int(m.group(2) or 0), int(m.group(3) or 0))
+    pre_raw = (m.group(4) or "").strip()
+    if not pre_raw:
+        return nums + (1, ())
+    stage_rank = {
+        "dev": "0dev",
+        "a": "1alpha",
+        "alpha": "1alpha",
+        "b": "2beta",
+        "beta": "2beta",
+        "pre": "3pre",
+        "rc": "4rc",
+    }
+    tokens = []
+    for tok in re.findall(r"\d+|[a-z]+", pre_raw.lower()):
+        if tok.isdigit():
+            tokens.append((0, int(tok), ""))
+        else:
+            tokens.append((1, 0, stage_rank.get(tok, f"5{tok}")))
+    return nums + (0, tuple(tokens))
+
 
 def parse_tag_tuple(t):
     """
-    Parses a git tag into a comparable tuple (major, minor, patch, clean_priority).
-    Clean releases (e.g. '4.0.0') get priority over suffixed tags (e.g. '4.0.0-clean-arch').
+    Parses a git tag into a comparable tuple ordering pre-releases cleanly below stable releases.
     """
     if not t:
-        return (0, 0, 0, -10)
-    clean = re.sub(r"^[vV]", "", str(t).strip())
-    m = re.match(r"^(\d+)\.(\d+)(?:\.(\d+))?", clean)
-    if m:
-        maj = int(m.group(1))
-        min_ = int(m.group(2))
-        patch = int(m.group(3)) if m.group(3) else 0
-        has_suffix = 0 if re.match(r"^\d+\.\d+(?:\.\d+)?$", clean) else -1
-        return (maj, min_, patch, has_suffix)
-    return (0, 0, 0, -10)
+        return (0, 0, 0, -10, ())
+    return parse_version(t)
+
 
 def get_latest_release():
-    # 1. Try GitHub
+    # 1. Try GitHub (latest stable release)
     try:
         data = fetch_json("https://api.github.com/repos/veritus-git/BadWords/releases/latest")
         tag = data.get("tag_name", "").strip()
@@ -560,14 +620,21 @@ def get_latest_release():
     except Exception as e:
         warn(f"GitHub API failed: {e}")
 
-    # 2. Try GitLab fallback
+    # 2. Try GitLab fallback (prefer latest stable release, skip -beta/-alpha/-rc)
     try:
         data = fetch_json("https://gitlab.com/api/v4/projects/badwords%2FBadWords/releases")
+        tag = ""
         if isinstance(data, list) and data:
-            tag = data[0].get("tag_name", "").strip()
+            stable = [
+                rel for rel in data
+                if isinstance(rel, dict) and rel.get("tag_name") and not is_prerelease_tag(rel.get("tag_name"))
+            ]
+            chosen = max(stable, key=lambda rel: parse_version(rel.get("tag_name")), default=None) if stable else data[0]
+            if isinstance(chosen, dict):
+                tag = str(chosen.get("tag_name", "")).strip()
         elif isinstance(data, dict):
-            tag = data.get("tag_name", "").strip()
-        
+            tag = str(data.get("tag_name", "")).strip()
+
         if tag:
             zip_url = f"https://gitlab.com/badwords/BadWords/-/archive/{tag}/BadWords-{tag}.zip"
             return tag, zip_url, "GitLab"
@@ -576,16 +643,22 @@ def get_latest_release():
 
     return None, None, None
 
-def get_latest_tag():
+
+def get_latest_tag(include_beta: bool = False):
     """
     Specifically queries git tags from GitHub API (with GitLab fallback).
-    Selects the highest semver tag and returns (tag, zip_url, source_name).
+    Selects the highest semver tag (skipping prereleases unless include_beta=True)
+    and returns (tag, zip_url, source_name).
     """
     # 1. GitHub tags
     try:
         data = fetch_json("https://api.github.com/repos/veritus-git/BadWords/tags")
         if isinstance(data, list) and data:
             valid_tags = [t.get("name", "").strip() for t in data if t.get("name")]
+            if not include_beta:
+                stable_tags = [t for t in valid_tags if not is_prerelease_tag(t)]
+                if stable_tags:
+                    valid_tags = stable_tags
             if valid_tags:
                 sorted_tags = sorted(valid_tags, key=parse_tag_tuple, reverse=True)
                 tag = sorted_tags[0]
@@ -599,6 +672,10 @@ def get_latest_tag():
         data = fetch_json("https://gitlab.com/api/v4/projects/badwords%2FBadWords/repository/tags")
         if isinstance(data, list) and data:
             valid_tags = [t.get("name", "").strip() for t in data if t.get("name")]
+            if not include_beta:
+                stable_tags = [t for t in valid_tags if not is_prerelease_tag(t)]
+                if stable_tags:
+                    valid_tags = stable_tags
             if valid_tags:
                 sorted_tags = sorted(valid_tags, key=parse_tag_tuple, reverse=True)
                 tag = sorted_tags[0]
@@ -1469,11 +1546,12 @@ def main():
 
     info(f"Target installation directory: {install_dir}")
 
-    # 1. Updater self-upgrade check (TAGS, not releases)
+    # 1. Updater self-upgrade check (TAGS, not releases; matches target channel)
+    req_ver = getattr(args, "version", "") or ""
     should_self_upgrade = not is_no_self_upgrade_configured(install_dir, getattr(args, 'no_self_upgrade', False))
     if should_self_upgrade:
         info("Checking latest git tag from repository for updater self-upgrade...")
-        tag, _, source_repo = get_latest_tag()
+        tag, _, source_repo = get_latest_tag(include_beta=is_prerelease_tag(req_ver))
         if tag:
             self_upgrade_if_needed(tag, install_dir=install_dir)
             sync_auxiliary_files(tag, install_dir)
@@ -1671,8 +1749,7 @@ def main():
             venv_py = os.path.join(venv_dir, "bin", "python")
         venv_pip = os.path.join(venv_dir, "bin", "pip")
 
-    import platform as _plat
-    is_apple_silicon = (sys.platform == "darwin" and _plat.machine().lower() in ("arm64", "aarch64"))
+    is_apple_silicon = is_apple_silicon_host()
     has_nvidia_cuda = is_nvidia_cuda_capable()
     include_fw = bool(has_nvidia_cuda or not is_apple_silicon)
 

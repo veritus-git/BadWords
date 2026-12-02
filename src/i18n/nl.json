@@ -452,12 +452,10 @@
   "btn_rename": "Naam wijzigen",
   "hint_fmt_edl_audio_warning": "DaVinci Resolve ondersteunt het importeren van CMX 3600 EDL voor pure audioprojecten niet (videotrack vereist). Gebruik voor audiobestanden (.wav) FCP 7 XML (.xml) of OpenTimelineIO (.otio)!",
   "lbl_mouse_lmb_mode": "Linkermuisknop (LMB)",
-  "lbl_mouse_rmb_mode": "Rechtermuisknop (RMB)",
   "opt_mouse_box": "Kaderselectie (gebied)",
   "opt_mouse_brush": "Penseelmarkering",
   "opt_mouse_none": "Uitgeschakeld",
   "tt_mouse_lmb_mode": "Gedrag van de linkermuisknop. Met kaderselectie kunt u een selectievak zoals op het bureaublad over woorden slepen.",
-  "tt_mouse_rmb_mode": "Gedrag van de rechtermuisknop. Met penseelmarkering kleurt u woorden continu in terwijl u eroverheen sleept.",
   "lbl_resolve_render_timeline_proxy": "Genereer DaVinci tijdlijn videovoorbeeld proxy",
   "tt_resolve_render_timeline_proxy": "Wanneer complexe videobewerkingen, b-roll, titels of overgangen worden gedetecteerd, wordt na Whisper op de achtergrond een lichte 360p-proxy gerenderd.",
   "status_rendering_resolve_proxy": "DaVinci tijdlijn videovoorbeeld renderen...",
@@ -697,5 +695,10 @@
   "banner_ai_cpu_only_warning": "CPU-modus behoudt de volledige nauwkeurigheid van Large v3, maar transcriptie is aanzienlijk trager en niet aanbevolen voor lange opnamen. Voor snellere verwerking op CPU kun je hierboven handmatig een lichter model kiezen (bijv. Small of Medium).",
   "status_downloading_cpu_fallback_model": "Reserve CPU-model downloaden...",
   "status_model_downloaded_local": "Lokaal gedownload",
-  "status_model_needs_download": "Vereist een internetverbinding om bij de volgende analyse te downloaden (~{size})"
+  "status_model_needs_download": "Vereist een internetverbinding om bij de volgende analyse te downloaden (~{size})",
+  "lbl_update_include_beta": "Meld me ook bètaversies",
+  "tt_update_include_beta": "Controleer naast stabiele versies ook op voorlopige testversies (zoals -beta). Als je al een bètaversie gebruikt, worden bèta-updates automatisch gecontroleerd.",
+  "update_notify_beta_sub": "Er is een nieuwe testversie (BETA) van BadWords beschikbaar!",
+  "update_beta_warning": "Waarschuwing: dit is een voorlopige BETA-versie voor tests. Blijf voor dagelijks productiewerk op de nieuwste stabiele versie.",
+  "update_view_release_notes_gh": "Bekijk release-opmerkingen op GitHub"
 }

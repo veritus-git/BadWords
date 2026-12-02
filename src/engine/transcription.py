@@ -839,8 +839,8 @@ except Exception as e:
     # ── Apple Silicon GPU engine (mlx-whisper) ───────────────────────────────
 
     def mlx_available(self) -> bool:
-        """True on Apple Silicon (native, not Rosetta) when mlx + mlx-whisper are installed in libs."""
-        if not self.os_doc.is_mac or platform.machine() != "arm64":
+        """True on Apple Silicon (arm64) when mlx + mlx-whisper are installed in libs; False on Intel Mac x86_64."""
+        if not self.os_doc.is_mac or platform.machine().lower() not in ("arm64", "aarch64"):
             return False
         try:
             import importlib.util

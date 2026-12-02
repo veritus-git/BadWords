@@ -197,7 +197,6 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         'view_mode':          'segmented',
         'offset':             0.133,
         'pad':                0.0,
-        'snap_max':           0.25,
         'editor_font_family': config.UI_FONT_NAME,
         'editor_font_size':   12,
         'editor_line_height': 7,
@@ -1691,6 +1690,18 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             keywords_en="auto update startup silent", show_revert=False,
         )
 
+        self.tgl_update_include_beta = ToggleSwitch()
+        self.tgl_update_include_beta.setChecked(
+            bool(prefs.get('update_include_beta', False)),
+            animated=False,
+        )
+        self._row_update_include_beta = self._add_card_row(
+            ver_card, "lbl_update_include_beta", self.tgl_update_include_beta,
+            False, lambda v: self.tgl_update_include_beta.setChecked(v, animated=True),
+            info_key="tt_update_include_beta", is_advanced=False, tab_key="tab_general",
+            keywords_en="beta prerelease pre-release preview update channel", show_revert=False,
+        )
+
         self._upd_dim_anim = QVariantAnimation(self)
         self._upd_dim_anim.setDuration(220)
         self._upd_dim_anim.setEasingCurve(QEasingCurve.InOutCubic)
@@ -1741,7 +1752,10 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                     self._btn_ver_update.hide()
                     return
 
-                self._lbl_ver_status.setText(f"{self.txt('lbl_ver_update_avail')} {latest_ver}")
+                from gui.dialogs.update_dialog import is_prerelease_version
+                is_pre = bool(getattr(getattr(self, '_settings_ver_thread', None), 'latest_is_prerelease', False)) or is_prerelease_version(latest_ver)
+                ver_tag_txt = f"{latest_ver} [BETA]" if is_pre else f"{latest_ver}"
+                self._lbl_ver_status.setText(f"{self.txt('lbl_ver_update_avail')} {ver_tag_txt}")
                 self._lbl_ver_status.setStyleSheet(f"color: #f4a641; font-size: {config.FS_PX(9)}px; background: transparent;")
                 self._btn_ver_update.show()
             except RuntimeError:
@@ -1833,6 +1847,8 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                         cmd = [venv_py, tmp]
                         if install_dir:
                             cmd.extend(['--install-dir', install_dir])
+                        if latest_ver and str(latest_ver).strip():
+                            cmd.extend(['--version', str(latest_ver).strip()])
                         sp_kwargs = _card_engine.os_doc.get_subprocess_kwargs() if hasattr(_card_engine, 'os_doc') else {}
                         if not sp_kwargs and is_win:
                             sp_kwargs['creationflags'] = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
@@ -1891,7 +1907,8 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             self._btn_ver_check.setEnabled(False)
             self._lbl_ver_status.setText(self.txt("lbl_ver_checking"))
             self._lbl_ver_status.setStyleSheet(f"color: #888888; font-size: {config.FS_PX(9)}px; background: transparent;")
-            _thr = UpdateCheckThread(config.VERSION, parent=None)
+            include_beta = self.tgl_update_include_beta.isChecked() if hasattr(self, 'tgl_update_include_beta') else False
+            _thr = UpdateCheckThread(config.VERSION, include_beta=include_beta, parent=None)
             _thr.update_available.connect(_on_update_known_for_card)
             _thr.finished.connect(_on_check_done_for_card)
             _thr.finished.connect(_thr.deleteLater)
@@ -1900,6 +1917,13 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
 
         self._run_ver_check = _run_ver_check
         self._btn_ver_check.clicked.connect(lambda _c=False: _run_ver_check(force_refresh=True))
+        self.tgl_update_include_beta.toggled.connect(
+            lambda _c=False: (
+                _run_ver_check(force_refresh=True)
+                if (self.isVisible() and self.tgl_auto_check_updates.isChecked())
+                else None
+            )
+        )
 
         def _sync_ver_card_state(auto_enabled: bool):
             mw = self._get_main_window()
@@ -5031,7 +5055,6 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             'auto_crash_report':  self._safe_get('chk_auto_crash_report', crash_fallback, 'isChecked'),
             'view_mode':          view_mode,
             'mouse_lmb_mode':     lmb_mode,
-            'mouse_rmb_mode':     'context_menu',
             'editor_font_family': self._safe_get('combo_font', old_prefs.get('editor_font_family', config.UI_FONT_NAME), 'currentText'),
             'editor_font_size':   self._safe_get('spin_fsize', old_prefs.get('editor_font_size', 12), 'value'),
             'editor_line_height': self._safe_get('spin_lheight', old_prefs.get('editor_line_height', 7), 'value'),
@@ -5048,6 +5071,7 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             'show_panel_headers':   self._safe_get('tgl_show_panel_headers', old_prefs.get('show_panel_headers', True), 'isChecked'),
             'auto_check_updates':      self._safe_get('tgl_auto_check_updates', old_prefs.get('auto_check_updates', True), 'isChecked'),
             'auto_update_on_start':   self._safe_get('tgl_auto_update_on_start', old_prefs.get('auto_update_on_start', False), 'isChecked'),
+            'update_include_beta':    self._safe_get('tgl_update_include_beta', old_prefs.get('update_include_beta', False), 'isChecked'),
             'always_on_top':          self._safe_get('chk_ontop', old_prefs.get('always_on_top', False), 'isChecked'),
             'model':                  (self.dropdown_model.property("model_key") if hasattr(self, 'dropdown_model') and self.dropdown_model else None) or self._normalize_model_key(old_prefs.get('model', 'large-v3')),
             'model_manually_selected': bool(getattr(self, '_model_manually_selected', old_prefs.get('model_manually_selected', False))),
@@ -5224,6 +5248,7 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         auto_chk = bool(_g('auto_check_updates', True))
         self._safe_set('tgl_auto_check_updates', auto_chk, 'setChecked')
         self._safe_set('tgl_auto_update_on_start', bool(_g('auto_update_on_start', False)) if auto_chk else False, 'setChecked')
+        self._safe_set('tgl_update_include_beta', bool(_g('update_include_beta', False)), 'setChecked')
         if hasattr(self, '_update_auto_update_availability'):
             self._update_auto_update_availability(auto_chk, animated=False)
         if hasattr(self, '_sync_ver_card_state') and callable(self._sync_ver_card_state):
@@ -5471,6 +5496,7 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                 'show_panel_headers': f"{self.txt('tab_general')}: {self.txt('lbl_show_panel_headers')}",
                 'auto_check_updates': f"{self.txt('tab_general')}: {self.txt('lbl_auto_check_updates')}",
                 'auto_update_on_start': f"{self.txt('tab_general')}: {self.txt('lbl_auto_update_on_start')}",
+                'update_include_beta': f"{self.txt('tab_general')}: {self.txt('lbl_update_include_beta')}",
 
                 'ui_scale_mode': f"{self.txt('tab_appearance')}: {self.txt('lbl_ui_scaling')}",
                 'ui_scale_pct': f"{self.txt('tab_appearance')}: {self.txt('lbl_ui_scaling')}",
@@ -5481,7 +5507,6 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
 
                 'view_mode': f"{self.txt('tab_editor')}: {self.txt('lbl_display_mode')}",
                 'mouse_lmb_mode': f"{self.txt('tab_editor')}: {self.txt('lbl_mouse_lmb_mode')}",
-                'mouse_rmb_mode': f"{self.txt('tab_editor')}: {self.txt('lbl_mouse_rmb_mode')}",
                 'chunk_max_words': f"{self.txt('tab_editor')}: {self.txt('lbl_chunk_max_words')}",
                 'chunk_lookahead': f"{self.txt('tab_editor')}: {self.txt('lbl_chunk_lookahead')}",
                 'chunk_min_chars': f"{self.txt('tab_editor')}: {self.txt('lbl_chunk_min_chars')}",

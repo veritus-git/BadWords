@@ -201,6 +201,8 @@ def load_preferences() -> dict:
                     d = json.load(f)
                 if isinstance(d, dict):
                     merged.update(d)
+        for legacy_key in ("snap_max", "mouse_rmb_mode"):
+            merged.pop(legacy_key, None)
         return merged
     except Exception:
         return {}
@@ -518,7 +520,7 @@ class OSDoctor:
                     loaded["editor_font_family"] = new_font
                     needs_save = True
 
-            for cal_key, cal_val in (("offset", 0.133), ("pad", 0.0), ("snap_max", 0.25)):
+            for cal_key, cal_val in (("offset", 0.133), ("pad", 0.0)):
                 if loaded.get(cal_key) != cal_val:
                     loaded[cal_key] = cal_val
                     needs_save = True
@@ -534,7 +536,8 @@ class OSDoctor:
             needs_save = True
 
         # Remove lingering user-consent keys from settings if present (they belong exclusively in user.json)
-        for key_to_remove in ("telemetry_opt_in", "telemetry_geo", "auto_crash_report"):
+        # Also purge legacy snap_max and mouse_rmb_mode keys removed in S6B.
+        for key_to_remove in ("telemetry_opt_in", "telemetry_geo", "auto_crash_report", "snap_max", "mouse_rmb_mode"):
             if key_to_remove in loaded:
                 loaded.pop(key_to_remove, None)
                 needs_save = True

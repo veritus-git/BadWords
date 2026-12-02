@@ -452,12 +452,10 @@
   "btn_rename": "更改名称",
   "hint_fmt_edl_audio_warning": "DaVinci Resolve 不支持仅包含音频（无视频轨道）的项目的 CMX 3600 EDL 导入。对于音频文件 (.wav)，请使用 FCP 7 XML (.xml) 或 OpenTimelineIO (.otio)！",
   "lbl_mouse_lmb_mode": "鼠标左键 (LMB)",
-  "lbl_mouse_rmb_mode": "鼠标右键 (RMB)",
   "opt_mouse_box": "框选模式 (区域选择)",
   "opt_mouse_brush": "画笔涂抹模式",
   "opt_mouse_none": "已禁用",
   "tt_mouse_lmb_mode": "左键在转录画布中的行为。框选模式允许像在Windows桌面一样拖动矩形框选择单词。",
-  "tt_mouse_rmb_mode": "右键在转录画布中的行为。画笔涂抹模式可在光标滑过单词时连续进行标记。",
   "lbl_resolve_render_timeline_proxy": "渲染达芬奇时间线视频预览代理",
   "tt_resolve_render_timeline_proxy": "当在达芬奇时间线上检测到复杂剪辑、空镜、字幕或转场时，Whisper 完成后会在后台渲染轻量级 360p 代理，以真实还原时间线画面。",
   "status_rendering_resolve_proxy": "正在渲染达芬奇时间线视频预览...",
@@ -697,5 +695,10 @@
   "banner_ai_cpu_only_warning": "CPU 模式可保留 Large v3 的完整准确度，但转录速度明显较慢，不建议用于长录音。如需在 CPU 上更快处理，可在上方手动选择较轻量的模型（例如 Small 或 Medium）。",
   "status_downloading_cpu_fallback_model": "正在下载备用 CPU 模型...",
   "status_model_downloaded_local": "已在本地下载",
-  "status_model_needs_download": "下次分析时需要互联网连接以下载 (~{size})"
+  "status_model_needs_download": "下次分析时需要互联网连接以下载 (~{size})",
+  "lbl_update_include_beta": "同时通知测试版 (Beta)",
+  "tt_update_include_beta": "除稳定版外，也检查预发布测试版本（例如 -beta）。如果当前正在运行测试版，系统会自动检查测试版更新。",
+  "update_notify_beta_sub": "BadWords 有新的测试版 (BETA) 可供下载！",
+  "update_beta_warning": "注意：这是用于测试新修复与功能的预发布 BETA 版本。如需日常稳定剪辑，请保留在最新稳定版。",
+  "update_view_release_notes_gh": "在 GitHub 上查看更新日志"
 }

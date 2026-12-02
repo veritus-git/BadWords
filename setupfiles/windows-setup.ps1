@@ -11,6 +11,7 @@ $ErrorActionPreference = "Continue"
 $RepoOwner        = "veritus-git"
 $RepoName         = "BadWords"
 $Tag              = if ($env:BADWORDS_TAG) { $env:BADWORDS_TAG } else { "latest" }
+$ResolvedTag      = ""
 $BinName          = "badwords-setup-windows.exe"
 $INSTALLER_URL    = "https://raw.githubusercontent.com/$RepoOwner/$RepoName/main/setupfiles/setup.py"
 $INSTALLER_URL_FB = "https://gitlab.com/badwords/BadWords/-/raw/main/setupfiles/setup.py"
@@ -114,9 +115,10 @@ function Invoke-PythonFallback($ReasonText = "") {
         New-Item -ItemType Directory -Path $PkgDir -Force | Out-Null
         & $EmbedPyExe -m pip install rich --target $PkgDir --quiet 2>$null | Out-Null
 
-        # 3. Download setup.py to temp
+        # 3. Download setup.py to temp (matching target release tag, never blindly main)
         $SetupPy = Join-Path $BW_TMP "setup.py"
         $downloaded = $false
+        $SetupTargetTag = ""
 
         if ($LocalSetup -and (Test-Path $LocalSetup)) {
             Copy-Item -Path $LocalSetup -Destination $SetupPy -Force
@@ -124,16 +126,53 @@ function Invoke-PythonFallback($ReasonText = "") {
         }
 
         if (-not $downloaded) {
-            try {
-                Invoke-WebRequest -Uri $INSTALLER_URL -OutFile $SetupPy -UseBasicParsing -ErrorAction Stop
-                if (Test-Path $SetupPy) { $downloaded = $true }
-            } catch {}
-        }
-        if (-not $downloaded) {
-            try {
-                Invoke-WebRequest -Uri $INSTALLER_URL_FB -OutFile $SetupPy -UseBasicParsing -ErrorAction Stop
-                if (Test-Path $SetupPy) { $downloaded = $true }
-            } catch {}
+            $SetupRefs = @()
+            if ($Tag -ne "latest") {
+                $SetupTargetTag = $Tag
+                $CleanTag = $Tag.TrimStart("v", "V")
+                $SetupRefs += $Tag
+                if ($SetupRefs -notcontains $CleanTag) { $SetupRefs += $CleanTag }
+                if ($SetupRefs -notcontains "v$CleanTag") { $SetupRefs += "v$CleanTag" }
+            } else {
+                if ($ResolvedTag) {
+                    $SetupTargetTag = $ResolvedTag
+                } else {
+                    try {
+                        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+                        $LatestRel = Invoke-RestMethod -Uri "https://api.github.com/repos/$RepoOwner/$RepoName/releases/latest" -UseBasicParsing -Headers @{"User-Agent"="BadWords-Bootstrapper"} -ErrorAction Stop
+                        if ($LatestRel -and $LatestRel.tag_name -and -not $LatestRel.prerelease) {
+                            $SetupTargetTag = $LatestRel.tag_name
+                        }
+                    } catch {
+                        try {
+                            $AllRel = Invoke-RestMethod -Uri "https://api.github.com/repos/$RepoOwner/$RepoName/releases" -UseBasicParsing -Headers @{"User-Agent"="BadWords-Bootstrapper"} -ErrorAction Stop
+                            $StableRel = $AllRel | Where-Object { -not $_.draft -and -not $_.prerelease } | Select-Object -First 1
+                            if ($StableRel -and $StableRel.tag_name) {
+                                $SetupTargetTag = $StableRel.tag_name
+                            }
+                        } catch {}
+                    }
+                }
+                if ($SetupTargetTag) {
+                    $SetupRefs += $SetupTargetTag
+                }
+            }
+            $SetupRefs += "main"
+
+            foreach ($ref in $SetupRefs) {
+                $ghUrl = "https://raw.githubusercontent.com/$RepoOwner/$RepoName/$ref/setupfiles/setup.py"
+                $glUrl = "https://gitlab.com/badwords/BadWords/-/raw/$ref/setupfiles/setup.py"
+                foreach ($candUrl in @($ghUrl, $glUrl)) {
+                    try {
+                        Invoke-WebRequest -Uri $candUrl -OutFile $SetupPy -UseBasicParsing -ErrorAction Stop
+                        if (Test-Path $SetupPy) {
+                            $downloaded = $true
+                            break
+                        }
+                    } catch {}
+                }
+                if ($downloaded) { break }
+            }
         }
 
         if (-not $downloaded) {
@@ -144,6 +183,9 @@ function Invoke-PythonFallback($ReasonText = "") {
         # 4. Launch setup.py in CMD / Windows Terminal
         Write-Host "Launching BadWords Rich Setup..." -ForegroundColor Green
         $PyArg = "`"$SetupPy`" --platform windows --bootstrap-python `"$EmbedPyExe`""
+        if ($SetupTargetTag) {
+            $PyArg += " --version `"$SetupTargetTag`""
+        }
         if ($LocalRepo -and (Test-Path $LocalSetup)) {
             $PyArg += " --local-repo `"$LocalRepo`""
         }
@@ -286,12 +328,26 @@ try {
     try {
         $ApiUrl = "https://api.github.com/repos/$RepoOwner/$RepoName/releases"
         $Releases = Invoke-RestMethod -Uri $ApiUrl -UseBasicParsing -Headers @{"User-Agent"="BadWords-Bootstrapper"}
-        $Asset = $Releases | ForEach-Object { $_.assets } | Where-Object { $_.name -like "*windows*.exe" -or $_.name -eq $BinName } | Select-Object -First 1
+        $Eligible = if ($Tag -eq "latest") {
+            $Releases | Where-Object { -not $_.draft -and -not $_.prerelease }
+        } else {
+            $CleanTag = $Tag.TrimStart("v", "V")
+            $Releases | Where-Object { -not $_.draft -and ($_.tag_name -eq $Tag -or $_.tag_name -eq $CleanTag -or $_.tag_name -eq "v$CleanTag") }
+        }
+        $SelectedRelease = $Eligible | Select-Object -First 1
+        if ($SelectedRelease -and $SelectedRelease.tag_name) {
+            $ResolvedTag = $SelectedRelease.tag_name
+        }
+        $Asset = if ($SelectedRelease) {
+            $SelectedRelease.assets | Where-Object { $_.name -eq $BinName -or $_.name -like "*windows*.exe" } | Select-Object -First 1
+        } else { $null }
         if ($Asset) {
             Invoke-WebRequest -Uri $Asset.browser_download_url -OutFile $TargetExe -UseBasicParsing
             $Downloaded = $true
         }
-        $LauncherAsset = $Releases | ForEach-Object { $_.assets } | Where-Object { $_.name -eq "BadWords.exe" } | Select-Object -First 1
+        $LauncherAsset = if ($SelectedRelease) {
+            $SelectedRelease.assets | Where-Object { $_.name -eq "BadWords.exe" } | Select-Object -First 1
+        } else { $null }
         if ($LauncherAsset) {
             $TargetLauncher = Join-Path $CacheDir "BadWords.exe"
             Invoke-WebRequest -Uri $LauncherAsset.browser_download_url -OutFile $TargetLauncher -UseBasicParsing -ErrorAction SilentlyContinue

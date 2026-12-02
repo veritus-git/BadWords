@@ -407,6 +407,7 @@ struct VersionItem {
     badge: Option<String>,
     is_local: bool,
     is_latest: bool,
+    is_prerelease: bool,
     is_installed: bool,
     is_disabled: bool,
     disabled_reason: Option<String>,
@@ -440,6 +441,7 @@ struct InstallerApp {
     branch_fetching: bool,
     selected_version: Option<String>,
     versions: Vec<String>,
+    versions_meta: Vec<engine::ReleaseVersion>,
     version_items: Vec<VersionItem>,
     version_selected_index: usize,
     version_fetching: bool,
@@ -519,6 +521,7 @@ impl InstallerApp {
             branch_fetching: false,
             selected_version: None,
             versions: vec![],
+            versions_meta: vec![],
             version_items: vec![],
             version_selected_index: 0,
             version_fetching: true,
@@ -539,10 +542,11 @@ impl InstallerApp {
 
         let tx_v = app.tx.clone();
         std::thread::spawn(move || {
-            let list = engine::fetch_git_versions();
+            let releases = engine::fetch_git_releases();
+            let tags: Vec<String> = releases.iter().map(|r| r.tag_name.clone()).collect();
             let _ = tx_v.send(IpcEvent {
                 event: "versions_loaded".to_string(),
-                data: serde_json::json!({ "versions": list }),
+                data: serde_json::json!({ "versions": tags, "releases": releases }),
             });
         });
 
@@ -589,6 +593,17 @@ impl InstallerApp {
     }
 
     fn update_version_items(&mut self, raw_releases: &[String]) {
+        let meta: Vec<engine::ReleaseVersion> = raw_releases
+            .iter()
+            .map(|tag| engine::ReleaseVersion {
+                tag_name: tag.clone(),
+                is_prerelease: engine::is_prerelease_tag(tag),
+            })
+            .collect();
+        self.update_version_items_with_meta(&meta);
+    }
+
+    fn update_version_items_with_meta(&mut self, raw_releases: &[engine::ReleaseVersion]) {
         let prev_selected_id = self.version_items.get(self.version_selected_index).map(|it| it.id.clone());
         let mut items = Vec::new();
         let local_repo = engine::find_local_repo();
@@ -615,14 +630,16 @@ impl InstallerApp {
                 badge,
                 is_local: true,
                 is_latest: false,
+                is_prerelease: false,
                 is_installed: is_inst,
                 is_disabled: false,
                 disabled_reason: None,
             });
         }
 
-        let mut has_seen_first_v4 = false;
-        for tag in raw_releases {
+        let mut has_seen_latest_stable = false;
+        for rel in raw_releases {
+            let tag = &rel.tag_name;
             let clean_tag = tag.trim().trim_start_matches(|c| c == 'v' || c == 'V');
             let is_legacy = if let Some(maj_str) = clean_tag.split('.').next() {
                 maj_str.parse::<u32>().map(|m| m < 4).unwrap_or(false)
@@ -631,9 +648,10 @@ impl InstallerApp {
             };
 
             let is_inst = clean_installed.as_deref() == Some(clean_tag);
-            let is_first = !has_seen_first_v4 && !is_legacy;
-            if is_first {
-                has_seen_first_v4 = true;
+            let is_pre = rel.is_prerelease || engine::is_prerelease_tag(tag);
+            let is_first_stable = !has_seen_latest_stable && !is_legacy && !is_pre;
+            if is_first_stable {
+                has_seen_latest_stable = true;
             }
 
             if is_legacy {
@@ -647,23 +665,38 @@ impl InstallerApp {
                     badge: Some("INSTALLED".to_string()),
                     is_local: false,
                     is_latest: false,
+                    is_prerelease: false,
                     is_installed: true,
                     is_disabled: true,
                     disabled_reason: Some(t.legacy_version_disabled_notice.to_string()),
                 });
             } else {
-                let badge = match (is_first, is_inst) {
-                    (true, true) => Some("LATEST • INSTALLED".to_string()),
-                    (true, false) => Some("LATEST".to_string()),
-                    (false, true) => Some("INSTALLED".to_string()),
-                    (false, false) => None,
+                let badge = if is_pre {
+                    let pre_lbl = if clean_tag.to_ascii_lowercase().contains("beta") {
+                        "BETA"
+                    } else {
+                        "PRERELEASE"
+                    };
+                    if is_inst {
+                        Some(format!("{} • INSTALLED", pre_lbl))
+                    } else {
+                        Some(pre_lbl.to_string())
+                    }
+                } else {
+                    match (is_first_stable, is_inst) {
+                        (true, true) => Some("LATEST • INSTALLED".to_string()),
+                        (true, false) => Some("LATEST".to_string()),
+                        (false, true) => Some("INSTALLED".to_string()),
+                        (false, false) => None,
+                    }
                 };
                 items.push(VersionItem {
                     id: tag.clone(),
                     display_text: tag.clone(),
                     badge,
                     is_local: false,
-                    is_latest: is_first,
+                    is_latest: is_first_stable,
+                    is_prerelease: is_pre,
                     is_installed: is_inst,
                     is_disabled: false,
                     disabled_reason: None,
@@ -687,17 +720,30 @@ impl InstallerApp {
                         badge: Some("INSTALLED".to_string()),
                         is_local: false,
                         is_latest: false,
+                        is_prerelease: false,
                         is_installed: true,
                         is_disabled: true,
                         disabled_reason: Some(t.legacy_version_disabled_notice.to_string()),
                     });
                 } else {
+                    let is_pre = engine::is_prerelease_tag(inst_v);
+                    let badge = if is_pre {
+                        let pre_lbl = if inst_v.to_ascii_lowercase().contains("beta") {
+                            "BETA"
+                        } else {
+                            "PRERELEASE"
+                        };
+                        Some(format!("{} • INSTALLED", pre_lbl))
+                    } else {
+                        Some("INSTALLED".to_string())
+                    };
                     items.push(VersionItem {
                         id: format!("v{}", inst_v),
                         display_text: format!("v{}", inst_v),
-                        badge: Some("INSTALLED".to_string()),
+                        badge,
                         is_local: false,
                         is_latest: false,
+                        is_prerelease: is_pre,
                         is_installed: true,
                         is_disabled: false,
                         disabled_reason: None,
@@ -711,10 +757,22 @@ impl InstallerApp {
             if let Some(pos) = self.version_items.iter().position(|it| it.id == prev_id) {
                 self.version_selected_index = pos;
             } else {
-                self.version_selected_index = self.version_items.iter().position(|it| !it.is_disabled).unwrap_or(0);
+                self.version_selected_index = self
+                    .version_items
+                    .iter()
+                    .position(|it| it.is_latest && !it.is_disabled)
+                    .or_else(|| self.version_items.iter().position(|it| !it.is_disabled && !it.is_prerelease))
+                    .or_else(|| self.version_items.iter().position(|it| !it.is_disabled))
+                    .unwrap_or(0);
             }
         } else {
-            self.version_selected_index = self.version_items.iter().position(|it| !it.is_disabled).unwrap_or(0);
+            self.version_selected_index = self
+                .version_items
+                .iter()
+                .position(|it| it.is_latest && !it.is_disabled)
+                .or_else(|| self.version_items.iter().position(|it| !it.is_disabled && !it.is_prerelease))
+                .or_else(|| self.version_items.iter().position(|it| !it.is_disabled))
+                .unwrap_or(0);
         }
 
         if let Some(curr) = self.version_items.get(self.version_selected_index) {
@@ -784,15 +842,20 @@ impl InstallerApp {
     fn trigger_version_selection(&mut self) {
         self.screen = Screen::SelectVersion;
         self.scroll_to_selected_version = true;
-        self.update_version_items(&self.versions.clone());
+        if !self.versions_meta.is_empty() {
+            self.update_version_items_with_meta(&self.versions_meta.clone());
+        } else {
+            self.update_version_items(&self.versions.clone());
+        }
         if self.version_items.is_empty() {
             self.version_fetching = true;
             let tx_v = self.tx.clone();
             std::thread::spawn(move || {
-                let list = engine::fetch_git_versions();
+                let releases = engine::fetch_git_releases();
+                let tags: Vec<String> = releases.iter().map(|r| r.tag_name.clone()).collect();
                 let _ = tx_v.send(IpcEvent {
                     event: "versions_loaded".to_string(),
-                    data: serde_json::json!({ "versions": list }),
+                    data: serde_json::json!({ "versions": tags, "releases": releases }),
                 });
             });
         }
@@ -1009,7 +1072,13 @@ impl eframe::App for InstallerApp {
                     }
                 }
             } else if event.event == "versions_loaded" {
-                if let Some(arr) = event.data.get("versions").and_then(|v| v.as_array()) {
+                if let Some(arr) = event.data.get("releases").and_then(|v| serde_json::from_value::<Vec<engine::ReleaseVersion>>(v.clone()).ok()) {
+                    self.versions = arr.iter().map(|r| r.tag_name.clone()).collect();
+                    self.versions_meta = arr;
+                    self.update_version_items_with_meta(&self.versions_meta.clone());
+                    self.version_fetching = false;
+                    self.scroll_to_selected_version = true;
+                } else if let Some(arr) = event.data.get("versions").and_then(|v| v.as_array()) {
                     self.versions = arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
                     self.update_version_items(&self.versions.clone());
                     self.version_fetching = false;
@@ -1940,6 +2009,8 @@ impl eframe::App for InstallerApp {
                                                                                         egui::Color32::from_gray(120)
                                                                                     } else if entry.is_installed {
                                                                                         egui::Color32::from_rgb(192, 132, 252)
+                                                                                    } else if entry.is_prerelease {
+                                                                                        egui::Color32::from_rgb(245, 158, 11)
                                                                                     } else if entry.is_local {
                                                                                         egui::Color32::from_rgb(147, 197, 253)
                                                                                     } else {
@@ -3056,5 +3127,43 @@ mod main_tests {
         assert_eq!(legacy_items[0].badge.as_deref(), Some("INSTALLED"));
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_s6b_prerelease_badged_beta_and_latest_selects_stable() {
+        let mut app = InstallerApp::new();
+        app.detected_existing = None;
+        app.version_items.clear();
+        let releases = vec![
+            engine::ReleaseVersion {
+                tag_name: "v4.2.0-beta".to_string(),
+                is_prerelease: true,
+            },
+            engine::ReleaseVersion {
+                tag_name: "v4.1.2".to_string(),
+                is_prerelease: false,
+            },
+            engine::ReleaseVersion {
+                tag_name: "v4.1.1".to_string(),
+                is_prerelease: false,
+            },
+        ];
+        app.update_version_items_with_meta(&releases);
+
+        let beta = app.version_items.iter().find(|it| it.id == "v4.2.0-beta").unwrap();
+        assert!(beta.is_prerelease);
+        assert!(!beta.is_latest);
+        assert_eq!(beta.badge.as_deref(), Some("BETA"));
+
+        let stable = app.version_items.iter().find(|it| it.id == "v4.1.2").unwrap();
+        assert!(!stable.is_prerelease);
+        assert!(stable.is_latest);
+        assert!(
+            stable.badge.as_deref() == Some("LATEST")
+                || stable.badge.as_deref() == Some("LATEST • INSTALLED")
+        );
+
+        let selected = &app.version_items[app.version_selected_index];
+        assert_eq!(selected.id, "v4.1.2", "Default selection must point to newest STABLE release, not beta");
     }
 }

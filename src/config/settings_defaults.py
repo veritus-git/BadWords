@@ -46,7 +46,6 @@ DEFAULT_SETTINGS = {
     "show_panel_headers":   True,
     # ── Mouse marking modes ──────────────────────────────────────────────────
     "mouse_lmb_mode":       "text",         # "text" (Notepad-style text selection / zaznaczanie tekstu), "box", "brush", "none"
-    "mouse_rmb_mode":       "context_menu", # Dedicated to transcript word context menu (2A)
     # ── Chunking ────────────────────────────────────────────────────────────
     "chunk_punct_count":    1,
     "chunk_max_words":      15,
@@ -57,7 +56,6 @@ DEFAULT_SETTINGS = {
     # ── Audio sync & Waveform ───────────────────────────────────────────────
     "offset":               0.133,
     "pad":                  0.0,
-    "snap_max":             0.25,
     "show_word_bounds":     True,
     # ── Silence detection ───────────────────────────────────────────────────
     "silence_min_dur":      0.2,    # Minimum silence duration (seconds) for FFmpeg silencedetect
@@ -156,6 +154,8 @@ DEFAULT_SETTINGS = {
     "auto_check_updates": True,
     # True: silently download and apply updates BEFORE loading BadWords (blocking).
     "auto_update_on_start": False,
+    # False (default): notify only about stable releases unless already running a -beta build.
+    "update_include_beta": False,
     # ── Model Run History ─────────────────────────────────────────────────────
     # Dict mapping model name → True if it was ever successfully run this install.
     # Used to show "first run" hints when loading a model for the first time.

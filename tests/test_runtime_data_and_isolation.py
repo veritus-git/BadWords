@@ -393,7 +393,8 @@ sys.stderr.flush()
         self.assertIsInstance(prefs, dict)
         self.assertIn("gui_lang", prefs)
         self.assertEqual(prefs.get("offset"), 0.133)
-        self.assertEqual(prefs.get("snap_max"), 0.25)
+        self.assertNotIn("snap_max", prefs)
+        self.assertNotIn("mouse_rmb_mode", prefs)
 
 
 if __name__ == "__main__":
