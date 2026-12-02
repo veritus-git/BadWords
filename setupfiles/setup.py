@@ -5,7 +5,7 @@
 # ============================================================
 #  BadWords Installer  —  Cross-Platform GUI (Rich Terminal)
 # ============================================================
-import argparse, hashlib, os, shutil, subprocess, sys, tempfile, threading, time
+import argparse, hashlib, os, re, shutil, subprocess, sys, tempfile, threading, time
 
 if hasattr(sys.stdout, "reconfigure"):
     try:
@@ -328,11 +328,17 @@ def _find_compatible_system_python():
 
     return None
 
-def _check_missing_dependencies(venv_py, check_nvidia=False, nvidia_pkgs=""):
+def _check_missing_dependencies(venv_py, check_nvidia=False, nvidia_pkgs="", check_faster_whisper=None):
     """Check if critical BadWords dependencies can be imported cleanly in the venv.
     Uses importlib.util.find_spec to be 100% robust against headless Linux / CI environments
     where GUI display libraries (e.g. libGL) may not be present for QtWidgets.
-    Under ASR v2 (5A), non-NVIDIA systems skip faster-whisper / ctranslate2 / av."""
+    S2B 4-tier policy: faster-whisper + av<19 (+ ctranslate2) are required on NvidiaCuda,
+    VulkanGpu, and StandardCpu (skipped ONLY on AppleSilicon); nvidia-* ONLY on NvidiaCuda."""
+    if check_faster_whisper is None:
+        import platform as _plat
+        _is_arm_mac = (sys.platform == "darwin" and _plat.machine().lower() in ("arm64", "aarch64"))
+        check_faster_whisper = bool(check_nvidia or not _is_arm_mac)
+
     missing = []
     checks = [
         ("PySide6", "PySide6"),
@@ -355,10 +361,10 @@ def _check_missing_dependencies(venv_py, check_nvidia=False, nvidia_pkgs=""):
         except Exception:
             missing.append(pip_name)
 
-    if check_nvidia:
+    if check_faster_whisper:
         try:
             r = subprocess.run(
-                [venv_py, "-c", "import sys, importlib.util; sys.exit(0 if importlib.util.find_spec('faster_whisper') is not None else 1)"],
+                [venv_py, "-c", "import sys, importlib.util; sys.exit(0 if (importlib.util.find_spec('faster_whisper') is not None and importlib.util.find_spec('ctranslate2') is not None) else 1)"],
                 capture_output=True, timeout=12, **_sp_hidden_kwargs()
             )
             if r.returncode != 0:
@@ -374,7 +380,7 @@ def _check_missing_dependencies(venv_py, check_nvidia=False, nvidia_pkgs=""):
                 missing.append("av<19")
         except Exception:
             missing.append("av<19")
-        if nvidia_pkgs:
+        if check_nvidia and nvidia_pkgs:
             try:
                 r = subprocess.run(
                     [venv_py, "-c", "import sys, importlib.util; sys.exit(0 if importlib.util.find_spec('ctranslate2') is not None else 1)"],
@@ -390,7 +396,79 @@ def _check_missing_dependencies(venv_py, check_nvidia=False, nvidia_pkgs=""):
     return missing
 
 
+_MIN_VULKAN_VRAM_BYTES = 5_800_000_000
+
+
+def _is_legacy_or_igpu_name_cli(adapter_name: str) -> bool:
+    """1:1 mirror of wcpp_backend.is_legacy_vulkan_igpu() & engine.rs::is_legacy_or_igpu_name()."""
+    name = str(adapter_name or "").strip()
+    if not name:
+        return False
+    low = name.lower()
+    if re.search(
+        r"\b(?:llvmpipe|lavapipe|swiftshader|microsoft\s+basic\s+render|microsoft\s+remote\s+display|"
+        r"basic\s+display|softpipe|qxl|virtio|vmware|virtualbox|bochs|cirrus|hyper-v)\b",
+        low,
+    ):
+        return True
+    discrete_arc = bool(re.search(r"\barc(?:\(tm\)|\(r\))?\s+(?:a\d{3}|b\d{3}|pro)\b", low))
+    if re.search(r"\b(?:intel(?:\(r\)|\(tm\))?|uhd\s+graphics|hd\s+graphics|iris(?:\(r\)|\(tm\))?)\b", low) or (
+        "arc" in low and "radeon" not in low and "amd" not in low
+    ):
+        return not discrete_arc
+    if re.search(r"\brx\s+vega\s+(?:[1-9]|1[01]|m|graphics)\b", low):
+        return True
+    if re.search(r"\b(?:radeon(?:\(tm\)|\(r\))?\s+)?[678]\d{2}m\b", low):
+        return True
+    if "vega" in low and not re.search(r"\b(?:rx\s+vega\s+(?:56|64)|radeon(?:\(tm\)|\(r\))?\s+pro\s+vega|vega\s+frontier)\b", low):
+        return True
+    discrete_amd = bool(re.search(
+        r"\b(?:rx\s+\d{3,4}[a-z]?|radeon(?:\(tm\)|\(r\))?\s+pro\b|radeon(?:\(tm\)|\(r\))?\s+vii\b|"
+        r"rx\s+vega\s+(?:56|64)\b|vega\s+frontier\b)",
+        low,
+    ))
+    if re.search(r"\bradeon(?:\(tm\)|\(r\))?\s+graphics\b", low) and not discrete_amd:
+        return True
+    if re.search(
+        r"\b(?:(?:amd\s+)?radeon(?:\(tm\)|\(r\))?\s+(?:hd|r[2-9]|kaveri|kabini|mullins|carrizo|stoney|"
+        r"bonaire|hawaii|tahiti|pitcairn|cape\s+verde|oland|hainan)\b|"
+        r"\(\s*radv\s+(?:raven|picasso|renoir|cezanne|lucienne|barcelo|rembrandt|phoenix|hawk|strix|vangogh|mendocino)\b)",
+        low,
+    ):
+        return True
+    return False
+
+
+def _is_eligible_vulkan_gpu_cli(device_type, adapter_name: str, vram_bytes) -> bool:
+    """1:1 mirror of wcpp_backend.is_eligible_vulkan_gpu() & engine.rs::is_eligible_vulkan_gpu()."""
+    name = str(adapter_name or "").strip()
+    if not name or device_type in (1, 3, 4):
+        return False
+    low = name.lower()
+    if re.search(r"\b(?:nvidia|geforce|quadro|tesla)\b", low):
+        return False
+    if _is_legacy_or_igpu_name_cli(name):
+        return False
+    if vram_bytes is None:
+        return False
+    try:
+        if int(vram_bytes) < _MIN_VULKAN_VRAM_BYTES:
+            return False
+    except (TypeError, ValueError):
+        return False
+    if device_type == 2:
+        return True
+    return bool(
+        re.search(
+            r"\b(?:rx\s+\d{3,4}[a-z]?|radeon(?:\(tm\)|\(r\))?\s+pro\b|radeon(?:\(tm\)|\(r\))?\s+vii\b|"
+            r"rx\s+vega\s+(?:56|64)\b|vega\s+frontier\b|arc(?:\(tm\)|\(r\))?\s+(?:a\d{3}|b\d{3}|pro)\b)",
+            low,
+        )
+    )
+
+
 def _detect_vulkan_gpu_cli(has_nvidia=False, plat=""):
+    """Decision 4A (S2B): True ONLY for modern dedicated AMD/Intel GPUs with >= 6 GB VRAM."""
     if has_nvidia or "mac" in plat or "darwin" in plat:
         return False
     if os.name == "nt":
@@ -398,26 +476,157 @@ def _detect_vulkan_gpu_cli(has_nvidia=False, plat=""):
         if not os.path.isfile(os.path.join(sys32, "vulkan-1.dll")):
             return False
         try:
-            r = subprocess.run(
-                ["powershell", "-NoProfile", "-Command",
-                 "try{$g=Get-WmiObject Win32_VideoController -EA Stop | Where-Object {$_.Name -match 'AMD|Radeon|Intel|Arc'}; if($g){'1'}else{'0'}}catch{'0'}"],
-                capture_output=True, text=True, timeout=10, **_sp_hidden_kwargs()
-            )
-            if r.stdout.strip() == "1":
-                return True
+            import winreg
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE,
+                r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}",
+            ) as key:
+                num = winreg.QueryInfoKey(key)[0]
+                for i in range(num):
+                    try:
+                        sub_name = winreg.EnumKey(key, i)
+                        with winreg.OpenKey(key, sub_name) as sk:
+                            desc, _ = winreg.QueryValueEx(sk, "DriverDesc")
+                            vram_bytes = None
+                            try:
+                                raw_qw, _ = winreg.QueryValueEx(sk, "HardwareInformation.qwMemorySize")
+                                if isinstance(raw_qw, int):
+                                    vram_bytes = int(raw_qw)
+                                elif isinstance(raw_qw, (bytes, bytearray)) and len(raw_qw) >= 8:
+                                    vram_bytes = int.from_bytes(raw_qw[:8], "little", signed=False)
+                            except OSError:
+                                vram_bytes = None
+                            if _is_eligible_vulkan_gpu_cli(None, str(desc), vram_bytes):
+                                return True
+                    except OSError:
+                        continue
         except Exception:
             pass
         return False
-    if any(os.path.isfile(p) for p in ("/usr/lib/x86_64-linux-gnu/libvulkan.so.1", "/usr/lib/libvulkan.so.1", "/usr/lib64/libvulkan.so.1")):
+
+    # Linux: vulkaninfo --summary (DISCRETE_GPU + name + VRAM) or lspci + mem_info_vram_total
+    has_vk = any(
+        os.path.isfile(p)
+        for p in (
+            "/usr/lib/x86_64-linux-gnu/libvulkan.so.1",
+            "/usr/lib/libvulkan.so.1",
+            "/usr/lib64/libvulkan.so.1",
+            "/lib/x86_64-linux-gnu/libvulkan.so.1",
+        )
+    )
+    if not has_vk:
+        return False
+
+    drm_cards = []
+    if os.path.isdir("/sys/class/drm"):
         try:
-            for card in os.listdir("/sys/class/drm"):
-                vp = os.path.join("/sys/class/drm", card, "device", "vendor")
-                if os.path.isfile(vp):
-                    with open(vp, "r", encoding="utf-8", errors="ignore") as vf:
-                        if vf.read().strip().lower() in ("0x1002", "0x8086"):
-                            return True
+            for card in sorted(os.listdir("/sys/class/drm")):
+                if not re.match(r"^card\d+$", card):
+                    continue
+                dev_dir = os.path.join("/sys/class/drm", card, "device")
+                vp = os.path.join(dev_dir, "vendor")
+                if not os.path.isfile(vp):
+                    continue
+                with open(vp, "r", encoding="utf-8", errors="ignore") as vf:
+                    if vf.read().strip().lower() not in ("0x1002", "0x8086"):
+                        continue
+                vram_b = 0
+                for mf in ("mem_info_vram_total", "lmem_total_bytes"):
+                    mp = os.path.join(dev_dir, mf)
+                    if os.path.isfile(mp):
+                        with open(mp, "r", encoding="utf-8", errors="ignore") as f:
+                            raw = f.read().strip()
+                            if raw.isdigit():
+                                vram_b = int(raw)
+                                break
+                pci_slot = ""
+                up = os.path.join(dev_dir, "uevent")
+                if os.path.isfile(up):
+                    with open(up, "r", encoding="utf-8", errors="ignore") as uf:
+                        for ul in uf:
+                            if ul.startswith("PCI_SLOT_NAME="):
+                                pci_slot = ul.split("=", 1)[1].strip()
+                                break
+                drm_cards.append((pci_slot, vram_b))
         except Exception:
             pass
+
+    vinfo = shutil.which("vulkaninfo")
+    if vinfo:
+        try:
+            r = subprocess.run([vinfo, "--summary"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=4)
+            if r.returncode == 0 and r.stdout:
+                parsed = []
+                cur_t = 0
+                for line in r.stdout.splitlines():
+                    low = line.strip().lower()
+                    if low.startswith("devicetype"):
+                        if "discrete_gpu" in low:
+                            cur_t = 2
+                        elif "integrated_gpu" in low:
+                            cur_t = 1
+                        elif "virtual_gpu" in low:
+                            cur_t = 3
+                        elif "cpu" in low:
+                            cur_t = 4
+                        else:
+                            cur_t = 0
+                    elif low.startswith("devicename"):
+                        dn = line.split("=", 1)[1].strip() if "=" in line else ""
+                        if dn:
+                            parsed.append((cur_t, dn))
+                            cur_t = 0
+                if any(dt == 2 and not _is_legacy_or_igpu_name_cli(dn) for dt, dn in parsed):
+                    vrams = []
+                    try:
+                        rf = subprocess.run([vinfo], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=6)
+                        if rf.returncode == 0 and rf.stdout:
+                            in_g = False
+                            cmax = 0
+                            psize = 0
+                            for rl in rf.stdout.splitlines():
+                                st = rl.strip()
+                                lw = st.lower()
+                                if re.match(r"^gpu\d+\s*:", lw):
+                                    if in_g:
+                                        vrams.append(cmax)
+                                    in_g, cmax, psize = True, 0, 0
+                                elif in_g:
+                                    if lw.startswith("size") and "=" in st:
+                                        m = re.search(r"=\s*(\d+)", st)
+                                        psize = int(m.group(1)) if m else 0
+                                    elif "memory_heap_device_local_bit" in lw and psize > 0:
+                                        cmax = max(cmax, psize)
+                                        psize = 0
+                            if in_g:
+                                vrams.append(cmax)
+                    except Exception:
+                        pass
+                    nz_drm = [v for _, v in drm_cards if v > 0]
+                    for idx, (dt, dn) in enumerate(parsed):
+                        vb = vrams[idx] if idx < len(vrams) and vrams[idx] > 0 else None
+                        if vb is None and dt == 2 and len(nz_drm) == 1:
+                            vb = nz_drm[0]
+                        if _is_eligible_vulkan_gpu_cli(dt, dn, vb):
+                            return True
+                return False
+        except Exception:
+            pass
+
+    lspci_bin = shutil.which("lspci")
+    if lspci_bin:
+        for pci_slot, vram_b in drm_cards:
+            if not pci_slot or vram_b < _MIN_VULKAN_VRAM_BYTES:
+                continue
+            try:
+                r = subprocess.run([lspci_bin, "-s", pci_slot], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3)
+                if r.returncode == 0 and r.stdout.strip():
+                    first = r.stdout.strip().splitlines()[0]
+                    desc = first.split(":", 2)[-1].strip() if ":" in first else first
+                    if _is_eligible_vulkan_gpu_cli(None, desc, vram_b):
+                        return True
+            except Exception:
+                continue
     return False
 
 
@@ -2395,18 +2604,19 @@ def option_install_update(force_main=False, preset_path=None, title="── Stan
                 r = subprocess.run(["lshw", "-C", "display"], capture_output=True, text=True)
                 has_nvidia = "nvidia" in r.stdout.lower()
         has_vulkan = False
+        is_apple_silicon = False
         if "mac" in PLAT or "darwin" in PLAT:
             import platform
-            is_arm = platform.machine().lower() == "arm64"
-            mode_name = "Apple Silicon Platform" if is_arm else "Intel Platform"
+            is_apple_silicon = platform.machine().lower() in ("arm64", "aarch64")
+            mode_name = "Apple Silicon (MLX)" if is_apple_silicon else "Intel Mac CPU (Faster-Whisper int8)"
         else:
             has_vulkan = _detect_vulkan_gpu_cli(has_nvidia=has_nvidia, plat=PLAT)
             if has_nvidia:
                 mode_name = "NVIDIA (CUDA 12)"
             elif has_vulkan:
-                mode_name = "AMD / Intel Vulkan GPU (whisper.cpp)"
+                mode_name = "AMD / Intel Vulkan GPU (whisper.cpp + CPU Faster-Whisper fallback)"
             else:
-                mode_name = "CPU (whisper.cpp q5_0)"
+                mode_name = "CPU (Faster-Whisper int8)"
         nvidia_pkgs = "nvidia-cublas-cu12 nvidia-cudnn-cu12" if has_nvidia else ""
         log_ok(f"AI Engine Mode: {mode_name}")
 
@@ -2665,8 +2875,9 @@ def option_install_update(force_main=False, preset_path=None, title="── Stan
                     except Exception:
                         pass
 
-        # ── whisper.cpp Native Server Runtime ───────────────────
-        _ensure_wcpp_binary(bin_dir, has_vulkan, PLAT)
+        # ── whisper.cpp Native Server Runtime (VulkanGpu ONLY, NEVER StandardCpu) ──
+        if has_vulkan:
+            _ensure_wcpp_binary(bin_dir, True, PLAT)
 
         # ── Windows VC++ Runtime Check (fresh Windows 10/11) ──
         if os.name == "nt":
@@ -2908,12 +3119,14 @@ def option_install_update(force_main=False, preset_path=None, title="── Stan
             log_info("Legacy PyTorch installation detected. Uninstalling to save disk space...")
             _pip_run("uninstall", "-y", "torch", "torchaudio", "-q", label="Uninstalling PyTorch")
 
+        # S2B 4-tier package policy: faster-whisper + av<19 on NvidiaCuda, VulkanGpu, AND StandardCpu;
+        # skipped ONLY on AppleSilicon; nvidia-cublas/cudnn ONLY on NvidiaCuda (NEVER on non-NVIDIA!).
         core_pkgs = ["onnxruntime", "numpy", "anyascii", "num2words", "pypdf", "certifi", "huggingface_hub"]
-        if has_nvidia:
+        if not is_apple_silicon:
             # av<19: PyAV 19 removed av.open(metadata_errors=...), which faster-whisper <= 1.2.1 still passes
             core_pkgs.extend(["faster-whisper", "av<19"])
-            if nvidia_pkgs:
-                core_pkgs.extend(nvidia_pkgs.split())
+        if has_nvidia and nvidia_pkgs:
+            core_pkgs.extend(nvidia_pkgs.split())
         if is_update:
             log_info("Upgrading ASR v2 core dependencies...")
             _pip_run("install", "--upgrade", *core_pkgs, "-q",
@@ -2950,11 +3163,13 @@ def option_install_update(force_main=False, preset_path=None, title="── Stan
         console.print()
         pkg_summary = (
             "PySide6, ONNX Runtime, ASR v2 core, faster-whisper, pypdf, certifi"
-            if has_nvidia
+            if not is_apple_silicon
             else "PySide6, ONNX Runtime, ASR v2 core, pypdf, certifi"
         )
         log_step(f"Verifying installed packages ({pkg_summary})...")
-        missing_pkgs = _check_missing_dependencies(venv_py, check_nvidia=has_nvidia, nvidia_pkgs=nvidia_pkgs)
+        missing_pkgs = _check_missing_dependencies(
+            venv_py, check_nvidia=has_nvidia, nvidia_pkgs=nvidia_pkgs, check_faster_whisper=(not is_apple_silicon)
+        )
         retry_count = 0
         MAX_RETRIES = 2
 
@@ -2964,7 +3179,9 @@ def option_install_update(force_main=False, preset_path=None, title="── Stan
             log_step(f"Retrying download and installation (attempt {retry_count}/{MAX_RETRIES})...")
 
             _pip_run("install", *missing_pkgs, "-q", label=f"Re-downloading: {', '.join(missing_pkgs)}")
-            missing_pkgs = _check_missing_dependencies(venv_py, check_nvidia=has_nvidia, nvidia_pkgs=nvidia_pkgs)
+            missing_pkgs = _check_missing_dependencies(
+                venv_py, check_nvidia=has_nvidia, nvidia_pkgs=nvidia_pkgs, check_faster_whisper=(not is_apple_silicon)
+            )
 
         if missing_pkgs:
             console.print()

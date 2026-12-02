@@ -3116,6 +3116,32 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         }
         return mapping.get(norm, mapping["large-v3"])
 
+    def _update_cpu_warning_banner(self, device_text=None):
+        """Shows CPU-only warning banner when Device is CPU or Auto resolves to CPU."""
+        wrap = getattr(self, "_cpu_warning_wrap", None)
+        if wrap is None:
+            return
+        raw = str(
+            device_text
+            if device_text is not None
+            else (self.dropdown_device.text() if hasattr(self, "dropdown_device") else "Auto")
+        ).strip().lower()
+        show_warn = False
+        if raw == "cpu":
+            show_warn = True
+        else:
+            resolve_fn = getattr(self.engine, "resolve_transcription_backend", None)
+            if callable(resolve_fn):
+                try:
+                    res = resolve_fn(raw or "auto")
+                    if isinstance(res, (tuple, list)) and len(res) >= 2:
+                        bk, mode = str(res[0] or "").lower(), str(res[1] or "").upper()
+                        if mode == "CPU" or bk in ("cpu_fw", "wcpp_cpu"):
+                            show_warn = True
+                except Exception:
+                    pass
+        wrap.setVisible(show_warn)
+
     def _build_page_ai_engine(self, prefs):
         self._current_building_page_idx = self.TAB_AI_ENGINE
         page_ai = QWidget()
@@ -3211,12 +3237,64 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         if saved_device == 'AUTO':
             saved_device = 'Auto'
         self.dropdown_device.setText(saved_device if saved_device in _device_items else 'Auto')
+
+        def _revert_device(val_str: str):
+            self.dropdown_device.setValue(val_str)
+            self._update_cpu_warning_banner(val_str)
+
         self._add_card_row(
-            card_hw, "lbl_device", self.dropdown_device, 'Auto', self.dropdown_device.setValue,
+            card_hw, "lbl_device", self.dropdown_device, 'Auto', _revert_device,
             info_key="tt_ai_device", is_advanced=False, add_divider_above=True,
             section_key="sec_ai_hardware", tab_key="tab_ai_engine",
             options_static=_device_items, keywords_en="device cpu gpu cuda vulkan mlx hardware",
         )
+
+        # S2B: Subtle CPU-only warning banner (vector SVG icon, zero emojis, ASCII '-' only).
+        # Shown when Device is set to CPU or Auto resolves to CPU (no supported discrete GPU / Apple Silicon).
+        self._cpu_warning_wrap = QWidget(card_hw)
+        scope_transparent(self._cpu_warning_wrap)
+        cpu_wrap_l = QVBoxLayout(self._cpu_warning_wrap)
+        cpu_wrap_l.setContentsMargins(config.S(16), config.S(2), config.S(16), config.S(12))
+        cpu_wrap_l.setSpacing(0)
+
+        self._cpu_warning_banner = QFrame(self._cpu_warning_wrap)
+        self._cpu_warning_banner.setObjectName("CpuWarningBanner")
+        self._cpu_warning_banner.setStyleSheet(
+            f"#CpuWarningBanner {{"
+            f"  background-color: rgba(245, 176, 65, 0.10);"
+            f"  border: 1px solid rgba(245, 176, 65, 0.32);"
+            f"  border-radius: {config.S(6)}px;"
+            f"}}"
+        )
+        banner_l = QHBoxLayout(self._cpu_warning_banner)
+        banner_l.setContentsMargins(config.S(12), config.S(9), config.S(12), config.S(9))
+        banner_l.setSpacing(config.S(10))
+
+        self._lbl_cpu_warning_icon = QLabel(self._cpu_warning_banner)
+        self._lbl_cpu_warning_icon.setPixmap(get_vector_pixmap("warning", config.S(16), "#f5b041"))
+        self._lbl_cpu_warning_icon.setAlignment(Qt.AlignTop | Qt.AlignHCenter)
+        self._lbl_cpu_warning_icon.setStyleSheet("background: transparent; border: none;")
+        self._lbl_cpu_warning_icon.setFixedWidth(config.S(18))
+        banner_l.addWidget(self._lbl_cpu_warning_icon, 0, Qt.AlignTop)
+
+        self._lbl_cpu_warning_text = QLabel(
+            self.txt(
+                "banner_ai_cpu_only_warning",
+                "CPU mode keeps full Large v3 accuracy, but transcription is significantly slower and not recommended for long recordings. For faster processing on CPU, you can manually pick a lighter model above (e.g. Small or Medium).",
+            ),
+            self._cpu_warning_banner,
+        )
+        self._lbl_cpu_warning_text.setWordWrap(True)
+        self._lbl_cpu_warning_text.setStyleSheet(
+            f"color: #e8c78a; font-size: {config.FS_PX(8.8)}px; background: transparent; border: none;"
+        )
+        banner_l.addWidget(self._lbl_cpu_warning_text, 1)
+
+        cpu_wrap_l.addWidget(self._cpu_warning_banner)
+        card_hw._lay.addWidget(self._cpu_warning_wrap)
+
+        self.dropdown_device.valueChanged.connect(self._update_cpu_warning_banner)
+        self._update_cpu_warning_banner(self.dropdown_device.text())
 
         _compute_items = ["Auto", "float16", "int8", "float32", "int8_float16", "int8_float32"]
         self.dropdown_compute = CustomDropdown(_compute_items, parent=card_hw)

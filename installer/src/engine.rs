@@ -673,26 +673,26 @@ pub enum HardwareTier {
 
 impl HardwareTier {
     /// Realistic disk space requirement in Gigabytes factoring in the OS runtime and
-    /// detected ASR v2 hardware tier (CUDA 12 wheels vs Vulkan whisper.cpp vs MLX vs CPU q5_0).
+    /// detected ASR v2 hardware tier (full 3.1 GB large-v3 + ONNX aligners + venv/PySide6).
     pub fn required_gb_for(os_name: &str, tier: HardwareTier) -> f32 {
         match os_name {
             "windows" => match tier {
                 HardwareTier::NvidiaCuda => 5.5,
-                HardwareTier::VulkanGpu => 2.6,
-                HardwareTier::AppleSilicon => 3.0,
-                HardwareTier::StandardCpu => 2.5,
+                HardwareTier::VulkanGpu => 4.6,
+                HardwareTier::AppleSilicon => 4.2,
+                HardwareTier::StandardCpu => 4.4,
             },
             "macos" => match tier {
-                HardwareTier::AppleSilicon => 3.0,
+                HardwareTier::AppleSilicon => 4.2,
                 HardwareTier::NvidiaCuda => 4.9,
-                HardwareTier::VulkanGpu => 2.6,
-                HardwareTier::StandardCpu => 2.5,
+                HardwareTier::VulkanGpu => 4.6,
+                HardwareTier::StandardCpu => 4.4,
             },
             _ => match tier {
                 HardwareTier::NvidiaCuda => 4.9,
-                HardwareTier::VulkanGpu => 2.2,
-                HardwareTier::AppleSilicon => 3.0,
-                HardwareTier::StandardCpu => 2.1,
+                HardwareTier::VulkanGpu => 4.2,
+                HardwareTier::AppleSilicon => 4.2,
+                HardwareTier::StandardCpu => 4.0,
             },
         }
     }
@@ -800,7 +800,319 @@ pub fn detect_nvidia_gpu() -> bool {
     false
 }
 
-/// Detects non-NVIDIA Vulkan-capable GPU (AMD Radeon / Intel Arc / iGPU)
+/// Minimum dedicated VRAM required for Vulkan FP16 ggml-large-v3.bin (3.1 GB weights +
+/// ~1-1.5 GB buffers without Flash Attention + OS/Resolve headroom -> >= 6 GB cards only).
+pub const MIN_VULKAN_VRAM_BYTES: u64 = 5_800_000_000;
+
+fn normalize_gpu_tokens(adapter_name: &str) -> Vec<String> {
+    let cleaned = adapter_name
+        .to_lowercase()
+        .replace("(tm)", "")
+        .replace("(r)", "");
+    cleaned
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .collect()
+}
+
+fn is_discrete_intel_arc_tokens(tokens: &[String]) -> bool {
+    for win in tokens.windows(2) {
+        if win[0] == "arc" {
+            let next = win[1].as_str();
+            if next == "pro" {
+                return true;
+            }
+            let b = next.as_bytes();
+            if b.len() == 4
+                && (b[0] == b'a' || b[0] == b'b')
+                && b[1].is_ascii_digit()
+                && b[2].is_ascii_digit()
+                && b[3].is_ascii_digit()
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn is_discrete_amd_modern_tokens(tokens: &[String]) -> bool {
+    for i in 0..tokens.len() {
+        let tok = tokens[i].as_str();
+        if tok == "rx" && i + 1 < tokens.len() {
+            let next = tokens[i + 1].as_str();
+            let b = next.as_bytes();
+            let digit_len = b.iter().take_while(|c| c.is_ascii_digit()).count();
+            if (3..=4).contains(&digit_len) && b.len() <= digit_len + 1 {
+                return true;
+            }
+            if next == "vega" && i + 2 < tokens.len() {
+                let vnum = tokens[i + 2].as_str();
+                if vnum == "56" || vnum == "64" {
+                    return true;
+                }
+            }
+        }
+        if tok == "radeon" && i + 1 < tokens.len() {
+            let next = tokens[i + 1].as_str();
+            if next == "pro" || next == "vii" {
+                return true;
+            }
+        }
+        if tok == "vega" && i + 1 < tokens.len() && tokens[i + 1] == "frontier" {
+            return true;
+        }
+    }
+    false
+}
+
+/// Decision 4A (S2B) unified iGPU / legacy GPU / software renderer blacklist.
+/// MUST match Python `wcpp_backend.is_legacy_vulkan_igpu()` 1:1.
+/// Blacklist always takes precedence over generic `RX` / `Arc` rules.
+pub fn is_legacy_or_igpu_name(adapter_name: &str) -> bool {
+    let trimmed = adapter_name.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let low = trimmed.to_lowercase();
+    let sw_markers = [
+        "llvmpipe",
+        "lavapipe",
+        "swiftshader",
+        "microsoft basic render",
+        "microsoft remote display",
+        "basic display",
+        "softpipe",
+        "qxl",
+        "virtio",
+        "vmware",
+        "virtualbox",
+        "bochs",
+        "cirrus",
+        "hyper-v",
+    ];
+    if sw_markers.iter().any(|m| low.contains(m)) {
+        return true;
+    }
+
+    let tokens = normalize_gpu_tokens(trimmed);
+    let has_tok = |target: &str| tokens.iter().any(|t| t == target);
+
+    // Intel: ONLY discrete Arc Axxx / Bxxx / Pro is non-iGPU
+    let is_intel_like = has_tok("intel")
+        || has_tok("iris")
+        || tokens.windows(2).any(|w| (w[0] == "uhd" || w[0] == "hd") && w[1] == "graphics")
+        || (has_tok("arc") && !has_tok("radeon") && !has_tok("amd"));
+    if is_intel_like {
+        return !is_discrete_intel_arc_tokens(&tokens);
+    }
+
+    // AMD iGPU traps MUST run BEFORE generic RX checks:
+    // 1. RX Vega 1..11 / M / Graphics (APUs like Ryzen 2400G/3400G/3700U)
+    for win in tokens.windows(3) {
+        if win[0] == "rx" && win[1] == "vega" {
+            let v = win[2].as_str();
+            if matches!(
+                v,
+                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10" | "11" | "m" | "graphics"
+            ) {
+                return true;
+            }
+        }
+    }
+
+    // 2. Mobile RDNA APU series (610M/660M/680M/740M/760M/780M/880M/890M)
+    for tok in &tokens {
+        let b = tok.as_bytes();
+        if b.len() == 4
+            && matches!(b[0], b'6' | b'7' | b'8')
+            && b[1].is_ascii_digit()
+            && b[2].is_ascii_digit()
+            && b[3] == b'm'
+        {
+            return true;
+        }
+    }
+
+    // 3. Any other Vega except discrete desktop RX Vega 56/64, Radeon Pro Vega, Vega Frontier
+    if has_tok("vega") {
+        let is_discrete_vega = tokens
+            .windows(3)
+            .any(|w| w[0] == "rx" && w[1] == "vega" && (w[2] == "56" || w[2] == "64"))
+            || tokens.windows(2).any(|w| w[0] == "pro" && w[1] == "vega")
+            || tokens.windows(2).any(|w| w[0] == "vega" && w[1] == "frontier");
+        if !is_discrete_vega {
+            return true;
+        }
+    }
+
+    // 4. Bare "AMD Radeon(TM) Graphics" APU without modern discrete model designation
+    if tokens.windows(2).any(|w| w[0] == "radeon" && w[1] == "graphics")
+        && !is_discrete_amd_modern_tokens(&tokens)
+    {
+        return true;
+    }
+
+    // 5. Legacy pre-RX AMD GPUs (Radeon HD, R2-R9, old GCN / APU codenames)
+    if tokens.windows(2).any(|w| {
+        w[0] == "radeon"
+            && (w[1] == "hd"
+                || matches!(
+                    w[1].as_str(),
+                    "r2" | "r3" | "r4" | "r5" | "r6" | "r7" | "r8" | "r9"
+                ))
+    }) {
+        return true;
+    }
+
+    let legacy_codenames = [
+        "kaveri", "kabini", "mullins", "carrizo", "stoney", "bonaire", "hawaii",
+        "tahiti", "pitcairn", "oland", "hainan", "raven", "picasso", "renoir",
+        "cezanne", "lucienne", "barcelo", "rembrandt", "phoenix", "vangogh", "mendocino",
+    ];
+    if low.contains("cape verde") || tokens.iter().any(|t| legacy_codenames.contains(&t.as_str())) {
+        return true;
+    }
+
+    false
+}
+
+/// Returns true ONLY for explicitly recognized modern discrete AMD/Intel GPUs
+/// not blacklisted by `is_legacy_or_igpu_name()`.
+pub fn is_modern_discrete_vulkan_name(adapter_name: &str) -> bool {
+    let trimmed = adapter_name.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let low = trimmed.to_lowercase();
+    if low.contains("nvidia") || low.contains("geforce") || low.contains("quadro") || low.contains("tesla") {
+        return false;
+    }
+    if is_legacy_or_igpu_name(trimmed) {
+        return false;
+    }
+    let tokens = normalize_gpu_tokens(trimmed);
+    is_discrete_amd_modern_tokens(&tokens) || is_discrete_intel_arc_tokens(&tokens)
+}
+
+/// Shared Decision 4A (S2B) Vulkan eligibility gate (1:1 identical with Python `wcpp_backend.is_eligible_vulkan_gpu`).
+/// `device_type`: Some(2) = DISCRETE_GPU, Some(1) = INTEGRATED_GPU, Some(3) = VIRTUAL_GPU, Some(4) = CPU, None = unknown.
+pub fn is_eligible_vulkan_gpu(
+    device_type: Option<u32>,
+    adapter_name: &str,
+    vram_bytes: Option<u64>,
+) -> bool {
+    let trimmed = adapter_name.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if matches!(device_type, Some(1) | Some(3) | Some(4)) {
+        return false;
+    }
+    let low = trimmed.to_lowercase();
+    if low.contains("nvidia") || low.contains("geforce") || low.contains("quadro") || low.contains("tesla") {
+        return false;
+    }
+    if is_legacy_or_igpu_name(trimmed) {
+        return false;
+    }
+    let vram = match vram_bytes {
+        Some(v) if v >= MIN_VULKAN_VRAM_BYTES => v,
+        _ => return false,
+    };
+    let _ = vram;
+    if device_type == Some(2) {
+        return true;
+    }
+    is_modern_discrete_vulkan_name(trimmed)
+}
+
+/// Parses `vulkaninfo --summary` output into `(device_type, device_name)` tuples.
+pub fn parse_vulkaninfo_summary(summary_stdout: &str) -> Vec<(u32, String)> {
+    let mut adapters = Vec::new();
+    let mut cur_type: u32 = 0;
+    for line in summary_stdout.lines() {
+        let trimmed = line.trim();
+        let low = trimmed.to_lowercase();
+        if low.starts_with("devicetype") {
+            if low.contains("discrete_gpu") {
+                cur_type = 2;
+            } else if low.contains("integrated_gpu") {
+                cur_type = 1;
+            } else if low.contains("virtual_gpu") {
+                cur_type = 3;
+            } else if low.contains("cpu") {
+                cur_type = 4;
+            } else {
+                cur_type = 0;
+            }
+        } else if low.starts_with("devicename") {
+            if let Some((_, val)) = trimmed.split_once('=') {
+                let name = val.trim().to_string();
+                if !name.is_empty() {
+                    adapters.push((cur_type, name));
+                    cur_type = 0;
+                }
+            }
+        }
+    }
+    adapters
+}
+
+/// Parses largest `MEMORY_HEAP_DEVICE_LOCAL_BIT` size (in bytes) per GPU block from full `vulkaninfo` output.
+pub fn parse_vulkaninfo_vram_bytes(full_stdout: &str) -> Vec<u64> {
+    let mut per_gpu = Vec::new();
+    let mut in_gpu = false;
+    let mut cur_max: u64 = 0;
+    let mut pending_size: u64 = 0;
+
+    for raw_line in full_stdout.lines() {
+        let s = raw_line.trim();
+        let low = s.to_lowercase();
+        if low.starts_with("gpu") {
+            let after_gpu = &low[3..];
+            let digit_len = after_gpu.bytes().take_while(|b| b.is_ascii_digit()).count();
+            if digit_len > 0 && after_gpu[digit_len..].trim_start().starts_with(':') {
+                if in_gpu {
+                    per_gpu.push(cur_max);
+                }
+                in_gpu = true;
+                cur_max = 0;
+                pending_size = 0;
+                continue;
+            }
+        }
+        if !in_gpu {
+            continue;
+        }
+        if low.starts_with("size") {
+            if let Some((_, rhs)) = s.split_once('=') {
+                let num_str: String = rhs
+                    .trim_start()
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit())
+                    .collect();
+                pending_size = num_str.parse::<u64>().unwrap_or(0);
+            }
+        } else if low.contains("memory_heap_device_local_bit") && pending_size > 0 {
+            if pending_size > cur_max {
+                cur_max = pending_size;
+            }
+            pending_size = 0;
+        } else if low.starts_with("memoryheaps[") {
+            pending_size = 0;
+        }
+    }
+    if in_gpu {
+        per_gpu.push(cur_max);
+    }
+    per_gpu
+}
+
+/// Detects modern dedicated non-NVIDIA Vulkan GPU (>= 6 GB VRAM) eligible for wcpp_vulkan.
+/// All integrated GPUs (AMD Vega/APU, Intel HD/UHD/Iris/Arc iGPU), legacy pre-RX GPUs,
+/// software renderers, < 6 GB cards, and unknown-VRAM cards return `false` (-> StandardCpu).
 pub fn detect_vulkan_gpu() -> bool {
     if detect_nvidia_gpu() {
         return false;
@@ -811,6 +1123,8 @@ pub fn detect_vulkan_gpu() -> bool {
         if !Path::new(r"C:\Windows\System32\vulkan-1.dll").exists() {
             return false;
         }
+        // 1. Windows GPU class registry with 64-bit HardwareInformation.qwMemorySize
+        // (NEVER 32-bit WMI AdapterRAM which truncates > 4 GB to ~4 GB!)
         let hklm = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE);
         if let Ok(class_key) = hklm.open_subkey(
             r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}",
@@ -818,26 +1132,51 @@ pub fn detect_vulkan_gpu() -> bool {
             for subkey in class_key.enum_keys().filter_map(|k| k.ok()) {
                 if let Ok(dev) = class_key.open_subkey(&subkey) {
                     if let Ok(desc) = dev.get_value::<String, _>("DriverDesc") {
-                        let low = desc.to_lowercase();
-                        if low.contains("amd")
-                            || low.contains("radeon")
-                            || low.contains("intel")
-                            || low.contains("arc")
-                        {
+                        let vram_bytes = dev
+                            .get_value::<u64, _>("HardwareInformation.qwMemorySize")
+                            .ok()
+                            .or_else(|| {
+                                dev.get_raw_value("HardwareInformation.qwMemorySize")
+                                    .ok()
+                                    .and_then(|rv| {
+                                        if rv.bytes.len() >= 8 {
+                                            let arr: [u8; 8] = rv.bytes[..8].try_into().ok()?;
+                                            Some(u64::from_le_bytes(arr))
+                                        } else {
+                                            None
+                                        }
+                                    })
+                            });
+                        if is_eligible_vulkan_gpu(None, &desc, vram_bytes) {
                             return true;
                         }
                     }
                 }
             }
         }
+        // 2. Fallback to vulkaninfo --summary + memoryHeaps (strict DISCRETE_GPU + >= 6 GB VRAM)
         if let Ok(output) = os::create_hidden_command("vulkaninfo")
             .args(["--summary"])
             .output()
         {
             if output.status.success() {
-                let s = String::from_utf8_lossy(&output.stdout).to_lowercase();
-                if s.contains("discrete_gpu") || s.contains("integrated_gpu") {
-                    return true;
+                let parsed = parse_vulkaninfo_summary(&String::from_utf8_lossy(&output.stdout));
+                let has_discrete_cand = parsed
+                    .iter()
+                    .any(|(dt, name)| *dt == 2 && !is_legacy_or_igpu_name(name));
+                if has_discrete_cand {
+                    let vrams = os::create_hidden_command("vulkaninfo")
+                        .output()
+                        .ok()
+                        .filter(|o| o.status.success())
+                        .map(|o| parse_vulkaninfo_vram_bytes(&String::from_utf8_lossy(&o.stdout)))
+                        .unwrap_or_default();
+                    for (idx, (dt, name)) in parsed.iter().enumerate() {
+                        let vram = vrams.get(idx).copied().filter(|&v| v > 0);
+                        if is_eligible_vulkan_gpu(Some(*dt), name, vram) {
+                            return true;
+                        }
+                    }
                 }
             }
         }
@@ -849,28 +1188,92 @@ pub fn detect_vulkan_gpu() -> bool {
             "/usr/lib/x86_64-linux-gnu/libvulkan.so.1",
             "/usr/lib/libvulkan.so.1",
             "/usr/lib64/libvulkan.so.1",
+            "/lib/x86_64-linux-gnu/libvulkan.so.1",
         ]
         .iter()
         .any(|p| Path::new(p).exists());
         if !has_vk_loader {
             return false;
         }
-        if let Ok(entries) = fs::read_dir("/usr/share/vulkan/icd.d") {
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().to_lowercase();
-                if (name.contains("radeon") || name.contains("amd") || name.contains("intel"))
-                    && name.ends_with(".json")
-                {
-                    return true;
-                }
-            }
-        }
+
+        // Collect DRM VRAM entries for AMD/Intel cards
+        let mut drm_cards: Vec<(String, u64)> = Vec::new();
         if let Ok(entries) = fs::read_dir("/sys/class/drm") {
             for entry in entries.flatten() {
-                let vpath = entry.path().join("device").join("vendor");
-                if let Ok(v) = fs::read_to_string(&vpath) {
-                    let vt = v.trim().to_lowercase();
-                    if vt == "0x1002" || vt == "0x8086" {
+                let fname = entry.file_name().to_string_lossy().to_string();
+                if !fname.starts_with("card") || !fname[4..].chars().all(|c| c.is_ascii_digit()) {
+                    continue;
+                }
+                let dev_dir = entry.path().join("device");
+                let vendor = fs::read_to_string(dev_dir.join("vendor"))
+                    .unwrap_or_default()
+                    .trim()
+                    .to_lowercase();
+                if vendor != "0x1002" && vendor != "0x8086" {
+                    continue;
+                }
+                let vram_bytes = fs::read_to_string(dev_dir.join("mem_info_vram_total"))
+                    .or_else(|_| fs::read_to_string(dev_dir.join("lmem_total_bytes")))
+                    .ok()
+                    .and_then(|s| s.trim().parse::<u64>().ok())
+                    .unwrap_or(0);
+                let pci_slot = fs::read_to_string(dev_dir.join("uevent"))
+                    .unwrap_or_default()
+                    .lines()
+                    .find_map(|l| l.strip_prefix("PCI_SLOT_NAME="))
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                drm_cards.push((pci_slot, vram_bytes));
+            }
+        }
+
+        // 1. Primary Linux path: vulkaninfo --summary (DISCRETE_GPU + name + VRAM)
+        if let Ok(output) = os::create_hidden_command("vulkaninfo")
+            .args(["--summary"])
+            .output()
+        {
+            if output.status.success() {
+                let parsed = parse_vulkaninfo_summary(&String::from_utf8_lossy(&output.stdout));
+                let has_discrete_cand = parsed
+                    .iter()
+                    .any(|(dt, name)| *dt == 2 && !is_legacy_or_igpu_name(name));
+                if has_discrete_cand {
+                    let vrams = os::create_hidden_command("vulkaninfo")
+                        .output()
+                        .ok()
+                        .filter(|o| o.status.success())
+                        .map(|o| parse_vulkaninfo_vram_bytes(&String::from_utf8_lossy(&o.stdout)))
+                        .unwrap_or_default();
+                    let nonzero_drm: Vec<u64> = drm_cards.iter().filter_map(|(_, v)| (*v > 0).then_some(*v)).collect();
+                    for (idx, (dt, name)) in parsed.iter().enumerate() {
+                        let mut vram = vrams.get(idx).copied().filter(|&v| v > 0);
+                        if vram.is_none() && *dt == 2 && nonzero_drm.len() == 1 {
+                            vram = Some(nonzero_drm[0]);
+                        }
+                        if is_eligible_vulkan_gpu(Some(*dt), name, vram) {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }
+        }
+
+        // 2. Fallback when vulkaninfo is not installed: lspci (card name) + mem_info_vram_total
+        for (pci_slot, vram_bytes) in drm_cards {
+            if pci_slot.is_empty() || vram_bytes < MIN_VULKAN_VRAM_BYTES {
+                continue;
+            }
+            if let Ok(out) = os::create_hidden_command("lspci")
+                .args(["-s", &pci_slot])
+                .output()
+            {
+                if out.status.success() {
+                    let line = String::from_utf8_lossy(&out.stdout);
+                    let first = line.lines().next().unwrap_or("").trim();
+                    let desc = first.rsplit_once(':').map(|(_, r)| r.trim()).unwrap_or(first);
+                    if is_eligible_vulkan_gpu(None, desc, Some(vram_bytes)) {
                         return true;
                     }
                 }
@@ -2382,8 +2785,12 @@ fn ensure_whisper_cpp(bin_dir: &Path, use_vulkan: bool, sender: &EventSender) ->
 }
 
 /// Verifies presence and live importability of critical BadWords packages in venv.
-/// Returns list of pip requirement specifiers that failed to import or verify.
-fn check_missing_dependencies(v_py: &Path, check_nvidia: bool) -> Vec<String> {
+/// Returns list of pip requirement specifiers that failed to import or verify for `tier`.
+/// S2B 4-tier policy:
+/// - NvidiaCuda: core + faster-whisper + av<19 + nvidia-cublas-cu12 + nvidia-cudnn-cu12
+/// - VulkanGpu / StandardCpu: core + lightweight faster-whisper + av<19 (ZERO nvidia-*/torch!)
+/// - AppleSilicon: core (+ MLX installed separately; no faster-whisper/nvidia-*)
+fn check_missing_dependencies(v_py: &Path, tier: HardwareTier) -> Vec<String> {
     let mut missing = Vec::new();
 
     // 1. PySide6 (real QtCore import guarded with QT_QPA_PLATFORM=offscreen for headless Linux/CI)
@@ -2451,17 +2858,20 @@ fn check_missing_dependencies(v_py: &Path, check_nvidia: bool) -> Vec<String> {
         missing.push("huggingface_hub".to_string());
     }
 
-    // 8. NVIDIA CUDA only: faster-whisper + PyAV (< 19) + CTranslate2 CUDA 12 libs
-    // Non-NVIDIA (AMD/Intel Vulkan, CPU-only, Apple Silicon) skips faster-whisper/ctranslate2 entirely.
-    if check_nvidia {
+    // 8. faster-whisper + PyAV (< 19): required on NvidiaCuda, VulkanGpu (Option 1 CPU fallback),
+    // and StandardCpu (primary cpu_fw engine). Skipped ONLY on AppleSilicon (MLX).
+    // HARD INVARIANT: nvidia-cublas-cu12 / nvidia-cudnn-cu12 ONLY on HardwareTier::NvidiaCuda!
+    if tier != HardwareTier::AppleSilicon {
         let whisper_ok = os::create_hidden_command(v_py)
             .args(["-c", "import faster_whisper, ctranslate2"])
             .output()
             .is_ok_and(|o| o.status.success());
         if !whisper_ok {
             missing.push("faster-whisper".to_string());
-            missing.push("nvidia-cublas-cu12".to_string());
-            missing.push("nvidia-cudnn-cu12".to_string());
+            if tier == HardwareTier::NvidiaCuda {
+                missing.push("nvidia-cublas-cu12".to_string());
+                missing.push("nvidia-cudnn-cu12".to_string());
+            }
         }
         let av_ok = os::create_hidden_command(v_py)
             .args(["-c", "import av; assert int(av.__version__.split('.')[0]) < 19"])
@@ -2479,7 +2889,7 @@ fn check_missing_dependencies(v_py: &Path, check_nvidia: bool) -> Vec<String> {
 fn setup_python_environment(
     target_dir: &Path,
     python_cmd: Option<&str>,
-    has_nvidia: bool,
+    tier: HardwareTier,
     sender: &EventSender,
 ) -> bool {
     emit_progress(
@@ -2633,8 +3043,11 @@ fn setup_python_environment(
         );
         emit_log(sender, "OK", "ONNX Runtime, anyascii, num2words, PyPDF and certifi ready.");
 
-        // Sub-step: Hardware Acceleration (NVIDIA CUDA 12 faster-whisper OR Vulkan/CPU whisper.cpp)
-        if has_nvidia {
+        // Sub-step: Hardware Acceleration (4-tier S2B policy)
+        // - NvidiaCuda: faster-whisper + av<19 + nvidia-cublas-cu12 + nvidia-cudnn-cu12
+        // - VulkanGpu / StandardCpu: lightweight faster-whisper + av<19 (~60 MB, ZERO nvidia-*/torch!)
+        // - AppleSilicon: MLX engine below (no faster-whisper/nvidia-*)
+        if tier == HardwareTier::NvidiaCuda {
             emit_log(
                 sender,
                 "INFO",
@@ -2661,20 +3074,40 @@ fn setup_python_environment(
                 "OK",
                 "NVIDIA CUDA 12 hardware acceleration packages installed.",
             );
+        } else if tier != HardwareTier::AppleSilicon {
+            emit_log(
+                sender,
+                "INFO",
+                "Installing lightweight CPU Faster-Whisper runtime (faster-whisper, av<19; zero CUDA/PyTorch)...",
+            );
+            run_pip_install_streaming(
+                &v_py,
+                // av<19: PyAV 19 removed av.open(metadata_errors=...), which faster-whisper <= 1.2.1 still passes
+                &["--upgrade", "faster-whisper", "av<19"],
+                85,
+                90,
+                "Configuring AI engine...",
+                "Installing lightweight Faster-Whisper CPU runtime (no CUDA)",
+                sender,
+            );
+            emit_log(
+                sender,
+                "OK",
+                "Lightweight Faster-Whisper CPU runtime installed (zero NVIDIA/CUDA bloat).",
+            );
         } else {
             emit_progress_sub(
                 sender,
                 90,
                 100,
                 "Configuring AI engine...",
-                "Whisper.cpp / ONNX acceleration verified",
+                "Preparing Apple Silicon MLX runtime",
             );
-            emit_log(sender, "OK", "Lightweight ASR v2 runtime configured (no CUDA/CTranslate2 bloat).");
         }
 
         // Apple Silicon: GPU transcription engine (mlx-whisper), without PyTorch (only its model
         // converter needs torch). Optional: on failure BadWords keeps using the CPU engine.
-        if cfg!(target_os = "macos") && std::env::consts::ARCH == "aarch64" {
+        if tier == HardwareTier::AppleSilicon {
             emit_log(sender, "INFO", "Installing Apple GPU engine (MLX)...");
             let mlx_ok = run_pip_install_streaming(
                 &v_py,
@@ -2717,7 +3150,7 @@ fn setup_python_environment(
             "Verifying packages...",
             "Checking installed AI and GUI modules",
         );
-        let pkg_summary = if has_nvidia {
+        let pkg_summary = if tier != HardwareTier::AppleSilicon {
             "PySide6, ONNX Runtime, ASR v2 core, faster-whisper, pypdf, certifi"
         } else {
             "PySide6, ONNX Runtime, ASR v2 core, pypdf, certifi"
@@ -2728,7 +3161,7 @@ fn setup_python_environment(
             &format!("Verifying installed dependencies ({})...", pkg_summary),
         );
 
-        let mut missing = check_missing_dependencies(&v_py, has_nvidia);
+        let mut missing = check_missing_dependencies(&v_py, tier);
         let mut retry_count = 0;
         const MAX_RETRIES: usize = 2;
 
@@ -2769,7 +3202,7 @@ fn setup_python_environment(
                 sender,
             );
 
-            missing = check_missing_dependencies(&v_py, has_nvidia);
+            missing = check_missing_dependencies(&v_py, tier);
         }
 
         if !missing.is_empty() {
@@ -2896,8 +3329,8 @@ fn reconfigure_relocated_python_environment(to_dir: &Path, sender: &EventSender)
         "WARN",
         "Relocated venv needed refresh; rebuilding environment...",
     );
-    let has_nvidia = detect_nvidia_gpu();
-    setup_python_environment(to_dir, None, has_nvidia, sender)
+    let tier = detect_hardware_tier();
+    setup_python_environment(to_dir, None, tier, sender)
 }
 
 /// Internal core installation engine supporting standard and developer installs
@@ -2924,17 +3357,14 @@ fn run_install_core(
             "Detecting Python runtime & GPU hardware",
         );
 
-        // 1. Hardware detection
-        let has_nvidia = detect_nvidia_gpu();
-        let has_vulkan = !has_nvidia && detect_vulkan_gpu();
-        let gpu_label = if has_nvidia {
-            "NVIDIA CUDA 12 (Faster-Whisper)"
-        } else if has_vulkan {
-            "AMD / Intel Vulkan GPU (whisper.cpp)"
-        } else if cfg!(target_os = "macos") {
-            "Apple Silicon MLX / CPU"
-        } else {
-            "CPU (whisper.cpp q5_0)"
+        // 1. Hardware detection (S2B unified 4-tier classification)
+        let tier = detect_hardware_tier();
+        let has_vulkan = tier == HardwareTier::VulkanGpu;
+        let gpu_label = match tier {
+            HardwareTier::NvidiaCuda => "NVIDIA CUDA 12 (Faster-Whisper)",
+            HardwareTier::VulkanGpu => "AMD / Intel Vulkan GPU (whisper.cpp FP16 + CPU Faster-Whisper fallback)",
+            HardwareTier::AppleSilicon => "Apple Silicon (MLX)",
+            HardwareTier::StandardCpu => "CPU (Faster-Whisper int8)",
         };
         emit_log(
             &sender,
@@ -3123,7 +3553,7 @@ fn run_install_core(
             }
         }
 
-        // 5. Ensure portable FFmpeg + native whisper.cpp runtime
+        // 5. Ensure portable FFmpeg + native whisper.cpp Vulkan runtime (VulkanGpu ONLY)
         emit_progress(
             &sender,
             45,
@@ -3132,10 +3562,12 @@ fn run_install_core(
             "Configuring portable media engine",
         );
         ensure_ffmpeg(&bin_dir, &sender);
-        ensure_whisper_cpp(&bin_dir, has_vulkan, &sender);
+        if has_vulkan {
+            ensure_whisper_cpp(&bin_dir, true, &sender);
+        }
 
         // 6. Virtual Environment & Python Packages (1:1 with setup.py)
-        if !setup_python_environment(&target_dir, python_cmd.as_deref(), has_nvidia, &sender) {
+        if !setup_python_environment(&target_dir, python_cmd.as_deref(), tier, &sender) {
             emit_log(
                 &sender,
                 "ERROR",
@@ -3386,9 +3818,10 @@ pub fn run_repair(mut target_dir: PathBuf, version: Option<String>, sender: Even
         #[cfg(not(target_os = "windows"))]
         let v_py = venv_dir.join("bin").join("python");
 
-        let has_nvidia = detect_nvidia_gpu();
-        let has_vulkan = !has_nvidia && detect_vulkan_gpu();
-        ensure_whisper_cpp(&target_dir.join("bin"), has_vulkan, &sender);
+        let tier = detect_hardware_tier();
+        if tier == HardwareTier::VulkanGpu {
+            ensure_whisper_cpp(&target_dir.join("bin"), true, &sender);
+        }
         let v_py_ok = v_py.is_file()
             && os::create_hidden_command(&v_py)
                 .arg("-c")
@@ -3401,7 +3834,7 @@ pub fn run_repair(mut target_dir: PathBuf, version: Option<String>, sender: Even
                 "WARN",
                 "Virtual environment missing or damaged; rebuilding fresh environment...",
             );
-            if !setup_python_environment(&target_dir, None, has_nvidia, &sender) {
+            if !setup_python_environment(&target_dir, None, tier, &sender) {
                 emit_log(&sender, "ERROR", "Failed to repair virtual environment.");
                 emit_complete(
                     &sender,
@@ -3412,7 +3845,7 @@ pub fn run_repair(mut target_dir: PathBuf, version: Option<String>, sender: Even
                 return;
             }
         } else {
-            let mut missing = check_missing_dependencies(&v_py, has_nvidia);
+            let mut missing = check_missing_dependencies(&v_py, tier);
             if !missing.is_empty() {
                 emit_log(&sender, "WARN", &format!("Missing or corrupted packages detected during repair: {}. Retrying installation...", missing.join(", ")));
                 let missing_refs: Vec<&str> = missing.iter().map(|s| s.as_str()).collect();
@@ -3420,7 +3853,7 @@ pub fn run_repair(mut target_dir: PathBuf, version: Option<String>, sender: Even
                 pip_cmd.args(["-m", "pip", "install", "--no-cache-dir"]);
                 pip_cmd.args(&missing_refs);
                 let _ = pip_cmd.status();
-                missing = check_missing_dependencies(&v_py, has_nvidia);
+                missing = check_missing_dependencies(&v_py, tier);
             }
 
             if !missing.is_empty() {
@@ -4346,27 +4779,27 @@ mod tests {
 
     #[test]
     fn test_hardware_tier_requirements() {
-        // Platform-specific calculations
+        // Platform-specific calculations (S2B: full 3.1 GB large-v3 on VulkanGpu & StandardCpu)
         assert_eq!(
             HardwareTier::required_gb_for("windows", HardwareTier::NvidiaCuda),
             5.5
         );
         assert_eq!(
             HardwareTier::required_gb_for("windows", HardwareTier::VulkanGpu),
-            2.6
+            4.6
         );
         assert_eq!(
             HardwareTier::required_gb_for("windows", HardwareTier::StandardCpu),
-            2.5
+            4.4
         );
 
         assert_eq!(
             HardwareTier::required_gb_for("macos", HardwareTier::AppleSilicon),
-            3.0
+            4.2
         );
         assert_eq!(
             HardwareTier::required_gb_for("macos", HardwareTier::StandardCpu),
-            2.5
+            4.4
         );
 
         assert_eq!(
@@ -4375,11 +4808,11 @@ mod tests {
         );
         assert_eq!(
             HardwareTier::required_gb_for("linux", HardwareTier::VulkanGpu),
-            2.2
+            4.2
         );
         assert_eq!(
             HardwareTier::required_gb_for("linux", HardwareTier::StandardCpu),
-            2.1
+            4.0
         );
 
         // Tags
@@ -4391,6 +4824,97 @@ mod tests {
         let detected = detect_hardware_tier();
         assert!(detected.required_gb() >= 1.0);
         assert!(!detected.tag().is_empty());
+    }
+
+    #[test]
+    fn test_s2b_vulkan_gpu_classification_and_vram_gate() {
+        let gb = 1024_u64 * 1024 * 1024;
+
+        // Integrated GPUs, APU traps (RX Vega 10/11, 780M, Core Ultra Arc iGPU), old pre-RX, software -> StandardCpu (false)
+        for bad_name in [
+            "AMD Radeon Vega 8",
+            "AMD Radeon(TM) Vega 8 Graphics",
+            "AMD Radeon RX Vega 10",
+            "AMD Radeon RX Vega 11",
+            "AMD Radeon(TM) Graphics",
+            "AMD Radeon 780M Graphics",
+            "AMD Radeon 680M",
+            "AMD Radeon 890M",
+            "AMD Radeon HD 6850",
+            "AMD Radeon R7 260X",
+            "AMD Radeon(TM) R5 Graphics",
+            "Intel(R) HD Graphics 530",
+            "Intel(R) UHD Graphics 630",
+            "Intel(R) Iris(R) Xe Graphics",
+            "Intel(R) Arc(TM) Graphics",
+            "llvmpipe (LLVM 15.0.7, 256 bits)",
+            "Microsoft Basic Render Driver",
+        ] {
+            assert!(
+                is_legacy_or_igpu_name(bad_name),
+                "Expected legacy/iGPU blacklist for: {}",
+                bad_name
+            );
+            assert!(
+                !is_eligible_vulkan_gpu(None, bad_name, Some(8 * gb)),
+                "Expected StandardCpu for: {}",
+                bad_name
+            );
+            assert!(
+                !is_eligible_vulkan_gpu(Some(1), bad_name, Some(8 * gb)),
+                "Expected StandardCpu (device_type=1) for: {}",
+                bad_name
+            );
+        }
+
+        // 4 GB discrete cards and unknown VRAM -> StandardCpu (false)
+        assert!(!is_eligible_vulkan_gpu(Some(2), "AMD Radeon RX 6500 XT", Some(4 * gb)));
+        assert!(!is_eligible_vulkan_gpu(Some(2), "AMD Radeon RX 6400", Some(4 * gb)));
+        assert!(!is_eligible_vulkan_gpu(Some(2), "AMD Radeon RX 570", Some(4 * gb)));
+        assert!(!is_eligible_vulkan_gpu(Some(2), "Intel(R) Arc(TM) A310 Graphics", Some(4 * gb)));
+        assert!(!is_eligible_vulkan_gpu(Some(2), "AMD Radeon RX 6700 XT", None));
+        assert!(!is_eligible_vulkan_gpu(Some(2), "AMD Radeon RX 6700 XT", Some(0)));
+
+        // Modern discrete GPUs with >= 6 GB VRAM -> VulkanGpu (true)
+        assert!(is_eligible_vulkan_gpu(Some(2), "AMD Radeon RX 6600", Some(8 * gb)));
+        assert!(is_eligible_vulkan_gpu(None, "AMD Radeon RX 6600", Some(8 * gb)));
+        assert!(is_eligible_vulkan_gpu(Some(2), "AMD Radeon RX 6700 XT", Some(12 * gb)));
+        assert!(is_eligible_vulkan_gpu(None, "AMD Radeon RX 6700 XT", Some(12 * gb)));
+        assert!(is_eligible_vulkan_gpu(Some(2), "Intel(R) Arc(TM) A770 Graphics", Some(16 * gb)));
+        assert!(is_eligible_vulkan_gpu(None, "Intel(R) Arc(TM) A770 Graphics", Some(16 * gb)));
+        assert!(is_eligible_vulkan_gpu(Some(2), "Intel(R) Arc(TM) B580 Graphics", Some(12 * gb)));
+        assert!(is_eligible_vulkan_gpu(None, "AMD Radeon PRO W6800", Some(32 * gb)));
+
+        // Linux vulkaninfo --summary + memoryHeaps parser
+        let sample_summary = "\
+GPU0:
+    deviceType = PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU
+    deviceName = Intel(R) UHD Graphics 630 (CFL GT2)
+GPU1:
+    deviceType = PHYSICAL_DEVICE_TYPE_DISCRETE_GPU
+    deviceName = AMD Radeon RX 6700 XT (RADV NAVI22)
+";
+        let parsed = parse_vulkaninfo_summary(sample_summary);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0], (1, "Intel(R) UHD Graphics 630 (CFL GT2)".to_string()));
+        assert_eq!(parsed[1], (2, "AMD Radeon RX 6700 XT (RADV NAVI22)".to_string()));
+
+        let sample_full = "\
+GPU0:
+    memoryHeaps[0]:
+        size = 8589934592 (0x200000000) (8.00 GiB)
+        flags: count = 1
+            MEMORY_HEAP_DEVICE_LOCAL_BIT
+GPU1:
+    memoryHeaps[0]:
+        size = 12884901888 (0x300000000) (12.00 GiB)
+        flags: count = 1
+            MEMORY_HEAP_DEVICE_LOCAL_BIT
+";
+        let vrams = parse_vulkaninfo_vram_bytes(sample_full);
+        assert_eq!(vrams, vec![8 * gb, 12 * gb]);
+        assert!(!is_eligible_vulkan_gpu(Some(parsed[0].0), &parsed[0].1, Some(vrams[0])));
+        assert!(is_eligible_vulkan_gpu(Some(parsed[1].0), &parsed[1].1, Some(vrams[1])));
     }
 
     #[test]
@@ -4642,8 +5166,10 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
 
-        // Non-NVIDIA (5A): onnxruntime/anyascii/num2words/pypdf/certifi/huggingface_hub checked;
-        // faster-whisper/av<19 NOT required when check_nvidia == false.
+        // S2B 4-tier verification:
+        // - StandardCpu & VulkanGpu require lightweight faster-whisper + av<19, ZERO nvidia-*!
+        // - NvidiaCuda requires faster-whisper + av<19 + nvidia-cublas-cu12 + nvidia-cudnn-cu12
+        // - AppleSilicon skips faster-whisper & nvidia-*
         let fake_py = root.join("fake_py.sh");
         fs::write(
             &fake_py,
@@ -4652,15 +5178,24 @@ mod tests {
         .unwrap();
         fs::set_permissions(&fake_py, fs::Permissions::from_mode(0o755)).unwrap();
 
-        let missing_cpu = check_missing_dependencies(&fake_py, false);
+        let missing_apple = check_missing_dependencies(&fake_py, HardwareTier::AppleSilicon);
         assert_eq!(
-            missing_cpu,
+            missing_apple,
             vec!["anyascii".to_string(), "pypdf".to_string(), "certifi".to_string()]
         );
 
-        let missing_nv = check_missing_dependencies(&fake_py, true);
+        for non_nv_tier in [HardwareTier::StandardCpu, HardwareTier::VulkanGpu] {
+            let missing_tier = check_missing_dependencies(&fake_py, non_nv_tier);
+            assert!(missing_tier.contains(&"faster-whisper".to_string()));
+            assert!(missing_tier.contains(&"av<19".to_string()));
+            assert!(!missing_tier.contains(&"nvidia-cublas-cu12".to_string()));
+            assert!(!missing_tier.contains(&"nvidia-cudnn-cu12".to_string()));
+        }
+
+        let missing_nv = check_missing_dependencies(&fake_py, HardwareTier::NvidiaCuda);
         assert!(missing_nv.contains(&"faster-whisper".to_string()));
         assert!(missing_nv.contains(&"nvidia-cublas-cu12".to_string()));
+        assert!(missing_nv.contains(&"nvidia-cudnn-cu12".to_string()));
         assert!(missing_nv.contains(&"av<19".to_string()));
 
         let _ = fs::remove_dir_all(&root);

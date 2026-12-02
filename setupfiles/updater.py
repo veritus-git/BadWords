@@ -203,8 +203,12 @@ def clean_badwords_code_whitelist(install_dir: str, cur_script: str = None, allo
     return {"cleaned": True, "reason": "ok", "removed": removed}
 
 
-def _probe_venv_imports(venv_py: str, include_nvidia: bool = False) -> dict:
+def _probe_venv_imports(venv_py: str, include_nvidia: bool = False, include_faster_whisper: bool = None) -> dict:
     """Probes live importability of core packages in venv without failing on headless Linux."""
+    if include_faster_whisper is None:
+        import platform as _plat
+        _is_arm_mac = (sys.platform == "darwin" and _plat.machine().lower() in ("arm64", "aarch64"))
+        include_faster_whisper = bool(include_nvidia or not _is_arm_mac)
     env = os.environ.copy()
     env.setdefault("QT_QPA_PLATFORM", "offscreen")
     results = {}
@@ -218,7 +222,7 @@ def _probe_venv_imports(venv_py: str, include_nvidia: bool = False) -> dict:
         "pypdf": "import pypdf",
         "certifi": "import certifi",
     }
-    if include_nvidia:
+    if include_faster_whisper:
         probes["faster-whisper"] = "import faster_whisper, ctranslate2"
         probes["av<19"] = "import av; assert int(av.__version__.split('.')[0]) < 19"
     for pkg, stmt in probes.items():
@@ -234,14 +238,32 @@ def _probe_venv_imports(venv_py: str, include_nvidia: bool = False) -> dict:
     return results
 
 
-def _resolve_updater_packages(is_v4_to_v4: bool, pyside_already_ok: bool, has_nvidia_cuda: bool) -> dict:
-    """Returns pip upgrade and cleanup package lists tailored to hardware backend."""
+def _resolve_updater_packages(
+    is_v4_to_v4: bool,
+    pyside_already_ok: bool,
+    has_nvidia_cuda: bool,
+    is_apple_silicon: bool = None,
+) -> dict:
+    """
+    S2B 4-tier updater package plan (Decision 2A Option 1):
+      - NvidiaCuda: upgrade core + faster-whisper + av<19 (CUDA wheels upgraded separately)
+      - VulkanGpu & StandardCpu (non-NVIDIA, non-Apple-Silicon): upgrade core + lightweight
+        faster-whisper + av<19 (ZERO nvidia-*); uninstall ONLY legacy nvidia-cublas/cudnn
+      - AppleSilicon: upgrade core (MLX upgraded separately); remove faster-whisper/ctranslate2/av/nvidia-*
+    """
+    if is_apple_silicon is None:
+        import platform as _plat
+        is_apple_silicon = (sys.platform == "darwin" and _plat.machine().lower() in ("arm64", "aarch64"))
+
     upgrade = ["numpy", "onnxruntime", "anyascii", "num2words", "huggingface_hub", "pypdf", "certifi"]
     remove = []
     if has_nvidia_cuda:
         upgrade.extend(["faster-whisper", "av<19"])
-    else:
+    elif is_apple_silicon:
         remove.extend(["faster-whisper", "ctranslate2", "av", "nvidia-cublas-cu12", "nvidia-cudnn-cu12"])
+    else:
+        upgrade.extend(["faster-whisper", "av<19"])
+        remove.extend(["nvidia-cublas-cu12", "nvidia-cudnn-cu12"])
     if not (is_v4_to_v4 and pyside_already_ok):
         upgrade.append("PySide6")
     return {"upgrade": upgrade, "remove": remove}
@@ -1561,11 +1583,18 @@ def main():
             venv_py = os.path.join(venv_dir, "bin", "python")
         venv_pip = os.path.join(venv_dir, "bin", "pip")
 
+    import platform as _plat
+    is_apple_silicon = (sys.platform == "darwin" and _plat.machine().lower() in ("arm64", "aarch64"))
     has_nvidia_cuda = is_nvidia_cuda_capable()
+    include_fw = bool(has_nvidia_cuda or not is_apple_silicon)
 
     if os.path.isfile(venv_pip):
         is_v4_to_v4 = (curr_tuple[0] >= 4 and target_tuple[0] >= 4)
-        probe_before = _probe_venv_imports(venv_py, include_nvidia=has_nvidia_cuda) if os.path.isfile(venv_py) else {}
+        probe_before = (
+            _probe_venv_imports(venv_py, include_nvidia=has_nvidia_cuda, include_faster_whisper=include_fw)
+            if os.path.isfile(venv_py)
+            else {}
+        )
         pyside_already_ok = bool(probe_before.get("PySide6"))
 
         info("Upgrading pip, setuptools & wheel...")
@@ -1577,12 +1606,14 @@ def main():
             info("Uninstalling legacy PyTorch to save disk space...")
             subprocess.run([venv_pip, "uninstall", "-y", "torch", "torchaudio"], capture_output=True, **_sp_hidden_kwargs())
 
-        pkg_plan = _resolve_updater_packages(is_v4_to_v4, pyside_already_ok, has_nvidia_cuda)
+        pkg_plan = _resolve_updater_packages(
+            is_v4_to_v4, pyside_already_ok, has_nvidia_cuda, is_apple_silicon=is_apple_silicon
+        )
         remove_pkgs = pkg_plan["remove"]
         upgrade_pkgs = pkg_plan["upgrade"]
 
         if remove_pkgs:
-            info("No CUDA-capable NVIDIA GPU detected; removing legacy NVIDIA/CTranslate2 packages if present...")
+            info("No CUDA-capable NVIDIA GPU detected; removing legacy NVIDIA CUDA packages if present...")
             un = subprocess.run(
                 [venv_pip, "uninstall", "-y"] + remove_pkgs,
                 capture_output=True, text=True, **_sp_hidden_kwargs()
@@ -1616,8 +1647,7 @@ def main():
             info("CUDA 12 acceleration libraries ready.")
 
         # Apple Silicon GPU engine (mlx-whisper), without PyTorch (only its model converter needs torch)
-        import platform
-        if sys.platform == "darwin" and platform.machine() == "arm64":
+        if is_apple_silicon:
             info("Apple Silicon detected. Installing/upgrading the Apple GPU engine (MLX)...")
             r1 = subprocess.run([venv_pip, "install", "--upgrade", "--no-deps", "mlx-whisper"], capture_output=True, **_sp_hidden_kwargs())
             r2 = subprocess.run([venv_pip, "install", "--upgrade", "mlx", "numba", "scipy", "tiktoken",
@@ -1629,7 +1659,11 @@ def main():
 
         # Verify environment integrity without blindly force-reinstalling locked PySide6
         info("Verifying Python packages integrity...")
-        probe_after = _probe_venv_imports(venv_py, include_nvidia=has_nvidia_cuda) if os.path.isfile(venv_py) else {}
+        probe_after = (
+            _probe_venv_imports(venv_py, include_nvidia=has_nvidia_cuda, include_faster_whisper=include_fw)
+            if os.path.isfile(venv_py)
+            else {}
+        )
         failed_pkgs = [pkg for pkg, ok in probe_after.items() if not ok]
         if failed_pkgs:
             warn(f"Integrity check notice for {failed_pkgs}. Attempting targeted repair...")
@@ -1650,7 +1684,7 @@ def main():
     else:
         warn("venv pip not found - skipping package upgrade.")
 
-    # 5. FFmpeg + external whisper.cpp runtime on non-NVIDIA systems
+    # 5. FFmpeg + external whisper.cpp Vulkan runtime (VulkanGpu ONLY, NEVER StandardCpu)
     bin_dir = os.path.join(install_dir, "bin")
     os.makedirs(bin_dir, exist_ok=True)
     ensure_ffmpeg(bin_dir)
@@ -1659,12 +1693,15 @@ def main():
         try:
             if install_dir not in sys.path:
                 sys.path.insert(0, install_dir)
-            from startup.self_heal import ensure_whisper_server_binary
-            info("Ensuring external whisper-server (Vulkan / CPU q5_0) runtime...")
-            if ensure_whisper_server_binary(install_dir):
-                info("External whisper-server runtime ready.")
+            from startup.self_heal import _has_vulkan_adapter, ensure_whisper_server_binary
+            if _has_vulkan_adapter():
+                info("Modern dedicated Vulkan GPU (>= 6 GB VRAM) detected. Ensuring whisper-server Vulkan runtime...")
+                if ensure_whisper_server_binary(install_dir):
+                    info("External whisper-server Vulkan runtime ready.")
+                else:
+                    warn("Could not download external whisper-server during update (startup guard will retry if needed).")
             else:
-                warn("Could not download external whisper-server during update (startup guard will retry if needed).")
+                info("StandardCpu / integrated GPU detected; using lightweight Faster-Whisper CPU int8 (skipping whisper-server Vulkan).")
         except Exception as wcpp_exc:
             warn(f"Non-fatal whisper-server update notice: {wcpp_exc}")
 

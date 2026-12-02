@@ -48,17 +48,7 @@ except Exception:
     def select_recommended_whisper_model(
         backend: str, total_ram_gb: float = 16.0, is_legacy_igpu: bool = False
     ) -> str:
-        if is_legacy_igpu:
-            return "large-v3-turbo"
-        try:
-            ram_val = float(total_ram_gb)
-        except (TypeError, ValueError):
-            ram_val = 8.0
-        if ram_val <= 8.0:
-            return "large-v3-turbo"
-        if str(backend or "").strip().lower() in ("cuda_fw", "mlx", "wcpp_vulkan"):
-            return "large-v3"
-        return "large-v3-turbo"
+        return "large-v3"
 
 
 # =============================================================================
@@ -391,7 +381,7 @@ def detect_hallucination_loop_spans(raw_words: List[Dict[str, Any]]) -> List[Tup
                     break
 
             min_rapid = 5
-            hard_rep = 8 if n == 1 else 7
+            hard_rep = 8 if n == 1 else 6
             is_loop = False
             if repeats >= hard_rep:
                 is_loop = True
@@ -401,7 +391,9 @@ def detect_hallucination_loop_spans(raw_words: List[Dict[str, Any]]) -> List[Tup
                     float(raw_words[curr - 1].get("end", 0.0)) - float(raw_words[i].get("start", 0.0)),
                 )
                 avg_tok_s = span_s / max(1, repeats * n)
-                if avg_tok_s <= (0.28 if n == 1 else 0.20):
+                # S2B (Doprecyzowanie 5a): multi-word 5x repeats collapse only when robotic
+                # (avg_tok_s <= 0.45 s/token), preserving slow human 5x retakes with 1-2s pauses.
+                if avg_tok_s <= (0.28 if n == 1 else 0.45):
                     is_loop = True
 
             if is_loop:
@@ -446,7 +438,7 @@ def sanitize_hallucinations_safe(raw_words: List[Dict[str, Any]], quick: bool = 
                     break
 
             min_rapid_rep = 6 if n == 1 else 5
-            hard_rep = 10 if n == 1 else 8
+            hard_rep = 10 if n == 1 else 6
 
             should_collapse = False
             if repeats >= hard_rep:
@@ -457,7 +449,9 @@ def sanitize_hallucinations_safe(raw_words: List[Dict[str, Any]], quick: bool = 
                     float(words[curr_idx - 1].get("end", 0.0)) - float(words[i].get("start", 0.0)),
                 )
                 avg_tok_s = span_s / max(1, repeats * n)
-                max_loop_tok_s = 0.24 if n == 1 else 0.20
+                # S2B (Doprecyzowanie 5a): multi-word 5x repeats collapse only when robotic
+                # (avg_tok_s <= 0.45 s/token), preserving slow human 5x retakes with 1-2s pauses.
+                max_loop_tok_s = 0.24 if n == 1 else 0.45
                 if avg_tok_s <= max_loop_tok_s:
                     should_collapse = True
 
@@ -1827,6 +1821,49 @@ def apply_whisper_bias_compensation(
     return out
 
 
+def _detect_physical_cpu_cores() -> int:
+    """
+    Detects physical CPU core count without requiring psutil (reusing osdoc's
+    native Win32/Linux sysfs helpers and macOS sysctl) so ONNX intra-op threads
+    never oversubscribe SMT/HT logical cores (e.g. 4 threads on 4c/8t Ryzen 3500U).
+    """
+    import platform as _plat
+
+    logical = max(1, int(os.cpu_count() or 4))
+    phys = 0
+    sys_name = _plat.system()
+    try:
+        import osdoc as _osdoc
+        if sys_name == "Windows":
+            phys = int(_osdoc.OSDoctor._detect_physical_cores_win32() or 0)
+        elif sys_name == "Linux":
+            phys = int(_osdoc.OSDoctor._detect_physical_cores_linux() or 0)
+    except Exception:
+        phys = 0
+
+    if phys <= 0 and sys_name == "Darwin":
+        try:
+            r = subprocess.run(
+                ["sysctl", "-n", "hw.physicalcpu"],
+                capture_output=True, text=True, timeout=2,
+            )
+            if r.returncode == 0 and r.stdout.strip().isdigit():
+                phys = int(r.stdout.strip())
+        except Exception:
+            phys = 0
+
+    if phys <= 0:
+        try:
+            import psutil
+            ps_phys = psutil.cpu_count(logical=False)
+            if ps_phys and ps_phys > 0:
+                phys = int(ps_phys)
+        except Exception:
+            phys = 0
+
+    return max(1, min(logical, phys)) if phys > 0 else logical
+
+
 class Wav2Vec2OnnxAligner:
     """
     Preloaded pure-ONNX CTC forced aligner (0 MB GPU VRAM).
@@ -1908,8 +1945,8 @@ class Wav2Vec2OnnxAligner:
             self.is_upper_vocab = any(k.isupper() for k in self.vocab.keys() if len(k) == 1 and k.isalpha())
 
             sess_opts = ort.SessionOptions()
-            cpu_cnt = os.cpu_count() or 4
-            sess_opts.intra_op_num_threads = max(1, min(6, cpu_cnt - 1))
+            phys_cores = _detect_physical_cpu_cores()
+            sess_opts.intra_op_num_threads = max(1, min(6, phys_cores))
             sess_opts.inter_op_num_threads = 1
             sess_opts.log_severity_level = 4
             self.sess = ort.InferenceSession(model_path, sess_options=sess_opts, providers=["CPUExecutionProvider"])
@@ -2453,8 +2490,12 @@ try:
             print(f"[ASRv2] whisper-server ({{'Vulkan' if use_vk else 'CPU'}}) ready in {{load_dt:.2f}}s.", flush=True)
         except Exception as vk_err:
             if use_vk:
-                print(f"[ASRv2] Vulkan whisper-server failed ({{vk_err}}); falling back to whisper.cpp CPU (-ng)...", flush=True)
                 wcpp_srv.stop()
+                import importlib.util as _ilu
+                if _ilu.find_spec("faster_whisper") is not None:
+                    print(f"[ASRv2] Vulkan whisper-server failed ({{vk_err}}); handing off to parent cpu_fw fallback...", flush=True)
+                    raise
+                print(f"[ASRv2] Vulkan whisper-server failed ({{vk_err}}); falling back to whisper.cpp CPU (-ng)...", flush=True)
                 wcpp_srv = WhisperCppServer(
                     server_bin=wcpp_bin,
                     model_path=wcpp_model_path,

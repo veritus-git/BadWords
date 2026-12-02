@@ -429,21 +429,31 @@ class TestUpdaterHardening(unittest.TestCase):
 
     def test_updater_asr_v2_package_plan_and_non_nvidia_cleanup(self):
         nv = updater._resolve_updater_packages(
-            is_v4_to_v4=True, pyside_already_ok=True, has_nvidia_cuda=True
+            is_v4_to_v4=True, pyside_already_ok=True, has_nvidia_cuda=True, is_apple_silicon=False
         )
         for pkg in ("numpy", "onnxruntime", "anyascii", "num2words", "huggingface_hub", "pypdf", "certifi", "faster-whisper", "av<19"):
             self.assertIn(pkg, nv["upgrade"])
         self.assertNotIn("PySide6", nv["upgrade"])
         self.assertEqual(nv["remove"], [])
 
+        # S2B: StandardCpu / VulkanGpu keeps/upgrades lightweight faster-whisper + av<19 and removes ONLY nvidia-*
         non_nv = updater._resolve_updater_packages(
-            is_v4_to_v4=True, pyside_already_ok=False, has_nvidia_cuda=False
+            is_v4_to_v4=True, pyside_already_ok=False, has_nvidia_cuda=False, is_apple_silicon=False
         )
-        for pkg in ("numpy", "onnxruntime", "anyascii", "num2words", "huggingface_hub", "pypdf", "certifi", "PySide6"):
+        for pkg in ("numpy", "onnxruntime", "anyascii", "num2words", "huggingface_hub", "pypdf", "certifi", "PySide6", "faster-whisper", "av<19"):
             self.assertIn(pkg, non_nv["upgrade"])
-        self.assertNotIn("faster-whisper", non_nv["upgrade"])
-        for old_pkg in ("faster-whisper", "ctranslate2", "av", "nvidia-cublas-cu12", "nvidia-cudnn-cu12"):
+        self.assertNotIn("faster-whisper", non_nv["remove"])
+        self.assertNotIn("ctranslate2", non_nv["remove"])
+        for old_pkg in ("nvidia-cublas-cu12", "nvidia-cudnn-cu12"):
             self.assertIn(old_pkg, non_nv["remove"])
+
+        # Apple Silicon removes faster-whisper/ctranslate2/av/nvidia-*
+        apple_si = updater._resolve_updater_packages(
+            is_v4_to_v4=True, pyside_already_ok=True, has_nvidia_cuda=False, is_apple_silicon=True
+        )
+        self.assertNotIn("faster-whisper", apple_si["upgrade"])
+        for old_pkg in ("faster-whisper", "ctranslate2", "av", "nvidia-cublas-cu12", "nvidia-cudnn-cu12"):
+            self.assertIn(old_pkg, apple_si["remove"])
 
 
 if __name__ == "__main__":

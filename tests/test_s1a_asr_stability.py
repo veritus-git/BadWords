@@ -303,7 +303,7 @@ class TestS1AAsrStability(unittest.TestCase):
                  patch("engine.wcpp_backend.urllib.request.urlopen", return_value=_FakeResp(fake_payload, fail_midway=True)):
                 res_drop = wcpp_backend.ensure_wcpp_model_file("tiny", tmpdir2)
             self.assertIsNone(res_drop)
-            self.assertFalse(os.path.exists(os.path.join(tmpdir2, "whisper_cpp", "ggml-tiny-q5_1.bin.part")))
+            self.assertFalse(os.path.exists(os.path.join(tmpdir2, "whisper_cpp", "ggml-tiny-q8_0.bin.part")))
 
             with patch("huggingface_hub.hf_hub_download", side_effect=RuntimeError("HF failed")), \
                  patch("engine.asr_v2.urllib.request.urlopen", return_value=_FakeResp(b"abc", fail_midway=True)):

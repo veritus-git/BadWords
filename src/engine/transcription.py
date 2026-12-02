@@ -47,6 +47,30 @@ class LowMemoryError(ModelDownloadError):
         super().__init__(message, technical=False)
 
 
+def get_min_free_ram_gb_for_model(model_name: str, backend: str) -> float:
+    """
+    S2B (Doprecyzowanie 4a): Returns minimum free host RAM (in GB) required before
+    loading `model_name` on `backend`, preventing swap freezes on 8 GB systems:
+      - Full large-v3 / large:
+          * GPU backends (`cuda_fw`, `wcpp_vulkan`, `mlx`): 1.2 GB host RAM
+          * `cpu_fw` (faster-whisper CPU int8 + ONNX aligner): 2.2 GB
+          * `wcpp_cpu` (whisper.cpp CPU FP16 3.1 GB + ONNX aligner): 3.5 GB
+      - large-v3-turbo: 1.2 GB GPU / 1.5 GB CPU
+      - Smaller models (medium/small/base/tiny): 0.0 (no hard pre-block)
+    """
+    m = str(model_name or "").strip().lower()
+    bk = str(backend or "").strip().lower()
+    if m in ("large", "large-v3"):
+        if bk in ("cuda_fw", "wcpp_vulkan", "mlx"):
+            return 1.2
+        if bk == "wcpp_cpu":
+            return 3.5
+        return 2.2
+    if "large" in m:
+        return 1.2 if bk in ("cuda_fw", "wcpp_vulkan", "mlx") else 1.5
+    return 0.0
+
+
 _HF_WIN_NO_SYMLINK_SNIPPET = """
 if sys.platform == 'win32':
     try:
@@ -451,8 +475,10 @@ except Exception as e:
         Resolves the active ASR v2 backend and high-level device mode ('GPU' | 'CPU'):
           - NVIDIA GPU (driver >= 525 + functional CUDA) -> ('cuda_fw', 'GPU')
           - Apple Silicon GPU (arm64 + MLX) -> ('mlx', 'GPU')
-          - AMD / Intel GPU (whisper-server + Vulkan) -> ('wcpp_vulkan', 'GPU')
-          - CPU-only -> ('wcpp_cpu', 'CPU') (or ('cpu_fw', 'CPU') if whisper-server missing & FW present)
+          - Modern discrete AMD / Intel GPU (>= 6 GB VRAM + whisper-server Vulkan) -> ('wcpp_vulkan', 'GPU')
+          - CPU-only, weak/integrated GPU, Intel Mac, or manual CPU -> ('cpu_fw', 'CPU') when
+            faster-whisper is installed; ('wcpp_cpu', 'CPU') only as emergency fallback when
+            faster-whisper is missing and whisper-server exists.
         """
         from engine.wcpp_backend import find_whisper_server_binary, has_vulkan_gpu_support
 
@@ -461,11 +487,12 @@ except Exception as e:
         bin_dir = getattr(self.os_doc, "bin_dir", "") or ""
         srv_bin = find_whisper_server_binary(install_dir, bin_dir)
         has_fw = self._has_faster_whisper()
+        cpu_choice = ("cpu_fw", "CPU") if (has_fw or not srv_bin) else ("wcpp_cpu", "CPU")
 
         if getattr(self.os_doc, "is_mac", False):
             if raw in ("auto", "gpu") and self.mlx_available():
                 return ("mlx", "GPU")
-            return ("wcpp_cpu", "CPU") if (srv_bin or not has_fw) else ("cpu_fw", "CPU")
+            return cpu_choice
 
         if raw in ("auto", "gpu"):
             if self.os_doc.has_nvidia_support() and has_fw:
@@ -473,12 +500,12 @@ except Exception as e:
                 if cuda_ok:
                     return ("cuda_fw", "GPU")
                 log_warn(f"Auto Mode: NVIDIA GPU present but CUDA initialization failed ({cuda_err}). Falling back to CPU.")
-                return ("cpu_fw", "CPU") if has_fw else ("wcpp_cpu", "CPU")
+                return cpu_choice
             if srv_bin and has_vulkan_gpu_support(srv_bin):
                 return ("wcpp_vulkan", "GPU")
-            return ("wcpp_cpu", "CPU") if (srv_bin or not has_fw) else ("cpu_fw", "CPU")
+            return cpu_choice
 
-        return ("wcpp_cpu", "CPU") if (srv_bin or not has_fw) else ("cpu_fw", "CPU")
+        return cpu_choice
 
     def _ensure_proc_tracking(self):
         if not hasattr(self, "_proc_lock") or self._proc_lock is None:
@@ -561,13 +588,21 @@ except Exception as e:
         for p in procs:
             self._terminate_subprocess(p, close_stdout=False)
 
-    def download_whisper_model_interactive(self, model_name, progress_callback=None, status_callback=None, use_mlx=False, backend=None):
+    def download_whisper_model_interactive(
+        self,
+        model_name,
+        progress_callback=None,
+        status_callback=None,
+        use_mlx=False,
+        backend=None,
+        status_text=None,
+    ):
         if self._is_analysis_cancelled():
             self.last_download_error = "Cancelled"
             self.last_download_error_kind = "cancelled"
             return False
         is_wcpp = backend in ("wcpp_vulkan", "wcpp_cpu")
-        label = "Whisper.cpp q5" if is_wcpp else ("MLX" if use_mlx else "Faster-Whisper")
+        label = "Whisper.cpp" if is_wcpp else ("MLX" if use_mlx else "Faster-Whisper")
         log_info(f"Starting interactive download for {label} model: {model_name}")
         if model_name == "large":
             model_name = "large-v3"
@@ -577,7 +612,7 @@ except Exception as e:
         if is_wcpp:
             dl_code = (
                 f'from engine.wcpp_backend import ensure_wcpp_model_file\n'
-                f'    print("Downloading ggml {model_name} (q5)...")\n'
+                f'    print("Downloading ggml {model_name}...")\n'
                 f'    res_path = ensure_wcpp_model_file({model_name!r}, {safe_models_dir!r})\n'
                 f'    if not res_path:\n'
                 f'        raise RuntimeError("Failed to download GGML model file")'
@@ -691,8 +726,9 @@ except Exception as e:
             )
             self._register_subprocess(process)
 
+            dl_status_msg = status_text or self.txt("status_downloading_model")
             if status_callback:
-                status_callback(self.txt("status_downloading_model"))
+                status_callback(dl_status_msg)
             if progress_callback:
                 progress_callback(-1)
 
@@ -712,7 +748,7 @@ except Exception as e:
                     log_info(f"[FW-DL] {line_s}")
                     captured_lines.append(line_s)
                     if status_callback and ("downloading" in line_s.lower() or "dl-start" in line_s.lower()):
-                        status_callback(self.txt("status_downloading_model"))
+                        status_callback(dl_status_msg)
 
             if self._is_analysis_cancelled():
                 self._terminate_subprocess(process)
@@ -926,13 +962,13 @@ elif sys.platform.startswith("linux"):
     def run_whisper(self, audio_path, model, lang, verbatim, device_mode, compute_type,
                     filler_words_list=None, initial_prompt=None, progress_callback=None,
                     islands=None, chunk_callback=None, backend_override=None,
-                    hotwords_str="", exp_engine_id=None):
+                    hotwords_str="", exp_engine_id=None, status_callback=None):
         """
         Unified ASR v2 runner dispatcher supporting:
           - cuda_fw:     NVIDIA GPU (faster-whisper CUDA + CPU ONNX aligner)
-          - wcpp_vulkan: AMD/Intel GPU (whisper.cpp Vulkan q5_0 + CPU ONNX aligner)
-          - wcpp_cpu:    CPU-only (whisper.cpp CPU -ng q5_0 + CPU ONNX aligner)
-          - cpu_fw:      CPU fallback (faster-whisper CPU + CPU ONNX aligner)
+          - wcpp_vulkan: Modern discrete AMD/Intel GPU >= 6 GB VRAM (whisper.cpp FP16/q8_0 + CPU ONNX aligner)
+          - cpu_fw:      Primary CPU engine (faster-whisper CPU int8 + CPU ONNX aligner)
+          - wcpp_cpu:    Emergency CPU fallback (whisper.cpp CPU -ng + CPU ONNX aligner)
           - mlx:         Apple Silicon (mlx-whisper + CPU ONNX aligner)
         """
         unique_name = os.path.splitext(os.path.basename(audio_path))[0]
@@ -980,7 +1016,9 @@ elif sys.platform.startswith("linux"):
                     progress_callback=progress_callback,
                     islands=islands,
                     chunk_callback=chunk_callback,
+                    backend_override="cpu_fw" if self._has_faster_whisper() else "wcpp_cpu",
                     hotwords_str=hotwords_str,
+                    status_callback=status_callback,
                 )
 
         prefs = self.os_doc.get_all_prefs()
@@ -990,7 +1028,14 @@ elif sys.platform.startswith("linux"):
             initial_prompt_str = base_prompt
 
         is_single_wcpp = backend in ("wcpp_cpu", "wcpp_vulkan")
-        threading_info = self.os_doc.get_optimal_whisper_threading(device=fw_device, single_worker=is_single_wcpp)
+        try:
+            threading_info = self.os_doc.get_optimal_whisper_threading(
+                device=fw_device, single_worker=is_single_wcpp, backend=backend
+            )
+        except TypeError:
+            threading_info = self.os_doc.get_optimal_whisper_threading(
+                device=fw_device, single_worker=is_single_wcpp
+            )
         optimal_cpu_threads = threading_info["env_threads"]
         model_cpu_threads = threading_info["cpu_threads"]
         worker_cnt = threading_info["workers"]
@@ -1096,8 +1141,86 @@ elif sys.platform.startswith("linux"):
                 return None
             if backend not in ("cuda_fw", "wcpp_vulkan", "mlx"):
                 return None
-            fb_override = "wcpp_cpu" if backend in ("wcpp_vulkan", "mlx") else None
-            log_warn(f"[GPU Fallback] {reason_msg} Retrying transcription automatically on CPU ({fb_override or 'cpu'})...")
+
+            from engine.wcpp_backend import find_whisper_server_binary
+
+            has_fw = self._has_faster_whisper()
+            install_dir_fb = getattr(self.os_doc, "install_dir", "") or ""
+            bin_dir_fb = getattr(self.os_doc, "bin_dir", "") or ""
+            has_wcpp_bin = bool(find_whisper_server_binary(install_dir_fb, bin_dir_fb))
+            avail_ram_gb = self._get_available_ram_gb()
+
+            def _check_ram_or_raise(target_bk: str):
+                min_gb = get_min_free_ram_gb_for_model(model, target_bk)
+                if min_gb > 0.0 and avail_ram_gb is not None and avail_ram_gb < min_gb:
+                    log_error(
+                        f"[LowMemory] Critically low free RAM ({avail_ram_gb:.2f} GB < {min_gb:.1f} GB) "
+                        f"for CPU fallback '{model}' on backend={target_bk}."
+                    )
+                    raise LowMemoryError(
+                        self.txt(
+                            "msg_low_ram_for_model",
+                            model=model,
+                            avail_gb=f"{avail_ram_gb:.1f}",
+                            min_gb=f"{min_gb:.1f}",
+                        )
+                    )
+
+            fb_override = None
+            if backend == "cuda_fw":
+                # cuda_fw already uses the exact same faster-whisper package and cached model
+                _check_ram_or_raise("cpu_fw")
+                fb_override = "cpu_fw"
+            elif has_fw:
+                # S2B (Doprecyzowanie 2b - Option 1): prefer cpu_fw (int8) with RAM guard & lazy download.
+                # LowMemoryError on cpu_fw MUST NOT fall back to the heavier wcpp_cpu FP16.
+                _check_ram_or_raise("cpu_fw")
+                if not self.check_model_exists(model, use_mlx=False, backend="cpu_fw"):
+                    fb_status = self.txt("status_downloading_cpu_fallback_model")
+                    if status_callback:
+                        try:
+                            status_callback(fb_status)
+                        except Exception:
+                            pass
+                    dl_ok = self.download_whisper_model_interactive(
+                        model,
+                        progress_callback=progress_callback,
+                        status_callback=status_callback,
+                        use_mlx=False,
+                        backend="cpu_fw",
+                        status_text=fb_status,
+                    )
+                    if self._is_analysis_cancelled():
+                        return None
+                    if dl_ok:
+                        fb_override = "cpu_fw"
+                    else:
+                        # Offline / download error: fall back to wcpp_cpu ONLY if GGML model + binary + >=3.5 GB RAM ready
+                        min_wcpp_gb = get_min_free_ram_gb_for_model(model, "wcpp_cpu")
+                        wcpp_ram_ok = (avail_ram_gb is None) or (min_wcpp_gb <= 0.0) or (avail_ram_gb >= min_wcpp_gb)
+                        if (
+                            has_wcpp_bin
+                            and self.check_model_exists(model, use_mlx=False, backend="wcpp_cpu")
+                            and wcpp_ram_ok
+                        ):
+                            log_warn(
+                                "[GPU Fallback] Could not download cpu_fw model offline; "
+                                "falling back to cached GGML model on wcpp_cpu."
+                            )
+                            fb_override = "wcpp_cpu"
+                        else:
+                            log_error("[GPU Fallback] cpu_fw fallback model download failed and wcpp_cpu is unavailable.")
+                            return None
+                else:
+                    fb_override = "cpu_fw"
+            elif has_wcpp_bin:
+                _check_ram_or_raise("wcpp_cpu")
+                fb_override = "wcpp_cpu"
+            else:
+                log_error("[GPU Fallback] Neither faster-whisper nor whisper-server is available for CPU retry.")
+                return None
+
+            log_warn(f"[GPU Fallback] {reason_msg} Retrying transcription automatically on CPU ({fb_override})...")
             if progress_callback:
                 try:
                     progress_callback(-1)
@@ -1112,6 +1235,7 @@ elif sys.platform.startswith("linux"):
                 chunk_callback=chunk_callback,
                 backend_override=fb_override,
                 hotwords_str=hotwords_str,
+                status_callback=status_callback,
             )
 
         process = None
@@ -1186,6 +1310,8 @@ elif sys.platform.startswith("linux"):
             log_error("JSON output missing after execution.")
             return _retry_on_cpu_fallback(f"{backend} runner finished without JSON output.")
 
+        except (LowMemoryError, ModelDownloadError):
+            raise
         except Exception as e:
             log_error(f"Exception in run_whisper: {e}")
             return _retry_on_cpu_fallback(f"Exception during {backend} execution ({e}).")

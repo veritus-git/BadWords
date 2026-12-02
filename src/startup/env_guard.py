@@ -22,7 +22,11 @@ from startup import SUPPORTED_MAX_EXCL, SUPPORTED_MIN
 
 HARD_REQUIRED = ("PySide6", "numpy")
 SOFT_REQUIRED = ("onnxruntime", "anyascii", "num2words", "pypdf", "certifi", "huggingface_hub")
-NVIDIA_REQUIRED = ("faster_whisper", "av")
+# S2B 4-tier policy: faster-whisper + av<19 (+ ctranslate2) are required on NvidiaCuda,
+# VulkanGpu (Option 1 CPU fallback), and StandardCpu (primary cpu_fw); skipped ONLY on AppleSilicon.
+# NVIDIA CUDA libraries are ONLY installed on NvidiaCuda (never on VulkanGpu/StandardCpu).
+FASTER_WHISPER_REQUIRED = ("faster_whisper", "av")
+NVIDIA_REQUIRED = FASTER_WHISPER_REQUIRED  # legacy alias
 PIP_NAMES = {
     "PySide6": "PySide6",
     "numpy": "numpy",
@@ -30,6 +34,7 @@ PIP_NAMES = {
     "anyascii": "anyascii",
     "num2words": "num2words",
     "faster_whisper": "faster-whisper",
+    "ctranslate2": "ctranslate2",
     "av": "av<19",
     "pypdf": "pypdf",
     "certifi": "certifi",

@@ -189,21 +189,27 @@ class TestS1BPerfFallbackAndExtremes(unittest.TestCase):
             "Intel(R) HD Graphics 400",
             "Intel(R) HD Graphics 630",
             "Intel(R) UHD Graphics 620",
+            "Intel(R) Iris(R) Xe Graphics",
+            "Intel(R) Arc(TM) Graphics",
             "AMD Radeon(TM) R5 Graphics",
             "AMD Radeon HD 7850 Series",
+            "AMD Radeon Vega 8",
+            "AMD Radeon RX Vega 11",
+            "AMD Radeon 780M Graphics",
             "llvmpipe (LLVM 15.0.7, 256 bits)",
         ):
             self.assertTrue(wcpp_backend.is_legacy_vulkan_igpu(bad), f"Expected blacklisted: {bad}")
 
         for good in (
             "AMD Radeon RX 6700 XT",
+            "AMD Radeon RX 6600",
             "Intel(R) Arc(TM) A770 Graphics",
-            "Intel(R) Iris(R) Xe Graphics",
-            "AMD Radeon 780M Graphics",
+            "Intel(R) Arc(TM) B580 Graphics",
+            "AMD Radeon PRO W6800",
         ):
             self.assertFalse(wcpp_backend.is_legacy_vulkan_igpu(good), f"Unexpectedly blacklisted: {good}")
 
-        # Intel HD 530 -> cached probe returns available=False -> resolve_transcription_backend picks wcpp_cpu
+        # Intel HD 530 -> cached probe returns available=False -> resolve_transcription_backend prefers cpu_fw
         with tempfile.TemporaryDirectory() as bdir:
             srv_bin = os.path.join(bdir, "whisper-server.exe" if os.name == "nt" else "whisper-server")
             vk_lib = os.path.join(bdir, "ggml-vulkan.dll" if os.name == "nt" else "libggml-vulkan.so")
@@ -214,7 +220,7 @@ class TestS1BPerfFallbackAndExtremes(unittest.TestCase):
                  patch("engine.wcpp_backend.os.path.isfile", side_effect=lambda p: p in (srv_bin, vk_lib, "/usr/lib/x86_64-linux-gnu/libvulkan.so.1") or os.path.exists(p)), \
                  patch("engine.wcpp_backend.os.path.isdir", return_value=True), \
                  patch("engine.wcpp_backend.os.listdir", return_value=["intel_icd.x86_64.json"]), \
-                 patch("engine.wcpp_backend._run_vulkan_ctypes_probe", return_value=(True, [(1, "Intel(R) HD Graphics 530")], "ok")) as mock_probe:
+                 patch("engine.wcpp_backend._run_vulkan_ctypes_probe", return_value=(True, [(1, "Intel(R) HD Graphics 530", 0)], "ok")) as mock_probe:
                 ok1 = wcpp_backend.has_vulkan_gpu_support(srv_bin)
                 ok2 = wcpp_backend.has_vulkan_gpu_support(srv_bin)
                 self.assertFalse(ok1)
@@ -223,6 +229,12 @@ class TestS1BPerfFallbackAndExtremes(unittest.TestCase):
 
                 with patch.object(self.doc, "is_mac", False), \
                      patch.object(self.doc, "has_nvidia_support", return_value=False), \
+                     patch.object(self.engine, "_has_faster_whisper", return_value=True), \
+                     patch("engine.wcpp_backend.find_whisper_server_binary", return_value=srv_bin):
+                    self.assertEqual(self.engine.resolve_transcription_backend("Auto"), ("cpu_fw", "CPU"))
+                with patch.object(self.doc, "is_mac", False), \
+                     patch.object(self.doc, "has_nvidia_support", return_value=False), \
+                     patch.object(self.engine, "_has_faster_whisper", return_value=False), \
                      patch("engine.wcpp_backend.find_whisper_server_binary", return_value=srv_bin):
                     self.assertEqual(self.engine.resolve_transcription_backend("Auto"), ("wcpp_cpu", "CPU"))
 
@@ -284,15 +296,16 @@ class TestS1BPerfFallbackAndExtremes(unittest.TestCase):
         )
         self.assertIn("use_async_align = True", dgpu_script)
 
-    def test_runner_retry_wcpp_vulkan_and_mlx_to_wcpp_cpu(self):
+    def test_runner_retry_wcpp_vulkan_and_mlx_to_cpu_fallback(self):
+        # S2B: prefers cpu_fw when faster-whisper is installed; falls back to wcpp_cpu when missing
         for gpu_backend in ("wcpp_vulkan", "mlx"):
             calls = []
             orig_run = self.engine.run_whisper
 
             def _fake_run(*args, **kwargs):
                 calls.append(kwargs.get("backend_override"))
-                if kwargs.get("backend_override") == "wcpp_cpu":
-                    return "/tmp/recovered_wcpp_cpu.json"
+                if kwargs.get("backend_override") == "cpu_fw":
+                    return "/tmp/recovered_cpu_fw.json"
                 return orig_run(*args, **kwargs)
 
             proc = MagicMock()
@@ -301,13 +314,16 @@ class TestS1BPerfFallbackAndExtremes(unittest.TestCase):
             proc.poll.return_value = 1
 
             with patch("engine.transcription.subprocess.Popen", return_value=proc), \
+                 patch.object(self.engine, "_has_faster_whisper", return_value=True), \
+                 patch.object(self.engine, "_get_available_ram_gb", return_value=8.0), \
+                 patch.object(self.engine, "check_model_exists", return_value=True), \
                  patch.object(self.engine, "run_whisper", side_effect=_fake_run):
                 res = self.engine.run_whisper(
                     "/tmp/in.wav", "large-v3", "en", True, "GPU", "int8",
                     backend_override=gpu_backend,
                 )
-            self.assertEqual(res, "/tmp/recovered_wcpp_cpu.json")
-            self.assertEqual(calls, [gpu_backend, "wcpp_cpu"])
+            self.assertEqual(res, "/tmp/recovered_cpu_fw.json")
+            self.assertEqual(calls, [gpu_backend, "cpu_fw"])
 
     def test_no_nvidia_smi_when_backend_is_wcpp_vulkan(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -348,19 +364,18 @@ class TestS1BPerfFallbackAndExtremes(unittest.TestCase):
     # ── 4. Decision 1A model policy & low free RAM guard ──────────────────────
 
     def test_decision_1a_model_policy_and_low_ram_guard(self):
-        # GPU + > 8 GB RAM -> large-v3
+        # S2B updated Decision 1A: large-v3 is default across EVERY backend and RAM tier
         self.assertEqual(select_recommended_whisper_model("cuda_fw", total_ram_gb=16.0), "large-v3")
         self.assertEqual(select_recommended_whisper_model("mlx", total_ram_gb=16.0), "large-v3")
         self.assertEqual(select_recommended_whisper_model("wcpp_vulkan", total_ram_gb=16.0, is_legacy_igpu=False), "large-v3")
-        # CPU / legacy iGPU / <= 8 GB RAM -> large-v3-turbo
-        self.assertEqual(select_recommended_whisper_model("wcpp_cpu", total_ram_gb=32.0), "large-v3-turbo")
-        self.assertEqual(select_recommended_whisper_model("cpu_fw", total_ram_gb=32.0), "large-v3-turbo")
-        self.assertEqual(select_recommended_whisper_model("wcpp_vulkan", total_ram_gb=16.0, is_legacy_igpu=True), "large-v3-turbo")
-        self.assertEqual(select_recommended_whisper_model("cuda_fw", total_ram_gb=8.0), "large-v3-turbo")
-        self.assertEqual(select_recommended_whisper_model("mlx", total_ram_gb=8.0), "large-v3-turbo")
+        self.assertEqual(select_recommended_whisper_model("wcpp_cpu", total_ram_gb=32.0), "large-v3")
+        self.assertEqual(select_recommended_whisper_model("cpu_fw", total_ram_gb=32.0), "large-v3")
+        self.assertEqual(select_recommended_whisper_model("wcpp_vulkan", total_ram_gb=16.0, is_legacy_igpu=True), "large-v3")
+        self.assertEqual(select_recommended_whisper_model("cuda_fw", total_ram_gb=8.0), "large-v3")
+        self.assertEqual(select_recommended_whisper_model("mlx", total_ram_gb=8.0), "large-v3")
 
-        # Pipeline honors model_manually_selected=False on wcpp_cpu -> large-v3-turbo,
-        # and raises LowMemoryError on critically low free RAM (< 1.5 GB)
+        # Pipeline honors model_manually_selected=False on cpu_fw -> large-v3,
+        # and raises LowMemoryError on critically low free RAM (< 2.2 GB on cpu_fw / < 3.5 GB on wcpp_cpu)
         seen_models = []
         with tempfile.TemporaryDirectory() as tmpdir:
             wav_path = os.path.join(tmpdir, "dummy.wav")
@@ -375,7 +390,7 @@ class TestS1BPerfFallbackAndExtremes(unittest.TestCase):
                     ow.write(b"RIFF" + b"\x00" * 64)
                 return True
 
-            with patch.object(self.engine, "resolve_transcription_backend", return_value=("wcpp_cpu", "CPU")), \
+            with patch.object(self.engine, "resolve_transcription_backend", return_value=("cpu_fw", "CPU")), \
                  patch.object(self.engine, "_get_system_ram_gb", return_value=16.0), \
                  patch.object(self.engine, "_get_available_ram_gb", return_value=6.0), \
                  patch.object(self.engine, "probe_media_files", return_value=[{"path": wav_path, "fps": 24.0}]), \
@@ -395,7 +410,7 @@ class TestS1BPerfFallbackAndExtremes(unittest.TestCase):
                     "model_manually_selected": False,
                     "device": "Auto",
                 })
-            self.assertEqual(seen_models, ["large-v3-turbo"])
+            self.assertEqual(seen_models, ["large-v3"])
 
             # Low free RAM -> LowMemoryError (non-technical, user-readable)
             with patch.object(self.engine, "resolve_transcription_backend", return_value=("wcpp_cpu", "CPU")), \

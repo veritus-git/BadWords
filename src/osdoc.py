@@ -2187,18 +2187,24 @@ class OSDoctor:
 
         return topo
 
-    def get_optimal_whisper_threading(self, device: str = "cpu", single_worker: bool = False) -> dict:
+    def get_optimal_whisper_threading(
+        self, device: str = "cpu", single_worker: bool = False, backend: str = ""
+    ) -> dict:
         """
         Computes optimal thread count and worker count for Faster-Whisper / whisper.cpp.
         Prevents thread thrashing, barrier stalls on asymmetric Apple Silicon cores (M1-M5),
-        and passes the full effective thread pool to single-worker whisper-server backends.
+        gives single-worker `cpu_fw` (sequential ASR v2 chunks) 1 worker + physical cores - 1
+        (leaving 1 core free for GUI/Resolve), and gives single-worker whisper-server the full
+        physical core pool.
         """
         topo = self.get_cpu_topology()
         dev_low = str(device or "cpu").lower()
-        is_single_wcpp = bool(single_worker) or ("wcpp" in dev_low)
+        bk_low = str(backend or "").strip().lower()
+        is_cpu_fw = (bk_low == "cpu_fw")
+        is_single_wcpp = (bool(single_worker) or ("wcpp" in dev_low) or bk_low in ("wcpp_cpu", "wcpp_vulkan")) and not is_cpu_fw
 
         # 1. GPU (CUDA on Linux / Windows)
-        if "cuda" in dev_low or "gpu" in dev_low:
+        if "cuda" in dev_low or "gpu" in dev_low or bk_low == "cuda_fw":
             return {
                 "cpu_threads": 2,
                 "workers": 2,
@@ -2210,7 +2216,7 @@ class OSDoctor:
         if topo.get("is_apple_silicon"):
             p_cores = max(1, topo.get("p_cores", 4))
             e_cores = topo.get("e_cores", 4)
-            if is_single_wcpp:
+            if is_single_wcpp or is_cpu_fw:
                 return {
                     "cpu_threads": p_cores,
                     "workers": 1,
@@ -2251,6 +2257,14 @@ class OSDoctor:
         # 3. Intel Mac (x86_64)
         if self.is_mac:
             phys = max(1, topo.get("physical_cores", 4))
+            if is_cpu_fw:
+                threads = max(3, min(16, phys - 1)) if phys >= 4 else max(1, phys)
+                return {
+                    "cpu_threads": threads,
+                    "workers": 1,
+                    "env_threads": str(threads),
+                    "reason": f"Intel Mac cpu_fw single-worker: 1 worker x {threads} threads on {phys} physical cores (1 core reserved for OS/UI)"
+                }
             if is_single_wcpp:
                 threads = max(1, min(16, phys))
                 return {
@@ -2271,6 +2285,17 @@ class OSDoctor:
         # 4. Linux / Windows on CPU
         logical = topo.get("logical_cores", 4)
         phys = max(1, topo.get("physical_cores", logical))
+        if is_cpu_fw:
+            # S2B (Doprecyzowanie 2a): ASR v2 runner processes chunks sequentially, so
+            # cpu_fw MUST use workers=1 with physical_cores - 1 threads (min 3 on >=4c, max 16),
+            # leaving 1 physical core free for GUI/Resolve without HT thrashing.
+            threads = max(3, min(16, phys - 1)) if phys >= 4 else max(1, phys)
+            return {
+                "cpu_threads": threads,
+                "workers": 1,
+                "env_threads": str(threads),
+                "reason": f"cpu_fw single-worker: 1 worker x {threads} threads across {phys} physical cores (1 core reserved for GUI/Resolve)"
+            }
         if is_single_wcpp:
             # Single-worker whisper-server (wcpp_cpu/wcpp_vulkan) receives the full physical thread pool
             # (e.g. 4 threads on 4c/4t i5-6500 instead of 1).

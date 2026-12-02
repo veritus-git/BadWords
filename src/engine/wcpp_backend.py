@@ -230,18 +230,20 @@ def _close_job_handle(job_handle: Optional[int]) -> None:
         pass
 
 
-# Official GGML/GGUF quantized weights in HuggingFace repo `ggerganov/whisper.cpp`.
+# Official GGML/GGUF weights in HuggingFace repo `ggerganov/whisper.cpp`.
+# NOTE: `ggml-large-v3-q8_0.bin` does NOT exist on HF; full FP16 `ggml-large-v3.bin`
+# (3.1 GB) matches faster-whisper-large-v3 / whisper-large-v3-mlx precision 1:1.
 WCPP_HF_REPO = "ggerganov/whisper.cpp"
 
 WCPP_MODEL_FILES: Dict[str, str] = {
-    "tiny":           "ggml-tiny-q5_1.bin",
-    "base":           "ggml-base-q5_1.bin",
-    "small":          "ggml-small-q5_1.bin",
-    "medium":         "ggml-medium-q5_0.bin",
-    "large":          "ggml-large-v3-q5_0.bin",
-    "large-v3":       "ggml-large-v3-q5_0.bin",
-    "large-v3-turbo": "ggml-large-v3-turbo-q5_0.bin",
-    "turbo":          "ggml-large-v3-turbo-q5_0.bin",
+    "tiny":           "ggml-tiny-q8_0.bin",
+    "base":           "ggml-base-q8_0.bin",
+    "small":          "ggml-small-q8_0.bin",
+    "medium":         "ggml-medium-q8_0.bin",
+    "large":          "ggml-large-v3.bin",
+    "large-v3":       "ggml-large-v3.bin",
+    "large-v3-turbo": "ggml-large-v3-turbo-q8_0.bin",
+    "turbo":          "ggml-large-v3-turbo-q8_0.bin",
 }
 
 WCPP_DTW_NAMES: Dict[str, str] = {
@@ -428,50 +430,265 @@ def find_whisper_server_binary(install_dir: str = "", bin_dir: str = "") -> Opti
 _VULKAN_PROBE_LOCK = threading.Lock()
 _VULKAN_PROBE_CACHE: Optional[Dict[str, Any]] = None
 
-_LEGACY_INTEL_HD_RE = re.compile(
-    r"\bintel(?:\(r\)|\(tm\))?\s+(?:"
-    r"hd\s+graphics(?:\s+\d{3,4})?"
-    r"|uhd\s+graphics\s+6\d{2}"
-    r"|iris(?:\(r\)|\(tm\))?(?:\s+(?:pro|plus))?\s+graphics\s+(?:5\d{2}|6\d{3}|6[45]\d)"
+# Full FP16 ggml-large-v3.bin (3.1 GB) + KV/compute buffers without Flash Attention (-nfa)
+# needs ~3.8-4.5 GB VRAM plus OS/Resolve headroom -> require >= 6 GB dedicated VRAM
+# (5.8 GB threshold handles firmware carveouts on 6 GB cards while rejecting all 4 GB cards).
+MIN_VULKAN_VRAM_BYTES: int = 5_800_000_000
+
+_SOFTWARE_VK_RE = re.compile(
+    r"\b(?:"
+    r"llvmpipe|lavapipe|swiftshader|microsoft\s+basic\s+render|microsoft\s+remote\s+display"
+    r"|basic\s+display|softpipe|qxl|virtio|vmware|virtualbox|bochs|cirrus|hyper-v"
     r")\b",
+    re.IGNORECASE,
+)
+_DISCRETE_INTEL_ARC_RE = re.compile(
+    r"\barc(?:\(tm\)|\(r\))?\s+(?:a\d{3}|b\d{3}|pro)\b",
+    re.IGNORECASE,
+)
+_INTEL_ADAPTER_RE = re.compile(
+    r"\b(?:intel(?:\(r\)|\(tm\))?|uhd\s+graphics|hd\s+graphics|iris(?:\(r\)|\(tm\))?)\b",
+    re.IGNORECASE,
+)
+_AMD_RX_VEGA_IGPU_RE = re.compile(
+    r"\brx\s+vega\s+(?:[1-9]|1[01]|m|graphics)\b",
+    re.IGNORECASE,
+)
+_AMD_DISCRETE_VEGA_RE = re.compile(
+    r"\b(?:rx\s+vega\s+(?:56|64)|radeon(?:\(tm\)|\(r\))?\s+pro\s+vega|vega\s+frontier)\b",
+    re.IGNORECASE,
+)
+_AMD_APU_M_SERIES_RE = re.compile(
+    r"\b(?:radeon(?:\(tm\)|\(r\))?\s+)?[678]\d{2}m\b",
+    re.IGNORECASE,
+)
+_AMD_BARE_RADEON_GRAPHICS_RE = re.compile(
+    r"\bradeon(?:\(tm\)|\(r\))?\s+graphics\b",
     re.IGNORECASE,
 )
 _LEGACY_AMD_GCN_RE = re.compile(
     r"\b(?:"
     r"(?:amd\s+)?radeon(?:\(tm\)|\(r\))?\s+hd\b"
-    r"|(?:amd\s+)?radeon(?:\(tm\)|\(r\))?\s+r[234579]\b"
-    r"|(?:amd\s+)?radeon(?:\(tm\)|\(r\))?\s+(?:kaveri|kabini|mullins|carrizo|stoney|bonaire|hawaii|tahiti|pitcairn|cape\s+verde|oland)\b"
+    r"|(?:amd\s+)?radeon(?:\(tm\)|\(r\))?\s+r[2-9]\b"
+    r"|(?:amd\s+)?radeon(?:\(tm\)|\(r\))?\s+(?:"
+    r"kaveri|kabini|mullins|carrizo|stoney|bonaire|hawaii|tahiti|pitcairn|cape\s+verde|oland|hainan"
+    r")\b"
+    r"|(?:\(\s*radv\s+(?:raven|picasso|renoir|cezanne|lucienne|barcelo|rembrandt|phoenix|hawk|strix|vangogh|mendocino|kaveri|kabini|stoney|carrizo)\b)"
     r")\b",
     re.IGNORECASE,
 )
-_SOFTWARE_VK_RE = re.compile(
-    r"\b(?:llvmpipe|lavapipe|swiftshader|microsoft\s+basic\s+render|softpipe)\b",
+_DISCRETE_AMD_MODERN_RE = re.compile(
+    r"\b(?:"
+    r"rx\s+\d{3,4}[a-z]?"
+    r"|radeon(?:\(tm\)|\(r\))?\s+pro\b"
+    r"|radeon(?:\(tm\)|\(r\))?\s+vii\b"
+    r"|rx\s+vega\s+(?:56|64)\b"
+    r"|vega\s+frontier\b"
+    r")",
+    re.IGNORECASE,
+)
+_NVIDIA_ADAPTER_RE = re.compile(
+    r"\b(?:nvidia|geforce|quadro|tesla)\b",
     re.IGNORECASE,
 )
 
 
 def is_legacy_vulkan_igpu(adapter_name: str) -> bool:
     """
-    Decision 4A: Returns True for old integrated GPUs and legacy pre-RDNA GCN GPUs
-    whose Vulkan drivers/compute throughput are slower or more crash-prone than wcpp_cpu
-    (e.g. Intel HD Graphics 400-630, Intel UHD 600-630, old AMD Radeon HD / R5 / R7 / R9).
-    Modern Intel Iris Xe / Arc and AMD Radeon Vega / RDNA / RX stay allowed.
+    Decision 4A (S2B unified GPU/iGPU blacklist - ALWAYS checked BEFORE discrete RX/Arc rules):
+    Returns True for ALL integrated GPUs (AMD Radeon Vega / RX Vega 10/11 / Radeon(TM) Graphics APU /
+    Radeon 610M-890M, Intel HD / UHD / Iris / Iris Xe / Core Ultra Arc iGPU without model number),
+    old pre-RX AMD GPUs (Radeon HD, R2-R9, old GCN), and software/virtual renderers.
+    Intentionally routes ALL iGPUs (even 780M/890M/Arc iGPU) to cpu_fw for predictable quality & stability.
     """
     name = str(adapter_name or "").strip()
     if not name:
         return False
     low = name.lower()
+
     if _SOFTWARE_VK_RE.search(low):
         return True
-    if "iris" in low and "xe" in low:
-        return False
-    if "arc" in low and "intel" in low:
-        return False
-    if _LEGACY_INTEL_HD_RE.search(low):
+
+    # Intel: ONLY discrete Arc Axxx / Bxxx / Pro is non-iGPU; every other Intel adapter is iGPU
+    if _INTEL_ADAPTER_RE.search(low) or ("arc" in low and "radeon" not in low and "amd" not in low):
+        if _DISCRETE_INTEL_ARC_RE.search(low):
+            return False
+        return True
+
+    # AMD iGPU traps MUST take precedence over the generic `RX` discrete rule!
+    if _AMD_RX_VEGA_IGPU_RE.search(low):
+        return True
+    if _AMD_APU_M_SERIES_RE.search(low):
+        return True
+    if "vega" in low and not _AMD_DISCRETE_VEGA_RE.search(low):
+        return True
+    if _AMD_BARE_RADEON_GRAPHICS_RE.search(low) and not _DISCRETE_AMD_MODERN_RE.search(low):
         return True
     if _LEGACY_AMD_GCN_RE.search(low):
         return True
+
     return False
+
+
+def is_modern_discrete_vulkan_name(adapter_name: str) -> bool:
+    """
+    Returns True ONLY for explicitly recognized modern discrete AMD/Intel GPUs
+    (RX 4xx-9xxx, Radeon Pro, Radeon VII, RX Vega 56/64, Intel Arc Axxx/Bxxx/Pro)
+    that are NOT blacklisted by is_legacy_vulkan_igpu().
+    """
+    name = str(adapter_name or "").strip()
+    if not name:
+        return False
+    low = name.lower()
+    if _NVIDIA_ADAPTER_RE.search(low):
+        return False
+    if is_legacy_vulkan_igpu(name):
+        return False
+    return bool(_DISCRETE_AMD_MODERN_RE.search(low) or _DISCRETE_INTEL_ARC_RE.search(low))
+
+
+def is_eligible_vulkan_gpu(
+    device_type: Optional[int],
+    adapter_name: str,
+    vram_bytes: Optional[int],
+) -> bool:
+    """
+    Shared Decision 4A (S2B) hardware eligibility predicate (1:1 identical with Rust engine.rs):
+      - Rejects empty names, NVIDIA (handled by NvidiaCuda), software/virtual GPUs,
+        ALL integrated GPUs (device_type == 1 or blacklisted name), and legacy pre-RX GPUs.
+      - Requires known dedicated VRAM >= MIN_VULKAN_VRAM_BYTES (~6 GB); 4 GB cards and
+        unknown/0 VRAM cards always route to StandardCpu (cpu_fw).
+      - Requires device_type == 2 (DISCRETE_GPU) OR explicit modern discrete AMD/Intel name.
+    """
+    name = str(adapter_name or "").strip()
+    if not name:
+        return False
+    if device_type in (1, 3, 4):
+        return False
+    if _NVIDIA_ADAPTER_RE.search(name.lower()):
+        return False
+    if is_legacy_vulkan_igpu(name):
+        return False
+    if vram_bytes is None:
+        return False
+    try:
+        vram_val = int(vram_bytes)
+    except (TypeError, ValueError):
+        return False
+    if vram_val < MIN_VULKAN_VRAM_BYTES:
+        return False
+    if device_type == 2:
+        return True
+    return is_modern_discrete_vulkan_name(name)
+
+
+def parse_vulkaninfo_summary(summary_stdout: str) -> List[Tuple[int, str]]:
+    """Parses `vulkaninfo --summary` into [(device_type, device_name), ...]."""
+    adapters: List[Tuple[int, str]] = []
+    cur_type = 0
+    for line in (summary_stdout or "").splitlines():
+        low = line.strip().lower()
+        if low.startswith("devicetype"):
+            if "discrete_gpu" in low:
+                cur_type = 2
+            elif "integrated_gpu" in low:
+                cur_type = 1
+            elif "virtual_gpu" in low:
+                cur_type = 3
+            elif "cpu" in low:
+                cur_type = 4
+            else:
+                cur_type = 0
+        elif low.startswith("devicename"):
+            cur_name = line.split("=", 1)[1].strip() if "=" in line else ""
+            if cur_name:
+                adapters.append((cur_type, cur_name))
+                cur_type = 0
+    return adapters
+
+
+def parse_vulkaninfo_vram_bytes(full_stdout: str) -> List[int]:
+    """
+    Parses largest DEVICE_LOCAL heap size (bytes) per GPU from full `vulkaninfo` output.
+    Returns one int per GPU block (0 when not found).
+    """
+    per_gpu_vram: List[int] = []
+    cur_max = 0
+    in_gpu = False
+    pending_size = 0
+    for raw_line in (full_stdout or "").splitlines():
+        s = raw_line.strip()
+        low = s.lower()
+        if low.startswith("gpu") and re.match(r"^gpu\d+\s*:", low):
+            if in_gpu:
+                per_gpu_vram.append(cur_max)
+            in_gpu = True
+            cur_max = 0
+            pending_size = 0
+            continue
+        if not in_gpu:
+            continue
+        if low.startswith("size") and "=" in s:
+            m = re.search(r"=\s*(\d+)", s)
+            pending_size = int(m.group(1)) if m else 0
+        elif "memory_heap_device_local_bit" in low and pending_size > 0:
+            cur_max = max(cur_max, pending_size)
+            pending_size = 0
+        elif low.startswith("memoryheaps["):
+            pending_size = 0
+    if in_gpu:
+        per_gpu_vram.append(cur_max)
+    return per_gpu_vram
+
+
+def _read_linux_drm_vram_by_slot() -> List[Tuple[str, str, int]]:
+    """Reads Linux /sys/class/drm/card*/device/{vendor,uevent,mem_info_vram_total}."""
+    entries: List[Tuple[str, str, int]] = []
+    drm_root = "/sys/class/drm"
+    if not os.path.isdir(drm_root):
+        return entries
+    try:
+        for card in sorted(os.listdir(drm_root)):
+            if not re.match(r"^card\d+$", card):
+                continue
+            dev_dir = os.path.join(drm_root, card, "device")
+            vfile = os.path.join(dev_dir, "vendor")
+            if not os.path.isfile(vfile):
+                continue
+            try:
+                with open(vfile, "r", encoding="utf-8", errors="ignore") as vf:
+                    vendor = vf.read().strip().lower()
+            except Exception:
+                continue
+            if vendor not in ("0x1002", "0x8086"):
+                continue
+            vram_bytes = 0
+            for mem_fname in ("mem_info_vram_total", "lmem_total_bytes"):
+                mfile = os.path.join(dev_dir, mem_fname)
+                if os.path.isfile(mfile):
+                    try:
+                        with open(mfile, "r", encoding="utf-8", errors="ignore") as mf:
+                            raw_v = mf.read().strip()
+                            if raw_v.isdigit():
+                                vram_bytes = int(raw_v)
+                                break
+                    except Exception:
+                        pass
+            pci_slot = ""
+            ufile = os.path.join(dev_dir, "uevent")
+            if os.path.isfile(ufile):
+                try:
+                    with open(ufile, "r", encoding="utf-8", errors="ignore") as uf:
+                        for ul in uf:
+                            if ul.startswith("PCI_SLOT_NAME="):
+                                pci_slot = ul.split("=", 1)[1].strip()
+                                break
+                except Exception:
+                    pass
+            entries.append((vendor, pci_slot, vram_bytes))
+    except Exception:
+        pass
+    return entries
 
 
 def reset_vulkan_probe_cache() -> None:
@@ -481,12 +698,12 @@ def reset_vulkan_probe_cache() -> None:
         _VULKAN_PROBE_CACHE = None
 
 
-def _run_vulkan_ctypes_probe(timeout_s: float = 5.0) -> Tuple[bool, List[Tuple[int, str]], str]:
+def _run_vulkan_ctypes_probe(timeout_s: float = 5.0) -> Tuple[bool, List[Tuple[int, str, int]], str]:
     """
     Runs a short out-of-process Vulkan enumeration via ctypes (vkCreateInstance +
-    vkEnumeratePhysicalDevices + vkGetPhysicalDeviceProperties) so broken ICD drivers
-    cannot crash the main process.
-    Returns (probe_ran_ok, [(device_type, device_name), ...], detail_msg).
+    vkEnumeratePhysicalDevices + vkGetPhysicalDeviceProperties +
+    vkGetPhysicalDeviceMemoryProperties) so broken ICD drivers cannot crash the main process.
+    Returns (probe_ran_ok, [(device_type, device_name, vram_bytes), ...], detail_msg).
     """
     import sys
 
@@ -516,12 +733,24 @@ def _run_vulkan_ctypes_probe(timeout_s: float = 5.0) -> Tuple[bool, List[Tuple[i
         "        ('enabledLayerCount', ctypes.c_uint32), ('ppEnabledLayerNames', ctypes.c_void_p),\n"
         "        ('enabledExtensionCount', ctypes.c_uint32), ('ppEnabledExtensionNames', ctypes.c_void_p),\n"
         "    ]\n"
+        "class VkMemoryType(ctypes.Structure):\n"
+        "    _fields_ = [('propertyFlags', ctypes.c_uint32), ('heapIndex', ctypes.c_uint32)]\n"
+        "class VkMemoryHeap(ctypes.Structure):\n"
+        "    _fields_ = [('size', ctypes.c_uint64), ('flags', ctypes.c_uint32)]\n"
+        "class VkPhysDevMemProps(ctypes.Structure):\n"
+        "    _fields_ = [\n"
+        "        ('memoryTypeCount', ctypes.c_uint32),\n"
+        "        ('memoryTypes', VkMemoryType * 32),\n"
+        "        ('memoryHeapCount', ctypes.c_uint32),\n"
+        "        ('memoryHeaps', VkMemoryHeap * 16),\n"
+        "    ]\n"
         "vk.vkCreateInstance.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]\n"
         "vk.vkCreateInstance.restype = ctypes.c_int32\n"
         "vk.vkDestroyInstance.argtypes = [ctypes.c_void_p, ctypes.c_void_p]\n"
         "vk.vkEnumeratePhysicalDevices.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p]\n"
         "vk.vkEnumeratePhysicalDevices.restype = ctypes.c_int32\n"
         "vk.vkGetPhysicalDeviceProperties.argtypes = [ctypes.c_void_p, ctypes.c_void_p]\n"
+        "vk.vkGetPhysicalDeviceMemoryProperties.argtypes = [ctypes.c_void_p, ctypes.c_void_p]\n"
         "app = VkAppInfo(0, None, b'BadWords', 1, None, 1, (1 << 22))\n"
         "ci = VkCreateInfo(1, None, 0, ctypes.addressof(app), 0, None, 0, None)\n"
         "inst = ctypes.c_void_p()\n"
@@ -541,7 +770,13 @@ def _run_vulkan_ctypes_probe(timeout_s: float = 5.0) -> Tuple[bool, List[Tuple[i
         "                vk.vkGetPhysicalDeviceProperties(arr[i], buf)\n"
         "                dt = ctypes.c_uint32.from_buffer(buf, 16).value\n"
         "                dn = bytes(buf[20:276]).split(b'\\x00', 1)[0].decode('utf-8', 'replace').strip()\n"
-        "                devs.append([int(dt), dn])\n"
+        "                mp = VkPhysDevMemProps()\n"
+        "                vk.vkGetPhysicalDeviceMemoryProperties(arr[i], ctypes.byref(mp))\n"
+        "                vram = 0\n"
+        "                for hi in range(min(16, int(mp.memoryHeapCount))):\n"
+        "                    if int(mp.memoryHeaps[hi].flags) & 1:\n"
+        "                        vram = max(vram, int(mp.memoryHeaps[hi].size))\n"
+        "                devs.append([int(dt), dn, int(vram)])\n"
         "    print('VK_OK:' + json.dumps(devs))\n"
         "finally:\n"
         "    vk.vkDestroyInstance(inst, None)\n"
@@ -571,44 +806,59 @@ def _run_vulkan_ctypes_probe(timeout_s: float = 5.0) -> Tuple[bool, List[Tuple[i
         if res.returncode == 0 and "VK_OK:" in out_s:
             payload = out_s.split("VK_OK:", 1)[1].splitlines()[0].strip()
             parsed = json.loads(payload)
-            return True, [(int(item[0]), str(item[1])) for item in parsed], "ok"
+            out_devs: List[Tuple[int, str, int]] = []
+            for item in parsed:
+                dt = int(item[0])
+                dn = str(item[1])
+                vram = int(item[2]) if len(item) >= 3 and item[2] is not None else 0
+                out_devs.append((dt, dn, vram))
+            return True, out_devs, "ok"
         detail = (out_s or res.stderr or f"exit={res.returncode}").strip()[-240:]
         return False, [], detail
     except Exception as exc:
         return False, [], str(exc)
 
 
-def _detect_os_gpu_adapters(sys_name: str) -> List[Tuple[int, str]]:
-    """Lightweight fallback adapter discovery via vulkaninfo / registry / Linux DRM."""
-    adapters: List[Tuple[int, str]] = []
+def _detect_os_gpu_adapters(sys_name: str) -> List[Tuple[int, str, int]]:
+    """
+    Fallback adapter discovery returning [(device_type, device_name, vram_bytes), ...].
+    Windows uses registry HardwareInformation.qwMemorySize (64-bit, never 32-bit AdapterRAM).
+    Linux uses vulkaninfo (--summary + heaps) or lspci + /sys/class/drm/.../mem_info_vram_total.
+    """
+    adapters: List[Tuple[int, str, int]] = []
+    kwargs: Dict[str, Any] = {}
+    if os.name == "nt":
+        si = subprocess.STARTUPINFO()
+        si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 1)
+        si.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
+        kwargs = {"startupinfo": si, "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)}
+
     vinfo = shutil.which("vulkaninfo")
     if vinfo:
         try:
-            kwargs: Dict[str, Any] = {}
-            if os.name == "nt":
-                si = subprocess.STARTUPINFO()
-                si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 1)
-                si.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
-                kwargs = {"startupinfo": si, "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)}
-            res = subprocess.run([vinfo, "--summary"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=4, **kwargs)
+            res = subprocess.run(
+                [vinfo, "--summary"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=4, **kwargs
+            )
             if res.returncode == 0 and res.stdout:
-                cur_type = 0
-                cur_name = ""
-                for line in res.stdout.splitlines():
-                    low = line.strip().lower()
-                    if low.startswith("devicetype"):
-                        if "discrete_gpu" in low:
-                            cur_type = 2
-                        elif "integrated_gpu" in low:
-                            cur_type = 1
-                        elif "cpu" in low:
-                            cur_type = 4
-                    elif low.startswith("devicename"):
-                        cur_name = line.split("=", 1)[1].strip() if "=" in line else ""
-                        if cur_name:
-                            adapters.append((cur_type, cur_name))
-                            cur_type = 0
-                            cur_name = ""
+                parsed = parse_vulkaninfo_summary(res.stdout)
+                vram_list: List[int] = []
+                if any(dt == 2 and not is_legacy_vulkan_igpu(dn) for dt, dn in parsed):
+                    try:
+                        res_full = subprocess.run(
+                            [vinfo],
+                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=6, **kwargs
+                        )
+                        if res_full.returncode == 0 and res_full.stdout:
+                            vram_list = parse_vulkaninfo_vram_bytes(res_full.stdout)
+                    except Exception:
+                        vram_list = []
+                drm_vrams = [v for _vend, _slot, v in _read_linux_drm_vram_by_slot() if v > 0] if sys_name == "Linux" else []
+                for idx, (dt, dn) in enumerate(parsed):
+                    vram = vram_list[idx] if idx < len(vram_list) else 0
+                    if vram <= 0 and dt == 2 and len(drm_vrams) == 1:
+                        vram = drm_vrams[0]
+                    adapters.append((dt, dn, vram))
         except Exception:
             pass
     if adapters:
@@ -628,25 +878,48 @@ def _detect_os_gpu_adapters(sys_name: str) -> List[Tuple[int, str]]:
                         with winreg.OpenKey(key, sub_name) as sk:
                             desc, _ = winreg.QueryValueEx(sk, "DriverDesc")
                             name_s = str(desc).strip()
-                            low = name_s.lower()
-                            if any(v in low for v in ("amd", "radeon", "intel", "arc", "iris", "uhd", "hd graphics")):
-                                dtype = 1 if ("intel" in low and "arc" not in low) else 0
-                                adapters.append((dtype, name_s))
+                            vram_bytes = 0
+                            try:
+                                raw_qw, _reg_type = winreg.QueryValueEx(sk, "HardwareInformation.qwMemorySize")
+                                if isinstance(raw_qw, int):
+                                    vram_bytes = max(0, int(raw_qw))
+                                elif isinstance(raw_qw, (bytes, bytearray)) and len(raw_qw) >= 8:
+                                    vram_bytes = int.from_bytes(raw_qw[:8], "little", signed=False)
+                            except OSError:
+                                vram_bytes = 0
+                            adapters.append((0, name_s, vram_bytes))
                     except OSError:
                         continue
         except Exception:
             pass
+    elif sys_name == "Linux":
+        lspci_bin = shutil.which("lspci")
+        for _vendor, pci_slot, vram_bytes in _read_linux_drm_vram_by_slot():
+            if not pci_slot or not lspci_bin:
+                continue
+            try:
+                r = subprocess.run(
+                    [lspci_bin, "-s", pci_slot],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3,
+                )
+                if r.returncode == 0 and r.stdout.strip():
+                    line = r.stdout.strip().splitlines()[0]
+                    name_s = line.split(":", 2)[-1].strip() if ":" in line else line
+                    adapters.append((0, name_s, vram_bytes))
+            except Exception:
+                continue
     return adapters
 
 
 def probe_vulkan_gpu_info(force: bool = False, timeout_s: float = 5.0) -> Dict[str, Any]:
     """
-    Decision 4A: Cached Vulkan hardware probe + legacy iGPU blacklist.
+    Decision 4A (S2B): Cached Vulkan hardware probe + strict discrete GPU & >= 6 GB VRAM gate.
     Returns dict:
-      available (bool): True when a modern, non-blacklisted Vulkan GPU responds cleanly
-      is_igpu (bool): True when the chosen Vulkan GPU is an integrated GPU
-      is_legacy_igpu (bool): True when only blacklisted legacy iGPU(s) were found
-      device_name (str): Active GPU device name (or blacklisted name)
+      available (bool): True ONLY when a modern discrete AMD/Intel GPU (>= 6 GB VRAM) responds cleanly
+      is_igpu (bool): True when only integrated/legacy GPU(s) were found
+      is_legacy_igpu (bool): True when adapter(s) were routed to CPU by the iGPU/legacy/VRAM gate
+      device_name (str): Active GPU device name (or rejected name)
+      vram_bytes (int): Detected DEVICE_LOCAL VRAM in bytes (0 if unknown)
       reason (str): Diagnostic summary
     """
     global _VULKAN_PROBE_CACHE
@@ -658,7 +931,7 @@ def probe_vulkan_gpu_info(force: bool = False, timeout_s: float = 5.0) -> Dict[s
         if sys_name == "Darwin":
             _VULKAN_PROBE_CACHE = {
                 "available": False, "is_igpu": False, "is_legacy_igpu": False,
-                "device_name": "", "reason": "macOS uses MLX/Metal instead of Vulkan",
+                "device_name": "", "vram_bytes": 0, "reason": "macOS uses MLX/Metal instead of Vulkan",
             }
             return dict(_VULKAN_PROBE_CACHE)
 
@@ -686,7 +959,7 @@ def probe_vulkan_gpu_info(force: bool = False, timeout_s: float = 5.0) -> Dict[s
         if not has_loader:
             _VULKAN_PROBE_CACHE = {
                 "available": False, "is_igpu": False, "is_legacy_igpu": False,
-                "device_name": "", "reason": "Vulkan loader library missing",
+                "device_name": "", "vram_bytes": 0, "reason": "Vulkan loader library missing",
             }
             return dict(_VULKAN_PROBE_CACHE)
 
@@ -706,69 +979,94 @@ def probe_vulkan_gpu_info(force: bool = False, timeout_s: float = 5.0) -> Dict[s
             if not has_hw_icd:
                 _VULKAN_PROBE_CACHE = {
                     "available": False, "is_igpu": False, "is_legacy_igpu": False,
-                    "device_name": "", "reason": "No hardware Vulkan ICD found",
+                    "device_name": "", "vram_bytes": 0, "reason": "No hardware Vulkan ICD found",
                 }
                 return dict(_VULKAN_PROBE_CACHE)
 
-        probe_ok, devices, probe_detail = _run_vulkan_ctypes_probe(timeout_s=timeout_s)
+        probe_ok, raw_devices, probe_detail = _run_vulkan_ctypes_probe(timeout_s=timeout_s)
         if not probe_ok:
             _VULKAN_PROBE_CACHE = {
                 "available": False, "is_igpu": False, "is_legacy_igpu": False,
-                "device_name": "", "reason": f"Vulkan probe failed: {probe_detail}",
+                "device_name": "", "vram_bytes": 0, "reason": f"Vulkan probe failed: {probe_detail}",
             }
             return dict(_VULKAN_PROBE_CACHE)
+
+        devices: List[Tuple[int, str, int]] = []
+        for item in raw_devices or ():
+            if len(item) >= 3:
+                devices.append((int(item[0]), str(item[1]), int(item[2] or 0)))
+            elif len(item) == 2:
+                devices.append((int(item[0]), str(item[1]), 0))
 
         if not devices:
             devices = _detect_os_gpu_adapters(sys_name)
 
-        good_discrete: List[str] = []
-        good_igpu: List[str] = []
-        good_other: List[str] = []
-        legacy_names: List[str] = []
+        good_discrete: List[Tuple[str, int]] = []
+        low_vram_discrete: List[Tuple[str, int]] = []
+        rejected_igpu_or_legacy: List[Tuple[str, int]] = []
 
-        for dev_type, dev_name in devices:
+        for dev_type, dev_name, vram_bytes in devices:
             low = dev_name.lower()
-            if dev_type == 4 or _SOFTWARE_VK_RE.search(low):
+            if dev_type in (3, 4) or _SOFTWARE_VK_RE.search(low):
+                rejected_igpu_or_legacy.append((dev_name, vram_bytes))
                 continue
-            if is_legacy_vulkan_igpu(dev_name):
-                legacy_names.append(dev_name)
+            if _NVIDIA_ADAPTER_RE.search(low):
                 continue
-            if dev_type == 2:
-                good_discrete.append(dev_name)
-            elif dev_type == 1 or any(k in low for k in ("intel", "uhd", "iris", "integrated")):
-                good_igpu.append(dev_name)
+            if dev_type == 1 or is_legacy_vulkan_igpu(dev_name):
+                rejected_igpu_or_legacy.append((dev_name, vram_bytes))
+                continue
+            if is_eligible_vulkan_gpu(dev_type, dev_name, vram_bytes):
+                good_discrete.append((dev_name, vram_bytes))
+            elif dev_type == 2 or is_modern_discrete_vulkan_name(dev_name):
+                low_vram_discrete.append((dev_name, vram_bytes))
             else:
-                good_other.append(dev_name)
+                rejected_igpu_or_legacy.append((dev_name, vram_bytes))
 
         if good_discrete:
-            chosen = good_discrete[0]
+            good_discrete.sort(key=lambda x: x[1], reverse=True)
+            chosen, chosen_vram = good_discrete[0]
             _VULKAN_PROBE_CACHE = {
-                "available": True, "is_igpu": False, "is_legacy_igpu": False,
-                "device_name": chosen, "reason": f"Dedicated Vulkan GPU: {chosen}",
+                "available": True,
+                "is_igpu": False,
+                "is_legacy_igpu": False,
+                "device_name": chosen,
+                "vram_bytes": chosen_vram,
+                "reason": f"Dedicated Vulkan GPU ({chosen_vram / (1024**3):.1f} GB VRAM): {chosen}",
             }
-        elif good_other:
-            chosen = good_other[0]
+        elif low_vram_discrete:
+            chosen, chosen_vram = low_vram_discrete[0]
+            vram_desc = f"{chosen_vram / (1024**3):.1f} GB" if chosen_vram > 0 else "unknown"
+            print(
+                f"[WCPP] Discrete GPU '{chosen}' VRAM ({vram_desc}) below 6 GB FP16 requirement; routing to cpu_fw.",
+                flush=True,
+            )
             _VULKAN_PROBE_CACHE = {
-                "available": True, "is_igpu": False, "is_legacy_igpu": False,
-                "device_name": chosen, "reason": f"Vulkan GPU: {chosen}",
+                "available": False,
+                "is_igpu": False,
+                "is_legacy_igpu": True,
+                "device_name": chosen,
+                "vram_bytes": chosen_vram,
+                "reason": f"Discrete GPU VRAM below 6 GB ({vram_desc}): {chosen}",
             }
-        elif good_igpu:
-            chosen = good_igpu[0]
+        elif rejected_igpu_or_legacy:
+            chosen, chosen_vram = rejected_igpu_or_legacy[0]
+            print(f"[WCPP] Integrated/legacy GPU '{chosen}' routed to CPU (cpu_fw).", flush=True)
             _VULKAN_PROBE_CACHE = {
-                "available": True, "is_igpu": True, "is_legacy_igpu": False,
-                "device_name": chosen, "reason": f"Modern integrated Vulkan GPU: {chosen}",
-            }
-        elif legacy_names:
-            chosen = legacy_names[0]
-            print(f"[WCPP] Legacy iGPU '{chosen}' blacklisted for Vulkan; routing to wcpp_cpu.", flush=True)
-            _VULKAN_PROBE_CACHE = {
-                "available": False, "is_igpu": True, "is_legacy_igpu": True,
-                "device_name": chosen, "reason": f"Legacy iGPU blacklisted: {chosen}",
+                "available": False,
+                "is_igpu": True,
+                "is_legacy_igpu": True,
+                "device_name": chosen,
+                "vram_bytes": chosen_vram,
+                "reason": f"Integrated/legacy GPU routed to CPU: {chosen}",
             }
         else:
             _VULKAN_PROBE_CACHE = {
-                "available": False, "is_igpu": False, "is_legacy_igpu": False,
-                "device_name": "", "reason": "No hardware Vulkan GPU devices found",
+                "available": False,
+                "is_igpu": False,
+                "is_legacy_igpu": False,
+                "device_name": "",
+                "vram_bytes": 0,
+                "reason": "No eligible dedicated Vulkan GPU (>= 6 GB VRAM) found",
             }
         return dict(_VULKAN_PROBE_CACHE)
 
@@ -926,6 +1224,81 @@ def find_free_loopback_port() -> int:
         return int(s.getsockname()[1])
 
 
+_WCPP_FLAGS_LOCK = threading.Lock()
+_WCPP_FLAGS_CACHE: Dict[str, frozenset] = {}
+
+
+def reset_whisper_server_flags_cache() -> None:
+    """Clears cached whisper-server --help flag probe results (used in tests)."""
+    with _WCPP_FLAGS_LOCK:
+        _WCPP_FLAGS_CACHE.clear()
+
+
+def probe_whisper_server_flags(server_bin: str, timeout_s: float = 5.0) -> frozenset:
+    """
+    Probes `whisper-server --help` once per binary path (UTF-8, 5 s timeout, cached)
+    to detect optional CLI flag support (-nfa / --no-flash-attn, -sow / --split-on-word).
+    Unsupported flags are safely skipped so server startup never fails across releases.
+    """
+    if not server_bin:
+        return frozenset()
+    cache_key = os.path.abspath(server_bin)
+    with _WCPP_FLAGS_LOCK:
+        if cache_key in _WCPP_FLAGS_CACHE:
+            return _WCPP_FLAGS_CACHE[cache_key]
+
+    found = set()
+    if os.path.isfile(server_bin) or shutil.which(server_bin):
+        bin_dir = os.path.dirname(os.path.abspath(server_bin))
+        safe_bin_dir = _get_short_path_safe(bin_dir)
+        safe_server_bin = _get_short_path_safe(server_bin)
+        env = os.environ.copy()
+        if os.name == "nt" or platform.system() == "Windows":
+            path_entries = [p for p in (safe_bin_dir, bin_dir) if p]
+            env["PATH"] = os.pathsep.join(dict.fromkeys(path_entries)) + os.pathsep + env.get("PATH", "")
+        elif platform.system() == "Darwin":
+            cur = env.get("DYLD_LIBRARY_PATH", "")
+            env["DYLD_LIBRARY_PATH"] = bin_dir + (":" + cur if cur else "")
+        else:
+            cur = env.get("LD_LIBRARY_PATH", "")
+            env["LD_LIBRARY_PATH"] = bin_dir + (":" + cur if cur else "")
+
+        sp_kwargs: Dict[str, Any] = {}
+        if os.name == "nt" or platform.system() == "Windows":
+            si = subprocess.STARTUPINFO()
+            si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 1)
+            si.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
+            sp_kwargs = {
+                "startupinfo": si,
+                "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+                "stdin": subprocess.DEVNULL,
+            }
+        try:
+            res = subprocess.run(
+                [safe_server_bin, "--help"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout_s,
+                env=env,
+                **sp_kwargs,
+            )
+            help_txt = ((res.stdout or "") + "\n" + (res.stderr or "")).lower()
+            if re.search(r"(?:^|[\s,])(?:-nfa|--no-flash-attn)(?:[\s,]|$)", help_txt, re.MULTILINE):
+                found.add("-nfa")
+            if re.search(r"(?:^|[\s,])(?:-sow|--split-on-word)(?:[\s,]|$)", help_txt, re.MULTILINE):
+                found.add("-sow")
+        except Exception:
+            pass
+
+    result = frozenset(found)
+    with _WCPP_FLAGS_LOCK:
+        _WCPP_FLAGS_CACHE[cache_key] = result
+    return result
+
+
 class WhisperCppServer:
     """
     Manages a preloaded ephemeral loopback `whisper-server` subprocess.
@@ -943,6 +1316,7 @@ class WhisperCppServer:
         startup_timeout_s: float = 45.0,
         lang: Optional[str] = None,
         no_language_probabilities: Optional[bool] = None,
+        split_on_word: bool = True,
     ):
         self.server_bin = server_bin
         self.model_path = model_path
@@ -956,6 +1330,7 @@ class WhisperCppServer:
             self.no_language_probabilities = bool(self.default_lang)
         else:
             self.no_language_probabilities = bool(no_language_probabilities)
+        self.split_on_word = bool(split_on_word)
         self.port: int = 0
         self.proc: Optional[subprocess.Popen] = None
         self.startup_log: str = ""
@@ -1014,6 +1389,10 @@ class WhisperCppServer:
             cur = env.get("LD_LIBRARY_PATH", "")
             env["LD_LIBRARY_PATH"] = bin_dir + (":" + cur if cur else "")
 
+        supported_flags = probe_whisper_server_flags(self.server_bin)
+
+        # INVARIANT: Keep parity decoding flags (-bs 1, -bo 1, -nf, -nth 0.70, -lpt -0.85,
+        # -et 2.60, temperature=0.0, temperature_inc=0.0) 1:1 with faster-whisper and mlx-whisper.
         cmd = [
             safe_server_bin,
             "-m", model_fname,
@@ -1027,8 +1406,13 @@ class WhisperCppServer:
             "-lpt", "-0.85",
             "-et", "2.60",
         ]
-        if not self.use_gpu:
+        if self.use_gpu:
+            if "-nfa" in supported_flags:
+                cmd.append("-nfa")
+        else:
             cmd.append("-ng")
+        if self.split_on_word and "-sow" in supported_flags:
+            cmd.append("-sow")
         if self.default_lang:
             cmd.extend(["-l", self.default_lang])
         if self.no_language_probabilities:

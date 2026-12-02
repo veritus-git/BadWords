@@ -1,7 +1,7 @@
 # BadWords Development State & Task Tracking
 
 > **Status**: Active - Stabilization `4.2.0-beta` -> `4.2.0`
-> **Last Updated**: 2026-12-01
+> **Last Updated**: 2026-12-02
 > **Active Environment**: Development Workspace (`.dev_workspace/`)
 > **History**: full milestone record (items 1-22), old detailed Sec. 0 bullets and the full per-module test matrix are archived in [`docs/archive/DEV_STATE_HISTORY_v4_1.md`](archive/DEV_STATE_HISTORY_v4_1.md).
 
@@ -10,7 +10,7 @@
 ## 0. Current Focus & Roadmap Position
 
 - **Release Track**: `4.2.0-beta` -> stable `4.2.0` via `docs/STABILIZATION_420_PLAN.md` (sessions `S0` -> `S1A` -> `S1B` -> `S2` -> `S2B` -> `S3` -> `S4` -> `S5` -> `S6A` -> `S6B` -> `S8`).
-- **Stabilization Position**: `S2` (fast startup, 60-144 FPS timeline & SVG cache, FLAC cache & atomic `.npz`, balanced/centered bottom dock + scale-independent heights, soft transcript `Keep centered`) DONE 2026-12-01 -> next: **`S2B`** (ASR v2 cross-platform parity: `cpu_fw` lightweight `faster-whisper` CPU `int8` on CPU & weak/integrated GPUs including AMD Vega from install time, `ggml-large-v3.bin` FP16 / `q8_0` + `-nfa`/`-sow` on discrete `wcpp_vulkan`, `large-v3` default everywhere, physical-core ONNX threads, CPU-only Settings warning; see plan micro-prompt; plan refined 2026-12-01 with review notes: discrete GPU needs >= 6 GB VRAM for FP16, iGPU name traps, Linux vulkaninfo classification, 4-tier updater/self_heal, `cpu_fw` single worker, per-backend `LowMemoryError`, `-sow`/`-nfa` help probe, tempo-limited LoopGuard, Option 1: lightweight `faster-whisper` pkg on `VulkanGpu` with lazy fallback model download & offline `wcpp_cpu`). Open crash reports `#007`-`#014` in `raport/open/` stay open until `S8`.
+- **Stabilization Position**: `S2B` (ASR v2 cross-platform parity: unified discrete GPU >= 6 GB VRAM vs iGPU/legacy classification across `wcpp_backend.py`/`engine.rs`/`setup.py`/`updater.py`/`self_heal.py`, lightweight `cpu_fw` `faster-whisper` CPU `int8` with 1 worker x `phys-1` threads & ZERO `nvidia-*`/CUDA/PyTorch on non-NVIDIA, `ggml-large-v3.bin` FP16 / `q8_0` + `--help`-probed `-nfa`/`-sow` & 1:1 parity flags on `wcpp_vulkan`, lazy `wcpp_vulkan` -> `cpu_fw` fallback with offline `wcpp_cpu`, `large-v3` default everywhere with per-backend `LowMemoryError`, physical-core ONNX threads, tempo-calibrated `LoopGuard`, localized 11-lang CPU-only Settings warning) DONE 2026-12-02 -> next: **`S3`** (text editor, `Analyze (Standalone & Compare)`, Undo/Redo, `4.1.x` `.bws` compatibility & session isolation). Open crash reports `#007`-`#014` in `raport/open/` stay open until `S8`.
 - **Cementing Roadmap (`ROADMAP_CEMENTING.md`)**: Stage 1 (v4.1) COMPLETED 4/4 (Points 1-4, see `docs/CEMENTED.md` Sec. 2, 4, 6, 7, 8, 9, 10, 11). Next pending: **Point 5** (FFmpeg discovery, audio extraction, loudness normalization, silence detection & speech islands); updater replacement tracked in **Point 21**.
 - **Independent Productionized Work (`main`, 2026-11-29, `docs/CEMENTED.md` Sec. 12 - now BETA until `S8`)**:
   - ASR v2 (`src/engine/asr_v2.py`, `src/engine/wcpp_backend.py`): backends `cuda_fw` / `wcpp_vulkan` / `wcpp_cpu` / `mlx` (+ `cpu_fw` if preinstalled), Silero VAD v6, hybrid ONNX CTC alignment, `VADGuard`, `Internal-Silence Guard`, `LoopGuard`, `meta_asr_version=2`; installer/updater/self-heal wired for Vulkan whisper.cpp.
@@ -37,7 +37,7 @@
 
 ## 3. Automated Test Suite (`python3 run_tests.py`)
 
-**202 Python tests** across 22 modules (`unittest`) + **25 Cargo tests** (`installer/`). Last known baseline: 200/202 Python PASS (2 pre-existing unrelated failures outside S1A/S1B/S2 in `test_macos_bridge_search_fixes.py` version parity and `test_pre420_resolve_and_ui_fixes.py` host Resolve mailbox) + 25/25 Cargo PASS. Per-module detail: archive Sec. 3.
+**212 Python tests** across 23 modules (`unittest`) + **26 Cargo tests** (`installer/`). Last known baseline: 210/212 Python PASS (2 pre-existing unrelated failures outside S1A/S1B/S2/S2B in `test_macos_bridge_search_fixes.py` version parity and `test_pre420_resolve_and_ui_fixes.py` host Resolve mailbox) + 26/26 Cargo PASS. Per-module detail: archive Sec. 3.
 
 | Area | Test Modules | Status |
 | :--- | :--- | :--- |
@@ -50,7 +50,7 @@
 | Startup guard, host env, progress bar visual | `test_startup_guard.py`, `test_host_env_fixes.py`, `test_visual_progress_bar.py` | **PASS** |
 | Core algorithms, timeline cuts, XML, data contracts | `test_timeline_cuts.py`, `test_algorithms.py`, `test_assembler_xml.py`, `test_data_contracts.py` | **PASS** |
 
-(`tests/test_s1b_perf_fallback_and_extremes.py`, `tests/test_s1a_asr_stability.py`, `tests/test_asr_v2_pipeline.py`, and `tests/test_waveform_word_editing.py` cover Sec. 12 ASR v2 / S1A-S1B / waveform editing.)
+(`tests/test_s2b_asr_parity_and_gpu_routing.py`, `tests/test_s1b_perf_fallback_and_extremes.py`, `tests/test_s1a_asr_stability.py`, `tests/test_asr_v2_pipeline.py`, and `tests/test_waveform_word_editing.py` cover Sec. 12 ASR v2 / S1A-S2B / waveform editing.)
 
 ---
 
@@ -63,16 +63,17 @@ Items 1-22 (repo cleanup -> `4.1.0` / `4.1.1` / `4.1.2` releases, Points 1-4 cem
 - `2026-12-01` **S1A**: Fixed ASR v2 download/startup crashes (`utf-8` pipe decoding + no `FakeTTY`, `.lock` child cleanup, `self.ffmpeg_cmd`), `WhisperCppServer` >16 KB `stdout` drain + non-ASCII `cwd` + `-m` filename, Whisper language -> ISO-639-1 normalization, `certifi` HTTPS fallback + `.part` cleanup, cached ONNX Runtime health probe (fallback to energy VAD + `+133 ms`), `decode_audio` `ImportError` guard, `AnalysisWorker` real cancel + Windows Job Object/watchdog + `closeEvent` worker teardown; verified in `tests/test_s1a_asr_stability.py` and `badwords-win11` VM.
 - `2026-12-01` **S1B**: Added psutil-free physical CPU core detection (Win32 `GetLogicalProcessorInformationEx`, Linux sysfs `core_id`, macOS `sysctl`) with full thread pool for single-worker `whisper-server` (e.g. `-t 4` on 4c/4t i5-6500); added `-nlp` / Auto-mode language lock in `wcpp_backend.py`/`asr_v2.py`; implemented Decision 4A legacy iGPU blacklist (Intel HD 400-630, old GCN) + cached Vulkan probe + runner-level `wcpp_vulkan`/`mlx` -> `wcpp_cpu` retry (`use_dtw_flag` preserved, no ONNX pool on iGPU, no `nvidia-smi` outside `cuda_fw`); implemented Decision 1A default model helper (`large-v3` on GPU > 8 GB RAM vs `large-v3-turbo` on CPU/legacy iGPU/`<= 8 GB` RAM) + `LowMemoryError` pre-check; batched `SileroVadOnnx.speech_probs`, returned empty chunks on 100% silence, and replaced `O(N^2)` streaming chunking with incremental tail chunking; verified in `tests/test_s1b_perf_fallback_and_extremes.py` (190/192 suite PASS).
 - `2026-12-01` **S2**: Sped up startup (skipped `nvidia-smi` in `self_heal.py` when healthy, guarded `ResolveHandler` Bridge ping with `is_process_running` + skipped duplicate boot refresh, used `defaultAudioOutput()` in `"auto"` mode + cached device list, dirty-checked `save_all_prefs`, deferred `SettingsDialog` tab building, cached `get_ffmpeg_cmd()`, replaced missing `"Monospace"` CSS family); lifted timeline/playback to 60-144 FPS (binary-sliced `_collect_word_handles` `< 2 ms` on 4500 words, LRU SVG pixmap cache at target `config.S(size)`, cached cut intervals + binary-search highlight + diff-checked clocks, skipped hidden `QVideoSink.toImage()`, removed duplicate `_rebuild_segments_and_refresh_editor` / hidden `resizeEvent` / `eventFilter` imports, session-cached `_bws_preview.flac` + `AutoSaveManager` lock, atomic `.tmp`+`os.replace` `.npz` with corrupt self-heal, single `WaveformWorker`); balanced bottom dock (moved `Video`/`Timeline` toggles to right, centered Play/seekbar across `75%-200%` & `1280px`, scale-independent dock/track heights, `config.S(44)`, scoped `assembly_panel.py` CSS, macOS `Cmd`/`Option` labels) and implemented soft transcript `Keep centered` (wheel/bar immediate pause, zero double-scroll, Catch-Playhead soft resume); verified in `tests/test_s2_responsiveness_and_dock.py` (200/202 suite PASS), 5 dock PNGs (`tests/artifacts/s2_dock_*.png`), and `badwords-linux-kde` VM.
+- `2026-12-02` **S2B**: Achieved cross-platform ASR v2 quality parity: unified strict discrete GPU (`>= 6 GB` VRAM) vs iGPU/legacy/4 GB/unknown-VRAM classification across `wcpp_backend.py` (`vkGetPhysicalDeviceMemoryProperties`), `installer/src/engine.rs` (64-bit `qwMemorySize`, Linux `vulkaninfo`/DRM/`lspci`), `setupfiles/setup.py`, `setupfiles/updater.py`, and `src/startup/self_heal.py` (all iGPUs including Vega/780M/Arc iGPU routed to `StandardCpu`); 4-tier package installation (`faster-whisper` + `av<19` on `NvidiaCuda`, `VulkanGpu` Option 1, and `StandardCpu` with ZERO `nvidia-*`/CUDA/PyTorch on non-NVIDIA; `whisper-server` Vulkan ONLY on `VulkanGpu`); preferred `cpu_fw` (`workers=1`, `phys-1` threads) + lazy `wcpp_vulkan` -> `cpu_fw` fallback with offline `wcpp_cpu` safety; switched `WCPP_MODEL_FILES` to `ggml-large-v3.bin` FP16 + `q8_0` (zero `q5_*`), kept 1:1 parity decoding flags, added cached `--help`-probed `-nfa`/`-sow`; made `large-v3` default everywhere with per-backend `LowMemoryError` (`1.2 / 2.2 / 3.5 GB`); matched ONNX aligner threads to physical cores and calibrated multi-word `LoopGuard` (`5x <= 0.45 s/tok`, `>= 6x` hard); added localized 11-lang CPU-only warning banner in `Settings -> AI Engine` (697 keys); verified in `tests/test_s2b_asr_parity_and_gpu_routing.py` (210/212 Python PASS, 26/26 Cargo PASS), `s2b_settings_ai_*.png`, empirical `test_pl.ogg` `cpu_fw` `large-v3` `int8` run (6/6 tech terms, `recovered=0`, `mms_fa_onnx_int8`), and `badwords-win11` VM.
 
 ---
 
 ## 5. Next Steps for Incoming Reviewer / Developer
 
-1. **Stabilization**: take the next open `[ ]` session in `docs/STABILIZATION_420_PLAN.md` (now `S2B`) and paste its micro-prompt into a fresh conversation.
+1. **Stabilization**: take the next open `[ ]` session in `docs/STABILIZATION_420_PLAN.md` (now `S3`) and paste its micro-prompt into a fresh conversation.
 2. **Baseline Verification Commands**:
-   - `python3 run_tests.py` (180 tests)
+   - `python3 run_tests.py` (212 tests)
    - `python3 -m compileall src`
    - `_BW_AUTO_HEAL_ATTEMPTED=1 PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -c "import gui; print('GUI OK')"`
-   - `cd installer && cargo check && cargo test` (25 tests)
+   - `cd installer && cargo check && cargo test` (26 tests)
 3. **Rule Size Check**: keep `.agents/rules/architecture.md` and `.agents/rules/lessons_and_standards.md` strictly `< 4,000` chars (S0 target `< 3,900`).
 4. **Release Sync**: keep `src/`, `installer/`, and `setupfiles/` synchronized with `/mnt/dump/BadWords FILES/` on code changes.

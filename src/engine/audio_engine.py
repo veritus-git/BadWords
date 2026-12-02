@@ -820,9 +820,10 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             except Exception:
                 pass
 
-            if "large" in model.lower():
+            from engine.transcription import get_min_free_ram_gb_for_model
+            min_free_gb = get_min_free_ram_gb_for_model(model, asr_backend)
+            if min_free_gb > 0.0:
                 avail_ram_gb = self._get_available_ram_gb()
-                min_free_gb = 1.2 if asr_backend == "cuda_fw" else 1.5
                 if avail_ram_gb is not None and avail_ram_gb < min_free_gb:
                     log_error(
                         f"[LowMemory] Critically low free RAM ({avail_ram_gb:.2f} GB < {min_free_gb:.1f} GB) "
@@ -1130,6 +1131,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 chunk_callback=on_whisper_chunk,
                 backend_override=asr_backend,
                 hotwords_str=hotwords_str_native,
+                status_callback=update_status,
             )
             
             if self._is_analysis_cancelled():

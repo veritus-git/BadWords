@@ -306,7 +306,10 @@ class TestAsrV2Pipeline(unittest.TestCase):
                     with patch("engine.wcpp_backend.has_vulkan_gpu_support", return_value=True):
                         self.assertEqual(self.engine.resolve_transcription_backend("Auto"), ("wcpp_vulkan", "GPU"))
                     with patch("engine.wcpp_backend.has_vulkan_gpu_support", return_value=False):
-                        self.assertEqual(self.engine.resolve_transcription_backend("Auto"), ("wcpp_cpu", "CPU"))
+                        with patch.object(self.engine, "_has_faster_whisper", return_value=True):
+                            self.assertEqual(self.engine.resolve_transcription_backend("Auto"), ("cpu_fw", "CPU"))
+                        with patch.object(self.engine, "_has_faster_whisper", return_value=False):
+                            self.assertEqual(self.engine.resolve_transcription_backend("Auto"), ("wcpp_cpu", "CPU"))
             with patch.object(self.doc, "is_mac", True):
                 with patch.object(self.engine, "mlx_available", return_value=True):
                     self.assertEqual(self.engine.resolve_transcription_backend("Auto"), ("mlx", "GPU"))

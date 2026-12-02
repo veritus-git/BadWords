@@ -122,10 +122,11 @@ class TestS2ResponsivenessAndDock(unittest.TestCase):
     def test_01_self_heal_skips_nvidia_smi_when_healthy(self):
         from startup import self_heal
         with patch.object(self_heal, "missing_packages", side_effect=[[], []]):
-            with patch.object(self_heal, "_find_whisper_server", return_value="/tmp/whisper-server"):
-                with patch.object(self_heal, "nvidia_driver_major") as mock_nvsmi:
-                    self_heal.ensure_components(SRC_DIR)
-                    mock_nvsmi.assert_not_called()
+            with patch("importlib.util.find_spec", return_value=MagicMock()):
+                with patch.object(self_heal, "_find_whisper_server", return_value="/tmp/whisper-server"):
+                    with patch.object(self_heal, "nvidia_driver_major") as mock_nvsmi:
+                        self_heal.ensure_components(SRC_DIR)
+                        mock_nvsmi.assert_not_called()
 
     def test_02_resolve_handler_skips_bridge_ping_when_resolve_not_running(self):
         from api.resolve_handler import ResolveHandler

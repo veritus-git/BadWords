@@ -190,20 +190,10 @@ def select_recommended_whisper_model(
     is_legacy_igpu: bool = False,
 ) -> str:
     """
-    Decision 1A: Shared hardware-aware default Whisper model policy (reused by ASR v2 & S6A):
-      - `large-v3` on dedicated/modern GPU (`cuda_fw`, `mlx`, modern `wcpp_vulkan`) when RAM > 8 GB
-      - `large-v3-turbo` on CPU (`wcpp_cpu`, `cpu_fw`), legacy blacklisted iGPU, or `<= 8 GB` RAM
+    Decision 1A (updated for S2B): Always defaults to `large-v3` across every backend
+    (`cuda_fw`, `mlx`, `wcpp_vulkan`, `cpu_fw`, `wcpp_cpu`) and RAM tier so transcription
+    quality stays consistent across platforms. Users can still choose a lighter model
+    manually in Settings, and LowMemoryError guards critically low free RAM.
     """
-    if is_legacy_igpu:
-        return "large-v3-turbo"
-    try:
-        ram_val = float(total_ram_gb)
-    except (TypeError, ValueError):
-        ram_val = 8.0
-    if ram_val <= 8.0:
-        return "large-v3-turbo"
-    b = str(backend or "").strip().lower()
-    if b in ("cuda_fw", "mlx", "wcpp_vulkan"):
-        return "large-v3"
-    return "large-v3-turbo"
+    return "large-v3"
 
