@@ -141,7 +141,7 @@ jobs:
         shell: bash
         run: |
           TEST_DIR="${{ runner.temp }}/BadWordsTestInstall"
-          echo "Validating isolated venv imports (PySide6, ONNX Runtime, ASR v2 core) and external whisper-server..."
+          echo "Validating isolated venv imports (S2B 4-tier ASR v2 policy)..."
 
           if [ "${{ runner.os }}" = "Windows" ]; then
             VENV_PY="$TEST_DIR/venv/Scripts/python.exe"
@@ -151,16 +151,17 @@ jobs:
             WCPP_BIN="$TEST_DIR/bin/whisper_cpp/whisper-server"
           fi
 
-          "$VENV_PY" -c "import PySide6, numpy, onnxruntime, anyascii, num2words, huggingface_hub, pypdf, certifi; print('CI VERIFICATION: Core UI & ASR v2 dependencies loaded successfully!')"
-          test -f "$WCPP_BIN" || { echo "Missing external whisper-server binary at $WCPP_BIN"; exit 1; }
-          if [ "${{ runner.os }}" != "Windows" ]; then
-            test -x "$WCPP_BIN" || { echo "whisper-server is not executable: $WCPP_BIN"; exit 1; }
-          fi
+          QT_QPA_PLATFORM=offscreen "$VENV_PY" -c "import PySide6.QtCore, numpy, onnxruntime, anyascii, num2words, huggingface_hub, pypdf, certifi; print('CI VERIFICATION: Core UI & ASR v2 dependencies loaded successfully!')"
+
           if [ "${{ runner.os }}" = "macOS" ] && [ "$(uname -m)" = "arm64" ]; then
-            "$VENV_PY" -c "import mlx_whisper; print('CI VERIFICATION: Apple Silicon MLX backend loaded!')"
-          fi
-          if command -v nvidia-smi >/dev/null 2>&1; then
-            "$VENV_PY" -c "import faster_whisper; print('CI VERIFICATION: NVIDIA faster-whisper backend loaded!')"
+            "$VENV_PY" -c "import mlx, mlx_whisper; print('CI VERIFICATION: Apple Silicon MLX backend loaded!')"
+            test ! -e "$WCPP_BIN" || { echo "Unexpected whisper-server on AppleSilicon: $WCPP_BIN"; exit 1; }
+          else
+            "$VENV_PY" -c "import faster_whisper, ctranslate2, av; assert int(av.__version__.split('.')[0]) < 19, f'av>=19: {av.__version__}'; print('CI VERIFICATION: Lightweight Faster-Whisper CPU/CUDA stack loaded (av=' + av.__version__ + ')!')"
+            if ! command -v nvidia-smi >/dev/null 2>&1; then
+              "$VENV_PY" -c "import importlib.metadata as m; pkgs = {d.metadata['Name'].lower() for d in m.distributions() if d.metadata and d.metadata.get('Name')}; bad = [p for p in pkgs if p.startswith('nvidia-') or p in ('torch', 'torchaudio')]; assert not bad, f'Forbidden CUDA/PyTorch packages on non-NVIDIA runner: {bad}'; print('CI VERIFICATION: Zero NVIDIA/CUDA/PyTorch bloat confirmed!')"
+              test ! -e "$WCPP_BIN" || { echo "Unexpected whisper-server on StandardCpu CI runner: $WCPP_BIN"; exit 1; }
+            fi
           fi
 
       - name: 5. Test Installation Integrity Repair
@@ -302,7 +303,7 @@ jobs:
         shell: bash
         run: |
           TEST_DIR="${{ runner.temp }}/BadWordsPyTestInstall"
-          echo "Validating isolated venv imports (PySide6, ONNX Runtime, ASR v2 core) and external whisper-server..."
+          echo "Validating isolated venv imports (S2B 4-tier ASR v2 policy)..."
 
           if [ "${{ runner.os }}" = "Windows" ]; then
             VENV_PY="$TEST_DIR/venv/Scripts/python.exe"
@@ -312,16 +313,17 @@ jobs:
             WCPP_BIN="$TEST_DIR/bin/whisper_cpp/whisper-server"
           fi
 
-          "$VENV_PY" -c "import PySide6, numpy, onnxruntime, anyascii, num2words, huggingface_hub, pypdf, certifi; print('CI VERIFICATION: Core UI & ASR v2 dependencies loaded successfully!')"
-          test -f "$WCPP_BIN" || { echo "Missing external whisper-server binary at $WCPP_BIN"; exit 1; }
-          if [ "${{ runner.os }}" != "Windows" ]; then
-            test -x "$WCPP_BIN" || { echo "whisper-server is not executable: $WCPP_BIN"; exit 1; }
-          fi
+          QT_QPA_PLATFORM=offscreen "$VENV_PY" -c "import PySide6.QtCore, numpy, onnxruntime, anyascii, num2words, huggingface_hub, pypdf, certifi; print('CI VERIFICATION: Core UI & ASR v2 dependencies loaded successfully!')"
+
           if [ "${{ runner.os }}" = "macOS" ] && [ "$(uname -m)" = "arm64" ]; then
-            "$VENV_PY" -c "import mlx_whisper; print('CI VERIFICATION: Apple Silicon MLX backend loaded!')"
-          fi
-          if command -v nvidia-smi >/dev/null 2>&1; then
-            "$VENV_PY" -c "import faster_whisper; print('CI VERIFICATION: NVIDIA faster-whisper backend loaded!')"
+            "$VENV_PY" -c "import mlx, mlx_whisper; print('CI VERIFICATION: Apple Silicon MLX backend loaded!')"
+            test ! -e "$WCPP_BIN" || { echo "Unexpected whisper-server on AppleSilicon: $WCPP_BIN"; exit 1; }
+          else
+            "$VENV_PY" -c "import faster_whisper, ctranslate2, av; assert int(av.__version__.split('.')[0]) < 19, f'av>=19: {av.__version__}'; print('CI VERIFICATION: Lightweight Faster-Whisper CPU/CUDA stack loaded (av=' + av.__version__ + ')!')"
+            if ! command -v nvidia-smi >/dev/null 2>&1; then
+              "$VENV_PY" -c "import importlib.metadata as m; pkgs = {d.metadata['Name'].lower() for d in m.distributions() if d.metadata and d.metadata.get('Name')}; bad = [p for p in pkgs if p.startswith('nvidia-') or p in ('torch', 'torchaudio')]; assert not bad, f'Forbidden CUDA/PyTorch packages on non-NVIDIA runner: {bad}'; print('CI VERIFICATION: Zero NVIDIA/CUDA/PyTorch bloat confirmed!')"
+              test ! -e "$WCPP_BIN" || { echo "Unexpected whisper-server on StandardCpu CI runner: $WCPP_BIN"; exit 1; }
+            fi
           fi
 
       - name: 5. Test Installation Integrity Repair
