@@ -72,18 +72,89 @@ class ResolveHandler:
 
     _fusionscript_probe_result = None
 
+    def _resolve_probe_python_exe(self) -> str:
+        """Resolves a real console Python executable for isolated fusionscript probing (never BadWords.exe or pythonw.exe)."""
+        cands = []
+        os_doc = getattr(self, "os_doc", None)
+        if os_doc is not None:
+            if hasattr(os_doc, "get_venv_python_path"):
+                try:
+                    p = os_doc.get_venv_python_path(prefer_windowless=False)
+                    if isinstance(p, str) and p:
+                        cands.append(p)
+                except TypeError:
+                    try:
+                        p = os_doc.get_venv_python_path()
+                        if isinstance(p, str) and p:
+                            cands.append(p)
+                    except Exception:
+                        pass
+                except Exception:
+                    pass
+            if hasattr(os_doc, "get_python_exe"):
+                try:
+                    p = os_doc.get_python_exe()
+                    if isinstance(p, str) and p:
+                        cands.append(p)
+                except Exception:
+                    pass
+
+        if sys.executable:
+            cands.append(sys.executable)
+
+        # Expand any non-python launcher (BadWords.exe) or windowless pythonw.exe to sibling/venv python.exe
+        expanded = []
+        search_roots = []
+        if os_doc is not None:
+            inst_dir = getattr(os_doc, "install_dir", None)
+            if isinstance(inst_dir, (str, os.PathLike)) and str(inst_dir):
+                search_roots.append(str(inst_dir))
+                search_roots.append(os.path.dirname(str(inst_dir)))
+
+        for cand in cands:
+            if not cand:
+                continue
+            base = os.path.basename(cand).lower()
+            cand_dir = os.path.dirname(cand)
+            if base.startswith("pythonw"):
+                sib_py = os.path.join(cand_dir, "python.exe")
+                expanded.append(sib_py)
+            elif base.startswith("python"):
+                expanded.append(cand)
+            else:
+                # e.g. BadWords.exe -> look in sibling/venv Scripts or bin
+                if cand_dir:
+                    search_roots.insert(0, cand_dir)
+                    search_roots.insert(1, os.path.dirname(cand_dir))
+
+        for root in search_roots:
+            if not root:
+                continue
+            expanded.extend([
+                os.path.join(root, "venv", "Scripts", "python.exe"),
+                os.path.join(root, "Scripts", "python.exe"),
+                os.path.join(root, "python.exe"),
+                os.path.join(root, "venv", "bin", "python3"),
+                os.path.join(root, "venv", "bin", "python"),
+            ])
+
+        for p in expanded:
+            if p and os.path.isfile(p):
+                bname = os.path.basename(p).lower()
+                if bname.startswith("python") and not bname.startswith("pythonw"):
+                    return p
+        return ""
+
     def _probe_resolve_script_import(self, api_path: str) -> bool:
         """Tests importing DaVinciResolveScript in an isolated child Python so native DLL aborts cannot crash BadWords."""
         if ResolveHandler._fusionscript_probe_result is not None:
             return ResolveHandler._fusionscript_probe_result
         try:
-            py_exe = self.os_doc.get_python_exe() if (hasattr(self, "os_doc") and self.os_doc and hasattr(self.os_doc, "get_python_exe")) else sys.executable
-            exe_name = os.path.basename(py_exe or "").lower()
-            if not py_exe or not os.path.isfile(py_exe) or not exe_name.startswith("python"):
-                ResolveHandler._fusionscript_probe_result = True
-                return True
-            if exe_name.startswith("pythonw") and os.path.isfile(os.path.join(os.path.dirname(py_exe), "python.exe")):
-                py_exe = os.path.join(os.path.dirname(py_exe), "python.exe")
+            py_exe = self._resolve_probe_python_exe()
+            if not py_exe or not os.path.isfile(py_exe):
+                log_warn("Isolated DaVinciResolveScript probe skipped: no Python executable found; skipping native fusionscript load.")
+                ResolveHandler._fusionscript_probe_result = False
+                return False
             import subprocess
             kwargs = {"capture_output": True, "timeout": 5}
             if sys.platform == "win32":
@@ -98,9 +169,9 @@ class ResolveHandler:
             ResolveHandler._fusionscript_probe_result = ok
             return ok
         except Exception as e:
-            log_warn(f"Isolated DaVinciResolveScript probe error ({e}); allowing direct import.")
-            ResolveHandler._fusionscript_probe_result = True
-            return True
+            log_warn(f"Isolated DaVinciResolveScript probe error ({e}); skipping native fusionscript load.")
+            ResolveHandler._fusionscript_probe_result = False
+            return False
 
     def _load_resolve_script_module(self, silent: bool = False):
         """Dynamically imports DaVinciResolveScript using path from OSDoctor."""
@@ -120,9 +191,9 @@ class ResolveHandler:
                 sys.path.append(api_path)
             import DaVinciResolveScript as bmd # type: ignore
             self.bmd = bmd
-        except ImportError:
-            if not silent:
-                log_warn("Could not import DaVinciResolveScript module.")
+        except (ImportError, SystemError, OSError, RuntimeError) as e:
+            if not silent or not isinstance(e, ImportError):
+                log_warn(f"Could not load DaVinciResolveScript ({type(e).__name__}: {e}); falling back to Bridge/file mode.")
 
     def _connect(self, silent: bool = False):
         """Establishes connection to the running Resolve instance."""
@@ -682,20 +753,105 @@ class ResolveHandler:
         Renders audio from the specified timeline to a WAV file.
         """
         if self.backend == 'bridge':
+            req_args = {
+                "unique_id": unique_id,
+                "export_path": export_path,
+                "timeline_name": timeline_name,
+                "track_indices": track_indices,
+                "end_frame_override": end_frame_override,
+            }
+            job_id = None
             try:
-                res = self.bridge_client.call("RenderAudio", {
-                    "unique_id": unique_id,
-                    "export_path": export_path,
-                    "timeline_name": timeline_name,
-                    "track_indices": track_indices,
-                    "end_frame_override": end_frame_override
-                }, timeout_secs=300.0)
-                if res and res.get("ok"):
-                    return self._resolve_rendered_audio_output(export_path, unique_id, res.get("file_path"))
-                else:
-                    log_error(f"render_audio (bridge) failed: {res.get('error') if res else 'unknown'}")
+                start_res = self.bridge_client.call("StartAudioRender", req_args, timeout_secs=25.0)
+
+                # Backwards compatibility if an older BadWords Bridge.lua is still loaded in Resolve
+                if start_res and "Unknown function" in str(start_res.get("error", "")):
+                    log_warn("render_audio: older Bridge detected, falling back to blocking RenderAudio.")
+                    res = self.bridge_client.call("RenderAudio", req_args, timeout_secs=300.0)
+                    if res and res.get("ok"):
+                        return self._resolve_rendered_audio_output(export_path, unique_id, res.get("file_path"))
+                    log_error(f"render_audio (bridge legacy) failed: {res.get('error') if res else 'unknown'}")
+                    return None
+
+                if not start_res or not start_res.get("ok"):
+                    log_error(f"render_audio (bridge start) failed: {start_res.get('error') if start_res else 'unknown'}")
+                    return None
+
+                job_id = start_res.get("job_id")
+                last_pct = -1
+                last_activity_ts = time.time()
+                inactivity_timeout_s = 300.0
+                ready_idle_since = None
+                consecutive_poll_errors = 0
+
+                while True:
+                    time.sleep(0.5)
+                    try:
+                        poll_res = self.bridge_client.call("PollAudioRender", {
+                            "job_id": job_id,
+                            "export_path": export_path,
+                            "unique_id": unique_id,
+                        }, timeout_secs=15.0)
+                        consecutive_poll_errors = 0
+                    except Exception as poll_err:
+                        consecutive_poll_errors += 1
+                        log_warn(f"render_audio (bridge poll) error ({consecutive_poll_errors}/5): {poll_err}")
+                        if consecutive_poll_errors >= 5:
+                            try:
+                                self.bridge_client.call("CancelAudioRender", {"job_id": job_id}, timeout_secs=5.0)
+                            except Exception:
+                                pass
+                            return None
+                        continue
+
+                    if not poll_res:
+                        continue
+
+                    state = str(poll_res.get("state", "")).lower()
+                    pct = int(poll_res.get("progress") or 0)
+                    if pct > last_pct:
+                        last_pct = pct
+                        last_activity_ts = time.time()
+                    if progress_callback and "progress" in poll_res:
+                        try:
+                            progress_callback(pct)
+                        except Exception:
+                            pass
+
+                    if state == "complete":
+                        return self._resolve_rendered_audio_output(export_path, unique_id, poll_res.get("file_path"))
+                    if state == "failed" or (poll_res.get("ok") is False and poll_res.get("error")):
+                        log_error(f"render_audio (bridge poll) failed: {poll_res.get('error')}")
+                        return None
+
+                    in_prog = bool(poll_res.get("in_progress"))
+                    if state in ("ready", "") and not in_prog:
+                        if ready_idle_since is None:
+                            ready_idle_since = time.time()
+                        elif (time.time() - ready_idle_since) >= 15.0:
+                            log_error("render_audio (bridge): job stayed Ready for 15s without starting; cancelling.")
+                            try:
+                                self.bridge_client.call("CancelAudioRender", {"job_id": job_id}, timeout_secs=5.0)
+                            except Exception:
+                                pass
+                            return None
+                    else:
+                        ready_idle_since = None
+                        # No fixed 300s total cap while Resolve actively advances %; abort only on 300s inactivity
+                        if (time.time() - last_activity_ts) >= inactivity_timeout_s:
+                            log_error(f"render_audio (bridge): stalled at {last_pct}% with no progress for {int(inactivity_timeout_s)}s; cancelling.")
+                            try:
+                                self.bridge_client.call("CancelAudioRender", {"job_id": job_id}, timeout_secs=5.0)
+                            except Exception:
+                                pass
+                            return None
             except Exception as e:
                 log_error(f"render_audio (bridge) error: {e}")
+                if job_id:
+                    try:
+                        self.bridge_client.call("CancelAudioRender", {"job_id": job_id}, timeout_secs=3.0)
+                    except Exception:
+                        pass
             return None
 
         if not self.project or not self.timeline:

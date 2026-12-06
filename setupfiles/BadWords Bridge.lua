@@ -6,8 +6,10 @@
     versions (including DaVinci Resolve 21.1+ Free where Python scripting is removed
     and Lua sandbox is tightened).
 
-    Runs completely within Resolve's Lua sandbox (no io, no ffi, no require).
-    Uses loadfile for request input and fusion:SetPrefs/SavePrefs for response output.
+    Runs within Resolve's Lua sandbox (including Resolve 21.1.2+ where io, loadfile,
+    dofile, bmd.readfile, and fu:SavePrefs/LoadPrefs were removed).
+    Uses loadfile or fu:OpenFile(ReadLine) + load() for request input and atomic files,
+    fu:OpenFile(WriteLine), or fusion:SetPrefs/SavePrefs/SetData for response output.
 ]]
 
 ---@diagnostic disable: undefined-global
@@ -268,9 +270,36 @@ end
 local platform = detect_platform()
 local sep = (platform == "Windows") and "\\" or "/"
 
+local function normalize_path(p)
+    if type(p) ~= "string" or p == "" then return p end
+    if platform == "Windows" then
+        local is_unc = (p:sub(1, 2) == "\\\\" or p:sub(1, 2) == "//")
+        p = p:gsub("/", "\\")
+        p = p:gsub("\\+", "\\")
+        if is_unc and p:sub(1, 2) ~= "\\\\" then
+            p = "\\" .. p
+        end
+        if #p > 3 then
+            p = p:gsub("\\+$", "")
+        end
+    else
+        p = p:gsub("/+", "/")
+        if #p > 1 then
+            p = p:gsub("/+$", "")
+        end
+    end
+    return p
+end
+
 -- Configuration: BadWords Installation Directory (injected by installer / auto-healer)
 local INSTALL_DIR = [[__BADWORDS_INSTALL_DIR__]]
 local SHORT_INSTALL_DIR = [[__BADWORDS_SHORT_INSTALL_DIR__]]
+if INSTALL_DIR and not INSTALL_DIR:find("^__") then
+    INSTALL_DIR = normalize_path(INSTALL_DIR)
+end
+if SHORT_INSTALL_DIR and not SHORT_INSTALL_DIR:find("^__") then
+    SHORT_INSTALL_DIR = normalize_path(SHORT_INSTALL_DIR)
+end
 
 local function get_script_dir()
     local ok, info = pcall(function() return debug and debug.getinfo and debug.getinfo(1, "S") end)
@@ -281,7 +310,7 @@ local function get_script_dir()
         end
         local d = src:match("^(.*)[/\\][^/\\]+$")
         if d and d ~= "" then
-            return d
+            return normalize_path(d)
         end
     end
     return nil
@@ -291,9 +320,13 @@ local function get_all_mailbox_dirs()
     local dirs = {}
     local seen = {}
     local function add(d)
-        if d and d ~= "" and not seen[d] then
-            seen[d] = true
-            table.insert(dirs, d)
+        if d and d ~= "" then
+            d = normalize_path(d)
+            local key = (platform == "Windows") and d:lower() or d
+            if not seen[key] then
+                seen[key] = true
+                table.insert(dirs, d)
+            end
         end
     end
 
@@ -328,7 +361,10 @@ local function get_all_mailbox_dirs()
     end
 
     if platform == "Windows" then
-        add((os.getenv("LOCALAPPDATA") or "") .. "\\BadWords\\bridge")
+        local local_app = os.getenv("LOCALAPPDATA") or ""
+        if local_app ~= "" then
+            add(local_app .. "\\BadWords\\bridge")
+        end
         add([[C:\ProgramData\BadWords\bridge]])
     elseif platform == "OSX" then
         add(env_home .. "/Library/Application Support/BadWords/bridge")
@@ -341,11 +377,14 @@ local function get_all_mailbox_dirs()
 end
 
 local all_mailbox_dirs, is_mas_sandbox = get_all_mailbox_dirs()
-local mailbox_dir = all_mailbox_dirs[1] or (INSTALL_DIR .. sep .. "bridge")
+local mailbox_dir = all_mailbox_dirs[1] or normalize_path(INSTALL_DIR .. sep .. "bridge")
 local request_file = mailbox_dir .. sep .. "request.lua"
 local fallback_request_file
 if platform == "Windows" then
-    fallback_request_file = (os.getenv("LOCALAPPDATA") or "") .. "\\BadWords\\bridge\\request.lua"
+    local local_app = os.getenv("LOCALAPPDATA") or ""
+    if local_app ~= "" then
+        fallback_request_file = normalize_path(local_app .. "\\BadWords\\bridge\\request.lua")
+    end
 elseif platform == "OSX" then
     fallback_request_file = (os.getenv("HOME") or "") .. "/Library/Application Support/BadWords/bridge/request.lua"
 else
@@ -366,26 +405,12 @@ if res_app == nil and bmd and bmd.scriptapp then
 end
 
 -- ---------------------------------------------------------------------------
--- 4. Bridge Response Helpers
+-- 4. Bridge Request & Response Helpers (Resolve <=21.0 + 21.1.2+ / 21.2+)
 -- ---------------------------------------------------------------------------
-local function bridge_write(key, value)
-    if not fu then return false end
-    for _ = 1, 3 do
-        local ok, saved = pcall(function()
-            fu:SetPrefs(key, value)
-            return fu:SavePrefs()
-        end)
-        -- fu:SavePrefs() returns nil (not true) on success in DaVinci Resolve
-        if ok and saved ~= false then return true end
-        bmd.wait(0.03)
-    end
-    return false
-end
-
 local function _dir_of_file(path_str)
     if not path_str or path_str == "" then return mailbox_dir end
     local d = path_str:match("^(.*)[/\\][^/\\]+$")
-    return (d and d ~= "") and d or mailbox_dir
+    return (d and d ~= "") and normalize_path(d) or mailbox_dir
 end
 
 local function _atomic_write_text(dir_path, filename, text_content)
@@ -406,20 +431,141 @@ local function _atomic_write_text(dir_path, filename, text_content)
     return ok
 end
 
-local function bridge_ack(id, req_dir)
-    local file_ok = false
-    if req_dir then
-        file_ok = _atomic_write_text(req_dir, "ack_" .. tostring(id) .. ".txt", tostring(id))
+local function _openfile_write_line(file_path, text_content)
+    if not (fu and type(fu.OpenFile) == "function") or not file_path or file_path == "" then
+        return false
     end
-    if not fu then return file_ok end
-    for _ = 1, 3 do
-        local ok, saved = pcall(function()
-            fu:SetPrefs("Global.BadWordsBridge.Ack", id)
-            return fu:SavePrefs()
-        end)
+    local mode_write = rawget(_G, "FILE_MODE_WRITE") or 2
+    local ok, wrote = pcall(function()
+        local f = fu:OpenFile(file_path, mode_write)
+        if not f then return false end
+        -- Resolve File:Write() does not accept Lua strings reliably; WriteLine() is required
+        f:WriteLine(tostring(text_content or ""))
+        pcall(function() f:Close() end)
+        return true
+    end)
+    return ok and wrote == true
+end
+
+local function _flush_fusion_prefs()
+    if not fu then return false end
+    if type(fu.SavePrefs) == "function" then
+        local ok, saved = pcall(function() return fu:SavePrefs() end)
         -- fu:SavePrefs() returns nil (not true) on success in DaVinci Resolve
         if ok and saved ~= false then return true end
-        bmd.wait(0.03)
+        return false
+    end
+    if type(fu.SetData) == "function" then
+        local ts = tostring((os and os.time and os.time()) or 0) .. "_" .. tostring((os and os.clock and os.clock()) or 0)
+        local ok_d = pcall(function()
+            fu:SetData("BadWordsBridge.Flush", ts)
+        end)
+        return ok_d
+    end
+    return true
+end
+
+local function read_request_lua(path)
+    if not path or path == "" then return nil, "empty path" end
+    local lf = rawget(_G, "loadfile")
+    if type(lf) == "function" then
+        return lf(path)
+    end
+    if fu and type(fu.OpenFile) == "function" then
+        local mode_read = rawget(_G, "FILE_MODE_READ") or 1
+        local ok_open, file = pcall(function() return fu:OpenFile(path, mode_read) end)
+        if ok_open and file then
+            local lines = {}
+            while true do
+                local ok_line, line = pcall(function() return file:ReadLine() end)
+                if not ok_line or line == nil then
+                    break
+                end
+                lines[#lines + 1] = line
+            end
+            pcall(function() file:Close() end)
+            local source = concat(lines, "\n")
+            local ld = rawget(_G, "load")
+            if type(ld) == "function" then
+                local chunk, err = ld(source, "@" .. path)
+                if chunk then return chunk, err end
+            end
+            local lds = rawget(_G, "loadstring")
+            if type(lds) == "function" then
+                return lds(source, "@" .. path)
+            end
+            return nil, "no Lua chunk loader available"
+        end
+    end
+    return nil, "cannot open request file"
+end
+
+local function bridge_write(key, value, file_path)
+    local str_val = tostring(value or "")
+    -- a) When io and io.open work -> atomic file write in mailbox
+    if file_path and file_path ~= "" and io and io.open then
+        local f_dir = _dir_of_file(file_path)
+        local f_name = file_path:match("[^/\\]+$")
+        if f_name and _atomic_write_text(f_dir, f_name, str_val) then
+            return true
+        end
+    end
+    if not fu then return false end
+    -- b) Legacy Resolve (< 21.1.2) where fu:SavePrefs exists -> fu:SetPrefs + fu:SavePrefs()
+    if type(fu.SavePrefs) == "function" then
+        for _ = 1, 3 do
+            local ok, saved = pcall(function()
+                fu:SetPrefs(key, value)
+                return fu:SavePrefs()
+            end)
+            -- fu:SavePrefs() returns nil (not true) on success in DaVinci Resolve
+            if ok and saved ~= false then return true end
+            bmd.wait(0.03)
+        end
+        return false
+    end
+    -- c) Resolve 21.1.2+ (no io and no fu.SavePrefs) -> fu:OpenFile + WriteLine, fallback SetPrefs + SetData
+    if file_path and file_path ~= "" and _openfile_write_line(file_path, str_val) then
+        return true
+    end
+    local ok_p = pcall(function()
+        fu:SetPrefs(key, value)
+    end)
+    if ok_p then
+        return _flush_fusion_prefs()
+    end
+    return false
+end
+
+local function bridge_ack(id, req_dir)
+    local ack_name = "ack_" .. tostring(id) .. ".txt"
+    local ack_path = req_dir and (req_dir .. sep .. ack_name) or nil
+    local file_ok = false
+    if req_dir and io and io.open then
+        file_ok = _atomic_write_text(req_dir, ack_name, tostring(id))
+    end
+    if not fu then return file_ok end
+    if type(fu.SavePrefs) == "function" then
+        for _ = 1, 3 do
+            local ok, saved = pcall(function()
+                fu:SetPrefs("Global.BadWordsBridge.Ack", id)
+                return fu:SavePrefs()
+            end)
+            -- fu:SavePrefs() returns nil (not true) on success in DaVinci Resolve
+            if ok and saved ~= false then return true end
+            bmd.wait(0.03)
+        end
+        return file_ok
+    end
+    if ack_path and _openfile_write_line(ack_path, tostring(id)) then
+        return true
+    end
+    local ok_fb = pcall(function()
+        fu:SetPrefs("Global.BadWordsBridge.Ack", id)
+    end)
+    if ok_fb then
+        _flush_fusion_prefs()
+        return true
     end
     return file_ok
 end
@@ -430,21 +576,37 @@ local function bridge_respond(id, body_table, req_dir)
     local safe = body_json:gsub("[\128-\255]", function(c)
         return string.format("\\u%04x", 0xE000 + c:byte())
     end)
+    local resp_name = "response_" .. tostring(id) .. ".json"
+    local resp_path = req_dir and (req_dir .. sep .. resp_name) or nil
     local file_ok = false
-    if req_dir then
-        file_ok = _atomic_write_text(req_dir, "response_" .. tostring(id) .. ".json", safe)
+    if req_dir and io and io.open then
+        file_ok = _atomic_write_text(req_dir, resp_name, safe)
     end
     if not fu then return file_ok end
     local resp_str = id .. ":" .. base64_encode(safe)
-    for _ = 1, 3 do
-        local ok, saved = pcall(function()
-            fu:SetPrefs("Global.BadWordsBridge.Ack", id)
-            fu:SetPrefs("Global.BadWordsBridge.Response", resp_str)
-            return fu:SavePrefs()
-        end)
-        -- fu:SavePrefs() returns nil (not true) on success in DaVinci Resolve
-        if ok and saved ~= false then return true end
-        bmd.wait(0.03)
+    if type(fu.SavePrefs) == "function" then
+        for _ = 1, 3 do
+            local ok, saved = pcall(function()
+                fu:SetPrefs("Global.BadWordsBridge.Ack", id)
+                fu:SetPrefs("Global.BadWordsBridge.Response", resp_str)
+                return fu:SavePrefs()
+            end)
+            -- fu:SavePrefs() returns nil (not true) on success in DaVinci Resolve
+            if ok and saved ~= false then return true end
+            bmd.wait(0.03)
+        end
+        return file_ok
+    end
+    if resp_path and _openfile_write_line(resp_path, safe) then
+        return true
+    end
+    local ok_fb = pcall(function()
+        fu:SetPrefs("Global.BadWordsBridge.Ack", id)
+        fu:SetPrefs("Global.BadWordsBridge.Response", resp_str)
+    end)
+    if ok_fb then
+        _flush_fusion_prefs()
+        return true
     end
     return file_ok
 end
@@ -670,12 +832,48 @@ handlers.GetDirectAudioInfo = function(req)
     return { ok = true, clips = clips, start_frame = start_f }
 end
 
-handlers.RenderAudio = function(req)
-    if not res_app then return { error = "Resolve API object not available" } end
-    local pm = res_app:GetProjectManager()
-    local proj = pm and pm:GetCurrentProject()
-    if not proj then return { error = "No project open" } end
+local _active_audio_jobs = {}
 
+local function restore_audio_render_state(proj, current_tl, job_id, muted_tracks)
+    if proj then
+        if job_id and job_id ~= "" then
+            pcall(function() proj:DeleteRenderJob(job_id) end)
+        end
+        pcall(function() proj:SetRenderSettings({ SelectAllFrames = 1 }) end)
+    end
+    pcall(function() res_app:OpenPage("edit") end)
+    if current_tl and type(muted_tracks) == "table" then
+        for _, mi in ipairs(muted_tracks) do
+            pcall(function()
+                if current_tl.SetTrackEnable then current_tl:SetTrackEnable("audio", mi, true)
+                elseif current_tl.SetTrackEnabled then current_tl:SetTrackEnabled("audio", mi, true)
+                end
+            end)
+        end
+    end
+end
+
+local function find_rendered_audio_file(export_path, unique_id)
+    local expected_wav = export_path .. sep .. unique_id .. ".wav"
+    if bmd.fileexists(expected_wav) then
+        return expected_wav, false
+    end
+    local candidates = {
+        export_path .. sep .. unique_id .. ".mov",
+        export_path .. sep .. unique_id .. ".mp4",
+        export_path .. sep .. unique_id .. ".m4a",
+        export_path .. sep .. unique_id .. "_A01.wav",
+        export_path .. sep .. unique_id .. "_01.wav",
+    }
+    for _, cand in ipairs(candidates) do
+        if bmd.fileexists(cand) then
+            return cand, false
+        end
+    end
+    return expected_wav, true
+end
+
+local function queue_and_start_audio_render(proj, req)
     local export_path = req.export_path or ""
     local unique_id = req.unique_id or "badwords_render"
     local tl_name = req.timeline_name
@@ -694,7 +892,7 @@ handlers.RenderAudio = function(req)
             end
         end
     end
-    if not current_tl then return { error = "Timeline not found" } end
+    if not current_tl then return nil, "Timeline not found" end
 
     -- Ensure we are on edit page for reliable track controls
     pcall(function() res_app:OpenPage("edit") end)
@@ -789,27 +987,156 @@ handlers.RenderAudio = function(req)
 
     local job_id = proj:AddRenderJob()
     if not job_id or job_id == "" then
-        -- Restore tracks
-        for _, mi in ipairs(muted_tracks) do
-            pcall(function()
-                if current_tl.SetTrackEnable then current_tl:SetTrackEnable("audio", mi, true)
-                elseif current_tl.SetTrackEnabled then current_tl:SetTrackEnabled("audio", mi, true)
-                end
-            end)
-        end
-        return { error = "Failed to add render job" }
+        restore_audio_render_state(proj, current_tl, nil, muted_tracks)
+        return nil, "Failed to add render job"
     end
 
-    proj:StartRendering(job_id)
+    local started = false
+    local ok_s, res_s = pcall(function() return proj:StartRendering(job_id) end)
+    if ok_s and (res_s == true or res_s == 1 or res_s == nil) then
+        started = true
+    else
+        local ok_s2, res_s2 = pcall(function() return proj:StartRendering() end)
+        if ok_s2 and (res_s2 == true or res_s2 == 1 or res_s2 == nil) then
+            started = true
+        end
+    end
+    if not started then
+        restore_audio_render_state(proj, current_tl, job_id, muted_tracks)
+        return nil, "Failed to start audio render"
+    end
 
-    -- Wait for completion
+    return {
+        job_id = job_id,
+        export_path = export_path,
+        unique_id = unique_id,
+        timeline = current_tl,
+        muted_tracks = muted_tracks,
+    }, nil
+end
+
+handlers.StartAudioRender = function(req)
+    if not res_app then return { error = "Resolve API object not available" } end
+    local pm = res_app:GetProjectManager()
+    local proj = pm and pm:GetCurrentProject()
+    if not proj then return { error = "No project open" } end
+
+    local info, err = queue_and_start_audio_render(proj, req or {})
+    if not info then
+        return { error = err or "Failed to start audio render" }
+    end
+
+    _active_audio_jobs[tostring(info.job_id)] = {
+        tl = info.timeline,
+        muted_tracks = info.muted_tracks,
+        export_path = info.export_path,
+        unique_id = info.unique_id,
+    }
+
+    return {
+        ok = true,
+        job_id = info.job_id,
+        export_path = info.export_path,
+        unique_id = info.unique_id,
+    }
+end
+
+handlers.PollAudioRender = function(req)
+    if not res_app then return { error = "Resolve API object not available" } end
+    local pm = res_app:GetProjectManager()
+    local proj = pm and pm:GetCurrentProject()
+    if not proj then return { error = "No project open" } end
+
+    local job_id = req and req.job_id
+    local ctx = job_id and _active_audio_jobs[tostring(job_id)] or nil
+    local export_path = (ctx and ctx.export_path) or (req and req.export_path) or ""
+    local unique_id = (ctx and ctx.unique_id) or (req and req.unique_id) or "badwords_render"
+    local current_tl = (ctx and ctx.tl) or proj:GetCurrentTimeline()
+    local muted_tracks = (ctx and ctx.muted_tracks) or {}
+
+    local status = nil
+    if job_id and job_id ~= "" then
+        pcall(function() status = proj:GetRenderJobStatus(job_id) end)
+    end
+    local in_prog = false
+    pcall(function() in_prog = (proj:IsRenderingInProgress() == true or proj:IsRenderingInProgress() == 1) end)
+
+    local s_job = ""
+    local pct = 0
+    if type(status) == "table" then
+        s_job = tostring(status.JobStatus or status.Status or "")
+        pct = tonumber(status.CompletionPercentage or 0) or 0
+    end
+
+    if s_job == "Complete" or s_job == "Completed" then
+        restore_audio_render_state(proj, current_tl, job_id, muted_tracks)
+        if job_id then _active_audio_jobs[tostring(job_id)] = nil end
+        local fpath, verify_dir = find_rendered_audio_file(export_path, unique_id)
+        return {
+            ok = true,
+            state = "complete",
+            progress = 100,
+            file_path = fpath,
+            verify_in_dir = verify_dir,
+        }
+    elseif s_job == "Cancelled" or s_job == "Failed" then
+        restore_audio_render_state(proj, current_tl, job_id, muted_tracks)
+        if job_id then _active_audio_jobs[tostring(job_id)] = nil end
+        return { ok = false, state = "failed", error = "Render job " .. s_job }
+    elseif not status and not in_prog then
+        restore_audio_render_state(proj, current_tl, job_id, muted_tracks)
+        if job_id then _active_audio_jobs[tostring(job_id)] = nil end
+        local fpath, verify_dir = find_rendered_audio_file(export_path, unique_id)
+        if not verify_dir then
+            return { ok = true, state = "complete", progress = 100, file_path = fpath, verify_in_dir = false }
+        end
+        return { ok = false, state = "failed", error = "Audio render job disappeared before completing" }
+    end
+
+    return {
+        ok = true,
+        state = in_prog and "rendering" or (s_job ~= "" and s_job:lower() or "ready"),
+        job_status = s_job,
+        in_progress = in_prog,
+        progress = pct,
+    }
+end
+
+handlers.CancelAudioRender = function(req)
+    if not res_app then return { ok = true } end
+    local pm = res_app:GetProjectManager()
+    local proj = pm and pm:GetCurrentProject()
+    local job_id = req and req.job_id
+    local ctx = job_id and _active_audio_jobs[tostring(job_id)] or nil
+    local current_tl = (ctx and ctx.tl) or (proj and proj:GetCurrentTimeline())
+    local muted_tracks = (ctx and ctx.muted_tracks) or {}
+    if proj then
+        pcall(function() proj:StopRendering() end)
+    end
+    restore_audio_render_state(proj, current_tl, job_id, muted_tracks)
+    if job_id then _active_audio_jobs[tostring(job_id)] = nil end
+    return { ok = true }
+end
+
+handlers.RenderAudio = function(req)
+    if not res_app then return { error = "Resolve API object not available" } end
+    local pm = res_app:GetProjectManager()
+    local proj = pm and pm:GetCurrentProject()
+    if not proj then return { error = "No project open" } end
+
+    local info, err = queue_and_start_audio_render(proj, req or {})
+    if not info then
+        return { error = err or "Failed to start audio render" }
+    end
+
+    local job_id = info.job_id
     local render_error = nil
     while true do
         bmd.wait(0.25)
         local status = proj:GetRenderJobStatus(job_id)
         if status then
             local s_job = status.JobStatus or status.Status or ""
-            if s_job == "Complete" then
+            if s_job == "Complete" or s_job == "Completed" then
                 break
             elseif s_job == "Cancelled" or s_job == "Failed" then
                 render_error = "Render job " .. s_job
@@ -820,45 +1147,17 @@ handlers.RenderAudio = function(req)
         end
     end
 
-    -- Restore render range, remove only BadWords job (Decision 6A), and return to edit page
-    pcall(function() proj:DeleteRenderJob(job_id) end)
-    pcall(function() proj:SetRenderSettings({ SelectAllFrames = 1 }) end)
-    pcall(function() res_app:OpenPage("edit") end)
-
-    -- Restore muted tracks
-    for _, mi in ipairs(muted_tracks) do
-        pcall(function()
-            if current_tl.SetTrackEnable then current_tl:SetTrackEnable("audio", mi, true)
-            elseif current_tl.SetTrackEnabled then current_tl:SetTrackEnabled("audio", mi, true)
-            end
-        end)
-    end
+    restore_audio_render_state(proj, info.timeline, job_id, info.muted_tracks)
 
     if render_error then
         return { error = render_error }
     end
 
-    local expected_wav = export_path .. sep .. unique_id .. ".wav"
-    if bmd.fileexists(expected_wav) then
-        return { ok = true, file_path = expected_wav }
+    local fpath, verify_dir = find_rendered_audio_file(info.export_path, info.unique_id)
+    if verify_dir then
+        return { ok = true, file_path = fpath, verify_in_dir = true }
     end
-
-    -- If Resolve saved as .mov (e.g. QuickTime container) or another format, detect it
-    local candidates = {
-        export_path .. sep .. unique_id .. ".mov",
-        export_path .. sep .. unique_id .. ".mp4",
-        export_path .. sep .. unique_id .. ".m4a",
-        export_path .. sep .. unique_id .. "_A01.wav",
-        export_path .. sep .. unique_id .. "_01.wav",
-    }
-    for _, cand in ipairs(candidates) do
-        if bmd.fileexists(cand) then
-            return { ok = true, file_path = cand }
-        end
-    end
-
-    -- Signal Python to verify/merge split channel renders (e.g. *_A01_L.wav + *_A01_R.wav)
-    return { ok = true, file_path = expected_wav, verify_in_dir = true }
+    return { ok = true, file_path = fpath }
 end
 
 handlers.CheckComplexVideo = function(req)
@@ -2249,7 +2548,7 @@ print("[BadWords] Platform: " .. tostring(platform))
 print("[BadWords] Bridge ready. Waiting for BadWords desktop app...")
 print("=======================================================")
 
--- Ensure single active Bridge instance so reloading Bridge replaces any previous loop cleanly
+-- Ensure single active Bridge instance using Stop / Probe / Owner handshake (auto-subs pattern)
 local bridge_instance_id = "inst_1"
 pcall(function()
     local t = (os and os.time and os.time()) or 0
@@ -2262,83 +2561,117 @@ pcall(function()
     bridge_instance_id = tostring(math.floor(c * 1000)) .. "_" .. tostring(r)
 end)
 
--- Combine startup status + instance token + active MailboxDir into a single Fusion SavePrefs call
-if fu then
-    for _ = 1, 3 do
-        local ok_s, saved_s = pcall(function()
-            fu:SetPrefs("Global.BadWordsBridge.Instance", bridge_instance_id)
-            fu:SetPrefs("Global.BadWordsBridge.Status", "Online")
-            fu:SetPrefs("Global.BadWordsBridge.MailboxDir", mailbox_dir)
-            return fu:SavePrefs()
-        end)
-        -- fu:SavePrefs() returns nil (not true) on success in DaVinci Resolve
-        if ok_s and saved_s ~= false then break end
-        bmd.wait(0.03)
-    end
-end
+local my_stop_token = "stop_" .. bridge_instance_id
+local my_probe_token = "probe_" .. bridge_instance_id
+local startup_superseded = false
 
--- Signal bridge status + active instance token to trigger QFileSystemWatcher immediately on BadWords app
-local function _write_bridge_instance_files(status_val)
-    local env_home_for_status = os.getenv("HOME") or ""
-    for _, d in ipairs(all_mailbox_dirs) do
-        local allow_write = (not is_mas_sandbox)
-            or (d == mailbox_dir)
-            or (d:find("/Library/Containers/", 1, true) ~= nil)
-            or (env_home_for_status ~= "" and d:sub(1, #env_home_for_status) == env_home_for_status)
-        if allow_write and d and d ~= "" and not d:find("^__") then
-            pcall(function()
-                if bmd and bmd.createdir and not bmd.direxists(d) then
-                    bmd.createdir(d)
+if fu then
+    -- 1. Signal any older running Bridge loop to exit and probe whether one is active
+    pcall(function()
+        fu:SetPrefs("Global.BadWordsBridge.Stop", my_stop_token)
+        fu:SetPrefs("Global.BadWordsBridge.Probe", my_probe_token)
+        fu:SetPrefs("Global.BadWordsBridge.ProbeAck", "")
+    end)
+
+    -- 2. Settle window (~0.25s) so an existing loop can observe Stop / respond to ProbeAck
+    local probe_seen = false
+    for _ = 1, 5 do
+        bmd.wait(0.05)
+        local ok_p, ack_val = pcall(function() return fu:GetPrefs("Global.BadWordsBridge.ProbeAck") end)
+        if ok_p and ack_val == my_probe_token then
+            probe_seen = true
+        end
+        local ok_st, cur_st = pcall(function() return fu:GetPrefs("Global.BadWordsBridge.Stop") end)
+        if ok_st and type(cur_st) == "string" and cur_st ~= "" and cur_st ~= my_stop_token then
+            startup_superseded = true
+            break
+        end
+    end
+    if probe_seen and not startup_superseded then
+        bmd.wait(0.25)
+    end
+
+    -- 3. Claim Owner and publish startup metadata once
+    if not startup_superseded then
+        for _ = 1, 3 do
+            local ok_s, saved_s = pcall(function()
+                fu:SetPrefs("Global.BadWordsBridge.Owner", bridge_instance_id)
+                fu:SetPrefs("Global.BadWordsBridge.Instance", bridge_instance_id)
+                fu:SetPrefs("Global.BadWordsBridge.Status", "Online")
+                fu:SetPrefs("Global.BadWordsBridge.MailboxDir", mailbox_dir)
+                if type(fu.SavePrefs) == "function" then
+                    return fu:SavePrefs()
                 end
-                if io and io.open then
-                    local f = io.open(d .. sep .. "bridge_status.json", "w")
-                    if f then
-                        f:write('{"status":"' .. tostring(status_val) .. '","instance":"' .. tostring(bridge_instance_id) .. '"}')
-                        f:close()
-                    end
-                    local f_inst = io.open(d .. sep .. "bridge_instance.txt", "w")
-                    if f_inst then
-                        f_inst:write(tostring(bridge_instance_id))
-                        f_inst:close()
-                    end
+                if type(fu.SetData) == "function" then
+                    fu:SetData("BadWordsBridge.Flush", tostring((os and os.time and os.time()) or 0))
                 end
+                return nil
             end)
+            -- fu:SavePrefs() returns nil (not true) on success in DaVinci Resolve
+            if ok_s and saved_s ~= false then break end
+            bmd.wait(0.03)
         end
     end
 end
-_write_bridge_instance_files("online")
+
+-- Signal bridge status to trigger QFileSystemWatcher on BadWords app (never reads or writes legacy instance files)
+local function _write_bridge_status_file(status_val)
+    if not mailbox_dir or mailbox_dir == "" or mailbox_dir:find("^__") then
+        return
+    end
+    local payload = '{"status":"' .. tostring(status_val) .. '","instance":"' .. tostring(bridge_instance_id) .. '"}'
+    pcall(function()
+        if bmd and bmd.createdir and not bmd.direxists(mailbox_dir) then
+            bmd.createdir(mailbox_dir)
+        end
+        local status_path = mailbox_dir .. sep .. "bridge_status.json"
+        if io and io.open then
+            local f = io.open(status_path, "w")
+            if f then
+                f:write(payload)
+                f:close()
+            end
+        elseif fu and type(fu.OpenFile) == "function" then
+            _openfile_write_line(status_path, payload)
+        end
+    end)
+end
+if not startup_superseded then
+    _write_bridge_status_file("online")
+end
+
+-- Snapshot Stop right as we enter the server loop
+local stop_snapshot = my_stop_token
+if fu then
+    local ok_ss, ss_val = pcall(function() return fu:GetPrefs("Global.BadWordsBridge.Stop") end)
+    if ok_ss and type(ss_val) == "string" and ss_val ~= "" then
+        stop_snapshot = ss_val
+    end
+end
+local last_probe_acked = ""
 
 local function _is_instance_superseded()
-    if io and io.open then
-        for _, d in ipairs(all_mailbox_dirs) do
-            if d and d ~= "" and not d:find("^__") then
-                local f = io.open(d .. sep .. "bridge_instance.txt", "r")
-                if f then
-                    local tok = f:read("*a")
-                    f:close()
-                    if type(tok) == "string" then
-                        tok = tok:match("^%s*(.-)%s*$")
-                        if tok ~= "" and tok ~= bridge_instance_id then
-                            return true, false
-                        end
-                    end
-                    break
-                end
-            end
-        end
-    end
     if not fu then return false, true end
-    local ok_i, active_inst = pcall(function() return fu:GetPrefs("Global.BadWordsBridge.Instance") end)
-    if not ok_i then
+    local ok_st, cur_stop = pcall(function() return fu:GetPrefs("Global.BadWordsBridge.Stop") end)
+    if not ok_st then
         return false, true
     end
-    if type(active_inst) == "string" and active_inst ~= "" and active_inst ~= bridge_instance_id then
+    local ok_ow, cur_owner = pcall(function() return fu:GetPrefs("Global.BadWordsBridge.Owner") end)
+    local ok_pr, cur_probe = pcall(function() return fu:GetPrefs("Global.BadWordsBridge.Probe") end)
+    if ok_pr and type(cur_probe) == "string" and cur_probe ~= "" and cur_probe ~= my_probe_token and cur_probe ~= last_probe_acked then
+        last_probe_acked = cur_probe
+        pcall(function() fu:SetPrefs("Global.BadWordsBridge.ProbeAck", cur_probe) end)
+    end
+    if type(cur_stop) == "string" and cur_stop ~= "" and cur_stop ~= stop_snapshot then
+        return true, false
+    end
+    if ok_ow and type(cur_owner) == "string" and cur_owner ~= "" and cur_owner ~= bridge_instance_id then
         return true, false
     end
     return false, false
 end
 
-local quitServer = false
+local quitServer = startup_superseded
 local last_request_id = ""
 local instance_check_ticks = 0
 local dead_fu_checks = 0
@@ -2346,7 +2679,7 @@ local dead_fu_checks = 0
 while not quitServer do
     bmd.wait(0.025)
     instance_check_ticks = instance_check_ticks + 1
-    if instance_check_ticks >= 40 then
+    if instance_check_ticks >= 20 then
         instance_check_ticks = 0
         local superseded, fu_dead = _is_instance_superseded()
         if superseded then
@@ -2399,7 +2732,7 @@ while not quitServer do
 
         local ok, req = false, nil
         for attempt = 1, 3 do
-            local chunk = loadfile(active_req_file)
+            local chunk = read_request_lua(active_req_file)
             if chunk then
                 local call_ok, call_res = pcall(chunk)
                 if call_ok and type(call_res) == "table" and type(call_res.id) == "string" then
@@ -2418,6 +2751,9 @@ while not quitServer do
             if req.id == last_request_id then
                 -- Request has already been processed; clean up stale file and wait for next request
                 pcall(function() os.remove(active_req_file) end)
+                if bmd and bmd.fileexists and bmd.fileexists(active_req_file) then
+                    _openfile_write_line(active_req_file, "-- consumed:" .. tostring(req.id))
+                end
                 bmd.wait(0.025)
             else
                 -- Acknowledge BEFORE removing request.lua; never delete request.lua if Ack failed!
@@ -2430,6 +2766,9 @@ while not quitServer do
                 else
                     bmd.wait(0.03)
                     pcall(function() os.remove(active_req_file) end)
+                    if bmd and bmd.fileexists and bmd.fileexists(active_req_file) then
+                        _openfile_write_line(active_req_file, "-- consumed:" .. tostring(req.id))
+                    end
 
                 local data = json.decode(req.body)
                 local result = nil

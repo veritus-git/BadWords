@@ -200,7 +200,12 @@ if _is_abi_incompatible:
         + str(_venv_ver[1])
         + ")."
     )
-    print("[BadWords] Launching BadWords standalone process with Lua Bridge to prevent CPython ABI conflicts...")
+    print(
+        "[BadWords] Launching standalone BadWords app to avoid CPython ABI conflicts. "
+        "Note: On DaVinci Resolve Studio, ensure 'External scripting using: Local' is enabled in "
+        "Resolve Preferences -> System -> General. On Resolve Free 21.1+ (or if native scripting is unavailable), "
+        "also run 'Workspace -> Scripts -> Utility -> BadWords Bridge' inside DaVinci Resolve."
+    )
     _launch_external()
 else:
     # Strip sys.path entries belonging to other Python minor versions (e.g. Conda 3.13)

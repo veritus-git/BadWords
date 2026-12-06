@@ -25,7 +25,7 @@ Licensed under the MIT License. See LICENSE file in the project root for full li
 
 ## Checklista postepu (`E1` - `E5`)
 
-- [ ] **E1** - Polaczenie z DaVinci Resolve 21.1.2 / 21.2 i przebudowa Mostka Lua (Issue #21, wzorce `auto-subs`, niestandardowe dyski Windows, sonda `fusionscript` / `#029`, asynchroniczny `RenderAudio` / `#023` occ 2, zamkniecie `#025`-`#028`)
+- [x] **E1** - Polaczenie z DaVinci Resolve 21.1.2 / 21.2 i przebudowa Mostka Lua (Issue #21, wzorce `auto-subs`, niestandardowe dyski Windows, sonda `fusionscript` / `#029`, asynchroniczny `RenderAudio` / `#023` occ 2, zamkniecie `#025`-`#028`)
 - [ ] **E2** - Poprawnosc i stabilnosc: desynchronizacja audio/transkrypcji przy przerwach miedzy klipami (`#012`), crashe `#022`, `#023` occ 1, `#024`, `#030`, oraz poprawki `%` pobierania modeli i audio/Ustawien macOS (`#009`)
 - [ ] **E3** - Plynny Windows bez migotania przy resizingu (`#001` / `HF-12`), wyszarzanie wylaczonych dropdownow (`#008`), domyslne `Remove` dla czerwonego (`#015`) oraz `HF-13` (reszta), `HF-14`, `HF-16`, `HF-17`
 - [ ] **E4** - Kompletny UX Video Proxy (`#002`: pasek `0-100%` + `%` + Anuluj/Ponow, domyslne `360p`, rozdzielone ustawienia DaVinci vs Pliki `>1080p` z paskiem `1A`, lekkie odpytywanie Resolve) oraz pelne sprzatanie proxy z dysku (`#013` / `2A`)

@@ -890,6 +890,223 @@ class OSDoctor:
     # PATHS & RESOLVE API
     # ==========================
 
+    @staticmethod
+    def _clean_windows_resolve_dir(raw_val: str) -> str:
+        """Normalizes a Windows registry path or icon value to a directory path."""
+        if not raw_val or not isinstance(raw_val, str):
+            return ""
+        val = raw_val.strip()
+        if not val:
+            return ""
+        # Strip trailing icon index (e.g. "D:\\davinciresolve\\Resolve.exe,0")
+        val = re.sub(r",\s*-?\d+$", "", val).strip()
+        val = val.strip('"').strip("'").strip()
+        if not val:
+            return ""
+        val = os.path.expandvars(val)
+        if val.lower().endswith(".exe"):
+            val = os.path.dirname(val)
+        return val.rstrip("\\/")
+
+    @staticmethod
+    def _is_valid_windows_resolve_dir(dir_path: str) -> bool:
+        """Returns True if dir_path looks like a real Windows DaVinci Resolve installation directory."""
+        if not dir_path or not os.path.isdir(dir_path):
+            return False
+        return (
+            os.path.isfile(os.path.join(dir_path, "Resolve.exe"))
+            or os.path.isfile(os.path.join(dir_path, "fusionscript.dll"))
+        )
+
+    def _detect_windows_resolve_dir_from_process(self) -> str:
+        """Finds the installation directory of a running Resolve.exe process via Win32 ctypes."""
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            windll = getattr(ctypes, "windll", None)
+            if windll is None:
+                return ""
+            k32 = windll.kernel32
+
+            class PROCESSENTRY32W(ctypes.Structure):
+                _fields_ = [
+                    ("dwSize", wintypes.DWORD),
+                    ("cntUsage", wintypes.DWORD),
+                    ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
+                    ("th32ModuleID", wintypes.DWORD),
+                    ("cntThreads", wintypes.DWORD),
+                    ("th32ParentProcessID", wintypes.DWORD),
+                    ("pcPriClassBase", ctypes.c_long),
+                    ("dwFlags", wintypes.DWORD),
+                    ("szExeFile", ctypes.c_wchar * 260),
+                ]
+
+            k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+            k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+            k32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+            k32.Process32FirstW.restype = wintypes.BOOL
+            k32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+            k32.Process32NextW.restype = wintypes.BOOL
+            k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            k32.OpenProcess.restype = wintypes.HANDLE
+            k32.QueryFullProcessImageNameW.argtypes = [
+                wintypes.HANDLE,
+                wintypes.DWORD,
+                wintypes.LPWSTR,
+                ctypes.POINTER(wintypes.DWORD),
+            ]
+            k32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+            k32.CloseHandle.argtypes = [wintypes.HANDLE]
+            k32.CloseHandle.restype = wintypes.BOOL
+
+            invalid_handle = wintypes.HANDLE(-1).value
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            h_snap = k32.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS = 2
+            if not h_snap or h_snap == invalid_handle:
+                return ""
+            try:
+                pe = PROCESSENTRY32W()
+                pe.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+                if not k32.Process32FirstW(h_snap, ctypes.byref(pe)):
+                    return ""
+                while True:
+                    if str(pe.szExeFile).lower() == "resolve.exe":
+                        h_proc = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pe.th32ProcessID)
+                        if h_proc and h_proc != invalid_handle:
+                            try:
+                                buf = ctypes.create_unicode_buffer(1024)
+                                size = wintypes.DWORD(1024)
+                                if k32.QueryFullProcessImageNameW(h_proc, 0, buf, ctypes.byref(size)) and buf.value:
+                                    proc_dir = os.path.dirname(buf.value)
+                                    if self._is_valid_windows_resolve_dir(proc_dir):
+                                        return proc_dir
+                            finally:
+                                k32.CloseHandle(h_proc)
+                    if not k32.Process32NextW(h_snap, ctypes.byref(pe)):
+                        break
+            finally:
+                k32.CloseHandle(h_snap)
+        except Exception:
+            pass
+        return ""
+
+    def _detect_windows_resolve_dir_from_registry(self) -> str:
+        """Detects custom Windows DaVinci Resolve install dir from Uninstall, Blackmagic Design, and App Paths registry keys."""
+        try:
+            import winreg
+        except ImportError:
+            return ""
+
+        try:
+            # 1. Uninstall keys (InstallLocation, DisplayIcon)
+            for hkey in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+                for subkey in (
+                    r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+                    r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+                ):
+                    try:
+                        key = winreg.OpenKey(hkey, subkey)
+                    except OSError:
+                        continue
+                    try:
+                        num_subkeys = winreg.QueryInfoKey(key)[0]
+                        for i in range(num_subkeys):
+                            try:
+                                sub_name = winreg.EnumKey(key, i)
+                                sub_key = winreg.OpenKey(key, sub_name)
+                                try:
+                                    disp_name, _ = winreg.QueryValueEx(sub_key, "DisplayName")
+                                    if "DaVinci Resolve" in str(disp_name):
+                                        for val_name in ("InstallLocation", "DisplayIcon"):
+                                            try:
+                                                raw_val, _ = winreg.QueryValueEx(sub_key, val_name)
+                                                cand = self._clean_windows_resolve_dir(str(raw_val))
+                                                if self._is_valid_windows_resolve_dir(cand):
+                                                    return cand
+                                            except OSError:
+                                                pass
+                                finally:
+                                    winreg.CloseKey(sub_key)
+                            except (OSError, ValueError):
+                                continue
+                    finally:
+                        winreg.CloseKey(key)
+
+            # 2. HKLM\SOFTWARE\Blackmagic Design\DaVinci Resolve (+ Studio / WOW6432Node / HKCU)
+            for hkey in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+                for bmd_subkey in (
+                    r"SOFTWARE\Blackmagic Design\DaVinci Resolve",
+                    r"SOFTWARE\Blackmagic Design\DaVinci Resolve Studio",
+                    r"SOFTWARE\WOW6432Node\Blackmagic Design\DaVinci Resolve",
+                    r"SOFTWARE\WOW6432Node\Blackmagic Design\DaVinci Resolve Studio",
+                ):
+                    try:
+                        bmd_key = winreg.OpenKey(hkey, bmd_subkey)
+                    except OSError:
+                        continue
+                    try:
+                        for val_name in ("InstallLocation", "InstallPath", "Path", ""):
+                            try:
+                                raw_val, _ = winreg.QueryValueEx(bmd_key, val_name)
+                                cand = self._clean_windows_resolve_dir(str(raw_val))
+                                if self._is_valid_windows_resolve_dir(cand):
+                                    return cand
+                            except OSError:
+                                pass
+                    finally:
+                        winreg.CloseKey(bmd_key)
+
+            # 3. App Paths\Resolve.exe
+            for hkey in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+                try:
+                    ap_key = winreg.OpenKey(hkey, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\Resolve.exe")
+                except OSError:
+                    continue
+                try:
+                    for val_name in ("", "Path"):
+                        try:
+                            raw_val, _ = winreg.QueryValueEx(ap_key, val_name)
+                            cand = self._clean_windows_resolve_dir(str(raw_val))
+                            if self._is_valid_windows_resolve_dir(cand):
+                                return cand
+                        except OSError:
+                            pass
+                finally:
+                    winreg.CloseKey(ap_key)
+        except Exception as e:
+            log_warn(f"_detect_windows_resolve_dir_from_registry error: {e}")
+
+        return ""
+
+    def _get_windows_resolve_install_dir(self) -> str:
+        """
+        Detects the real DaVinci Resolve installation directory on Windows in priority order:
+        1) Running Resolve.exe process path (Win32 OpenProcess + QueryFullProcessImageNameW)
+        2) Windows Registry (Uninstall InstallLocation/DisplayIcon, Blackmagic Design, App Paths)
+        3) Default C:\\Program Files\\Blackmagic Design\\DaVinci Resolve
+        """
+        proc_dir = self._detect_windows_resolve_dir_from_process()
+        if proc_dir:
+            return proc_dir
+
+        reg_dir = self._detect_windows_resolve_dir_from_registry()
+        if reg_dir:
+            return reg_dir
+
+        default_dir = r"C:\Program Files\Blackmagic Design\DaVinci Resolve"
+        if self._is_valid_windows_resolve_dir(default_dir):
+            return default_dir
+
+        prog_files = os.environ.get("ProgramFiles") or os.environ.get("ProgramW6432")
+        if prog_files:
+            pf_cand = os.path.join(prog_files, "Blackmagic Design", "DaVinci Resolve")
+            if self._is_valid_windows_resolve_dir(pf_cand):
+                return pf_cand
+
+        return default_dir
+
     def get_resolve_api_path(self) -> str:
         """Returns the standard path for DaVinci Resolve Scripting API modules and exports env vars."""
         paths = []
@@ -934,15 +1151,24 @@ class OSDoctor:
                         break
 
         elif self.is_win:
+            win_resolve_dir = self._get_windows_resolve_install_dir()
             paths.append(os.path.join(
                 os.environ.get("PROGRAMDATA", "C:\\ProgramData"),
                 "Blackmagic Design", "DaVinci Resolve", "Support",
                 "Developer", "Scripting", "Modules"
             ))
+            if win_resolve_dir:
+                paths.append(os.path.join(win_resolve_dir, "Developer", "Scripting", "Modules"))
+                paths.append(os.path.join(win_resolve_dir, "Support", "Developer", "Scripting", "Modules"))
             if "RESOLVE_SCRIPT_LIB" not in os.environ:
-                c = "C:\\Program Files\\Blackmagic Design\\DaVinci Resolve\\fusionscript.dll"
-                if os.path.exists(c):
-                    os.environ["RESOLVE_SCRIPT_LIB"] = c
+                lib_candidates = []
+                if win_resolve_dir:
+                    lib_candidates.append(os.path.join(win_resolve_dir, "fusionscript.dll"))
+                lib_candidates.append(r"C:\Program Files\Blackmagic Design\DaVinci Resolve\fusionscript.dll")
+                for c in lib_candidates:
+                    if c and os.path.exists(c):
+                        os.environ["RESOLVE_SCRIPT_LIB"] = c
+                        break
 
         elif self.is_linux:
             paths.extend([
@@ -1035,11 +1261,12 @@ class OSDoctor:
             except Exception as e:
                 log_warn(f"get_resolve_installation_info registry error: {e}")
 
-            exe_path = r"C:\Program Files\Blackmagic Design\DaVinci Resolve\Resolve.exe"
+            win_resolve_dir = self._get_windows_resolve_install_dir()
+            exe_path = os.path.join(win_resolve_dir, "Resolve.exe") if win_resolve_dir else r"C:\Program Files\Blackmagic Design\DaVinci Resolve\Resolve.exe"
             if os.path.isfile(exe_path):
                 info["installed"] = True
                 # Check for fraunhofer_aac.dll which is only bundled with DaVinci Resolve Studio
-                aac_dll = r"C:\Program Files\Blackmagic Design\DaVinci Resolve\fraunhofer_aac.dll"
+                aac_dll = os.path.join(win_resolve_dir, "fraunhofer_aac.dll")
                 if os.path.isfile(aac_dll):
                     info["edition"] = "Studio"
                 if not info["version"] or info["edition"] == "Unknown":

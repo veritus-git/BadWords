@@ -298,13 +298,82 @@ class ResolveBridgeClient:
             return f"{now_ms * 1000 + self._counter}"
 
     @staticmethod
-    def _encode_request(req_id: str, body_json: str) -> str:
-        """Encodes request as Lua chunk: return { id = '...', body = [==[...]==] }."""
-        level = 1
-        while f"]{'=' * level}]" in body_json:
-            level += 1
-        eq = "=" * level
-        return f"return {{ id = \"{req_id}\", body = [{eq}[{body_json}]{eq}] }}\n"
+    def _split_utf8_chunks(text: str, max_chunk_bytes: int = 58000) -> list:
+        """Splits text into chunks whose UTF-8 byte length is <= max_chunk_bytes without splitting multi-byte chars."""
+        if not text:
+            return [""]
+        limit = max(64, int(max_chunk_bytes))
+        raw = text.encode("utf-8")
+        if len(raw) <= limit:
+            return [text]
+        chunks = []
+        n = len(raw)
+        idx = 0
+        while idx < n:
+            end = min(idx + limit, n)
+            if end < n:
+                # Back up to a valid UTF-8 character boundary (skip continuation bytes 10xxxxxx)
+                while end > idx and (raw[end] & 0xC0) == 0x80:
+                    end -= 1
+                if end == idx:
+                    # Single character larger than limit (impossible for limit >= 4, safety guard)
+                    end = min(idx + 1, n)
+                    while end < n and (raw[end] & 0xC0) == 0x80:
+                        end += 1
+            chunks.append(raw[idx:end].decode("utf-8"))
+            idx = end
+        return chunks
+
+    @classmethod
+    def _encode_request(cls, req_id: str, body_json: str, max_chunk_bytes: int = 58000) -> str:
+        """
+        Encodes request as a Lua chunk.
+        For payloads <= 58000 UTF-8 bytes, emits a single-line return table.
+        For larger payloads, splits UTF-8 safely into chunks <= 58000 bytes joined via table.concat({...})
+        so DaVinci Resolve 21.1.2+ File:ReadLine() (65535-byte line cap) never truncates requests.
+        """
+        def _pick_eq(parts) -> str:
+            level = 1
+            while True:
+                eq = "=" * level
+                close_seq = f"]{eq}]"
+                tail_prefix = f"]{eq}"
+                if close_seq not in body_json and not any(
+                    p.endswith(tail_prefix) for p in parts
+                ):
+                    return eq
+                level += 1
+
+        def _lua_long_literal(chunk_str: str, eq: str) -> str:
+            # Lua strips a single leading \n immediately after [=[; preserve leading \r/\n explicitly
+            prefix = ""
+            rest = chunk_str
+            while rest.startswith(("\n", "\r")):
+                if rest.startswith("\n"):
+                    prefix += '"\\n" .. '
+                    rest = rest[1:]
+                else:
+                    prefix += '"\\r" .. '
+                    rest = rest[1:]
+            return f"{prefix}[{eq}[{rest}]{eq}]"
+
+        raw_len = len(body_json.encode("utf-8"))
+        if raw_len <= max_chunk_bytes and not body_json.startswith(("\n", "\r")):
+            eq = _pick_eq([body_json])
+            return f'return {{ id = "{req_id}", body = [{eq}[{body_json}]{eq}] }}\n'
+
+        chunks = cls._split_utf8_chunks(body_json, max_chunk_bytes=max_chunk_bytes)
+        eq = _pick_eq(chunks)
+        lines = [
+            "return {",
+            f'  id = "{req_id}",',
+            "  body = table.concat({",
+        ]
+        for ch in chunks:
+            lines.append(f"    {_lua_long_literal(ch, eq)},")
+        lines.append("  })")
+        lines.append("}")
+        return "\n".join(lines) + "\n"
 
     @staticmethod
     def _extract_badwords_bridge_block(text: str) -> str:
@@ -586,7 +655,7 @@ class ResolveBridgeClient:
             raise RuntimeError(f"Bridge request '{func_name}' cancelled.")
 
         prefs_path = self.find_fusion_prefs_path()
-        if not prefs_path:
+        if not prefs_path and not (self.mailbox_dir / "bridge_status.json").is_file():
             raise RuntimeError("Could not find DaVinci Resolve Fusion.prefs profile.")
 
         req_id = self._next_request_id()
@@ -622,19 +691,49 @@ class ResolveBridgeClient:
                     retry_grace = min(1.4, max(0.20, timeout_secs * 0.45))
                 poll_tick = 0
 
+                def _decode_payload_text(raw_txt: str, rid: str) -> Optional[Dict[str, Any]]:
+                    txt = (raw_txt or "").strip()
+                    if not txt:
+                        return None
+                    if txt.startswith(f"{rid}:"):
+                        b64_part = txt[len(rid) + 1:].strip()
+                        decoded_bytes = base64.b64decode(b64_part)
+                        json_str = decoded_bytes.decode("utf-8", errors="replace")
+                        json_str = self._decode_response_string(json_str)
+                        return json.loads(json_str)
+                    decoded_str = self._decode_response_string(txt)
+                    return json.loads(decoded_str)
+
                 def _try_read_file_response() -> Optional[Dict[str, Any]]:
                     for rid in valid_req_ids:
                         resp_path = self.mailbox_dir / f"response_{rid}.json"
                         if resp_path.is_file():
                             try:
                                 raw_txt = self._read_file_shared(resp_path)
-                                if raw_txt:
-                                    decoded_str = self._decode_response_string(raw_txt)
-                                    parsed = json.loads(decoded_str)
+                                parsed = _decode_payload_text(raw_txt, rid)
+                                if parsed is not None:
                                     try:
                                         resp_path.unlink()
                                     except Exception:
                                         pass
+                                    return parsed
+                            except Exception:
+                                pass
+                    # Support optional fixed reply files written via fu:OpenFile if present
+                    for fixed_name in ("reply.json", "bridge_reply.json", "bridge_response.json"):
+                        fixed_path = self.mailbox_dir / fixed_name
+                        if fixed_path.is_file():
+                            try:
+                                raw_txt = self._read_file_shared(fixed_path).strip()
+                                if not raw_txt:
+                                    continue
+                                for rid in valid_req_ids:
+                                    if raw_txt.startswith(f"{rid}:"):
+                                        parsed = _decode_payload_text(raw_txt, rid)
+                                        if parsed is not None:
+                                            return parsed
+                                parsed = json.loads(self._decode_response_string(raw_txt))
+                                if isinstance(parsed, dict) and str(parsed.get("id") or parsed.get("req_id") or "") in valid_req_ids:
                                     return parsed
                             except Exception:
                                 pass
@@ -645,6 +744,15 @@ class ResolveBridgeClient:
                         ack_path = self.mailbox_dir / f"ack_{rid}.txt"
                         if ack_path.is_file():
                             return True
+                    for fixed_ack in ("ack.txt", "bridge_ack.txt"):
+                        ap = self.mailbox_dir / fixed_ack
+                        if ap.is_file():
+                            try:
+                                val = self._read_file_shared(ap).strip()
+                                if val in valid_req_ids:
+                                    return True
+                            except Exception:
+                                pass
                     return False
 
                 while time.time() < deadline:
