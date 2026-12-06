@@ -16,7 +16,7 @@ When the Product Owner (PO) corrects output, requests missing proof, or states a
 ## 2. Mandatory Quality Gates Before Reporting
 1. **No Long Dashes**: Never use `\u2014` or `\u2013` anywhere (replies, UI strings, translations, code, comments, docs); ASCII `-` only.
 2. **Real User-Side Polish**: Explain findings, bugs, workarounds, and numbered decisions in plain Polish via concrete user scenarios, never dry slogans or raw code unless asked.
-3. **`raport/open/`**: On every code change (unless PO opts out) follow `crash-reports` skill and ALWAYS include the dedicated Polish error section (symptoms, cause, fix).
+3. **`raport/` (`open/` & `notes/`)**: On every code change (unless PO opts out) follow `crash-reports` skill (check both crash reports in `raport/open/` and open PO note threads in `raport/notes/*/triage.md`) and ALWAYS include the dedicated Polish error section (symptoms, cause, fix).
 4. **Reddit Devlog**: After every change (unless PO opts out) follow `reddit-devlog` skill: short English non-technical post in `devlogs/YYYY-MM-DD_<slug>/post.md`; unreleased = "coming in the next update"; EN UI PNGs ONLY when visuals changed.
 5. **Empirical Verification**: Real Qt widgets (`QT_QPA_PLATFORM=offscreen`), real file/subprocess roundtrips, Resolve 21.1+ limits (`davinci-resolve-current` skill).
 6. **Visual PNG Inspection**: Render GUI changes into `tests/artifacts/`, inspect **every PNG** with `read_file`, prune artifacts `>= 2 days` old.
