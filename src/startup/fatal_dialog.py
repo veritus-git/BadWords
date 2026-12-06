@@ -60,15 +60,42 @@ def show_fatal(kind, error_text="", tb_text="", src_dir=None, allow_report=True)
         msg = t("startup_err_env_missing", src_dir=base, url=RELEASES_URL)
         if error_text:
             msg = "{0}\n\n{1}\n\n{2}".format(msg, error_text, log_path)
-    elif kind == "qt":
+    elif kind == "vcpp":
         msg = t(
-            "startup_err_qt",
+            "startup_err_vcpp_missing",
             src_dir=base,
-            error=error_text or "Qt initialization failed",
-            log=log_path,
+            details=error_text or "missing or outdated VC++ 2015-2022 Redistributable (x64)",
+            url="https://aka.ms/vs/17/release/vc_redist.x64.exe",
         )
+        allow_report = False
+    elif kind == "qt":
+        vcpp_details = ""
         if sys.platform == "win32" or os.name == "nt":
-            msg = "{0}\n\n{1}".format(msg, t("startup_err_qt_win_hint", src_dir=base))
+            try:
+                from startup import self_heal as _sh
+                if _sh.is_qtwidgets_dll_load_error(error_text):
+                    vcpp_st = _sh.check_windows_vcpp_status()
+                    if not vcpp_st.get("ok"):
+                        vcpp_details = vcpp_st.get("reason") or "missing/outdated VC++ runtime"
+            except Exception:
+                vcpp_details = ""
+        if vcpp_details:
+            msg = t(
+                "startup_err_vcpp_missing",
+                src_dir=base,
+                details=vcpp_details,
+                url="https://aka.ms/vs/17/release/vc_redist.x64.exe",
+            )
+            allow_report = False
+        else:
+            msg = t(
+                "startup_err_qt",
+                src_dir=base,
+                error=error_text or "Qt initialization failed",
+                log=log_path,
+            )
+            if sys.platform == "win32" or os.name == "nt":
+                msg = "{0}\n\n{1}".format(msg, t("startup_err_qt_win_hint", src_dir=base))
     elif kind == "heal_failed":
         msg = t(
             "heal_failed",

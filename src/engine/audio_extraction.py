@@ -84,8 +84,9 @@ class AudioExtractionMixin:
             callback_status(self.txt("status_direct_source"))
 
         try:
-            if mode == "single_uncut":
-                # ── Single uncut clip: direct trim ────────────────────────────
+            first_tl_start_s = max(0.0, float(clips[0].get("tl_start_s", 0.0) or 0.0))
+            if len(clips) == 1 and first_tl_start_s <= 0.001:
+                # ── Single uncut clip at timeline start: direct trim (zero overhead) ──
                 c   = clips[0]
                 in_s  = c["src_in_s"]
                 dur_s = c["duration_s"]
@@ -104,26 +105,45 @@ class AudioExtractionMixin:
                 ]
 
             else:
-                # ── Multi-clip concat via filter_complex atrim ────────────────
-                log_info(f"[DirectAudio] single_source_multicopy: {len(clips)} clips")
+                # ── Multi-clip or offset/gapped concat via filter_complex (48 kHz mono silence gaps) ──
+                log_info(f"[DirectAudio] {mode or 'filter_complex'}: {len(clips)} clip(s)")
 
-                # Build filter_complex:
-                # [0:a]atrim=start=IN:end=END,asetpts=PTS-STARTPTS[s0];
-                # [0:a]atrim=start=IN:end=END,asetpts=PTS-STARTPTS[s1];
-                # [s0][s1]concat=n=N:v=0:a=1[out]
                 filter_parts = []
-                concat_inputs = ""
+                concat_labels = []
+                cursor_s = 0.0
+                gap_idx = 0
                 for idx, c in enumerate(clips):
-                    in_s  = c["src_in_s"]
-                    end_s = in_s + c["duration_s"]
+                    in_s = max(0.0, float(c.get("src_in_s", 0.0) or 0.0))
+                    dur_s = max(0.0, float(c.get("duration_s", 0.0) or 0.0))
+                    if dur_s <= 0.0:
+                        continue
+                    raw_tl_s = c.get("tl_start_s")
+                    tl_start_s = max(0.0, float(raw_tl_s)) if raw_tl_s is not None else cursor_s
+                    gap_s = tl_start_s - cursor_s
+                    if gap_s > 0.001:
+                        g_lbl = f"[g{gap_idx}]"
+                        gap_idx += 1
+                        filter_parts.append(
+                            f"anullsrc=r=48000:cl=mono,atrim=duration={gap_s:.6f},asetpts=PTS-STARTPTS{g_lbl}"
+                        )
+                        concat_labels.append(g_lbl)
+                        cursor_s += gap_s
+
+                    end_s = in_s + dur_s
+                    s_lbl = f"[s{idx}]"
                     filter_parts.append(
                         f"[0:a]atrim=start={in_s:.6f}:end={end_s:.6f},"
-                        f"asetpts=PTS-STARTPTS[s{idx}]"
+                        f"asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=mono{s_lbl}"
                     )
-                    concat_inputs += f"[s{idx}]"
+                    concat_labels.append(s_lbl)
+                    cursor_s += dur_s
 
-                n = len(clips)
-                filter_parts.append(f"{concat_inputs}concat=n={n}:v=0:a=1[out]")
+                if not concat_labels:
+                    log_error("_extract_audio_direct: no valid positive-duration clips.")
+                    return False
+
+                n = len(concat_labels)
+                filter_parts.append(f"{''.join(concat_labels)}concat=n={n}:v=0:a=1[out]")
                 filter_complex = ";".join(filter_parts)
 
                 cmd = [

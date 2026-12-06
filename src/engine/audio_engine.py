@@ -34,6 +34,11 @@ from .preferences import PreferencesMixin
 from .audio_extraction import AudioExtractionMixin
 from .transcription import TranscriptionMixin, ModelDownloadError, LowMemoryError
 
+class PipelineUserError(RuntimeError):
+    """Environmental or user-side pipeline failure (not a code crash)."""
+    technical = False
+
+
 class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
     def __init__(self, os_doctor, resolve_handler):
         self.os_doc = os_doctor
@@ -100,6 +105,24 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 pass
         import osdoc as _osdoc
         return _osdoc.get_ffprobe_cmd()
+
+    def _resolve_working_ffmpeg(self) -> str | None:
+        """Returns a verified ffmpeg command path/binary or None if missing/broken."""
+        os_doc = getattr(self, "os_doc", None)
+        if os_doc is not None and hasattr(os_doc, "get_ffmpeg_cmd"):
+            try:
+                cmd = os_doc.get_ffmpeg_cmd()
+                if isinstance(cmd, str) and cmd:
+                    self.ffmpeg_cmd = cmd
+                    return cmd
+                return None
+            except Exception:
+                pass
+        cached = getattr(self, "ffmpeg_cmd", None)
+        if isinstance(cached, str) and cached:
+            if os.path.exists(cached) or shutil.which(cached):
+                return cached
+        return None
 
     def _get_ffmpeg_cmd(self) -> str:
         """Returns verified ffmpeg binary path or 'ffmpeg'."""
@@ -421,8 +444,15 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 output_wav
             ]
             # INVARIANT: Always decode FFmpeg stderr as UTF-8 with replacement (#016 Windows cp1252 crash).
-            res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', **sp_kwargs)
-            return res.returncode == 0 and os.path.isfile(output_wav) and os.path.getsize(output_wav) > 0
+            try:
+                res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', **sp_kwargs)
+            except OSError as e:
+                log_error(f"extract_and_concat_source_audio: cannot execute '{self.ffmpeg_cmd}': {e}")
+                return False
+            if res.returncode != 0:
+                log_error(f"extract_and_concat_source_audio: FFmpeg rc={res.returncode}: {(res.stderr or '')[-300:]}")
+                return False
+            return os.path.isfile(output_wav) and os.path.getsize(output_wav) > 0
 
         temp_dir = os.path.dirname(output_wav)
         part_wavs = []
@@ -787,10 +817,26 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             proxy_video_path = None
             wav_path = None
 
+            if not self._resolve_working_ffmpeg():
+                err_msg = self.txt(
+                    "err_ffmpeg_missing",
+                    "FFmpeg could not be started or was not found on this system. "
+                    "Please install FFmpeg (e.g. via your system package manager on Linux) "
+                    "or re-run the BadWords Setup Installer to repair bin/ffmpeg.",
+                )
+                self.last_pipeline_error = (PipelineUserError(err_msg), "")
+                log_error(f"[FastSilence] {err_msg}")
+                return None, None
+
             if source_files:
                 log_info(f"[FastSilence] Using standalone source files ({len(source_files)}): {source_files}")
                 clips_info = self.probe_media_files(source_files)
                 if not clips_info:
+                    err_msg = self.txt(
+                        "err_no_valid_media_clips",
+                        "No valid media files could be read from the selected queue.",
+                    )
+                    self.last_pipeline_error = (PipelineUserError(err_msg), "")
                     log_error("[FastSilence] No valid clips found in queue.")
                     return None, None
 
@@ -800,6 +846,12 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 wav_path = os.path.join(temp_dir, f"{unique_id}_source.wav")
                 ok_audio = self.extract_and_concat_source_audio(clips_info, wav_path, callback_status=update_status)
                 if not ok_audio or not os.path.exists(wav_path) or os.path.getsize(wav_path) == 0:
+                    err_msg = self.txt(
+                        "err_audio_extract_failed",
+                        "Failed to extract audio from the selected media file(s). "
+                        "Please verify the file is not corrupted and FFmpeg is working properly.",
+                    )
+                    self.last_pipeline_error = (PipelineUserError(err_msg), "")
                     log_error("[FastSilence] FFmpeg audio extraction/concat failed.")
                     return None, None
             else:
@@ -854,6 +906,13 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     )
 
             if not wav_path:
+                if not self._is_analysis_cancelled() and not getattr(self, "last_pipeline_error", None):
+                    err_msg = self.txt(
+                        "err_resolve_render_failed",
+                        "DaVinci Resolve could not render audio from the timeline. "
+                        "Please check that the timeline has an unmuted audio track with clips and enough free disk space.",
+                    )
+                    self.last_pipeline_error = (PipelineUserError(err_msg), "")
                 log_error("Fast Silence: render failed.")
                 return None, None
 
@@ -1107,6 +1166,17 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             temp_dir = self.os_doc.get_temp_folder() if clips_info else get_resolve_exchange_temp_dir(self.os_doc, self.resolve_handler)
             os.makedirs(temp_dir, exist_ok=True)
 
+            if not self._resolve_working_ffmpeg():
+                err_msg = self.txt(
+                    "err_ffmpeg_missing",
+                    "FFmpeg could not be started or was not found on this system. "
+                    "Please install FFmpeg (e.g. via your system package manager on Linux) "
+                    "or re-run the BadWords Setup Installer to repair bin/ffmpeg.",
+                )
+                self.last_pipeline_error = (PipelineUserError(err_msg), "")
+                log_error(f"[AnalysisPipeline] {err_msg}")
+                return None, None
+
             wav_path = None
             if clips_info:
                 log_info(f"[AnalysisPipeline] Using standalone source files ({len(clips_info)}): {[c['path'] for c in clips_info]}")
@@ -1115,6 +1185,12 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 wav_path = os.path.join(temp_dir, f"{unique_id}_source.wav")
                 ok_audio = self.extract_and_concat_source_audio(clips_info, wav_path, callback_status=update_status)
                 if not ok_audio or not os.path.exists(wav_path) or os.path.getsize(wav_path) == 0:
+                    err_msg = self.txt(
+                        "err_audio_extract_failed",
+                        "Failed to extract audio from the selected media file(s). "
+                        "Please verify the file is not corrupted and FFmpeg is working properly.",
+                    )
+                    self.last_pipeline_error = (PipelineUserError(err_msg), "")
                     log_error("[AnalysisPipeline] Audio extraction/concat failed.")
                     return None, None
 
@@ -1170,6 +1246,13 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                         end_frame_override=end_frame_override_tx,
                     )
             if not wav_path:
+                if not self._is_analysis_cancelled() and not getattr(self, "last_pipeline_error", None):
+                    err_msg = self.txt(
+                        "err_resolve_render_failed",
+                        "DaVinci Resolve could not render audio from the timeline. "
+                        "Please check that the timeline has an unmuted audio track with clips and enough free disk space.",
+                    )
+                    self.last_pipeline_error = (PipelineUserError(err_msg), "")
                 log_error("Render failed.")
                 return None, None
 
@@ -1241,23 +1324,21 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             ensure_silero_vad_onnx(self.models_dir, download_if_missing=True)
             if lang and str(lang).lower() not in ("auto", "none", ""):
                 if not is_aligner_cached(lang, self.models_dir):
-                    update_status(self.txt("status_downloading_aligner"))
+                    _align_label = self.txt("status_downloading_aligner")
+                    update_status(_align_label)
                     update_progress(-1)
-                    prev_hf_pb = os.environ.get("HF_HUB_DISABLE_PROGRESS_BARS")
-                    prev_tqdm = os.environ.get("TQDM_DISABLE")
-                    os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
-                    os.environ["TQDM_DISABLE"] = "1"
-                    try:
-                        al_dir = ensure_onnx_aligner_model(lang, self.models_dir)
-                    finally:
-                        if prev_hf_pb is None:
-                            os.environ.pop("HF_HUB_DISABLE_PROGRESS_BARS", None)
-                        else:
-                            os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = prev_hf_pb
-                        if prev_tqdm is None:
-                            os.environ.pop("TQDM_DISABLE", None)
-                        else:
-                            os.environ["TQDM_DISABLE"] = prev_tqdm
+
+                    def _on_align_progress(pct):
+                        val = max(0, min(100, int(pct)))
+                        update_progress(val)
+                        update_status(f"{_align_label} ({val}%)")
+
+                    al_dir = ensure_onnx_aligner_model(
+                        lang,
+                        self.models_dir,
+                        status_callback=lambda _repo: update_status(_align_label),
+                        progress_callback=_on_align_progress,
+                    )
                     if not al_dir:
                         log_warn(f"[ASRv2] ONNX aligner unavailable for lang={lang!r}; continuing with +133 ms Whisper fallback.")
             

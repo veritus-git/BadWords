@@ -17,6 +17,16 @@ Support diagnostics with thumbnail/lightbox image attachments, and an engaging A
 import os
 import sys
 
+def _is_valid_qobj(obj) -> bool:
+    """Return True if a PySide6/Qt wrapper still backs a live C++ QObject."""
+    if obj is None:
+        return False
+    try:
+        from shiboken6 import isValid
+        return bool(isValid(obj))
+    except Exception:
+        return True
+
 from PySide6.QtCore import (
     Qt, QPoint, QRect, QSize, QTimer, Signal, QObject, QVariantAnimation, QEasingCurve, QUrl, QEvent
 )
@@ -553,7 +563,10 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
 
     def _schedule_live_ui_scale(self, mode: str, pct: int | None):
         """Schedules live UI rescale on next tick so active slider mouse handlers unwind cleanly."""
-        QTimer.singleShot(0, lambda m=mode, p=pct: self._apply_live_ui_scale(m, p))
+        QTimer.singleShot(
+            0,
+            lambda m=mode, p=pct: self._apply_live_ui_scale(m, p) if _is_valid_qobj(self) else None,
+        )
 
     def _apply_live_ui_scale(self, mode: str, pct: int | None):
         """Applies new UI scaling factor immediately without restarting process or dropping Resolve IPC."""
@@ -584,6 +597,8 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                 else:
                     main_win.rebuild_ui_for_scale()
             def _keep_mac_settings_focus():
+                if not _is_valid_qobj(self):
+                    return
                 try:
                     if not self.isVisible():
                         return
@@ -882,6 +897,8 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         scroll = self.stack.widget(page_idx)
         if target_widget is not None and isinstance(scroll, QScrollArea):
             def _scroll_and_flash():
+                if not (_is_valid_qobj(self) and _is_valid_qobj(scroll) and _is_valid_qobj(target_widget)):
+                    return
                 try:
                     content_w = scroll.widget()
                     vp = scroll.viewport()
@@ -1284,7 +1301,7 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                     btn.reset_state()
 
         self._initial_state = self._get_current_state_dict()
-        QTimer.singleShot(0, self._post_show_layout_sync)
+        QTimer.singleShot(0, lambda: self._post_show_layout_sync() if _is_valid_qobj(self) else None)
         self.raise_()
         self.activateWindow()
 
@@ -2076,7 +2093,7 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             # Avoid synchronous QMediaDevices.audioOutputs() scan on initial Settings open
             # when cache is cold; scan on dropdown open or deferred post-show warmup.
             if allow_scan or getattr(_ap_mod, "_AUDIO_OUTPUTS_CACHE", None) is not None:
-                for dev_id, desc, _is_def in _ap_mod.get_available_audio_outputs():
+                for dev_id, desc, _is_def in _ap_mod.get_available_audio_outputs(force_refresh=bool(allow_scan)):
                     lbl = desc
                     if lbl in used:
                         lbl = f"{desc} ({dev_id[:12]})"
@@ -2101,14 +2118,14 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         self.dropdown_audio_device.setText(self._audio_device_label_by_id.get(saved_audio_dev, self.txt("opt_audio_device_auto", "Auto (System Default)")))
 
         def _on_audio_dev_changed(val):
-            _refresh_audio_device_map()
+            _refresh_audio_device_map(allow_scan=False)
             dev_id = self._audio_device_id_by_label.get(val, "auto")
             self.dropdown_audio_device.setProperty("audio_device_id", dev_id)
 
         self.dropdown_audio_device.valueChanged.connect(_on_audio_dev_changed)
 
         def _reset_audio_dev(val):
-            _refresh_audio_device_map()
+            _refresh_audio_device_map(allow_scan=False)
             self.dropdown_audio_device.setProperty("audio_device_id", "auto")
             self.dropdown_audio_device.setText(self.txt("opt_audio_device_auto", "Auto (System Default)"))
 
@@ -2213,10 +2230,12 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         btn_copy_app.setCursor(Qt.PointingHandCursor)
 
         def _copy_app_dir():
+            if not _is_valid_qobj(btn_copy_app):
+                return
             QGuiApplication.clipboard().setText(str(install_dir))
             orig = self.txt("btn_copy_path")
             btn_copy_app.setText(self.txt("btn_copied"))
-            QTimer.singleShot(1400, lambda: btn_copy_app.setText(orig))
+            QTimer.singleShot(1400, lambda b=btn_copy_app, t=orig: b.setText(t) if _is_valid_qobj(b) else None)
 
         btn_copy_app.clicked.connect(_copy_app_dir)
         path_btns.addWidget(btn_copy_app)
@@ -4244,25 +4263,37 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                 signals.finished.emit(success, msg)
 
             def _on_finished(success, msg):
-                btn_send.setEnabled(True)
-                btn_send.setText(self.txt("btn_send_report"))
+                if not _is_valid_qobj(self):
+                    return
+                if _is_valid_qobj(btn_send):
+                    btn_send.setEnabled(True)
+                    btn_send.setText(self.txt("btn_send_report"))
+                lbl_status = getattr(self, "lbl_support_status", None)
+                if not _is_valid_qobj(lbl_status):
+                    return
                 if success:
-                    self.lbl_support_status.setProperty("is_err", False)
-                    self.lbl_support_status.setText(self.txt("msg_support_sent_ok"))
-                    self.lbl_support_status.setStyleSheet(f"color: #39d377; font-size: {config.FS_PX(9.2)}px; font-weight: bold; background: transparent;")
-                    self.lbl_support_status.show()
+                    lbl_status.setProperty("is_err", False)
+                    lbl_status.setText(self.txt("msg_support_sent_ok"))
+                    lbl_status.setStyleSheet(f"color: #39d377; font-size: {config.FS_PX(9.2)}px; font-weight: bold; background: transparent;")
+                    lbl_status.show()
 
-                    self.input_support_title.clear()
-                    self.input_support_body.clear()
-                    self.input_support_email.clear()
+                    if _is_valid_qobj(getattr(self, "input_support_title", None)):
+                        self.input_support_title.clear()
+                    if _is_valid_qobj(getattr(self, "input_support_body", None)):
+                        self.input_support_body.clear()
+                    if _is_valid_qobj(getattr(self, "input_support_email", None)):
+                        self.input_support_email.clear()
                     self.support_attachments.clear()
                     _render_attachments()
-                    QTimer.singleShot(4500, lambda: self.lbl_support_status.hide() if not self.lbl_support_status.property("is_err") else None)
+                    QTimer.singleShot(
+                        4500,
+                        lambda lbl=lbl_status: lbl.hide() if (_is_valid_qobj(lbl) and not lbl.property("is_err")) else None,
+                    )
                 else:
-                    self.lbl_support_status.setProperty("is_err", True)
-                    self.lbl_support_status.setText(self.txt("msg_support_send_error", error=msg[:120]))
-                    self.lbl_support_status.setStyleSheet(f"color: #ff6b6b; font-size: {config.FS_PX(9)}px; background: transparent;")
-                    self.lbl_support_status.show()
+                    lbl_status.setProperty("is_err", True)
+                    lbl_status.setText(self.txt("msg_support_send_error", error=msg[:120]))
+                    lbl_status.setStyleSheet(f"color: #ff6b6b; font-size: {config.FS_PX(9)}px; background: transparent;")
+                    lbl_status.show()
                     CustomMsgBox(
                         self,
                         self.txt("tab_support"),
@@ -5562,10 +5593,18 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
 
         if main_win and hasattr(main_win, 'audio_preview') and main_win.audio_preview:
             if new_prefs.get('audio_output_device', 'auto') != old_prefs.get('audio_output_device', 'auto'):
-                try:
-                    main_win.audio_preview.apply_audio_output_device(new_prefs.get('audio_output_device', 'auto'), force_rebind=True)
-                except Exception:
-                    pass
+                target_audio_dev = new_prefs.get('audio_output_device', 'auto')
+                self._pending_audio_device_rebind = target_audio_dev
+                if not getattr(self, '_defer_audio_rebind_until_close', False):
+                    ap_ref = main_win.audio_preview
+                    def _deferred_rebind(preview=ap_ref, dev=target_audio_dev):
+                        if _is_valid_qobj(preview):
+                            try:
+                                preview.apply_audio_output_device(dev, force_rebind=True)
+                            except Exception:
+                                pass
+                    self._pending_audio_device_rebind = None
+                    QTimer.singleShot(0, _deferred_rebind)
 
         if main_win and hasattr(main_win, 'text_canvas'):
             main_win.text_canvas.invalidate_font_cache()
@@ -5625,6 +5664,8 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             btn_ref.style().polish(btn_ref)
 
             def restore_btn(b=btn_ref):
+                if not (_is_valid_qobj(self) and _is_valid_qobj(b)):
+                    return
                 try:
                     if getattr(self, 'btn_apply', None) is b:
                         b.setText(self.txt("btn_apply"))
@@ -5799,7 +5840,11 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
 
                 self._restore_state_dict(new_prefs)
                 if save_needed:
-                    self._apply_settings()
+                    self._defer_audio_rebind_until_close = True
+                    try:
+                        self._apply_settings()
+                    finally:
+                        self._defer_audio_rebind_until_close = False
                 self._finish_close(0)
             else:
                 return
@@ -5842,6 +5887,23 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         except Exception:
             pass
 
+    def _schedule_pending_audio_device_rebind(self):
+        pend_dev = getattr(self, '_pending_audio_device_rebind', None)
+        if pend_dev is None:
+            return
+        self._pending_audio_device_rebind = None
+        mw = self._get_main_window()
+        ap = getattr(mw, 'audio_preview', None) if mw is not None else None
+        if ap is None:
+            return
+        def _apply_after_close(preview=ap, dev=pend_dev):
+            if _is_valid_qobj(preview):
+                try:
+                    preview.apply_audio_output_device(dev, force_rebind=True)
+                except Exception:
+                    pass
+        QTimer.singleShot(0, _apply_after_close)
+
     def _finish_close(self, result: int = 0):
         # INVARIANT: On macOS, SettingsDialog must close via native Cocoa [nsWindow close]
         # + deleteLater() (never hide() + setWindowState(), which leaves an empty gray ghost
@@ -5858,8 +5920,11 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             self._macos_close_native_window()
             self.hide()
             self.deleteLater()
+            self._schedule_pending_audio_device_rebind()
             if mw is not None:
                 def _refocus_main(target=mw):
+                    if not _is_valid_qobj(target):
+                        return
                     try:
                         target.raise_()
                         target.activateWindow()
@@ -5876,6 +5941,7 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         if was_max:
             self._reset_hidden_maximized_state()
         self.finished.emit(result)
+        self._schedule_pending_audio_device_rebind()
 
     def accept(self):
         self._finish_close(1)

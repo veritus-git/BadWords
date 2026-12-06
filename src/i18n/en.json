@@ -710,5 +710,11 @@
   "msg_resolve_proxy_disabled_preview": "DaVinci Resolve video proxy preview is disabled to save resources.",
   "lnk_enable_resolve_proxy_settings": "Enable in Settings -> DaVinci Resolve",
   "status_waiting_resolve_proxy": "Rendering video proxy...",
-  "tt_assemble_locked_proxy": "Assembly is paused while DaVinci Resolve finishes rendering the timeline video preview proxy."
+  "tt_assemble_locked_proxy": "Assembly is paused while DaVinci Resolve finishes rendering the timeline video preview proxy.",
+  "startup_err_vcpp_missing": "BadWords could not load QtWidgets because Microsoft Visual C++ 2015-2022 Redistributable (x64) is missing or outdated on this Windows PC.\n\nDetected issue: {details}\n\nPlease install or repair the official Microsoft Visual C++ Redistributable (x64):\n{url}\n\nAfter installing it, launch BadWords again (or re-run the BadWords Setup Installer).",
+  "heal_ffmpeg_broken": "The bundled FFmpeg binary could not run on this system and no system FFmpeg was found:\n{path}\n\nDetails: {reason}\n\nPlease install FFmpeg via your system package manager (for example: sudo apt install ffmpeg / sudo pacman -S ffmpeg) or re-run the BadWords Setup Installer.",
+  "err_ffmpeg_missing": "FFmpeg could not be started or was not found on this system. Please install FFmpeg (for example via your system package manager on Linux) or re-run the BadWords Setup Installer to repair bin/ffmpeg.",
+  "err_no_valid_media_clips": "No valid media files could be read from the selected queue.",
+  "err_audio_extract_failed": "Failed to extract audio from the selected media file(s). Please verify the file is not corrupted and FFmpeg is working properly.",
+  "err_resolve_render_failed": "DaVinci Resolve could not render audio from the timeline. Please check that the timeline has an unmuted audio track with clips and enough free disk space."
 }

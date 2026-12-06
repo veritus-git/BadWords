@@ -33,6 +33,7 @@ import ssl
 import subprocess
 import sys
 import threading
+import time
 import unicodedata
 import urllib.request
 import wave
@@ -67,6 +68,7 @@ ALIGNER_SPECS: Dict[str, Dict[str, Any]] = {
         "repo_id": "onnx-community/wav2vec2-base-960h-ONNX",
         "dir_name": "wav2vec2-base-960h-ONNX",
         "is_mms_fa": False,
+        "approx_bytes": 96_000_000,
         "required_files": (
             "config.json",
             "preprocessor_config.json",
@@ -78,6 +80,7 @@ ALIGNER_SPECS: Dict[str, Dict[str, Any]] = {
         "repo_id": "onnx-community/mms-300m-1130-forced-aligner-ONNX",
         "dir_name": "mms-300m-1130-forced-aligner-ONNX",
         "is_mms_fa": True,
+        "approx_bytes": 320_000_000,
         "required_files": (
             "config.json",
             "preprocessor_config.json",
@@ -1174,10 +1177,12 @@ def ensure_onnx_aligner_model(
     lang: Optional[str],
     primary_models_dir: str,
     status_callback: Optional[Callable[[str], None]] = None,
+    progress_callback: Optional[Callable[[int], None]] = None,
 ) -> Optional[str]:
     """
     Ensures the hybrid ONNX aligner model for `lang` is cached locally in models/aligners/.
-    Downloads cleanly from HuggingFace if missing; returns None gracefully if offline.
+    Downloads cleanly from HuggingFace with snapshot_download + byte-watcher fallback;
+    emits DL_PROGRESS lines and invokes progress_callback(0..100). Returns None if offline.
     """
     existing = find_onnx_aligner_dir(lang, primary_models_dir)
     if existing:
@@ -1195,6 +1200,7 @@ def ensure_onnx_aligner_model(
             status_callback(spec["repo_id"])
         except Exception:
             pass
+    print("DL_STATUS: aligner", flush=True)
 
     if os.name == "nt":
         try:
@@ -1210,7 +1216,62 @@ def ensure_onnx_aligner_model(
     os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "0"
     os.environ["TQDM_DISABLE"] = "1"
 
+    approx_bytes = float(spec.get("approx_bytes") or 96_000_000)
+    dl_state: Dict[str, Any] = {
+        "last_pct": -1,
+        "tqdm_active": False,
+        "stop": False,
+        "bars": {},
+        "lock": threading.Lock(),
+    }
+
+    def _emit_pct(pct: int) -> None:
+        p = max(0, min(100, int(pct)))
+        if p > dl_state["last_pct"]:
+            dl_state["last_pct"] = p
+            print(f"DL_PROGRESS: {p}", flush=True)
+            if progress_callback is not None:
+                try:
+                    progress_callback(p)
+                except Exception:
+                    pass
+
+    def _aligner_byte_watcher() -> None:
+        base_sz = None
+        while not dl_state["stop"]:
+            time.sleep(0.4)
+            if dl_state["stop"] or dl_state["tqdm_active"]:
+                continue
+            try:
+                total_sz = 0
+                for root_d, _dirs, files in os.walk(target_dir):
+                    for fn in files:
+                        if fn.endswith((".lock", ".json", ".txt")):
+                            continue
+                        fp = os.path.join(root_d, fn)
+                        try:
+                            if os.path.islink(fp):
+                                continue
+                            st = os.stat(fp)
+                            blocks = getattr(st, "st_blocks", None)
+                            if blocks is not None:
+                                sz = min(st.st_size, int(blocks) * 512)
+                            else:
+                                sz = st.st_size
+                            total_sz += sz
+                        except Exception:
+                            pass
+                if base_sz is None:
+                    base_sz = total_sz
+                delta_sz = max(0, total_sz - base_sz)
+                if delta_sz > 0 and approx_bytes > 0:
+                    _emit_pct(min(99, int((delta_sz * 100.0) / approx_bytes)))
+            except Exception:
+                pass
+
     downloaded_ok = False
+    watcher = threading.Thread(target=_aligner_byte_watcher, daemon=True)
+    watcher.start()
     try:
         class _OnnxSilentTqdm:
             def __init__(self, *args, **kwargs):
@@ -1219,8 +1280,8 @@ def ensure_onnx_aligner_model(
                 self.n = float(kwargs.get("initial") or 0)
                 self.disable = False
                 self._start_t = time.time()
-                self._last_pct = -1
                 self._is_bytes = bool(kwargs.get("unit") in ("B", "iB", "bytes")) or (self.total > 512 * 1024)
+
             @property
             def format_dict(self):
                 elapsed = max(0.001, time.time() - self._start_t)
@@ -1231,57 +1292,83 @@ def ensure_onnx_aligner_model(
                     "rate": (self.n / elapsed) if self.n > 0 else None,
                     "unit": "B" if self._is_bytes else "it",
                 }
+
             def update(self, n=1):
                 self.n += float(n or 0)
                 if self.total > 0 and self._is_bytes:
-                    pct = min(99, int((self.n * 100.0) / self.total))
-                    if pct > self._last_pct:
-                        self._last_pct = pct
-                        print(f"DL_PROGRESS: {pct}", flush=True)
+                    dl_state["tqdm_active"] = True
+                    with dl_state["lock"]:
+                        dl_state["bars"][id(self)] = (min(self.n, self.total), self.total)
+                        sum_n = sum(v[0] for v in dl_state["bars"].values())
+                        sum_tot = sum(v[1] for v in dl_state["bars"].values())
+                        has_main_blob = any(v[1] >= 10_000_000 for v in dl_state["bars"].values())
+                    denom = sum_tot if (sum_tot > 0 and (has_main_blob or sum_tot >= approx_bytes * 0.25)) else max(sum_tot, approx_bytes)
+                    if denom > 0:
+                        _emit_pct(min(99, int((sum_n * 100.0) / denom)))
+
             def set_description(self, *args, **kwargs): pass
             def set_description_str(self, *args, **kwargs): pass
             def set_postfix(self, *args, **kwargs): pass
             def set_postfix_str(self, *args, **kwargs): pass
             def refresh(self, *args, **kwargs): pass
+
             def reset(self, total=None):
                 self.n = 0.0
                 self._start_t = time.time()
                 if total is not None:
                     self.total = float(total or 0)
+
             def clear(self, *args, **kwargs): pass
             def display(self, *args, **kwargs): pass
             def write(self, *args, **kwargs): pass
             def close(self): pass
+
             def __iter__(self):
                 if self._iterable is not None:
                     for item in self._iterable:
                         yield item
                         self.update(1)
+
             def __enter__(self): return self
             def __exit__(self, *args): self.close()
+
             def __getattr__(self, _name):
                 return lambda *a, **kw: None
 
-        from huggingface_hub import hf_hub_download
-        for rel in spec["required_files"]:
-            try:
-                hf_hub_download(
-                    repo_id=spec["repo_id"],
-                    filename=rel,
-                    local_dir=target_dir,
-                    tqdm_class=_OnnxSilentTqdm,
-                )
-            except TypeError:
-                hf_hub_download(
-                    repo_id=spec["repo_id"],
-                    filename=rel,
-                    local_dir=target_dir,
-                )
-        print("DL_PROGRESS: 100", flush=True)
+            @classmethod
+            def get_lock(cls):
+                if not hasattr(cls, "_cls_lock"):
+                    cls._cls_lock = threading.RLock()
+                return cls._cls_lock
+
+            @classmethod
+            def set_lock(cls, lock):
+                cls._cls_lock = lock
+
+        from huggingface_hub import snapshot_download
+        patterns = list(spec["required_files"])
+        try:
+            snapshot_download(
+                repo_id=spec["repo_id"],
+                allow_patterns=patterns,
+                local_dir=target_dir,
+                tqdm_class=_OnnxSilentTqdm,
+            )
+        except TypeError:
+            snapshot_download(
+                repo_id=spec["repo_id"],
+                allow_patterns=patterns,
+                local_dir=target_dir,
+            )
+        dl_state["stop"] = True
+        _emit_pct(100)
         downloaded_ok = True
     except Exception:
+        dl_state["stop"] = True
         downloaded_ok = False
     finally:
+        dl_state["stop"] = True
+        print("DL_STATUS: model", flush=True)
         if prev_hf_pb is None:
             os.environ.pop("HF_HUB_DISABLE_PROGRESS_BARS", None)
         else:

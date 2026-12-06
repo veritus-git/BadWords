@@ -628,17 +628,30 @@ except Exception as e:
         safe_models_dir = self.os_doc.get_short_path(self.models_dir)
         safe_libs_dir = self.os_doc.get_short_path(self.libs_dir)
         safe_src_dir = self.os_doc.get_short_path(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-        expected_bytes_map = {
-            "tiny": 78_000_000, "tiny.en": 78_000_000,
-            "base": 148_000_000, "base.en": 148_000_000,
-            "small": 490_000_000, "small.en": 490_000_000,
-            "medium": 1_540_000_000, "medium.en": 1_540_000_000,
-            "large-v1": 3_090_000_000, "large-v2": 3_090_000_000,
-            "large-v3": 3_090_000_000, "large": 3_090_000_000,
-            "large-v3-turbo": 1_620_000_000, "turbo": 1_620_000_000,
-            "distil-large-v3": 1_510_000_000, "distil-large-v2": 1_510_000_000,
-            "distil-medium.en": 790_000_000, "distil-small.en": 335_000_000,
-        }
+        if use_mlx:
+            expected_bytes_map = {
+                "tiny": 45_000_000, "tiny.en": 45_000_000,
+                "base": 80_000_000, "base.en": 80_000_000,
+                "small": 260_000_000, "small.en": 260_000_000,
+                "medium": 800_000_000, "medium.en": 800_000_000,
+                "large-v1": 1_650_000_000, "large-v2": 1_650_000_000,
+                "large-v3": 1_750_000_000, "large": 1_750_000_000,
+                "large-v3-turbo": 900_000_000, "turbo": 900_000_000,
+                "distil-large-v3": 850_000_000, "distil-large-v2": 850_000_000,
+                "distil-medium.en": 450_000_000, "distil-small.en": 200_000_000,
+            }
+        else:
+            expected_bytes_map = {
+                "tiny": 78_000_000, "tiny.en": 78_000_000,
+                "base": 148_000_000, "base.en": 148_000_000,
+                "small": 490_000_000, "small.en": 490_000_000,
+                "medium": 1_540_000_000, "medium.en": 1_540_000_000,
+                "large-v1": 3_090_000_000, "large-v2": 3_090_000_000,
+                "large-v3": 3_090_000_000, "large": 3_090_000_000,
+                "large-v3-turbo": 1_620_000_000, "turbo": 1_620_000_000,
+                "distil-large-v3": 1_510_000_000, "distil-large-v2": 1_510_000_000,
+                "distil-medium.en": 790_000_000, "distil-small.en": 335_000_000,
+            }
         expected_dl_bytes = expected_bytes_map.get(model_name, 1_500_000_000)
         watch_subdir = self.model_cache_folder(model_name, use_mlx=use_mlx, backend=backend)
 
@@ -755,7 +768,13 @@ class _BwSilentTqdm:
                 _dl_state["bars"][id(self)] = (min(self.n, self.total), self.total)
                 sum_n = sum(v[0] for v in _dl_state["bars"].values())
                 sum_tot = sum(v[1] for v in _dl_state["bars"].values())
-            denom = max(sum_tot, float({expected_dl_bytes}))
+                has_main_weights = any(v[1] >= 10_000_000 for v in _dl_state["bars"].values())
+            # Use exact HuggingFace sum_tot once model weights register; fallback to expected_dl_bytes
+            # only before main weights report total or when sum_tot <= 0 (fixes base stuck at ~40%).
+            if sum_tot > 0 and (has_main_weights or sum_tot >= float({expected_dl_bytes}) * 0.25):
+                denom = sum_tot
+            else:
+                denom = max(sum_tot, float({expected_dl_bytes}))
             if denom > 0:
                 _emit_dl_pct(min(99, int((sum_n * 100.0) / denom)))
     def set_description(self, *args, **kwargs): pass
@@ -1435,12 +1454,13 @@ elif sys.platform.startswith("linux"):
             self._register_subprocess(process)
 
             segments_count = 0
+            cur_dl_kind = "model"
             # Lines that are filtered from [RUNNER] log but still parsed for progress signals
             spam_markers = [
                 "Transcribe:", "Adjustment:", "Segment processed:",
                 "CHUNK_PROGRESS:", "CHUNK_STREAM:", "[Chunked]",
                 "[ASRv2] Chunk ", "Transcribing with faster-whisper",
-                "Detected language:", "Detected Language:", "DL_PROGRESS:",
+                "Detected language:", "Detected Language:", "DL_PROGRESS:", "DL_STATUS:",
             ]
             if process.stdout is not None:
                 for line in iter(process.stdout.readline, ''):
@@ -1457,13 +1477,23 @@ elif sys.platform.startswith("linux"):
                         continue
 
                     if any(marker in line for marker in spam_markers):
+                        st_match = re.search(r'DL_STATUS:\s*(\w+)', line)
+                        if st_match:
+                            cur_dl_kind = st_match.group(1).strip().lower()
+                            if status_callback and cur_dl_kind == "aligner":
+                                status_callback(self.txt('status_downloading_aligner'))
                         dl_match = re.search(r'DL_PROGRESS:\s*(\d+)', line)
                         if dl_match:
                             dl_pct = max(0, min(100, int(dl_match.group(1))))
                             if progress_callback:
                                 progress_callback(dl_pct)
                             if status_callback:
-                                status_callback(f"{self.txt('status_downloading_model')} ({dl_pct}%)")
+                                base_lbl = (
+                                    self.txt('status_downloading_aligner')
+                                    if cur_dl_kind == "aligner"
+                                    else self.txt('status_downloading_model')
+                                )
+                                status_callback(f"{base_lbl} ({dl_pct}%)")
                         chunk_match = re.search(r'CHUNK_PROGRESS:\s*(\d+)', line)
                         if chunk_match and progress_callback:
                             progress_callback(int(chunk_match.group(1)))

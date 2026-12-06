@@ -710,5 +710,11 @@
   "msg_resolve_proxy_disabled_preview": "La vista previa proxy de DaVinci Resolve está desactivada para ahorrar recursos.",
   "lnk_enable_resolve_proxy_settings": "Activar en Ajustes -> DaVinci Resolve",
   "status_waiting_resolve_proxy": "Renderizando proxy de video...",
-  "tt_assemble_locked_proxy": "El ensamblaje está en pausa mientras DaVinci Resolve termina de renderizar el proxy de video."
+  "tt_assemble_locked_proxy": "El ensamblaje está en pausa mientras DaVinci Resolve termina de renderizar el proxy de video.",
+  "startup_err_vcpp_missing": "BadWords no pudo cargar QtWidgets porque falta Microsoft Visual C++ 2015-2022 Redistributable (x64) o esta desactualizado en este PC con Windows.\n\nProblema detectado: {details}\n\nInstala o repara el paquete oficial Microsoft Visual C++ Redistributable (x64):\n{url}\n\nDespues de instalarlo, abre BadWords de nuevo (o vuelve a ejecutar el instalador de BadWords).",
+  "heal_ffmpeg_broken": "El binario FFmpeg incluido no pudo ejecutarse en este sistema y no se encontro FFmpeg del sistema:\n{path}\n\nDetalles: {reason}\n\nInstala FFmpeg mediante el gestor de paquetes de tu sistema (por ejemplo: sudo apt install ffmpeg / sudo pacman -S ffmpeg) o vuelve a ejecutar el instalador de BadWords.",
+  "err_ffmpeg_missing": "No se pudo iniciar FFmpeg o no se encontro en este sistema. Instala FFmpeg (por ejemplo mediante el gestor de paquetes en Linux) o vuelve a ejecutar el instalador de BadWords para reparar bin/ffmpeg.",
+  "err_no_valid_media_clips": "No se pudieron leer archivos multimedia validos de la cola seleccionada.",
+  "err_audio_extract_failed": "No se pudo extraer el audio de los archivos multimedia seleccionados. Verifica que el archivo no este danado y que FFmpeg funcione correctamente.",
+  "err_resolve_render_failed": "DaVinci Resolve no pudo renderizar el audio de la linea de tiempo. Comprueba que tenga una pista de audio activa con clips y suficiente espacio libre en disco."
 }

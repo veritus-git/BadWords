@@ -710,5 +710,11 @@
   "msg_resolve_proxy_disabled_preview": "Die DaVinci-Resolve-Video-Proxy-Vorschau ist deaktiviert, um Ressourcen zu sparen.",
   "lnk_enable_resolve_proxy_settings": "In Einstellungen -> DaVinci Resolve aktivieren",
   "status_waiting_resolve_proxy": "Video-Proxy wird gerendert...",
-  "tt_assemble_locked_proxy": "Das Zusammensetzen ist pausiert, während DaVinci Resolve die Video-Proxy rendert."
+  "tt_assemble_locked_proxy": "Das Zusammensetzen ist pausiert, während DaVinci Resolve die Video-Proxy rendert.",
+  "startup_err_vcpp_missing": "BadWords konnte QtWidgets nicht laden, da Microsoft Visual C++ 2015-2022 Redistributable (x64) auf diesem Windows-PC fehlt oder veraltet ist.\n\nErkanntes Problem: {details}\n\nBitte installiere oder repariere das offizielle Microsoft Visual C++ Redistributable (x64):\n{url}\n\nStarte BadWords nach der Installation erneut (oder fuehre den BadWords Setup Installer erneut aus).",
+  "heal_ffmpeg_broken": "Die mitgelieferte FFmpeg-Datei konnte auf diesem System nicht gestartet werden und es wurde kein System-FFmpeg gefunden:\n{path}\n\nDetails: {reason}\n\nBitte installiere FFmpeg ueber den Paketmanager deines Systems (z. B. sudo apt install ffmpeg / sudo pacman -S ffmpeg) oder fuehre den BadWords Setup Installer erneut aus.",
+  "err_ffmpeg_missing": "FFmpeg konnte nicht gestartet werden oder wurde auf diesem System nicht gefunden. Bitte installiere FFmpeg (z. B. ueber deinen System-Paketmanager unter Linux) oder fuehre den BadWords Setup Installer erneut aus, um bin/ffmpeg zu reparieren.",
+  "err_no_valid_media_clips": "Aus der ausgewaehlten Warteschlange konnten keine gueltigen Mediendateien gelesen werden.",
+  "err_audio_extract_failed": "Audio konnte aus den ausgewaehlten Mediendateien nicht extrahiert werden. Bitte pruefe, ob die Datei beschaedigt ist und FFmpeg korrekt funktioniert.",
+  "err_resolve_render_failed": "DaVinci Resolve konnte kein Audio aus der Timeline rendern. Bitte pruefe, ob die Timeline eine nicht stummgeschaltete Audiospur mit Clips und genug freien Speicherplatz hat."
 }

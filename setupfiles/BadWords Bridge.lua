@@ -771,6 +771,11 @@ handlers.GetDirectAudioInfo = function(req)
         for i = 1, total_tracks do track_indices[i] = i end
     end
 
+    local tl_start_f = 0
+    pcall(function() tl_start_f = tonumber(tl:GetStartFrame()) or 0 end)
+    local tl_fps = 0
+    pcall(function() tl_fps = tonumber(tl:GetSetting("timelineFrameRate")) or 0 end)
+
     local clips = {}
     for _, tr_idx in ipairs(track_indices) do
         local items = tl:GetItemListInTrack("audio", tr_idx)
@@ -780,6 +785,7 @@ handlers.GetDirectAudioInfo = function(req)
                 local start_f = item:GetStart()
                 local dur_f = item:GetDuration()
                 local end_f = (start_f and dur_f) and (start_f + dur_f) or (item:GetEnd() or 0)
+                local rel_start_f = math.max(0, (tonumber(start_f) or 0) - tl_start_f)
                 local left_offset = 0
                 pcall(function() left_offset = item:GetLeftOffset() or 0 end)
                 local file_path = ""
@@ -792,6 +798,7 @@ handlers.GetDirectAudioInfo = function(req)
                     track_type = "audio",
                     name = clip_name,
                     start_frame = start_f,
+                    rel_start_frame = rel_start_f,
                     end_frame = end_f,
                     duration = dur_f,
                     left_offset = left_offset,
@@ -812,11 +819,13 @@ handlers.GetDirectAudioInfo = function(req)
                 if mp_item then
                     local fp = mp_item:GetClipProperty("File Path") or ""
                     if fp ~= "" then
+                        local v_start = item:GetStart()
                         clips[#clips + 1] = {
                             track_index = v_idx,
                             track_type = "video",
                             name = item:GetName() or "",
-                            start_frame = item:GetStart(),
+                            start_frame = v_start,
+                            rel_start_frame = math.max(0, (tonumber(v_start) or 0) - tl_start_f),
                             end_frame = item:GetEnd(),
                             duration = item:GetDuration(),
                             file_path = fp
@@ -827,9 +836,7 @@ handlers.GetDirectAudioInfo = function(req)
         end
     end
 
-    local start_f = 0
-    pcall(function() start_f = tl:GetStartFrame() or 0 end)
-    return { ok = true, clips = clips, start_frame = start_f }
+    return { ok = true, clips = clips, start_frame = tl_start_f, tl_start_frame = tl_start_f, fps = tl_fps }
 end
 
 local _active_audio_jobs = {}

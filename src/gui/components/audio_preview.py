@@ -203,39 +203,52 @@ class PreviewToggleBtn(QPushButton):
 
 
 _AUDIO_OUTPUTS_CACHE: Optional[List[QAudioDevice]] = None
+_AUDIO_OUTPUT_META_CACHE: Optional[List[tuple[str, str, bool]]] = None
 
 
 def invalidate_audio_outputs_cache() -> None:
     """Clears the cached QMediaDevices audio output list (called on audioOutputsChanged)."""
-    global _AUDIO_OUTPUTS_CACHE
+    global _AUDIO_OUTPUTS_CACHE, _AUDIO_OUTPUT_META_CACHE
     _AUDIO_OUTPUTS_CACHE = None
+    _AUDIO_OUTPUT_META_CACHE = None
 
 
 def _get_cached_audio_output_devices(force_refresh: bool = False) -> List[QAudioDevice]:
     """Returns cached QAudioDevice list, enumerating QMediaDevices.audioOutputs() only once or on change."""
-    global _AUDIO_OUTPUTS_CACHE
+    global _AUDIO_OUTPUTS_CACHE, _AUDIO_OUTPUT_META_CACHE
     if _AUDIO_OUTPUTS_CACHE is None or force_refresh:
         try:
-            _AUDIO_OUTPUTS_CACHE = [
+            devs = [
                 dev for dev in QMediaDevices.audioOutputs()
                 if dev is not None and not dev.isNull()
             ]
+            _AUDIO_OUTPUTS_CACHE = devs
+            meta: List[tuple[str, str, bool]] = []
+            for dev in devs:
+                try:
+                    dev_id = bytes(dev.id()).decode("utf-8", errors="ignore")
+                    desc = str(dev.description() or dev_id or "Audio Output").strip()
+                    meta.append((dev_id, desc, bool(dev.isDefault())))
+                except Exception:
+                    pass
+            _AUDIO_OUTPUT_META_CACHE = meta
         except Exception:
             _AUDIO_OUTPUTS_CACHE = []
+            _AUDIO_OUTPUT_META_CACHE = []
     return _AUDIO_OUTPUTS_CACHE
 
 
 def get_available_audio_outputs(force_refresh: bool = False) -> List[tuple[str, str, bool]]:
     """Returns [(device_id, description, is_default), ...] for active system audio output devices."""
-    results: List[tuple[str, str, bool]] = []
+    global _AUDIO_OUTPUT_META_CACHE
+    if (not force_refresh) and _AUDIO_OUTPUTS_CACHE is not None and _AUDIO_OUTPUT_META_CACHE is not None:
+        return list(_AUDIO_OUTPUT_META_CACHE)
     try:
-        for dev in _get_cached_audio_output_devices(force_refresh=force_refresh):
-            dev_id = bytes(dev.id()).decode("utf-8", errors="ignore")
-            desc = str(dev.description() or dev_id or "Audio Output").strip()
-            results.append((dev_id, desc, bool(dev.isDefault())))
+        _get_cached_audio_output_devices(force_refresh=force_refresh)
+        return list(_AUDIO_OUTPUT_META_CACHE or [])
     except Exception:
         pass
-    return results
+    return []
 
 
 def resolve_audio_output_device(device_id: Optional[str]) -> Optional[QAudioDevice]:
@@ -2159,8 +2172,22 @@ class AudioPreviewWidget(QFrame):
         return max(anchor_s, min(anchor_s + max_lead, vis_raw))
 
     def _on_audio_outputs_changed(self) -> None:
-        """Handles dynamic headphone/speaker plug-in or default-sink changes (especially on Linux Pulse/PipeWire)."""
+        """Handles dynamic headphone/speaker plug-in or default-sink changes safely (debounced on macOS CoreAudio)."""
+        if getattr(self, "_applying_audio_device", False):
+            return
         invalidate_audio_outputs_cache()
+        if sys.platform == "darwin":
+            tmr = getattr(self, "_audio_hotplug_timer", None)
+            if tmr is None:
+                tmr = QTimer(self)
+                tmr.setSingleShot(True)
+                tmr.setInterval(180)
+                tmr.timeout.connect(
+                    lambda: self.apply_audio_output_device(self._selected_audio_device_id, force_rebind=True)
+                )
+                self._audio_hotplug_timer = tmr
+            tmr.start()
+            return
         self.apply_audio_output_device(self._selected_audio_device_id, force_rebind=True)
 
     def apply_audio_output_device(self, device_id: Optional[str] = None, force_rebind: bool = False) -> bool:
@@ -2169,73 +2196,85 @@ class AudioPreviewWidget(QFrame):
             self._selected_audio_device_id = str(device_id or "auto").strip() or "auto"
         if self.player is None:
             return False
-
-        target_dev = resolve_audio_output_device(self._selected_audio_device_id)
-        if target_dev is None or target_dev.isNull():
+        if getattr(self, "_applying_audio_device", False):
             return False
-
-        cur_out = getattr(self, "audio_output", None)
-        cur_id = ""
-        if cur_out is not None:
+        self._applying_audio_device = True
+        try:
             try:
-                cur_dev = cur_out.device()
-                if cur_dev is not None and not cur_dev.isNull():
-                    cur_id = bytes(cur_dev.id()).decode("utf-8", errors="ignore")
+                from shiboken6 import isValid as _is_valid
+                if not _is_valid(self) or not _is_valid(self.player):
+                    return False
             except Exception:
                 pass
-        target_id = bytes(target_dev.id()).decode("utf-8", errors="ignore")
 
-        if (not force_rebind) and cur_out is not None and cur_id == target_id:
-            return True
+            target_dev = resolve_audio_output_device(self._selected_audio_device_id)
+            if target_dev is None or target_dev.isNull():
+                return False
 
-        was_playing = (self.player.playbackState() == QMediaPlayer.PlayingState)
-        cur_pos_ms = int(self.player.position() or 0)
-        vol_pct = int(self.slider_vol.value()) if hasattr(self, "slider_vol") and self.slider_vol else 100
-        was_muted = bool(cur_out.isMuted()) if cur_out is not None else False
-
-        self._teardown_boost_sink()
-        try:
-            new_out = QAudioOutput(target_dev, self)
-            new_out.setVolume(0.0 if vol_pct > 100 else (vol_pct / 100.0))
-            new_out.setMuted(was_muted)
-            self.player.setAudioOutput(new_out)
-            if cur_out is not None and cur_out is not new_out:
-                try:
-                    cur_out.deleteLater()
-                except Exception:
-                    pass
-            self.audio_output = new_out
-            if was_playing:
-                if cur_pos_ms > 0:
-                    self.player.setPosition(cur_pos_ms)
-                now_mono = time.monotonic()
-                self._clock_sync_active = True
-                self._clock_priming = True
-                self._clock_baseline_ms = int(cur_pos_ms)
-                self._last_player_pos_ms = int(cur_pos_ms)
-                self._clock_anchor_pos_s = cur_pos_ms / 1000.0
-                self._clock_anchor_wall_t = now_mono
-                self._vis_t = self._clock_anchor_pos_s
-                self._vis_wall_t = now_mono
-                self._pos_tick_count = 0
-                self._last_pos_tick_wall_t = 0.0
-                self._last_pos_tick_media_s = -1.0
-                self._seek_target_ms = int(cur_pos_ms)
-                self._seek_pending_until = now_mono + 0.50
-                self._skip_cut_settle_until = 0.0
-                self._seek_settling = True
-                self.player.play()
-            return True
-        except Exception as e:
-            from osdoc import log_warn
-            log_warn(f"apply_audio_output_device failed ({e}); keeping existing output.")
+            cur_out = getattr(self, "audio_output", None)
+            cur_id = ""
             if cur_out is not None:
                 try:
-                    cur_out.setDevice(target_dev)
-                    return True
+                    cur_dev = cur_out.device()
+                    if cur_dev is not None and not cur_dev.isNull():
+                        cur_id = bytes(cur_dev.id()).decode("utf-8", errors="ignore")
                 except Exception:
                     pass
-            return False
+            target_id = bytes(target_dev.id()).decode("utf-8", errors="ignore")
+
+            if (not force_rebind) and cur_out is not None and cur_id == target_id:
+                return True
+
+            was_playing = (self.player.playbackState() == QMediaPlayer.PlayingState)
+            cur_pos_ms = int(self.player.position() or 0)
+            vol_pct = int(self.slider_vol.value()) if hasattr(self, "slider_vol") and self.slider_vol else 100
+            was_muted = bool(cur_out.isMuted()) if cur_out is not None else False
+
+            self._teardown_boost_sink()
+            try:
+                new_out = QAudioOutput(target_dev, self)
+                new_out.setVolume(0.0 if vol_pct > 100 else (vol_pct / 100.0))
+                new_out.setMuted(was_muted)
+                self.player.setAudioOutput(new_out)
+                if cur_out is not None and cur_out is not new_out:
+                    try:
+                        cur_out.deleteLater()
+                    except Exception:
+                        pass
+                self.audio_output = new_out
+                if was_playing:
+                    if cur_pos_ms > 0:
+                        self.player.setPosition(cur_pos_ms)
+                    now_mono = time.monotonic()
+                    self._clock_sync_active = True
+                    self._clock_priming = True
+                    self._clock_baseline_ms = int(cur_pos_ms)
+                    self._last_player_pos_ms = int(cur_pos_ms)
+                    self._clock_anchor_pos_s = cur_pos_ms / 1000.0
+                    self._clock_anchor_wall_t = now_mono
+                    self._vis_t = self._clock_anchor_pos_s
+                    self._vis_wall_t = now_mono
+                    self._pos_tick_count = 0
+                    self._last_pos_tick_wall_t = 0.0
+                    self._last_pos_tick_media_s = -1.0
+                    self._seek_target_ms = int(cur_pos_ms)
+                    self._seek_pending_until = now_mono + 0.50
+                    self._skip_cut_settle_until = 0.0
+                    self._seek_settling = True
+                    self.player.play()
+                return True
+            except Exception as e:
+                from osdoc import log_warn
+                log_warn(f"apply_audio_output_device failed ({e}); keeping existing output.")
+                if cur_out is not None:
+                    try:
+                        cur_out.setDevice(target_dev)
+                        return True
+                    except Exception:
+                        pass
+                return False
+        finally:
+            self._applying_audio_device = False
 
     def _start_playback_now(self) -> None:
         if self.player is None:

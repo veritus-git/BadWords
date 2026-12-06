@@ -43,6 +43,21 @@ _BUILTIN_EN = {
         "On a fresh Windows installation, installing Microsoft Visual C++ 2015-2022 "
         "Redistributable (x64) may also be required."
     ),
+    "startup_err_vcpp_missing": (
+        "BadWords could not load QtWidgets because Microsoft Visual C++ 2015-2022 "
+        "Redistributable (x64) is missing or outdated on this Windows PC.\n\n"
+        "Detected issue: {details}\n\n"
+        "Please install or repair the official Microsoft Visual C++ Redistributable (x64):\n"
+        "{url}\n\n"
+        "After installing it, launch BadWords again (or re-run the BadWords Setup Installer)."
+    ),
+    "heal_ffmpeg_broken": (
+        "The bundled FFmpeg binary could not run on this system and no system FFmpeg was found:\n"
+        "{path}\n\n"
+        "Details: {reason}\n\n"
+        "Please install FFmpeg via your system package manager (for example: sudo apt install ffmpeg / sudo pacman -S ffmpeg) "
+        "or re-run the BadWords Setup Installer."
+    ),
     "startup_report_consent": (
         "Optional: send an anonymous diagnostic report to the developer?\n"
         "What will be sent: the error description, OS and Python version, and the BadWords log file "

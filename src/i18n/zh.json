@@ -710,5 +710,11 @@
   "msg_resolve_proxy_disabled_preview": "达芬奇视频代理预览已关闭以节省系统资源。",
   "lnk_enable_resolve_proxy_settings": "在 设置 -> DaVinci Resolve 中启用",
   "status_waiting_resolve_proxy": "正在渲染视频代理...",
-  "tt_assemble_locked_proxy": "达芬奇正在渲染时间线视频预览代理，组装功能暂时锁定。"
+  "tt_assemble_locked_proxy": "达芬奇正在渲染时间线视频预览代理，组装功能暂时锁定。",
+  "startup_err_vcpp_missing": "BadWords 无法加载 QtWidgets，因为此 Windows 电脑缺少 Microsoft Visual C++ 2015-2022 Redistributable (x64) 或版本过旧。\n\n检测到的问题: {details}\n\n请安装或修复官方 Microsoft Visual C++ Redistributable (x64):\n{url}\n\n安装完成后，请重新启动 BadWords（或重新运行 BadWords Setup 安装程序）。",
+  "heal_ffmpeg_broken": "内置 FFmpeg 无法在此系统上运行，且未找到系统 FFmpeg:\n{path}\n\n详细信息: {reason}\n\n请通过系统包管理器安装 FFmpeg（例如: sudo apt install ffmpeg / sudo pacman -S ffmpeg），或重新运行 BadWords Setup 安装程序。",
+  "err_ffmpeg_missing": "无法启动 FFmpeg 或在系统中未找到 FFmpeg。请安装 FFmpeg（例如在 Linux 上通过系统包管理器安装），或重新运行 BadWords Setup 安装程序以修复 bin/ffmpeg。",
+  "err_no_valid_media_clips": "无法从所选队列中读取有效的媒体文件。",
+  "err_audio_extract_failed": "无法从所选媒体文件中提取音频。请确认文件未损坏且 FFmpeg 运行正常。",
+  "err_resolve_render_failed": "DaVinci Resolve 无法渲染时间线音频。请检查时间线是否包含未静音的音频轨道和片段，并确保磁盘空间充足。"
 }

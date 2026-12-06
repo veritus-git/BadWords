@@ -2477,7 +2477,12 @@ class ResolveHandler:
                     source_file = next(iter(source_paths))
                     if not os.path.isfile(source_file):
                         return None
-                    fps = self.fps or 24.0
+                    fps = float(res.get("fps") or self.fps or 24.0)
+                    tl_start_frame = int(
+                        res.get("tl_start_frame")
+                        if res.get("tl_start_frame") is not None
+                        else (res.get("start_frame") if res.get("start_frame") is not None else (self.bridge_start_frame or 0))
+                    )
 
                     # Deduplicate parallel audio tracks (e.g. A1 + A2 stereo pair covering same time)
                     seen_intervals = set()
@@ -2489,13 +2494,23 @@ class ResolveHandler:
                         seen_intervals.add(key)
                         unique_clips.append(c)
 
-                    # Sort unique clips by timeline start frame
-                    unique_clips.sort(key=lambda c: c.get("start_frame", 0))
+                    # Resolve 0-based timeline start frames (supports both absolute start_frame + tl_start_frame and explicit rel_start_frame)
+                    raw_starts = [int(c.get("start_frame", 0) or 0) for c in unique_clips]
+                    min_raw_start = min(raw_starts) if raw_starts else 0
+                    base_offset = tl_start_frame if (tl_start_frame > 0 and min_raw_start >= tl_start_frame) else 0
+                    for c in unique_clips:
+                        if c.get("rel_start_frame") is not None:
+                            c["_rel_start_f"] = max(0, int(c.get("rel_start_frame") or 0))
+                        else:
+                            c["_rel_start_f"] = max(0, int(c.get("start_frame", 0) or 0) - base_offset)
+
+                    # Sort unique clips by relative timeline start frame
+                    unique_clips.sort(key=lambda c: c["_rel_start_f"])
 
                     # If multiple clips exist, check for timeline overlap:
                     for i in range(len(unique_clips) - 1):
-                        end_f = int(unique_clips[i].get("start_frame", 0)) + int(unique_clips[i].get("duration", 0))
-                        next_start_f = int(unique_clips[i+1].get("start_frame", 0))
+                        end_f = int(unique_clips[i]["_rel_start_f"]) + int(unique_clips[i].get("duration", 0) or 0)
+                        next_start_f = int(unique_clips[i+1]["_rel_start_f"])
                         if end_f > next_start_f:
                             log_info("get_direct_audio_info (bridge): overlapping audio clips on timeline, falling back to render.")
                             return None
@@ -2504,6 +2519,7 @@ class ResolveHandler:
                         {
                             "src_in_s": float(c.get("left_offset", 0)) / fps,
                             "duration_s": float(c.get("duration", 0)) / fps,
+                            "tl_start_s": float(c["_rel_start_f"]) / fps,
                             "file_path": c.get("file_path", ""),
                         }
                         for c in unique_clips
@@ -2641,6 +2657,7 @@ class ResolveHandler:
                 {
                     "src_in_s":   c["src_in_f"]  / fps,
                     "duration_s": (c["src_out_f"] - c["src_in_f"]) / fps,
+                    "tl_start_s": float(max(0, c["tl_start_f"])) / fps,
                     "file_path":  c["file_path"],
                 }
                 for c in collected_clips

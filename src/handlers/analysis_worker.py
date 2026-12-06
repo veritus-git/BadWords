@@ -20,9 +20,12 @@ from PySide6.QtCore import QThread, Signal
 def is_technical_analysis_error(exc: Exception, msg: str = "") -> bool:
     """
     Returns True ONLY for unexpected technical errors that should generate a crash report.
-    User-side network/firewall errors, disk-full conditions, missing input files, and
-    cancellations are filtered out so user noise never pollutes telemetry.
+    User-side network/firewall errors, disk-full conditions, missing input files,
+    environmental FFmpeg/render issues, and cancellations are filtered out so user noise
+    never pollutes telemetry.
     """
+    if getattr(exc, "technical", True) is False:
+        return False
     text = f"{exc} {msg}".lower()
     if exc.__class__.__name__ in ("ModelDownloadError", "LowMemoryError"):
         if "no space left" in text or "errno 28" in text:
@@ -48,6 +51,8 @@ def is_technical_analysis_error(exc: Exception, msg: str = "") -> bool:
         "getaddrinfo",
         "network is unreachable",
         "firewall",
+        "ffmpeg could not be started",
+        "ffmpeg was not found",
     )
     if any(m in text for m in non_bug_markers):
         return False

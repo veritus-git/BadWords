@@ -121,8 +121,207 @@ def nvidia_driver_major():
     return None
 
 
+def prefer_console_python(venv_py):
+    """On Windows, prefer venv\\Scripts\\python.exe over pythonw.exe/BadWords.exe for pip/ensurepip."""
+    if not venv_py:
+        return venv_py
+    base = os.path.basename(str(venv_py)).lower()
+    if (sys.platform == "win32" or os.name == "nt") or base in ("pythonw.exe", "badwords.exe"):
+        parent = os.path.dirname(str(venv_py))
+        cand_same = os.path.join(parent, "python.exe")
+        if os.path.isfile(cand_same):
+            return cand_same
+        cand_scripts = os.path.join(parent, "Scripts", "python.exe")
+        if os.path.isfile(cand_scripts):
+            return cand_scripts
+    return venv_py
+
+
+def _repair_pip_with_ensurepip(py_exe, log_path):
+    """Attempt to bootstrap pip inside the private venv when pip.__main__ is missing."""
+    if not py_exe:
+        return False
+    cmd = [py_exe, "-m", "ensurepip", "--upgrade"]
+    try:
+        res = subprocess.run(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            **_hidden_sp_kwargs()
+        )
+        out = res.stdout or ""
+        _append_log(log_path, "\n[SelfHeal ensurepip]\n" + out + "\n")
+        return int(res.returncode) == 0
+    except Exception as exc:
+        _append_log(log_path, "\n[SelfHeal ensurepip ERROR] " + str(exc) + "\n")
+        return False
+
+
+def _read_pe_version_quad(path):
+    """Stdlib-only Win32 version.dll PE version reader."""
+    if os.name != "nt" or not path or not os.path.isfile(path):
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        ver_dll = ctypes.windll.version
+        dummy = wintypes.DWORD(0)
+        size = ver_dll.GetFileVersionInfoSizeW(ctypes.c_wchar_p(path), ctypes.byref(dummy))
+        if not size:
+            return None
+        buf = ctypes.create_string_buffer(size)
+        if not ver_dll.GetFileVersionInfoW(ctypes.c_wchar_p(path), 0, size, buf):
+            return None
+
+        class _VSFixedFileInfo(ctypes.Structure):
+            _fields_ = [
+                ("dwSignature", wintypes.DWORD),
+                ("dwStrucVersion", wintypes.DWORD),
+                ("dwFileVersionMS", wintypes.DWORD),
+                ("dwFileVersionLS", wintypes.DWORD),
+                ("dwProductVersionMS", wintypes.DWORD),
+                ("dwProductVersionLS", wintypes.DWORD),
+                ("dwFileFlagsMask", wintypes.DWORD),
+                ("dwFileFlags", wintypes.DWORD),
+                ("dwFileOS", wintypes.DWORD),
+                ("dwFileType", wintypes.DWORD),
+                ("dwFileSubtype", wintypes.DWORD),
+                ("dwFileDateMS", wintypes.DWORD),
+                ("dwFileDateLS", wintypes.DWORD),
+            ]
+
+        ptr = ctypes.c_void_p()
+        length = wintypes.UINT(0)
+        if not ver_dll.VerQueryValueW(buf, ctypes.c_wchar_p("\\"), ctypes.byref(ptr), ctypes.byref(length)):
+            return None
+        if not ptr.value or length.value < ctypes.sizeof(_VSFixedFileInfo):
+            return None
+        info = ctypes.cast(ptr, ctypes.POINTER(_VSFixedFileInfo)).contents
+        return (
+            (info.dwFileVersionMS >> 16) & 0xFFFF,
+            info.dwFileVersionMS & 0xFFFF,
+            (info.dwFileVersionLS >> 16) & 0xFFFF,
+            info.dwFileVersionLS & 0xFFFF,
+        )
+    except Exception:
+        return None
+
+
+_MIN_VCPP_QUAD = (14, 40, 33810, 0)
+VC_REDIST_X64_URL = "https://aka.ms/vs/17/release/vc_redist.x64.exe"
+
+
+def is_qtwidgets_dll_load_error(err_text):
+    low = str(err_text or "").lower()
+    return ("dll load failed" in low or "error loading" in low) and (
+        "qtwidgets" in low or "pyside6" in low or "shiboken6" in low
+    )
+
+
+def check_windows_vcpp_status(system32_dir=None, version_reader=None):
+    """Check presence of VC++ 2015-2022 runtime DLLs and msvcp140.dll >= 14.40."""
+    if os.name != "nt" and system32_dir is None:
+        return {"ok": True, "missing_dlls": [], "msvcp_ver": None, "reason": ""}
+
+    sys32 = system32_dir or os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+    required = ("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")
+    missing_dlls = [dll for dll in required if not os.path.isfile(os.path.join(sys32, dll))]
+    msvcp_path = os.path.join(sys32, "msvcp140.dll")
+    reader = version_reader or _read_pe_version_quad
+    ver = reader(msvcp_path) if os.path.isfile(msvcp_path) else None
+
+    if missing_dlls:
+        return {
+            "ok": False,
+            "missing_dlls": missing_dlls,
+            "msvcp_ver": ver,
+            "reason": "missing " + ", ".join(missing_dlls),
+        }
+
+    if ver is not None and tuple(ver[:4]) < _MIN_VCPP_QUAD:
+        ver_str = ".".join(str(x) for x in ver[:4])
+        return {
+            "ok": False,
+            "missing_dlls": [],
+            "msvcp_ver": ver,
+            "reason": "msvcp140.dll {0} < 14.40.33810.0".format(ver_str),
+        }
+
+    return {"ok": True, "missing_dlls": [], "msvcp_ver": ver, "reason": ""}
+
+
+def check_ffmpeg_health(src_dir, which_fn=None, runner=None):
+    """Check on Linux/macOS whether bundled bin/ffmpeg fails -version with no system fallback."""
+    if sys.platform == "win32" or os.name == "nt":
+        return {"ok": True, "portable_broken": False, "portable_path": "", "reason": ""}
+
+    abs_src = os.path.abspath(src_dir)
+    base_dir = os.path.dirname(abs_src) if os.path.isdir(os.path.join(os.path.dirname(abs_src), "bin")) else abs_src
+    portable_ffmpeg = os.path.join(base_dir, "bin", "ffmpeg")
+    if not os.path.isfile(portable_ffmpeg):
+        return {"ok": True, "portable_broken": False, "portable_path": portable_ffmpeg, "reason": ""}
+
+    run_fn = runner or subprocess.run
+    find_which = which_fn or shutil.which
+
+    def _probe(path):
+        try:
+            r = run_fn(
+                [path, "-version"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=5,
+            )
+            if int(getattr(r, "returncode", 1)) == 0:
+                return True, ""
+            lines = [ln.strip() for ln in (getattr(r, "stderr", "") or "").splitlines() if ln.strip()]
+            tail = " | ".join(lines[-2:])[-220:] if lines else "exit code {0}".format(getattr(r, "returncode", 1))
+            return False, tail
+        except Exception as exc:
+            return False, "{0}: {1}".format(type(exc).__name__, exc)
+
+    if not os.access(portable_ffmpeg, os.X_OK):
+        try:
+            os.chmod(portable_ffmpeg, 0o755)
+        except Exception:
+            pass
+
+    ok_port, err_port = _probe(portable_ffmpeg)
+    if ok_port:
+        return {"ok": True, "portable_broken": False, "portable_path": portable_ffmpeg, "reason": ""}
+
+    for cand in (os.path.expanduser("~/.local/bin/ffmpeg"), find_which("ffmpeg")):
+        if cand and os.path.isfile(cand):
+            ok_alt, _ = _probe(cand)
+            if ok_alt:
+                return {"ok": True, "portable_broken": False, "portable_path": portable_ffmpeg, "reason": ""}
+
+    log_path = primary_log_hint(abs_src)
+    _append_log(
+        log_path,
+        "\n[SelfHeal FFmpeg] Portable binary failed: {0} ({1}); no system ffmpeg fallback.\n".format(
+            portable_ffmpeg, err_port
+        ),
+    )
+    return {
+        "ok": False,
+        "portable_broken": True,
+        "portable_path": portable_ffmpeg,
+        "reason": err_port,
+    }
+
+
 def build_repair_command(venv_py, missing, driver_major=None):
     """Build pip command targeting only BadWords' venv. Never touches system Python."""
+    venv_py = prefer_console_python(venv_py)
     if not venv_py:
         return None
     pkgs = []
@@ -663,6 +862,26 @@ def ensure_components(src_dir):
     abs_src = os.path.abspath(src_dir)
     hard_missing = missing_packages(HARD_REQUIRED)
     soft_missing = missing_packages(SOFT_REQUIRED)
+    if (
+        (sys.platform == "win32" or os.name == "nt")
+        and "PySide6" not in hard_missing
+        and not _is_dev_mode(abs_src)
+        and os.environ.get("_BW_SKIP_QT_PROBE") != "1"
+    ):
+        try:
+            import PySide6.QtWidgets  # noqa: F401
+        except Exception as _qt_err:
+            if is_qtwidgets_dll_load_error(str(_qt_err)):
+                vcpp_st = check_windows_vcpp_status()
+                if not vcpp_st.get("ok"):
+                    show_fatal(
+                        "vcpp",
+                        error_text=vcpp_st.get("reason", str(_qt_err)),
+                        src_dir=abs_src,
+                        allow_report=False,
+                    )
+                    sys.exit(EXIT_FATAL_REPORTED)
+                hard_missing.append("PySide6")
     has_wcpp = bool(_find_whisper_server(abs_src))
     is_apple_si = _is_apple_silicon()
 
@@ -687,9 +906,25 @@ def ensure_components(src_dir):
     # Fast path: skip GPU driver probing (nvidia-smi) before BootSplash when all required
     # Python packages are present and either whisper-server exists or machine is not VulkanGpu.
     if not hard_missing and not soft_missing and not fw_missing and not nv_missing:
+        _fast_done = False
         if sys.platform == "darwin" or has_wcpp:
-            return
-        if not _has_vulkan_adapter():
+            _fast_done = True
+        elif not _has_vulkan_adapter():
+            _fast_done = True
+        if _fast_done:
+            if not _is_dev_mode(abs_src) and sys.platform != "win32" and os.name != "nt":
+                ff_health = check_ffmpeg_health(abs_src)
+                if not ff_health.get("ok") and ff_health.get("portable_broken"):
+                    show_message(
+                        t("heal_title", src_dir=abs_src),
+                        t(
+                            "heal_ffmpeg_broken",
+                            src_dir=abs_src,
+                            path=ff_health.get("portable_path", ""),
+                            reason=ff_health.get("reason", "unknown error"),
+                        ),
+                        error=True,
+                    )
             return
 
     for pkg in fw_missing:
@@ -792,7 +1027,7 @@ def ensure_components(src_dir):
         if choice != 0:
             sys.exit(EXIT_FATAL_REPORTED)
 
-    venv_py = find_venv_python(abs_src)
+    venv_py = prefer_console_python(find_venv_python(abs_src))
     if not venv_py:
         show_fatal(
             "env_missing",
@@ -821,6 +1056,9 @@ def ensure_components(src_dir):
     if cmd:
         progress_label = t("heal_progress", src_dir=abs_src)
         code, out = _run_pip_repair(cmd, title, progress_label, log_path)
+        if code != 0 and ("pip.__main__" in (out or "").lower() or "no module named pip" in (out or "").lower()):
+            if _repair_pip_with_ensurepip(cmd[0], log_path):
+                code, out = _run_pip_repair(cmd, title, progress_label, log_path)
         if code != 0:
             tail = "\n".join((out or "").strip().splitlines()[-8:])
             show_fatal("heal_failed", error_text=tail or "pip exited with code {0}".format(code), src_dir=abs_src)

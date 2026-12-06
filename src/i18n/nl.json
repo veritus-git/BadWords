@@ -710,5 +710,11 @@
   "msg_resolve_proxy_disabled_preview": "DaVinci Resolve video-proxyvoorbeeld is uitgeschakeld om systeembronnen te besparen.",
   "lnk_enable_resolve_proxy_settings": "Inschakelen in Instellingen -> DaVinci Resolve",
   "status_waiting_resolve_proxy": "Video-proxy renderen...",
-  "tt_assemble_locked_proxy": "Samenstellen is gepauzeerd terwijl DaVinci Resolve de video-proxy rendert."
+  "tt_assemble_locked_proxy": "Samenstellen is gepauzeerd terwijl DaVinci Resolve de video-proxy rendert.",
+  "startup_err_vcpp_missing": "BadWords kon QtWidgets niet laden omdat Microsoft Visual C++ 2015-2022 Redistributable (x64) ontbreekt of verouderd is op deze Windows-pc.\n\nGedetecteerd probleem: {details}\n\nInstalleer of herstel het officiele Microsoft Visual C++ Redistributable (x64):\n{url}\n\nStart BadWords daarna opnieuw (of voer de BadWords Setup Installer opnieuw uit).",
+  "heal_ffmpeg_broken": "Het meegeleverde FFmpeg-bestand kon niet worden gestart op dit systeem en er is geen systeem-FFmpeg gevonden:\n{path}\n\nDetails: {reason}\n\nInstalleer FFmpeg via de pakketbeheerder van je systeem (bijv. sudo apt install ffmpeg / sudo pacman -S ffmpeg) of voer de BadWords Setup Installer opnieuw uit.",
+  "err_ffmpeg_missing": "FFmpeg kon niet worden gestart of is niet gevonden op dit systeem. Installeer FFmpeg (bijv. via je pakketbeheerder op Linux) of voer de BadWords Setup Installer opnieuw uit om bin/ffmpeg te herstellen.",
+  "err_no_valid_media_clips": "Er konden geen geldige mediabestanden uit de geselecteerde wachtrij worden gelezen.",
+  "err_audio_extract_failed": "Audio extraheren uit de geselecteerde mediabestanden is mislukt. Controleer of het bestand niet beschadigd is en of FFmpeg goed werkt.",
+  "err_resolve_render_failed": "DaVinci Resolve kon geen audio renderen vanaf de tijdlijn. Controleer of de tijdlijn een ingeschakeld audiospoor met clips en voldoende vrije schijfruimte heeft."
 }

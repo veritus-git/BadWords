@@ -305,7 +305,8 @@ class TestS1AAsrStability(unittest.TestCase):
             self.assertIsNone(res_drop)
             self.assertFalse(os.path.exists(os.path.join(tmpdir2, "whisper_cpp", "ggml-tiny-q8_0.bin.part")))
 
-            with patch("huggingface_hub.hf_hub_download", side_effect=RuntimeError("HF failed")), \
+            with patch("huggingface_hub.snapshot_download", side_effect=RuntimeError("HF failed")), \
+                 patch("huggingface_hub.hf_hub_download", side_effect=RuntimeError("HF failed")), \
                  patch("engine.asr_v2.urllib.request.urlopen", return_value=_FakeResp(b"abc", fail_midway=True)):
                 res_al = asr_v2.ensure_onnx_aligner_model("en", tmpdir2)
             self.assertIsNone(res_al)

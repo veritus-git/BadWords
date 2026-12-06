@@ -26,6 +26,17 @@ import config
 from gui.utils import _txt, get_svg_icon, get_vector_icon
 
 
+def _is_valid_qobj(obj) -> bool:
+    """Return True if a PySide6/Qt wrapper still backs a live C++ QObject."""
+    if obj is None:
+        return False
+    try:
+        from shiboken6 import isValid
+        return bool(isValid(obj))
+    except Exception:
+        return True
+
+
 class FileDropZone(QWidget):
     """
     Modern Drag & Drop + Browse box supporting single and multiple files.
@@ -524,15 +535,18 @@ class FileDropZone(QWidget):
                 self.done.emit(cur_gen, res_map)
 
         old_w = getattr(self, "_dur_probe_worker", None)
-        if old_w is not None and old_w.isRunning():
+        if old_w is not None and _is_valid_qobj(old_w):
             try:
-                old_w.requestInterruption()
-            except Exception:
+                if old_w.isRunning():
+                    old_w.requestInterruption()
+            except RuntimeError:
                 pass
         worker = _DurationProbeWorker(self)
         self._dur_probe_worker = worker
 
         def _on_done(gen: int, res_map: dict):
+            if not _is_valid_qobj(self):
+                return
             if gen != getattr(self, "_probe_gen", 0):
                 return
             for fp, dur_s in (res_map or {}).items():
@@ -559,7 +573,15 @@ class FileDropZone(QWidget):
                 q_lbl = getattr(self, '_queue_prefix', None) or _txt(self._lang, "lbl_queue", "Queue")
                 self.lbl_multi_summary.setText(f"{q_lbl}: {len(self._files)} • {tot_str}")
 
+        def _clear_worker_ref(w=worker):
+            try:
+                if _is_valid_qobj(self) and getattr(self, "_dur_probe_worker", None) is w:
+                    self._dur_probe_worker = None
+            except RuntimeError:
+                pass
+
         worker.done.connect(_on_done)
+        worker.finished.connect(_clear_worker_ref)
         worker.finished.connect(worker.deleteLater)
         worker.start(QThread.Priority.LowPriority)
 
@@ -846,16 +868,20 @@ class FileDropZone(QWidget):
         anim.setKeyValueAt(1, pos)
 
         def _on_done():
+            if not _is_valid_qobj(self):
+                return
             if hasattr(self, '_orig_pos') and self._orig_pos is not None:
                 self.move(self._orig_pos)
                 self._orig_pos = None
-            QTimer.singleShot(900, self._clear_shake_err)
+            QTimer.singleShot(900, lambda: self._clear_shake_err() if _is_valid_qobj(self) else None)
 
         anim.finished.connect(_on_done)
         anim.start()
         self._shake_anim = anim
 
     def _clear_shake_err(self):
+        if not _is_valid_qobj(self):
+            return
         self._shake_err_border = False
         self.update()
 

@@ -1706,9 +1706,24 @@ class OSDoctor:
     def _test_executable(self, cmd_path):
         try:
             # -version exits cleanly if the binary is valid
-            subprocess.run([cmd_path, "-version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, **self.get_subprocess_kwargs())
-            return True
-        except Exception:
+            res = subprocess.run(
+                [cmd_path, "-version"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=5,
+                **self.get_subprocess_kwargs(),
+            )
+            if res.returncode == 0:
+                return True
+            err_lines = [ln.strip() for ln in (res.stderr or "").splitlines() if ln.strip()]
+            err_tail = " | ".join(err_lines[-3:])[-240:] if err_lines else "no stderr"
+            log_error(f"[_test_executable] '{cmd_path}' exited rc={res.returncode}: {err_tail}")
+            return False
+        except Exception as e:
+            log_error(f"[_test_executable] '{cmd_path}' failed ({type(e).__name__}): {e}")
             return False
 
     def get_ffmpeg_cmd(self):

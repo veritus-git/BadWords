@@ -710,5 +710,11 @@
   "msg_resolve_proxy_disabled_preview": "Podgląd wideo proxy z DaVinci Resolve jest wyłączony, aby oszczędzać zasoby.",
   "lnk_enable_resolve_proxy_settings": "Włącz w Ustawieniach -> DaVinci Resolve",
   "status_waiting_resolve_proxy": "Renderowanie podglądu proxy...",
-  "tt_assemble_locked_proxy": "Składanie osi jest chwilowo zablokowane, dopóki DaVinci Resolve kończy renderować podgląd wideo proxy."
+  "tt_assemble_locked_proxy": "Składanie osi jest chwilowo zablokowane, dopóki DaVinci Resolve kończy renderować podgląd wideo proxy.",
+  "startup_err_vcpp_missing": "BadWords nie mógł załadować QtWidgets, ponieważ pakiet Microsoft Visual C++ 2015-2022 Redistributable (x64) jest nieobecny lub nieaktualny na tym komputerze z Windows.\n\nWykryty problem: {details}\n\nZainstaluj lub napraw oficjalny pakiet Microsoft Visual C++ Redistributable (x64):\n{url}\n\nPo instalacji uruchom BadWords ponownie (lub uruchom ponownie instalator BadWords Setup).",
+  "heal_ffmpeg_broken": "Wbudowany plik binarny FFmpeg nie mógł się uruchomić w tym systemie i nie znaleziono systemowego FFmpeg:\n{path}\n\nSzczegóły: {reason}\n\nZainstaluj FFmpeg przez menedżer pakietów systemu (np. sudo apt install ffmpeg / sudo pacman -S ffmpeg) lub uruchom ponownie instalator BadWords Setup.",
+  "err_ffmpeg_missing": "Nie udało się uruchomić FFmpeg lub nie znaleziono go w systemie. Zainstaluj FFmpeg (np. przez menedżer pakietów na Linuksie) lub uruchom ponownie instalator BadWords Setup, aby naprawić bin/ffmpeg.",
+  "err_no_valid_media_clips": "Nie udało się odczytać żadnych poprawnych plików multimedialnych z wybranej kolejki.",
+  "err_audio_extract_failed": "Nie udało się wyodrębnić dźwięku z wybranych plików multimedialnych. Sprawdź, czy plik nie jest uszkodzony i czy FFmpeg działa poprawnie.",
+  "err_resolve_render_failed": "DaVinci Resolve nie mógł wyrenderować dźwięku z osi czasu. Sprawdź, czy oś czasu ma niewyciszoną ścieżkę audio z klipami oraz wystarczająco wolnego miejsca na dysku."
 }

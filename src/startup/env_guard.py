@@ -135,6 +135,12 @@ def find_venv_python(src_dir):
         for root in (abs_src, parent_dir):
             try:
                 if os.path.commonpath([abs_prefix, root]) == root and os.path.isfile(sys.executable):
+                    if sys.platform == "win32" or os.name == "nt":
+                        exe_low = os.path.basename(sys.executable).lower()
+                        if exe_low in ("pythonw.exe", "badwords.exe"):
+                            py_con = os.path.join(os.path.dirname(sys.executable), "python.exe")
+                            if os.path.isfile(py_con):
+                                return py_con
                     return sys.executable
             except ValueError:
                 pass

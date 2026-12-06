@@ -710,5 +710,11 @@
   "msg_resolve_proxy_disabled_preview": "A pré-visualização de vídeo proxy do DaVinci Resolve está desativada para economizar recursos.",
   "lnk_enable_resolve_proxy_settings": "Ativar em Configurações -> DaVinci Resolve",
   "status_waiting_resolve_proxy": "Renderizando proxy de vídeo...",
-  "tt_assemble_locked_proxy": "A montagem fica pausada enquanto o DaVinci Resolve termina de renderizar o proxy de vídeo."
+  "tt_assemble_locked_proxy": "A montagem fica pausada enquanto o DaVinci Resolve termina de renderizar o proxy de vídeo.",
+  "startup_err_vcpp_missing": "O BadWords nao conseguiu carregar QtWidgets porque o Microsoft Visual C++ 2015-2022 Redistributable (x64) esta ausente ou desatualizado neste PC Windows.\n\nProblema detectado: {details}\n\nInstale ou repare o pacote oficial Microsoft Visual C++ Redistributable (x64):\n{url}\n\nApos a instalacao, inicie o BadWords novamente (ou execute o BadWords Setup Installer novamente).",
+  "heal_ffmpeg_broken": "O binario FFmpeg incluido nao pode ser executado neste sistema e nenhum FFmpeg do sistema foi encontrado:\n{path}\n\nDetalhes: {reason}\n\nInstale o FFmpeg pelo gerenciador de pacotes do sistema (por exemplo: sudo apt install ffmpeg / sudo pacman -S ffmpeg) ou execute o BadWords Setup Installer novamente.",
+  "err_ffmpeg_missing": "Nao foi possivel iniciar o FFmpeg ou ele nao foi encontrado neste sistema. Instale o FFmpeg (por exemplo via gerenciador de pacotes no Linux) ou execute o BadWords Setup Installer novamente para reparar bin/ffmpeg.",
+  "err_no_valid_media_clips": "Nao foi possivel ler arquivos de midia validos da fila selecionada.",
+  "err_audio_extract_failed": "Falha ao extrair o audio dos arquivos de midia selecionados. Verifique se o arquivo nao esta corrompido e se o FFmpeg esta funcionando corretamente.",
+  "err_resolve_render_failed": "O DaVinci Resolve nao conseguiu renderizar o audio da linha do tempo. Verifique se a linha do tempo tem uma faixa de audio ativa com clipes e espaco livre em disco suficiente."
 }
