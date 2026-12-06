@@ -22,7 +22,7 @@ BadWordsGUI and SettingsDialog:
 
 from PySide6.QtWidgets import QWidget, QMainWindow, QDialog, QAbstractButton, QLineEdit
 from PySide6.QtCore import Qt, QPoint, QRect, QSize, QTimer, QEvent
-from PySide6.QtGui import QGuiApplication, QCursor, QColor, QPainter, QPen
+from PySide6.QtGui import QGuiApplication, QCursor, QColor, QPainter, QPen, QRegion
 
 _HAS_QFRAMELESS = False
 _BaseMainWindow = QMainWindow
@@ -90,6 +90,12 @@ def _get_win32_apis():
     user32.GetWindowLongW.restype = wintypes.LONG
     user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.LONG]
     user32.SetWindowLongW.restype = wintypes.LONG
+    if hasattr(user32, "GetClassLongPtrW"):
+        user32.GetClassLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.GetClassLongPtrW.restype = ctypes.c_ssize_t
+    if hasattr(user32, "GetClassLongW"):
+        user32.GetClassLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.GetClassLongW.restype = wintypes.DWORD
     if hasattr(user32, "SetClassLongPtrW"):
         user32.SetClassLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
         user32.SetClassLongPtrW.restype = ctypes.c_ssize_t
@@ -323,6 +329,20 @@ class _WindowBorderOverlay(QWidget):
         self.setFocusPolicy(Qt.NoFocus)
         self.hide()
 
+    def _update_mask(self):
+        """Restricts overlay region strictly to the 1px outer perimeter so resize never invalidates child widgets."""
+        w, h = self.width(), self.height()
+        if w < 2 or h < 2:
+            self.clearMask()
+            return
+        outer = QRegion(QRect(0, 0, w, h))
+        inner = QRegion(QRect(1, 1, w - 2, h - 2))
+        self.setMask(outer.subtracted(inner))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._update_mask()
+
     def paintEvent(self, event):
         w, h = self.width(), self.height()
         if w < 2 or h < 2:
@@ -401,6 +421,8 @@ class FramelessWindowMixin:
         self._border_overlay = None
         self._awaiting_paint_uncloak = False
         self._dwm_cloaked = False
+        self._in_win_sizemove = False
+        self._win_norm_geo_timer = None
 
         # Ensure Qt window palette & initial surface are dark so unpainted rects never flash white.
         try:
@@ -831,8 +853,12 @@ class FramelessWindowMixin:
             if not overlay.isHidden():
                 overlay.hide()
             return
-        overlay.setGeometry(0, 0, self.width(), self.height())
+        target_geo = QRect(0, 0, self.width(), self.height())
+        if overlay.geometry() != target_geo:
+            overlay.setGeometry(target_geo)
+            overlay._update_mask()
         if overlay.isHidden():
+            overlay._update_mask()
             overlay.show()
         overlay.raise_()
 
@@ -848,8 +874,9 @@ class FramelessWindowMixin:
             user32, _, dwmapi = _get_win32_apis()
 
             # Clear any Win32 uxtheme top-corner rounding GDI region (4,2,1,0 on WS_CAPTION)
+            # without forcing an extra synchronous full-window redraw (bRedraw=False).
             if hasattr(user32, "SetWindowRgn"):
-                user32.SetWindowRgn(hwnd, None, True)
+                user32.SetWindowRgn(hwnd, None, False)
 
             dark_val = ctypes.c_int(1)
             if dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(dark_val), 4) != 0:
@@ -943,8 +970,9 @@ class FramelessWindowMixin:
                     if hwnd:
                         GWL_STYLE = -16
                         style = user32.GetWindowLongW(hwnd, GWL_STYLE)
-                        # Strip WS_POPUP (0x80000000) so Windows uxtheme never attaches a rounded-top region
-                        wanted = (style & ~0x80000000) | 0x00040000 | 0x00C00000 | 0x00080000 | 0x00020000 | 0x00010000
+                        # Strip WS_POPUP (0x80000000) so Windows uxtheme never attaches a rounded-top region;
+                        # ensure WS_CLIPCHILDREN (0x02000000) so parent repaints never erase child areas.
+                        wanted = (style & ~0x80000000) | 0x00040000 | 0x00C00000 | 0x00080000 | 0x00020000 | 0x00010000 | 0x02000000
                         if wanted != style:
                             user32.SetWindowLongW(hwnd, GWL_STYLE, wanted)
                             user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, 0x0037)  # NOSIZE|NOMOVE|NOZORDER|NOACTIVATE|FRAMECHANGED
@@ -984,18 +1012,30 @@ class FramelessWindowMixin:
         super().changeEvent(event)
 
     def _apply_dark_class_brush(self, hwnd: int):
-        """Sets dark Win32 HBRUSH on class/instance for WM_ERASEBKGND and HWND mapping before Qt paints."""
+        """Sets dark Win32 HBRUSH and clears CS_HREDRAW|CS_VREDRAW on class so resize never flashes or full-invalidates."""
         try:
             bg_hex = None if getattr(self, '_is_root', False) else "#161616"
             brush = _get_dark_bg_brush(bg_hex)
             self._dark_brush = brush
-            if hwnd and brush and getattr(self, '_is_win', False):
+            if hwnd and getattr(self, '_is_win', False):
                 user32, _, _ = _get_win32_apis()
                 GCLP_HBRBACKGROUND = -10
-                if hasattr(user32, "SetClassLongPtrW"):
-                    user32.SetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND, int(brush))
-                elif hasattr(user32, "SetClassLongW"):
-                    user32.SetClassLongW(hwnd, GCLP_HBRBACKGROUND, int(brush))
+                if brush:
+                    if hasattr(user32, "SetClassLongPtrW"):
+                        user32.SetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND, int(brush))
+                    elif hasattr(user32, "SetClassLongW"):
+                        user32.SetClassLongW(hwnd, GCLP_HBRBACKGROUND, int(brush))
+                # Clear CS_HREDRAW (0x0002) | CS_VREDRAW (0x0001) so resizing doesn't invalidate the entire client area
+                GCL_STYLE = -26
+                CS_HREDRAW_VREDRAW = 0x0001 | 0x0002
+                if hasattr(user32, "GetClassLongPtrW") and hasattr(user32, "SetClassLongPtrW"):
+                    cstyle = int(user32.GetClassLongPtrW(hwnd, GCL_STYLE))
+                    if cstyle & CS_HREDRAW_VREDRAW:
+                        user32.SetClassLongPtrW(hwnd, GCL_STYLE, cstyle & ~CS_HREDRAW_VREDRAW)
+                elif hasattr(user32, "GetClassLongW") and hasattr(user32, "SetClassLongW"):
+                    cstyle = int(user32.GetClassLongW(hwnd, GCL_STYLE))
+                    if cstyle & CS_HREDRAW_VREDRAW:
+                        user32.SetClassLongW(hwnd, GCL_STYLE, cstyle & ~CS_HREDRAW_VREDRAW)
         except Exception:
             pass
 
@@ -1032,7 +1072,7 @@ class FramelessWindowMixin:
             import config as _cfg
             bg_hex = _cfg.BG_COLOR if getattr(self, '_is_root', True) else "#161616"
             painter = QPainter(self)
-            painter.fillRect(self.rect(), QColor(bg_hex))
+            painter.fillRect(event.rect(), QColor(bg_hex))
             painter.end()
         except Exception:
             pass
@@ -1079,6 +1119,7 @@ class FramelessWindowMixin:
                     style |= 0x00080000  # WS_SYSMENU
                     style |= 0x00020000  # WS_MINIMIZEBOX
                     style |= 0x00010000  # WS_MAXIMIZEBOX
+                    style |= 0x02000000  # WS_CLIPCHILDREN
                     user32.SetWindowLongW(hwnd, GWL_STYLE, style)
 
                     self._apply_dark_class_brush(hwnd)
@@ -1131,17 +1172,36 @@ class FramelessWindowMixin:
             grip = ResizeGrip(self, edge)
             self._grips.append(grip)
 
+    def _schedule_win_normal_geometry_record(self):
+        """Debounces normal geometry capture on Windows when outside interactive WM_ENTERSIZEMOVE/WM_EXITSIZEMOVE."""
+        if getattr(self, '_in_win_sizemove', False):
+            return
+        tmr = getattr(self, '_win_norm_geo_timer', None)
+        if tmr is None:
+            tmr = QTimer(self)
+            tmr.setSingleShot(True)
+            tmr.setInterval(150)
+            tmr.timeout.connect(self._record_normal_geometry)
+            self._win_norm_geo_timer = tmr
+        tmr.start()
+
     def moveEvent(self, event):
         super().moveEvent(event)
-        self._update_border_overlay()
-        self._update_grips()
-        self._record_normal_geometry()
+        if getattr(self, '_is_win', False):
+            self._schedule_win_normal_geometry_record()
+        else:
+            self._update_border_overlay()
+            self._update_grips()
+            self._record_normal_geometry()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._update_border_overlay()
         self._update_grips()
-        self._record_normal_geometry()
+        if getattr(self, '_is_win', False):
+            self._schedule_win_normal_geometry_record()
+        else:
+            self._record_normal_geometry()
 
     def _update_grips(self):
         if not hasattr(self, '_grips'):
@@ -1293,23 +1353,27 @@ class FramelessWindowMixin:
         # with DWMWA_USE_IMMERSIVE_DARK_MODE + DWMWA_BORDER_COLOR composes zero-artifact frames.
 
         # ── WM_ERASEBKGND (0x0014) ────────────────────────────────────────────
-        # Fill exposed client area with dark app background so resize/rip never flashes white.
+        # Mark background as handled without full-client GDI FillRect (eliminates Windows resize flicker);
+        # dark GCLP_HBRBACKGROUND class brush still covers initial HWND creation before first Qt paint.
         if msg.message == 0x0014:
-            try:
-                if msg.wParam:
-                    bg_hex = None if getattr(self, '_is_root', False) else "#161616"
-                    brush = getattr(self, '_dark_brush', None) or _get_dark_bg_brush(bg_hex)
-                    if brush:
-                        rc = wintypes.RECT()
-                        if user32.GetClientRect(hwnd, ctypes.byref(rc)):
-                            user32.FillRect(
-                                wintypes.HDC(msg.wParam),
-                                ctypes.byref(rc),
-                                wintypes.HBRUSH(brush),
-                            )
-                            return True, 1
-            except Exception:
-                pass
+            return True, 1
+
+        # ── WM_ENTERSIZEMOVE (0x0231) / WM_EXITSIZEMOVE (0x0232) ──────────────
+        # Defer _record_normal_geometry() until resize/move drag finishes instead of per-pixel Win32 calls.
+        if msg.message == 0x0231:
+            self._in_win_sizemove = True
+            tmr = getattr(self, '_win_norm_geo_timer', None)
+            if tmr is not None:
+                tmr.stop()
+            return False, 0
+
+        if msg.message == 0x0232:
+            self._in_win_sizemove = False
+            tmr = getattr(self, '_win_norm_geo_timer', None)
+            if tmr is not None:
+                tmr.stop()
+            self._record_normal_geometry()
+            return False, 0
 
         # ── WM_MOUSEACTIVATE (0x0021) ─────────────────────────────────────────
         if msg.message == 0x0021:

@@ -711,8 +711,10 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             self._update_responsive_layout()
         finally:
             self.setUpdatesEnabled(True)
+            if self.layout():
+                self.layout().activate()
             if was_visible:
-                self.update()
+                self.repaint()
             self._rebuilding_scale = False
 
     def _compute_ideal_sidebar_width(self) -> int:
@@ -720,15 +722,22 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         max_w = config.S(320)
         if not hasattr(self, 'category_list'):
             return min_w
+        count = self.category_list.count()
+        if count <= 0:
+            return min_w
+        cache_key = (count, config.SCALE_FACTOR, getattr(self, '_lang', ''))
+        cached = getattr(self, '_ideal_sidebar_w_cache', None)
+        if cached and cached[0] == cache_key:
+            return cached[1]
         fm = QFontMetrics(self.category_list.font())
         longest = 0
-        for i in range(self.category_list.count()):
+        for i in range(count):
             it = self.category_list.item(i)
             if it is not None and not it.isHidden():
                 longest = max(longest, fm.horizontalAdvance(it.text()))
-        if longest <= 0:
-            return min_w
-        return max(min_w, min(max_w, longest + config.S(64)))
+        res = min_w if longest <= 0 else max(min_w, min(max_w, longest + config.S(64)))
+        self._ideal_sidebar_w_cache = (cache_key, res)
+        return res
 
     def _update_responsive_layout(self):
         if not hasattr(self, 'left_panel') or self.left_panel is None:
@@ -1164,7 +1173,9 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
     # ── View Mode (Basic vs Advanced) ─────────────────────────────────────
 
     def _set_view_mode(self, mode):
-        self.setUpdatesEnabled(False)
+        prev_updates = self.updatesEnabled()
+        if prev_updates:
+            self.setUpdatesEnabled(False)
         try:
             self.engine.save_preferences({'settings_view_mode': mode})
             if hasattr(self, '_initial_state'):
@@ -1189,7 +1200,7 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                         w.setVisible(not self._is_basic_mode)
             self._update_responsive_layout()
         finally:
-            self.setUpdatesEnabled(True)
+            self.setUpdatesEnabled(prev_updates)
 
     def setVisible(self, visible: bool):
         if visible and getattr(self, '_reopen_maximized', False):
@@ -1301,6 +1312,10 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                     btn.reset_state()
 
         self._initial_state = self._get_current_state_dict()
+        if getattr(self, '_ver_check_pending_on_show', False):
+            self._ver_check_pending_on_show = False
+            if hasattr(self, '_sync_ver_card_state') and hasattr(self, 'tgl_auto_check_updates'):
+                self._sync_ver_card_state(bool(self.tgl_auto_check_updates.isChecked()))
         QTimer.singleShot(0, lambda: self._post_show_layout_sync() if _is_valid_qobj(self) else None)
         self.raise_()
         self.activateWindow()
@@ -1347,7 +1362,9 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
     # ── UI / Pages Bootstrap ──────────────────────────────────────────────
 
     def _build_ui(self):
-        self.setUpdatesEnabled(False)
+        prev_updates = self.updatesEnabled()
+        if prev_updates:
+            self.setUpdatesEnabled(False)
         try:
             self._advanced_widgets = []
             self._search_entries = []
@@ -1491,7 +1508,7 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             self.category_list.setCurrentRow(0)
             self._initial_state = self._get_current_state_dict()
         finally:
-            self.setUpdatesEnabled(True)
+            self.setUpdatesEnabled(prev_updates)
 
     # ── Unified Card Row Builder ──────────────────────────────────────────
 
@@ -1999,7 +2016,13 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                 self._btn_ver_check.show()
             else:
                 self._btn_ver_check.hide()
-                _run_ver_check(force_refresh=False)
+                if self.isVisible():
+                    self._ver_check_pending_on_show = False
+                    _run_ver_check(force_refresh=False)
+                else:
+                    self._ver_check_pending_on_show = True
+                    self._lbl_ver_status.setText(self.txt("lbl_ver_checking"))
+                    self._lbl_ver_status.setStyleSheet(f"color: #888888; font-size: {config.FS_PX(9)}px; background: transparent;")
 
         self._sync_ver_card_state = _sync_ver_card_state
         _sync_ver_card_state(auto_check_on)
@@ -2663,9 +2686,12 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                         rev_btn.set_opacity(val)
                 info_btn = getattr(row_w, '_info_btn', None)
                 if info_btn is not None:
-                    info_btn.setStyleSheet(
-                        f"color: {_blend_hex('#8a8a8a', SETTINGS_CARD_BG, val)}; background: transparent; border: none;"
-                    )
+                    if hasattr(info_btn, 'set_dimmed'):
+                        info_btn.set_dimmed(is_translucent)
+                    else:
+                        info_btn.setStyleSheet(
+                            f"color: {_blend_hex('#8a8a8a', SETTINGS_CARD_BG, val)}; background: transparent; border: none;"
+                        )
             lbl_w = getattr(self, lbl_attr, None)
             if lbl_w is not None:
                 lbl_w.setStyleSheet(
@@ -2907,6 +2933,14 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             if row_w is not None:
                 ctrl_c = getattr(row_w, '_ctrl_container', row_w)
                 ctrl_c.setAttribute(Qt.WA_TransparentForMouseEvents, is_translucent)
+                rev_btn = getattr(row_w, '_revert_btn', None)
+                if rev_btn is not None:
+                    rev_btn.setEnabled(not is_translucent)
+                    if hasattr(rev_btn, 'set_opacity'):
+                        rev_btn.set_opacity(val)
+                info_btn = getattr(row_w, '_info_btn', None)
+                if info_btn is not None and hasattr(info_btn, 'set_dimmed'):
+                    info_btn.set_dimmed(is_translucent)
             lbl_w = getattr(self, lbl_attr, None)
             if lbl_w is not None:
                 lbl_w.setStyleSheet(
@@ -2916,6 +2950,8 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             dd_w = getattr(self, dd_attr, None)
             if dd_w is not None:
                 dd_w.setEnabled(not is_translucent)
+                if hasattr(dd_w, 'set_opacity'):
+                    dd_w.set_opacity(val)
 
     def _update_proxy_options_availability(self, enabled: bool, animated: bool = False):
         target_op = 1.0 if enabled else 0.35
@@ -2925,6 +2961,9 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             self._proxy_opts_anim.setEndValue(target_op)
             self._proxy_opts_anim.start()
         else:
+            if hasattr(self, '_proxy_opts_anim'):
+                self._proxy_opts_anim.stop()
+            self._curr_proxy_opts_op = target_op
             self._apply_proxy_options_opacity(target_op)
 
     def _apply_linking_opacity(self, val: float):
@@ -2940,6 +2979,14 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             if row_w is not None:
                 ctrl_c = getattr(row_w, '_ctrl_container', row_w)
                 ctrl_c.setAttribute(Qt.WA_TransparentForMouseEvents, is_translucent)
+                rev_btn = getattr(row_w, '_revert_btn', None)
+                if rev_btn is not None:
+                    rev_btn.setEnabled(not is_translucent)
+                    if hasattr(rev_btn, 'set_opacity'):
+                        rev_btn.set_opacity(val)
+                info_btn = getattr(row_w, '_info_btn', None)
+                if info_btn is not None and hasattr(info_btn, 'set_dimmed'):
+                    info_btn.set_dimmed(is_translucent)
             lbl_w = getattr(self, lbl_attr, None)
             if lbl_w is not None:
                 lbl_w.setStyleSheet(
@@ -4527,6 +4574,14 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                     f"color: {_blend_hex('#e4e4e4', SETTINGS_CARD_BG, val)}; "
                     f"font-size: {config.FS_PX(10)}px; background: transparent; border: none;"
                 )
+            rev_btn = getattr(row_w, "_revert_btn", None)
+            if rev_btn is not None:
+                rev_btn.setEnabled(not is_translucent)
+                if hasattr(rev_btn, "set_opacity"):
+                    rev_btn.set_opacity(val)
+            info_btn = getattr(row_w, "_info_btn", None)
+            if info_btn is not None and hasattr(info_btn, "set_dimmed"):
+                info_btn.set_dimmed(is_translucent)
         if hasattr(self, "tgl_auto_update_on_start"):
             self.tgl_auto_update_on_start.setAttribute(Qt.WA_TransparentForMouseEvents, is_translucent)
             if hasattr(self.tgl_auto_update_on_start, "set_opacity"):
@@ -5260,9 +5315,12 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         except (RuntimeError, AttributeError):
             pass
 
-        raw_geo = old_prefs.get('telemetry_geo')
+        _raw_ud = getattr(getattr(self.engine, 'os_doc', None), 'user_data', None)
+        _ud = _raw_ud if isinstance(_raw_ud, dict) else {}
+        telem_fallback = bool(_ud.get('telemetry_opt_in', old_prefs.get('telemetry_opt_in', False)))
+        raw_geo = _ud.get('telemetry_geo', old_prefs.get('telemetry_geo'))
         geo_fallback = True if raw_geo is None else bool(raw_geo)
-        raw_crash = old_prefs.get('auto_crash_report')
+        raw_crash = _ud.get('auto_crash_report', old_prefs.get('auto_crash_report'))
         crash_fallback = True if raw_crash is None else bool(raw_crash)
 
         try:
@@ -5286,7 +5344,7 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             'app_icon':           icon_val,
             'shortcuts':          shortcuts_dict,
             'custom_markers':     list(getattr(self, 'current_custom_markers', old_prefs.get('custom_markers', []))),
-            'telemetry_opt_in':   self._safe_get('chk_telemetry_opt_in', bool(old_prefs.get('telemetry_opt_in', False)), 'isChecked'),
+            'telemetry_opt_in':   self._safe_get('chk_telemetry_opt_in', telem_fallback, 'isChecked'),
             'telemetry_geo':      self._safe_get('chk_telemetry_geo', geo_fallback, 'isChecked'),
             'auto_crash_report':  self._safe_get('chk_auto_crash_report', crash_fallback, 'isChecked'),
             'view_mode':          view_mode,

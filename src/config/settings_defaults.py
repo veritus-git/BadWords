@@ -125,8 +125,9 @@ DEFAULT_SETTINGS = {
     "timeline_track_height": 0,
     "preview_keep_centered": True,
     "preview_audio_volume":  100,
-    # ── Custom markers ───────────────────────────────────────────────────────
+    # ── Custom markers & default color cuts ─────────────────────────────────
     "custom_markers":       [],
+    "auto_cut_colors":      ["Violet"],
     # ── Assembly / XML Pipeline ──────────────────────────────────────────────
     # False (default): audio tracks are re-mapped sequentially (A1, A2, A3...)
     # True: original source track indices are preserved in the output timeline

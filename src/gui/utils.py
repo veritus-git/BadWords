@@ -854,8 +854,46 @@ def setup_macos_standalone_identity(app_name: str = "BadWords", icon_name: str =
         pass
 
 
+def _notify_macos_filesystem_changed(app_bundle: str):
+    """Notifies Cocoa NSWorkspace that *app_bundle* changed on disk (never restarts Dock)."""
+    if platform.system() != "Darwin":
+        return
+    try:
+        import ctypes, ctypes.util
+        objc_path = ctypes.util.find_library('objc')
+        if not objc_path:
+            return
+        objc = ctypes.cdll.LoadLibrary(objc_path)
+        objc.objc_getClass.restype = ctypes.c_void_p
+        objc.objc_getClass.argtypes = [ctypes.c_char_p]
+        objc.sel_registerName.restype = ctypes.c_void_p
+        objc.sel_registerName.argtypes = [ctypes.c_char_p]
+
+        msgSend = ctypes.cast(objc.objc_msgSend, ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p))
+        msgSend_ptr = ctypes.cast(objc.objc_msgSend, ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p))
+        msgSend_str = ctypes.cast(objc.objc_msgSend, ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p))
+
+        cls_NSString = objc.objc_getClass(b"NSString")
+        sel_utf8 = objc.sel_registerName(b"stringWithUTF8String:")
+        ns_path = msgSend_str(cls_NSString, sel_utf8, str(app_bundle).encode('utf-8'))
+
+        cls_NSWorkspace = objc.objc_getClass(b"NSWorkspace")
+        sel_shared = objc.sel_registerName(b"sharedWorkspace")
+        sel_note = objc.sel_registerName(b"noteFileSystemChanged:")
+        ws = msgSend(cls_NSWorkspace, sel_shared)
+        if ws and ns_path:
+            msgSend_ptr(ws, sel_note, ns_path)
+    except Exception:
+        pass
+
+
 def update_macos_bundle_icon(icon_name: str):
-    """Updates icon.icns inside ~/Applications or writable /Applications BadWords.app, re-signs ad-hoc, and updates runtime icon."""
+    """
+    Atomically updates icon.icns inside ~/Applications or writable /Applications BadWords.app,
+    re-signs ad-hoc ONLY when unsigned or Signature=adhoc (never overwrites Apple Developer ID),
+    and refreshes LaunchServices (lsregister -f + NSWorkspace noteFileSystemChanged).
+    NOTE: Runtime Dock/AppKit icon update (set_macos_runtime_icon) stays strictly on the Qt main thread.
+    """
     if platform.system() != "Darwin":
         return
     try:
@@ -868,6 +906,10 @@ def update_macos_bundle_icon(icon_name: str):
             os.path.join(install_dir, "icons", f"icon_{icon_name}.icns"),
         ]
         target_icns = next((c for c in icns_candidates if os.path.isfile(c)), None)
+        lsregister_bin = (
+            "/System/Library/Frameworks/CoreServices.framework/"
+            "Frameworks/LaunchServices.framework/Support/lsregister"
+        )
 
         if target_icns:
             for app_bundle in (
@@ -876,12 +918,54 @@ def update_macos_bundle_icon(icon_name: str):
             ):
                 if os.path.isdir(app_bundle) and os.access(app_bundle, os.W_OK):
                     dest_icns = os.path.join(app_bundle, "Contents", "Resources", "icon.icns")
-                    if os.path.isdir(os.path.dirname(dest_icns)):
-                        shutil.copy2(target_icns, dest_icns)
-                        subprocess.run(["touch", app_bundle], capture_output=True)
-                        subprocess.run(["codesign", "--force", "--deep", "--sign", "-", app_bundle], capture_output=True)
-
-        set_macos_runtime_icon(icon_name)
+                    res_dir = os.path.dirname(dest_icns)
+                    if os.path.isdir(res_dir):
+                        tmp_icns = os.path.join(res_dir, f".icon_{os.getpid()}.icns.tmp")
+                        try:
+                            shutil.copy2(target_icns, tmp_icns)
+                            os.replace(tmp_icns, dest_icns)
+                        finally:
+                            if os.path.exists(tmp_icns):
+                                try:
+                                    os.remove(tmp_icns)
+                                except Exception:
+                                    pass
+                        try:
+                            subprocess.run(
+                                ["touch", app_bundle],
+                                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5
+                            )
+                        except Exception:
+                            pass
+                        # Re-sign ad-hoc ONLY if Signature=adhoc or unsigned (NEVER overwrite Developer ID!)
+                        try:
+                            sig_res = subprocess.run(
+                                ["codesign", "-dvv", app_bundle],
+                                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5
+                            )
+                            sig_out = f"{sig_res.stdout or ''}\n{sig_res.stderr or ''}"
+                            is_adhoc = "Signature=adhoc" in sig_out
+                            is_unsigned = (
+                                sig_res.returncode != 0
+                                and ("not signed" in sig_out.lower() or "code object is not signed" in sig_out.lower())
+                                and "Authority=" not in sig_out
+                            )
+                            if (is_adhoc or is_unsigned) and "Authority=" not in sig_out:
+                                subprocess.run(
+                                    ["codesign", "--force", "--deep", "--sign", "-", app_bundle],
+                                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5
+                                )
+                        except Exception:
+                            pass
+                        try:
+                            if os.path.exists(lsregister_bin):
+                                subprocess.run(
+                                    [lsregister_bin, "-f", app_bundle],
+                                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5
+                                )
+                        except Exception:
+                            pass
+                        _notify_macos_filesystem_changed(app_bundle)
     except Exception:
         pass
 

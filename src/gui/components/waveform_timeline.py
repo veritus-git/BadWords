@@ -435,21 +435,40 @@ class WaveformTimelineWidget(QWidget):
     def reset_view_for_new_session(self) -> None:
         """Resets waveform data, zoom, clip layout, lock timers, worker, and viewport cleanly when starting a new session."""
         if self._worker is not None:
-            try:
-                self._worker.peaks_ready.disconnect()
-            except Exception:
-                pass
-            try:
-                self._worker.error.disconnect()
-            except Exception:
-                pass
-            try:
-                if self._worker.isRunning():
-                    self._worker.requestInterruption()
-                    self._worker.wait(250)
-            except Exception:
-                pass
+            w = self._worker
             self._worker = None
+            try:
+                w.peaks_ready.disconnect()
+            except Exception:
+                pass
+            try:
+                w.error.disconnect()
+            except Exception:
+                pass
+            try:
+                if w.isRunning():
+                    w.requestInterruption()
+                    pool = getattr(self, "_retiring_workers", None)
+                    if not isinstance(pool, list):
+                        pool = []
+                        self._retiring_workers = pool
+                    pool.append(w)
+
+                    def _cleanup_wf_worker(thr=w):
+                        try:
+                            p = getattr(self, "_retiring_workers", None)
+                            if isinstance(p, list) and thr in p:
+                                p.remove(thr)
+                        except Exception:
+                            pass
+                        try:
+                            thr.deleteLater()
+                        except Exception:
+                            pass
+
+                    w.finished.connect(_cleanup_wf_worker)
+            except Exception:
+                pass
         if hasattr(self, "_auto_lock_timer") and self._auto_lock_timer is not None:
             self._auto_lock_timer.stop()
         if hasattr(self, "_tooltip_timer") and self._tooltip_timer is not None:

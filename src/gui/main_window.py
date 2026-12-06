@@ -651,14 +651,91 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         self._settings_dialog.set_always_on_top_state(is_top)
         return self._settings_dialog
 
-    def _preload_settings(self):
+    def _is_analysis_active_for_preload(self) -> bool:
+        """True while AI analysis / Fast Silence is running or shutting down (pause idle preload)."""
+        if getattr(self, '_is_closing', False) or getattr(self, '_is_live_transcribing', False):
+            return True
+        aw = getattr(self, '_analysis_worker', None)
+        if aw is not None:
+            try:
+                if aw.isRunning():
+                    return True
+            except Exception:
+                pass
+        st = getattr(self, '_stack', None)
+        if st is not None:
+            try:
+                if st.currentIndex() == 1:
+                    return True
+            except Exception:
+                pass
+        return False
+
+    def _start_idle_settings_preload(self):
+        """Quietly constructs and preloads SettingsDialog ~1s after MainWindow shows (never during BootSplash/analysis)."""
+        if getattr(self, '_is_closing', False):
+            return
+        if getattr(self, '_settings_dialog', None) is not None:
+            return
+        if self._is_analysis_active_for_preload():
+            tmr = getattr(self, '_settings_preload_timer', None)
+            if tmr is None:
+                tmr = QTimer(self)
+                tmr.setSingleShot(True)
+                tmr.timeout.connect(self._start_idle_settings_preload)
+                self._settings_preload_timer = tmr
+            tmr.start(1500)
+            return
+        self._preload_settings(incremental=True)
+
+    def _preload_settings(self, incremental: bool = False):
         try:
             if not hasattr(self, '_settings_dialog') or self._settings_dialog is None:
                 self._settings_dialog = SettingsDialog(self.engine, self)
                 self._settings_dialog.finished.connect(self._on_settings_dialog_finished)
-                # Pre-build all pages into RAM so opening Settings is instant (zero winId/DWM side effects)
-                for i in range(self._settings_dialog.category_list.count()):
-                    self._settings_dialog._ensure_page_built(i)
+            dlg = self._settings_dialog
+            if dlg is None:
+                return
+            if not incremental:
+                # Synchronous RAM pre-build path (zero winId/show/DWM side effects)
+                for i in range(dlg.category_list.count()):
+                    dlg._ensure_page_built(i)
+                return
+
+            # Incremental background RAM pre-build: 1 page per tick, paused if analysis starts or user opens Settings
+            self._settings_preload_next_idx = 1
+
+            def _build_next_preload_page():
+                if getattr(self, '_is_closing', False):
+                    return
+                d = getattr(self, '_settings_dialog', None)
+                if d is None or not hasattr(d, 'category_list') or not hasattr(d, '_ensure_page_built'):
+                    return
+                if d.isVisible():
+                    return
+                if self._is_analysis_active_for_preload():
+                    stmr = getattr(self, '_settings_preload_step_timer', None)
+                    if stmr is not None:
+                        stmr.start(1000)
+                    return
+                total = d.category_list.count()
+                idx = getattr(self, '_settings_preload_next_idx', 1)
+                while idx < total and idx in getattr(d, '_built_pages', set()):
+                    idx += 1
+                if idx < total:
+                    d._ensure_page_built(idx)
+                    self._settings_preload_next_idx = idx + 1
+                    stmr = getattr(self, '_settings_preload_step_timer', None)
+                    if stmr is not None and self._settings_preload_next_idx < total:
+                        stmr.start(35)
+
+            stmr = getattr(self, '_settings_preload_step_timer', None)
+            if stmr is None:
+                stmr = QTimer(self)
+                stmr.setSingleShot(True)
+                stmr.timeout.connect(_build_next_preload_page)
+                self._settings_preload_step_timer = stmr
+            stmr.start(35)
         except Exception:
             pass
 
@@ -700,6 +777,15 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         self._enforce_native_always_on_top()
         self._sync_script_edit_height(animated=False)
         self._ensure_screen_scale_tracking()
+        if not getattr(self, '_settings_preload_scheduled', False):
+            self._settings_preload_scheduled = True
+            tmr = getattr(self, '_settings_preload_timer', None)
+            if tmr is None:
+                tmr = QTimer(self)
+                tmr.setSingleShot(True)
+                tmr.timeout.connect(self._start_idle_settings_preload)
+                self._settings_preload_timer = tmr
+            tmr.start(1000)
 
     def _ensure_screen_scale_tracking(self):
         """Hooks windowHandle().screenChanged & logicalDotsPerInchChanged (debounced) for multi-DPI monitors."""
@@ -1014,7 +1100,11 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             self._update_open_panel_widths()
         finally:
             self.setUpdatesEnabled(True)
+            if self.layout():
+                self.layout().activate()
             self.update()
+            if self.isVisible():
+                self.repaint()
             self._rebuilding_scale = False
 
     def moveEvent(self, event):
@@ -1022,7 +1112,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self._sync_script_edit_height(animated=False)
+        if hasattr(self, 'welcome_script_edit') and self.welcome_script_edit.isVisible():
+            self._sync_script_edit_height(animated=False)
         self._update_open_panel_widths()
         if hasattr(self, 'audio_preview') and self.audio_preview and self.audio_preview.isVisible():
             if (
@@ -1030,7 +1121,12 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 and hasattr(self.audio_preview, '_apply_modularity_state')
                 and (getattr(self.audio_preview, 'show_video', False) or getattr(self.audio_preview, 'show_timeline', False))
             ):
-                self.audio_preview._apply_modularity_state()
+                target_h, vid_w = self.audio_preview._get_media_target_size()
+                if (
+                    self.audio_preview.video_preview_widget.height() != target_h
+                    or self.audio_preview.video_preview_widget.width() != vid_w
+                ):
+                    self.audio_preview._apply_modularity_state()
             self.audio_preview.update_seek_margins()
 
     def _update_open_panel_widths(self):
@@ -1044,6 +1140,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         sizes = self._main_h_splitter.sizes()
         if len(sizes) != 3:
             return
+        orig_sizes = list(sizes)
         win_w = max(640, self.width())
         win_h = max(480, self.height())
         screen = self.screen() or QGuiApplication.primaryScreen()
@@ -1065,7 +1162,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         elif right_open and sizes[2] > avail_for_sides:
             sizes[2] = avail_for_sides
             sizes[1] = max(min_center, win_w - sizes[2])
-        self._main_h_splitter.setSizes(sizes)
+        if sizes != orig_sizes:
+            self._main_h_splitter.setSizes(sizes)
 
     def animate_script_edit_height(self, target_h: int, duration: int = 260):
         if not hasattr(self, 'welcome_script_edit'):
@@ -1114,7 +1212,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             if target_h > config.S(50):
                 if animated and duration > 0:
                     self.animate_script_edit_height(target_h, duration)
-                else:
+                elif self.welcome_script_edit.height() != target_h:
                     self.welcome_script_edit.setFixedHeight(target_h)
         except Exception as e:
             from osdoc import log_error
@@ -2240,6 +2338,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             "current_chapter_idx": getattr(self, '_current_chapter_idx', -1),
             "script_content": getattr(self, 'text_script', None).toPlainText() if hasattr(self, 'text_script') else "",
             "transcription_source": getattr(self, '_transcription_source', None),
+            "auto_cut_colors": self._get_active_auto_cut_colors(),
             "sbs_cache":      None,
             "analysis_time":  analysis_time
         }
@@ -2785,6 +2884,12 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 clear_undo=True,
             )
 
+            # Decision 3A: Restore project-level auto_cut_colors (legacy .bws without key -> [])
+            imported_auto_cut = state.get("auto_cut_colors")
+            if not isinstance(imported_auto_cut, list):
+                imported_auto_cut = []
+            self._apply_project_auto_cut_colors(imported_auto_cut, refresh_preview=False)
+
             # --- Restore Analysis Time ---
             analysis_time = state.get('analysis_time', "")
             if analysis_time and hasattr(self, 'lbl_analysis_duration'):
@@ -2908,6 +3013,13 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                     self.audio_preview.check_audio_availability()
                 elif not from_main_window:
                     self.audio_preview.check_audio_availability()
+
+            if not (
+                hasattr(self, 'audio_preview')
+                and hasattr(self.audio_preview, 'waveform_timeline')
+                and (bws_extras.get("audio_path") if bws_extras else (state.get('words_data') and state['words_data'][0].get('meta_audio_path')))
+            ):
+                self._refresh_cut_preview()
 
             is_file_imp = (self.current_source_type == 'file')
             if hasattr(self, 'btn_assemble') and self.btn_assemble is not None:
@@ -3502,16 +3614,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         except (ValueError, AttributeError):
             min_dur_val = 0.2  # fallback
 
-        # Persist updated silence params so post-transcript path uses same values
-        _p = self.engine.load_preferences() or {}
-        _p['silence_threshold_db'] = thresh_val
-        _p['silence_min_dur']      = min_dur_val
-        self.engine.save_preferences(_p)
-
-        # Clean up previous session media/workers/waveform/undo state like _on_start_analysis
-        self._reset_session_media_state(clear_clips_info=True, clear_bws_extras=True, clear_undo=True)
-
-        # ── Switch to Processing Page ─────────────────────────────────────────
+        # ── Switch to Processing Page and paint IMMEDIATELY (HF-13) ───────────
         self._pre_analysis_panels_state = (
             getattr(self, '_panel_left', None) is not None and self._panel_left.isVisible(),
             getattr(self, '_panel_right', None) is not None and self._panel_right.isVisible()
@@ -3526,53 +3629,67 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             self.bar_processing.set_value(-1)
         if hasattr(self, 'lbl_processing_status'):
             self.lbl_processing_status.setText(self.txt("txt_initializing_fast_silence"))
+        self.repaint()
 
-        selected_tracks_combo = getattr(self, 'combo_tr_1', None)
-        selected_track_names = list(selected_tracks_combo.selected_items) if selected_tracks_combo else []
-        track_indices = [] if is_file_source else self._track_names_to_indices(
-            selected_tl_name, selected_track_names, allow_resolve_rpc=False
-        )
+        def _launch_fast_silence_async():
+            if getattr(self, '_is_closing', False):
+                return
+            # Persist updated silence params so post-transcript path uses same values
+            _p = self.engine.load_preferences() or {}
+            _p['silence_threshold_db'] = thresh_val
+            _p['silence_min_dur']      = min_dur_val
+            self.engine.save_preferences(_p)
 
-        curr_tl_name = selected_tl_name
-        if not curr_tl_name and not is_file_source:
-            rh = getattr(self.engine, 'resolve_handler', None)
-            if rh:
-                curr_tl_name = rh.get_current_timeline_name()
+            # Clean up previous session media/workers/waveform/undo state like _on_start_analysis
+            self._reset_session_media_state(clear_clips_info=True, clear_bws_extras=True, clear_undo=True)
 
-        self._transcription_source = {
-            "source_type": "file" if is_file_source else "resolve",
-            "source_file": source_file_path,
-            "source_files": source_files if is_file_source else None,
-            "timeline_name": curr_tl_name,
-            "track_indices": track_indices,
-            "track_names": selected_track_names,
-            "assembly_track_config": {'audio_mode': 'all', 'video_mode': 'all'},
-        }
+            selected_tracks_combo = getattr(self, 'combo_tr_1', None)
+            selected_track_names = list(selected_tracks_combo.selected_items) if selected_tracks_combo else []
+            track_indices = [] if is_file_source else self._track_names_to_indices(
+                selected_tl_name, selected_track_names, allow_resolve_rpc=False
+            )
 
-        # Update settings for the core
-        settings = {
-            'threshold_db':    thresh_val,
-            'padding_s':       pad_val,
-            'silence_min_dur': min_dur_val,
-            'timeline_name':   selected_tl_name or None,
-            'track_indices':   track_indices or None,
-            '_unresolved_track_names': selected_track_names if (not is_file_source and selected_track_names and not track_indices) else None,
-            'source_file':     source_file_path,
-            'source_files':    source_files if is_file_source else None,
-        }
-        self._fs_settings = settings
+            curr_tl_name = selected_tl_name
+            if not curr_tl_name and not is_file_source:
+                rh = getattr(self.engine, 'resolve_handler', None)
+                if rh:
+                    curr_tl_name = rh.get_current_timeline_name()
 
-        from PySide6.QtCore import QThread as _QThread
-        self._analysis_worker = AnalysisWorker(self.engine, 'run_fast_silence_pipeline', settings)
-        self._analysis_worker.progress.connect(self._on_analysis_progress)
-        self._analysis_worker.status.connect(self._on_analysis_status)
-        self._analysis_worker.finished_ok.connect(self._on_fs_finished)
-        self._analysis_worker.error.connect(self._on_analysis_error)
-        self._analysis_worker.start(_QThread.Priority.LowPriority)
+            self._transcription_source = {
+                "source_type": "file" if is_file_source else "resolve",
+                "source_file": source_file_path,
+                "source_files": source_files if is_file_source else None,
+                "timeline_name": curr_tl_name,
+                "track_indices": track_indices,
+                "track_names": selected_track_names,
+                "assembly_track_config": {'audio_mode': 'all', 'video_mode': 'all'},
+            }
 
-        self._start_async_clips_layout_and_proxy(
-            is_file_source, list(source_files or []), selected_tl_name, list(track_indices or [])
-        )
+            settings = {
+                'threshold_db':    thresh_val,
+                'padding_s':       pad_val,
+                'silence_min_dur': min_dur_val,
+                'timeline_name':   selected_tl_name or None,
+                'track_indices':   track_indices or None,
+                '_unresolved_track_names': selected_track_names if (not is_file_source and selected_track_names and not track_indices) else None,
+                'source_file':     source_file_path,
+                'source_files':    source_files if is_file_source else None,
+            }
+            self._fs_settings = settings
+
+            from PySide6.QtCore import QThread as _QThread
+            self._analysis_worker = AnalysisWorker(self.engine, 'run_fast_silence_pipeline', settings)
+            self._analysis_worker.progress.connect(self._on_analysis_progress)
+            self._analysis_worker.status.connect(self._on_analysis_status)
+            self._analysis_worker.finished_ok.connect(self._on_fs_finished)
+            self._analysis_worker.error.connect(self._on_analysis_error)
+            self._analysis_worker.start(_QThread.Priority.LowPriority)
+
+            self._start_async_clips_layout_and_proxy(
+                is_file_source, list(source_files or []), selected_tl_name, list(track_indices or [])
+            )
+
+        QTimer.singleShot(0, _launch_fast_silence_async)
 
     def _on_fs_finished(self, words_data, segments_data):
         """Called when run_fast_silence_pipeline completes."""
@@ -3830,6 +3947,45 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             except Exception:
                 pass
 
+
+    def _get_active_auto_cut_colors(self) -> list[str]:
+        """Returns the active project's auto_cut_colors synchronized with Assembly cut toggles."""
+        prefs = self.engine.load_preferences() or {}
+        raw = prefs.get('auto_cut_colors', getattr(config, 'DEFAULT_SETTINGS', {}).get('auto_cut_colors', ['Violet']))
+        auto_cut = list(raw) if isinstance(raw, list) else []
+        if hasattr(self, 'color_cut_buttons') and self.color_cut_buttons:
+            for c_name, btn in self.color_cut_buttons.items():
+                aliases = self._normalize_color_aliases(c_name)
+                if btn.isChecked():
+                    if not any(str(c).lower() in aliases for c in auto_cut):
+                        auto_cut.append(c_name)
+                else:
+                    auto_cut = [c for c in auto_cut if str(c).lower() not in aliases]
+        return auto_cut
+
+    def _apply_project_auto_cut_colors(self, colors_list: list[str], refresh_preview: bool = True):
+        """Sets active project auto_cut_colors across prefs, Assembly toggles, color legend, and timeline preview."""
+        norm_list = list(colors_list) if isinstance(colors_list, list) else []
+        prefs = self.engine.load_preferences() or {}
+        prefs['auto_cut_colors'] = list(norm_list)
+        self.engine.save_preferences(prefs)
+
+        if hasattr(self, 'color_cut_buttons') and self.color_cut_buttons:
+            for c_name, btn in self.color_cut_buttons.items():
+                aliases = self._normalize_color_aliases(c_name)
+                should_check = any(str(c).lower() in aliases for c in norm_list)
+                if btn.isChecked() != should_check:
+                    btn.blockSignals(True)
+                    try:
+                        btn.setChecked(should_check)
+                        if hasattr(btn, '_update_auto_icon') and callable(btn._update_auto_icon):
+                            btn._update_auto_icon(should_check, btn)
+                    finally:
+                        btn.blockSignals(False)
+
+        self._legend_signature = None
+        if refresh_preview:
+            self._refresh_cut_preview()
 
     def _save_auto_cut_prefs(self):
         prefs = self.engine.load_preferences() or {}
@@ -4257,7 +4413,9 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 h.addWidget(lbl_managed, 0, Qt.AlignTop)
             else:
                 prefs = self.engine.load_preferences() or {}
-                auto_cut_list = [c.lower() for c in prefs.get('auto_cut_colors', [])]
+                default_cut = getattr(config, 'DEFAULT_SETTINGS', {}).get('auto_cut_colors', ['Violet'])
+                raw_auto = prefs.get('auto_cut_colors', default_cut)
+                auto_cut_list = [str(c).lower() for c in raw_auto] if isinstance(raw_auto, list) else []
                 is_checked = (key.lower() in auto_cut_list)
                 if key in cut_buttons:
                     is_checked = cut_buttons[key].isChecked()
@@ -4893,26 +5051,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 dlg.exec()
                 return
 
-        # 0. Stop any leftover background proxy / probe workers and reset session media & undo state
-        self._reset_session_media_state(clear_clips_info=True, clear_bws_extras=True, clear_undo=True)
-        if is_file_source:
-            selected_tl_name = ""
-            selected_track_names = []
-            self._transcription_source = {
-                "source_type":   "file",
-                "source_files":  list(source_files or []),
-                "timeline_name": os.path.basename(source_files[0]) if source_files else "File",
-                "track_names":   [],
-                "track_indices": [],
-                "all_tracks":    True,
-            }
-        else:
-            self._transcription_source = {
-                "source_type":   "resolve",
-                "timeline_name": selected_tl_name,
-            }
-
-        # 1. Hide side panels (saving pre-analysis state)
+        # 1. Hide side panels (saving pre-analysis state) and paint Page 1 IMMEDIATELY (HF-13)
         self._pre_analysis_panels_state = (
             getattr(self, '_panel_left', None) is not None and self._panel_left.isVisible(),
             getattr(self, '_panel_right', None) is not None and self._panel_right.isVisible()
@@ -5033,61 +5172,77 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             self._hint_timer.timeout.connect(_fade_to_next_hint)
             self._hint_timer.start(10500)
 
-        # 3. Gather settings
-        raw_lang = self._combo_lang.text() if hasattr(self, '_combo_lang') else 'Auto'
-        lang_code = "auto"
-        
-        if raw_lang != "Auto":
-            for code, name in config.SUPPORTED_LANGUAGES.items():
-                if name.lower() == raw_lang.lower():
-                    lang_code = code
-                    break
-                    
-        _current_prefs = self.engine.load_preferences() or {}
-        raw_model = str(_current_prefs.get('model') or 'large-v3')
-        if "turbo" in raw_model.lower():
-            model = 'large-v3-turbo'
-        elif "large" in raw_model.lower():
-            model = 'large-v3'
-        else:
-            model = raw_model.split()[0].lower()
-
-        # Read selected timeline and audio tracks
-        selected_tl = getattr(self, 'combo_tl_0', None)
-        selected_tl_name = selected_tl.text() if selected_tl else ""
-        no_tl = self.txt("msg_no_timelines_detected")
-        if selected_tl_name == no_tl:
-            selected_tl_name = ""
-
-        selected_tracks_combo = getattr(self, 'combo_tr_0', None)
-        selected_track_names = list(selected_tracks_combo.selected_items) if selected_tracks_combo else []
-
-        _device_val = _current_prefs.get('device', 'auto').upper()
-        if _device_val == 'AUTO': _device_val = 'Auto'
-
-        # Respect saved custom fillers & Auto-Filler toggle
-        _auto_fillers_on = (
-            self.tgl_auto_filler.isChecked()
-            if hasattr(self, 'tgl_auto_filler')
-            else bool(_current_prefs.get('auto_filler_enabled', True))
-        )
-        _active_fillers = (
-            list(_current_prefs.get('filler_words', config.DEFAULT_BAD_WORDS))
-            if _auto_fillers_on
-            else []
-        )
-        _expected_script_txt = self.text_script.toPlainText() if hasattr(self, 'text_script') else ""
-
-        # Paint the Processing page + indeterminate progress bar IMMEDIATELY before launching background workers
+        # Paint the Processing page + indeterminate progress bar IMMEDIATELY before session reset/worker launch
         self.repaint()
-        QApplication.processEvents()
 
         def _launch_analysis_async():
+            if getattr(self, '_is_closing', False):
+                return
             import time
             self._transcription_start_time = time.time()
+
+            # Reset previous session media/workers/undo state off the initial button click frame
+            self._reset_session_media_state(clear_clips_info=True, clear_bws_extras=True, clear_undo=True)
+            if is_file_source:
+                selected_tl_name_local = ""
+                selected_track_names_local = []
+                self._transcription_source = {
+                    "source_type":   "file",
+                    "source_files":  list(source_files or []),
+                    "timeline_name": os.path.basename(source_files[0]) if source_files else "File",
+                    "track_names":   [],
+                    "track_indices": [],
+                    "all_tracks":    True,
+                }
+            else:
+                selected_tl_local = getattr(self, 'combo_tl_0', None)
+                selected_tl_name_local = selected_tl_local.text() if selected_tl_local else ""
+                no_tl_local = self.txt("msg_no_timelines_detected")
+                if selected_tl_name_local == no_tl_local:
+                    selected_tl_name_local = ""
+                selected_tracks_combo_local = getattr(self, 'combo_tr_0', None)
+                selected_track_names_local = list(selected_tracks_combo_local.selected_items) if selected_tracks_combo_local else []
+                self._transcription_source = {
+                    "source_type":   "resolve",
+                    "timeline_name": selected_tl_name_local,
+                }
+
+            raw_lang = self._combo_lang.text() if hasattr(self, '_combo_lang') else 'Auto'
+            lang_code = "auto"
+            if raw_lang != "Auto":
+                for code, name in config.SUPPORTED_LANGUAGES.items():
+                    if name.lower() == raw_lang.lower():
+                        lang_code = code
+                        break
+
+            _current_prefs = self.engine.load_preferences() or {}
+            raw_model = str(_current_prefs.get('model') or 'large-v3')
+            if "turbo" in raw_model.lower():
+                model = 'large-v3-turbo'
+            elif "large" in raw_model.lower():
+                model = 'large-v3'
+            else:
+                model = raw_model.split()[0].lower()
+
+            _device_val = _current_prefs.get('device', 'auto').upper()
+            if _device_val == 'AUTO':
+                _device_val = 'Auto'
+
+            _auto_fillers_on = (
+                self.tgl_auto_filler.isChecked()
+                if hasattr(self, 'tgl_auto_filler')
+                else bool(_current_prefs.get('auto_filler_enabled', True))
+            )
+            _active_fillers = (
+                list(_current_prefs.get('filler_words', config.DEFAULT_BAD_WORDS))
+                if _auto_fillers_on
+                else []
+            )
+            _expected_script_txt = self.text_script.toPlainText() if hasattr(self, 'text_script') else ""
+
             # INVARIANT: Never block the GUI thread with synchronous Resolve Bridge RPCs when Analyze starts.
             track_indices = [] if is_file_source else self._track_names_to_indices(
-                selected_tl_name, selected_track_names, allow_resolve_rpc=False
+                selected_tl_name_local, selected_track_names_local, allow_resolve_rpc=False
             )
             settings = {
                 "lang": lang_code,
@@ -5095,9 +5250,9 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 "model_manually_selected": bool(_current_prefs.get("model_manually_selected", False)),
                 "device": _device_val,
                 "filler_words": _active_fillers,
-                "timeline_name": selected_tl_name or None,
+                "timeline_name": selected_tl_name_local or None,
                 "track_indices": track_indices or None,
-                "_unresolved_track_names": selected_track_names if (not is_file_source and selected_track_names and not track_indices) else None,
+                "_unresolved_track_names": selected_track_names_local if (not is_file_source and selected_track_names_local and not track_indices) else None,
                 "expected_script": _expected_script_txt,
                 "source_file": source_file_path,
                 "source_files": source_files if is_file_source else None,
@@ -5114,7 +5269,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
             # Probe multi-clip layout / proxy strictly off the GUI thread so Analyze never freezes UI
             self._start_async_clips_layout_and_proxy(
-                is_file_source, list(source_files or []), selected_tl_name, list(track_indices or [])
+                is_file_source, list(source_files or []), selected_tl_name_local, list(track_indices or [])
             )
 
         QTimer.singleShot(0, _launch_analysis_async)
@@ -5727,7 +5882,13 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             from osdoc import log_error as _log_error
             _log_error(f"Could not persist transcription_source: {_e}")
 
+        # Decision 3A: New analysis / Fast Silence projects default to Red (Violet) Remove ON.
+        default_auto_cut = list(getattr(config, 'DEFAULT_SETTINGS', {}).get('auto_cut_colors', ['Violet']))
+        self._apply_project_auto_cut_colors(default_auto_cut, refresh_preview=False)
+
         self._populate_editor(words_data, segments_data)
+        if not (words_data and isinstance(words_data[0], dict) and words_data[0].get("meta_audio_path")):
+            self._refresh_cut_preview()
         
         if hasattr(self, 'w_track_options'):
             self.w_track_options.refresh_tracks()
@@ -6690,11 +6851,13 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 except Exception:
                     pass
 
-            if hasattr(self, '_bridge_watch_timer') and self._bridge_watch_timer is not None:
-                try:
-                    self._bridge_watch_timer.stop()
-                except Exception:
-                    pass
+            for _tmr_attr in ('_bridge_watch_timer', '_settings_preload_timer', '_settings_preload_step_timer'):
+                _tmr = getattr(self, _tmr_attr, None)
+                if _tmr is not None:
+                    try:
+                        _tmr.stop()
+                    except Exception:
+                        pass
 
             # Cancel any active engine subprocesses and Resolve Bridge polls first
             if hasattr(self, 'engine') and self.engine is not None:

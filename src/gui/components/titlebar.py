@@ -188,6 +188,8 @@ class CustomTitleBar(QWidget):
 
         self._lbl_title = QLabel(config.APP_NAME)
         self._full_title = config.APP_NAME
+        self._plain_title = config.APP_NAME
+        self._last_elision_key = None
         self._lbl_title.setTextFormat(Qt.RichText)
         self._lbl_title.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self._lbl_title.setStyleSheet(
@@ -245,6 +247,9 @@ class CustomTitleBar(QWidget):
         )
         self._lbl_source_info.hide()
         self._full_source_info = ""
+        self._plain_source_info = ""
+        self._last_source_geo = None
+        self._last_source_text = None
 
         _orig_label = config.get_trans("titlebar_original", lang)
         self.chapter_dropdown = TitleDropdown([_orig_label], parent=self)
@@ -449,6 +454,16 @@ class CustomTitleBar(QWidget):
         self._menu_container.hide()
         self._lbl_source_info.hide()
 
+    @staticmethod
+    def _html_to_plain(raw_text: str) -> str:
+        s = str(raw_text or "")
+        if "<" not in s:
+            return s
+        from PySide6.QtGui import QTextDocument
+        doc = QTextDocument()
+        doc.setHtml(s)
+        return doc.toPlainText()
+
     def set_source_info(self, tl_name, tracks_str):
         """Update the centered source info label."""
         def _t(key):
@@ -459,12 +474,17 @@ class CustomTitleBar(QWidget):
         else:
             text = f"Source: <i>{tl_name}</i> - Tracks: <i>{tracks_str}</i>"
         self._full_source_info = text
+        self._plain_source_info = self._html_to_plain(text)
+        self._last_source_text = None
+        self._last_source_geo = None
         self._lbl_source_info.setText(text)
         self._update_source_info_placement()
 
     def set_title(self, text):
         """Legacy title setter."""
         self._full_title = text
+        self._plain_title = self._html_to_plain(text)
+        self._last_elision_key = None
         if not self._transcription_active:
             self._lbl_title.setText(text)
             self.update_elision()
@@ -481,7 +501,7 @@ class CustomTitleBar(QWidget):
         return max(0, self.width() - visible_count * self.btn_close.width())
 
     def update_elision(self):
-        from PySide6.QtGui import QFontMetrics, QTextDocument
+        from PySide6.QtGui import QFontMetrics
         if self._transcription_active:
             self._update_source_info_placement()
             return
@@ -489,23 +509,29 @@ class CustomTitleBar(QWidget):
         right_bound = self._right_controls_left_edge() - config.S(8)
         left_x = max(config.S(36), self._lbl_title.x())
         max_w = max(10, right_bound - left_x)
+        cache_key = (self._full_title, max_w)
+        if cache_key == getattr(self, "_last_elision_key", None):
+            return
+        self._last_elision_key = cache_key
 
-        doc = QTextDocument()
-        doc.setHtml(self._full_title)
-        plain = doc.toPlainText()
+        plain = getattr(self, "_plain_title", None)
+        if plain is None:
+            plain = self._html_to_plain(self._full_title)
+            self._plain_title = plain
 
         fm = QFontMetrics(self._lbl_title.font())
         if fm.horizontalAdvance(plain) <= max_w:
-            self._lbl_title.setText(self._full_title)
+            target_txt = self._full_title
         else:
-            elided = fm.elidedText(plain, Qt.ElideRight, max_w)
-            self._lbl_title.setText(elided)
+            target_txt = fm.elidedText(plain, Qt.ElideRight, max_w)
+        if self._lbl_title.text() != target_txt:
+            self._lbl_title.setText(target_txt)
 
     def _update_source_info_placement(self):
         """Centers the source info label cleanly without ever overlapping menu or control buttons."""
         if not self._transcription_active:
             return
-        from PySide6.QtGui import QFontMetrics, QTextDocument
+        from PySide6.QtGui import QFontMetrics
 
         pad = config.S(12)
         if not self._menu_container.isHidden():
@@ -518,13 +544,16 @@ class CustomTitleBar(QWidget):
         right_bound = self._right_controls_left_edge() - pad
         avail_space = right_bound - left_bound
         if avail_space < config.S(40):
-            self._lbl_source_info.hide()
+            if not self._lbl_source_info.isHidden():
+                self._lbl_source_info.hide()
             return
 
-        self._lbl_source_info.show()
-        doc = QTextDocument()
-        doc.setHtml(self._full_source_info)
-        plain = doc.toPlainText()
+        if self._lbl_source_info.isHidden():
+            self._lbl_source_info.show()
+        plain = getattr(self, "_plain_source_info", None)
+        if plain is None:
+            plain = self._html_to_plain(self._full_source_info)
+            self._plain_source_info = plain
         fm = QFontMetrics(self._lbl_source_info.font())
 
         desired_w = fm.horizontalAdvance(plain) + config.S(8)
@@ -533,13 +562,19 @@ class CustomTitleBar(QWidget):
         # Ideal centered X, then clamped strictly into [left_bound, right_bound - text_w]
         centered_x = (self.width() - text_w) // 2
         lbl_x = max(left_bound, min(centered_x, right_bound - text_w))
-        self._lbl_source_info.setGeometry(lbl_x, 0, text_w, self.height())
+        geo_tuple = (lbl_x, 0, text_w, self.height())
+        if geo_tuple != getattr(self, "_last_source_geo", None):
+            self._last_source_geo = geo_tuple
+            self._lbl_source_info.setGeometry(*geo_tuple)
 
         avail = max(4, text_w - config.S(4))
         if fm.horizontalAdvance(plain) > avail:
-            self._lbl_source_info.setText(fm.elidedText(plain, Qt.ElideRight, avail))
+            target_txt = fm.elidedText(plain, Qt.ElideRight, avail)
         else:
-            self._lbl_source_info.setText(self._full_source_info)
+            target_txt = self._full_source_info
+        if target_txt != getattr(self, "_last_source_text", None):
+            self._last_source_text = target_txt
+            self._lbl_source_info.setText(target_txt)
 
     def update_dropdown_placement(self):
         self._update_source_info_placement()

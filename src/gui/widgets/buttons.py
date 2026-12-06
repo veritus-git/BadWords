@@ -19,6 +19,17 @@ import config
 from gui.vsync import get_refresh_interval_ms, subscribe_timer
 import os
 
+def _blend_hex(fg_hex: str, bg_hex: str, factor: float) -> str:
+    """Linearly blends *fg_hex* toward *bg_hex* by *factor* in [0.0, 1.0]."""
+    t = max(0.0, min(1.0, float(factor)))
+    fg = fg_hex.lstrip("#")
+    bg = bg_hex.lstrip("#")
+    r = int(round(int(fg[0:2], 16) * t + int(bg[0:2], 16) * (1.0 - t)))
+    g = int(round(int(fg[2:4], 16) * t + int(bg[2:4], 16) * (1.0 - t)))
+    b = int(round(int(fg[4:6], 16) * t + int(bg[4:6], 16) * (1.0 - t)))
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
 # Aliases for original standard classes we override
 _QPushButton = QPushButton
 _QLabel = QLabel
@@ -1424,6 +1435,8 @@ class CustomDropdown(QPushButton):
         self.options_list = list(options_list)
         self.options_getter = options_getter
         self.max_visible_items = 5
+        self._opacity = 1.0
+        self._last_align_text = ""
         self.setCursor(Qt.PointingHandCursor)
         self.setText(self.txt("txt_select"))
 
@@ -1431,6 +1444,20 @@ class CustomDropdown(QPushButton):
         super().setText(text)
         self.setToolTip(str(text))
         self._update_text_alignment(text)
+
+    def set_opacity(self, val: float) -> None:
+        """Smoothly blends dropdown surface, text, and border colors without QGraphicsOpacityEffect."""
+        self._opacity = max(0.0, min(1.0, float(val)))
+        self._apply_dropdown_style(getattr(self, "_last_align_text", self.text()))
+        is_dim = self._opacity < 0.9 or not self.isEnabled()
+        self.setCursor(Qt.ArrowCursor if is_dim else Qt.PointingHandCursor)
+        self.update()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.EnabledChange:
+            is_dim = getattr(self, "_opacity", 1.0) < 0.9 or not self.isEnabled()
+            self.setCursor(Qt.ArrowCursor if is_dim else Qt.PointingHandCursor)
 
     def paintEvent(self, event):
         painter = QStylePainter(self)
@@ -1446,6 +1473,10 @@ class CustomDropdown(QPushButton):
         painter.drawControl(QStyle.CE_PushButton, opt)
 
     def _update_text_alignment(self, text):
+        self._last_align_text = text
+        self._apply_dropdown_style(text)
+
+    def _apply_dropdown_style(self, text, bg_blend: str = "#222222"):
         rtl_names = [config.SUPPORTED_LANGUAGES.get(code, code) for code in getattr(config, 'RTL_LANGUAGES', set())]
         is_rtl = str(text) in rtl_names or any("\u0590" <= c <= "\u08ff" or "\ufb1d" <= c <= "\ufeff" for c in str(text))
         align_str = "right" if is_rtl else "left"
@@ -1456,13 +1487,20 @@ class CustomDropdown(QPushButton):
         pad_r = int(pad_right) if pad_right is not None else pad_x
         rad = config.S(4) if is_large else config.S(3)
         h = (config.S(38) if is_large else config.S(30)) - 2
+        op = max(0.0, min(1.0, float(getattr(self, "_opacity", 1.0))))
+        bg_c = _blend_hex("#1e1e1e", bg_blend, op)
+        fg_c = _blend_hex("#d4d4d4", bg_blend, op)
+        bd_c = _blend_hex("#3a3a3a", bg_blend, op)
+        dis_bg = _blend_hex("#1e1e1e", bg_blend, 0.35)
+        dis_fg = _blend_hex("#d4d4d4", bg_blend, 0.35)
+        dis_bd = _blend_hex("#3a3a3a", bg_blend, 0.35)
         self.setStyleSheet(f"""
             QPushButton {{
-                background-color: #1e1e1e;
-                color: #d4d4d4;
+                background-color: {bg_c};
+                color: {fg_c};
                 text-align: {align_str};
                 padding: 0px {pad_r}px 0px {pad_x}px;
-                border: 1px solid #3a3a3a;
+                border: 1px solid {bd_c};
                 border-radius: {rad}px;
                 min-height: {h}px;
                 max-height: {h}px;
@@ -1471,9 +1509,17 @@ class CustomDropdown(QPushButton):
                 font-size: {fs}px;
             }}
             QPushButton:hover {{ border-color: {config.BTN_BG}; }}
+            QPushButton:disabled {{
+                background-color: {dis_bg};
+                color: {dis_fg};
+                border-color: {dis_bd};
+            }}
         """)
 
     def mousePressEvent(self, event):
+        if not self.isEnabled():
+            event.ignore()
+            return
         super().mousePressEvent(event)
         
         popup = QFrame(None, Qt.Popup | Qt.FramelessWindowHint)

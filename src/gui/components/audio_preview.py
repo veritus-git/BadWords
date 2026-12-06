@@ -3397,6 +3397,12 @@ class AudioPreviewWidget(QFrame):
                 if getattr(wt, "_worker", None) is not None and wt._worker.isRunning():
                     wt._worker.requestInterruption()
                     wt._worker.wait(1500)
+                for _rw in list(getattr(wt, "_retiring_workers", []) or []):
+                    if _rw is not None and _rw.isRunning():
+                        _rw.requestInterruption()
+                        _rw.wait(500)
+                if hasattr(wt, "_retiring_workers"):
+                    wt._retiring_workers = []
         except Exception:
             pass
         super().closeEvent(event)

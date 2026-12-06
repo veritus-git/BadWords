@@ -338,6 +338,22 @@ class PreferencesMixin:
                 if "chapters" in project_state:
                     project_state["chapters"] = chapters
 
+                # Persist project-level auto_cut_colors inside project.json (Decision 3A)
+                raw_auto_cut = project_state.get("auto_cut_colors")
+                if isinstance(raw_auto_cut, list):
+                    project_state["auto_cut_colors"] = list(raw_auto_cut)
+                else:
+                    try:
+                        _cur_prefs = self.load_preferences() or {}
+                    except Exception:
+                        _cur_prefs = {}
+                    if isinstance(_cur_prefs.get("auto_cut_colors"), list):
+                        project_state["auto_cut_colors"] = list(_cur_prefs["auto_cut_colors"])
+                    else:
+                        project_state["auto_cut_colors"] = list(
+                            getattr(config, "DEFAULT_SETTINGS", {}).get("auto_cut_colors", ["Violet"])
+                        )
+
                 # Strip absolute audio path from words_data for portability
                 for w in project_state.get("words_data", []):
                     w.pop("meta_audio_path", None)
@@ -544,6 +560,13 @@ class PreferencesMixin:
 
             if not project_state:
                 raise ValueError(f"Could not load valid project state from: {file_path}")
+
+            # Decision 3A: Legacy <4.2.1 .bws archives without auto_cut_colors default to []
+            # (Red unchecked) so previously saved edits never auto-remove clips unexpectedly.
+            if not isinstance(project_state.get("auto_cut_colors"), list):
+                project_state["auto_cut_colors"] = []
+            else:
+                project_state["auto_cut_colors"] = list(project_state["auto_cut_colors"])
 
             # Inject audio path into all words so AudioPreview & Waveform can find it immediately
             words = project_state.get('words_data', [])

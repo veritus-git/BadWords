@@ -197,8 +197,15 @@ def build_assembly_panel(win) -> QFrame:
             btn_auto.setToolTip(win.txt("tooltip_auto_cut"))
             
             prefs = win.engine.load_preferences() or {}
-            auto_cut_colors = prefs.get('auto_cut_colors', [])
-            is_checked = color_name in auto_cut_colors
+            auto_cut_colors = prefs.get('auto_cut_colors', config.DEFAULT_SETTINGS.get('auto_cut_colors', ['Violet']))
+            if not isinstance(auto_cut_colors, list):
+                auto_cut_colors = []
+            aliases = (
+                win._normalize_color_aliases(color_name)
+                if hasattr(win, '_normalize_color_aliases')
+                else {color_name.lower()}
+            )
+            is_checked = any(str(c).lower() in aliases for c in auto_cut_colors)
             btn_auto.setChecked(is_checked)
             
             def _update_auto_icon(checked, b=btn_auto):
@@ -207,6 +214,7 @@ def build_assembly_panel(win) -> QFrame:
                 b.setIconSize(QSize(config.S(20), config.S(20)))
                 
             _update_auto_icon(is_checked)
+            btn_auto._update_auto_icon = _update_auto_icon
             btn_auto.toggled.connect(lambda checked, b=btn_auto, fn=_update_auto_icon: (fn(checked, b), win._save_auto_cut_prefs()))
             win.color_cut_buttons[color_name] = btn_auto
         
