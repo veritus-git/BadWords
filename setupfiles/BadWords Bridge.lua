@@ -2036,7 +2036,9 @@ local function delete_uncolored_duplicate_timelines(proj, mp, keep_tl, target_na
         end
         if #matching <= 1 then return end
         local remaining = #matching
-        for i = #matching, 1, -1 do
+        -- Iterate oldest-first (1..#matching) so even if GetUniqueId() were ever unavailable,
+        -- stale duplicates are removed first and the newest imported timeline survives.
+        for i = 1, #matching do
             if remaining <= 1 then break end
             local t = matching[i]
             if not is_same_timeline(t, keep_tl) then

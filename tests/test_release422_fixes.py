@@ -250,6 +250,30 @@ class TestRelease422Fixes(unittest.TestCase):
         self.assertEqual(deleted_dup, ["tl-stale-dup"])
         self.assertEqual([s["uid"] for s in store_dup], ["tl-keep-new"])
 
+        # Even if GetUniqueId() returns empty string (e.g. restricted sandbox), oldest-first
+        # ordering MUST delete the older index-1 duplicate and keep the newest imported timeline.
+        st_old_no_uid = {"uid": "", "name": "NoUidTL", "tag": "old", "items": []}
+        st_new_no_uid = {"uid": "", "name": "NoUidTL", "tag": "new", "items": []}
+        store_no_uid = [st_old_no_uid, st_new_no_uid]
+
+        class _NoUidMP:
+            def DeleteTimelines(self, tls):
+                for t in tls:
+                    store_no_uid[:] = [s for s in store_no_uid if s is not t._state]
+                return True
+
+        class _NoUidProj:
+            def GetTimelineCount(self):
+                return len(store_no_uid)
+
+            def GetTimelineByIndex(self, idx):
+                return _PyRemoteTimelineWrapper(store_no_uid[idx - 1])
+
+        ResolvePythonBridge._delete_uncolored_duplicate_timelines(
+            _NoUidProj(), _NoUidMP(), _PyRemoteTimelineWrapper(st_new_no_uid), "NoUidTL"
+        )
+        self.assertEqual([s["tag"] for s in store_no_uid], ["new"])
+
     def test_03_video_preview_primes_exact_playhead_frame_without_clicking_play(self):
         """
         Regression test for #019:
@@ -409,6 +433,16 @@ class TestRelease422Fixes(unittest.TestCase):
             self.assertTrue(hasattr(dlg, "dropdown_file_proxy_threshold"))
             self.assertFalse(dlg.dropdown_file_proxy_threshold.isEnabled())
             self.assertEqual(dlg.dropdown_file_proxy_threshold.text(), "Above 1080p (1440p / 4K+)")
+
+            # Smooth continuous (i) info icon opacity across every frame (zero QGraphicsOpacityEffect, no snap at 0.9)
+            info_thr = getattr(dlg._row_file_proxy_threshold, "_info_btn", None)
+            self.assertIsNotNone(info_thr)
+            self.assertIsNone(info_thr.graphicsEffect())
+            self.assertAlmostEqual(info_thr._opacity, 0.35, places=2)
+            for mid_op in (0.50, 0.72, 0.88, 0.95, 1.0):
+                dlg._apply_file_proxy_options_opacity(mid_op)
+                self.assertAlmostEqual(info_thr._opacity, mid_op, places=2)
+                self.assertTrue(info_thr.isEnabled(), "Info icon must stay Qt-enabled so Fusion never double-darkens it")
 
             dlg.tgl_file_mode_proxy.setChecked(True, animated=False)
             dlg._update_file_proxy_options_availability(True, animated=False)

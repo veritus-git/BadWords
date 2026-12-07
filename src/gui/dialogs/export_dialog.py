@@ -701,10 +701,10 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
             f"color: {lbl_color}; font-size: {config.FS_PX(8.5)}px; font-family: '{config.UI_FONT_NAME}';"
         )
 
-        # Update info icon dimming
+        # Update info icon dimming (smooth opacity animation)
         if hasattr(self, 'info_aud'):
             if hasattr(self.info_aud, 'set_dimmed'):
-                self.info_aud.set_dimmed(not is_supported)
+                self.info_aud.set_dimmed(not is_supported, animated=animate)
             else:
                 self.info_aud.setEnabled(is_supported)
 

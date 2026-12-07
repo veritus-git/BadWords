@@ -664,7 +664,9 @@ class ResolvePythonBridge:
                 return
             remaining = len(matching)
             keep_uid = cls._timeline_unique_id(keep_tl)
-            for t in reversed(matching):
+            # Iterate oldest-first (1..N) so even if GetUniqueId() were ever unavailable,
+            # stale duplicates are removed first and the newest imported timeline survives.
+            for t in matching:
                 if remaining <= 1:
                     break
                 if keep_tl is not None and (cls._is_same_timeline(t, keep_tl) or (keep_uid and cls._timeline_unique_id(t) == keep_uid)):

@@ -2773,7 +2773,9 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                         rev_btn.set_opacity(val)
                 info_btn = getattr(row_w, '_info_btn', None)
                 if info_btn is not None:
-                    if hasattr(info_btn, 'set_dimmed'):
+                    if hasattr(info_btn, 'set_opacity'):
+                        info_btn.set_opacity(val)
+                    elif hasattr(info_btn, 'set_dimmed'):
                         info_btn.set_dimmed(is_translucent)
                     else:
                         info_btn.setStyleSheet(
@@ -3028,8 +3030,11 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                     if hasattr(rev_btn, 'set_opacity'):
                         rev_btn.set_opacity(val)
                 info_btn = getattr(row_w, '_info_btn', None)
-                if info_btn is not None and hasattr(info_btn, 'set_dimmed'):
-                    info_btn.set_dimmed(is_translucent)
+                if info_btn is not None:
+                    if hasattr(info_btn, 'set_opacity'):
+                        info_btn.set_opacity(val)
+                    elif hasattr(info_btn, 'set_dimmed'):
+                        info_btn.set_dimmed(is_translucent)
             lbl_w = getattr(self, lbl_attr, None)
             if lbl_w is not None:
                 lbl_w.setStyleSheet(
@@ -3063,8 +3068,11 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                     if hasattr(rev_btn, 'set_opacity'):
                         rev_btn.set_opacity(val)
                 info_btn = getattr(row_w, '_info_btn', None)
-                if info_btn is not None and hasattr(info_btn, 'set_dimmed'):
-                    info_btn.set_dimmed(is_translucent)
+                if info_btn is not None:
+                    if hasattr(info_btn, 'set_opacity'):
+                        info_btn.set_opacity(val)
+                    elif hasattr(info_btn, 'set_dimmed'):
+                        info_btn.set_dimmed(is_translucent)
             lbl_w = getattr(self, lbl_attr, None)
             if lbl_w is not None:
                 lbl_w.setStyleSheet(
@@ -3124,8 +3132,11 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                     if hasattr(rev_btn, 'set_opacity'):
                         rev_btn.set_opacity(val)
                 info_btn = getattr(row_w, '_info_btn', None)
-                if info_btn is not None and hasattr(info_btn, 'set_dimmed'):
-                    info_btn.set_dimmed(is_translucent)
+                if info_btn is not None:
+                    if hasattr(info_btn, 'set_opacity'):
+                        info_btn.set_opacity(val)
+                    elif hasattr(info_btn, 'set_dimmed'):
+                        info_btn.set_dimmed(is_translucent)
             lbl_w = getattr(self, lbl_attr, None)
             if lbl_w is not None:
                 lbl_w.setStyleSheet(
@@ -4719,8 +4730,11 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                 if hasattr(rev_btn, "set_opacity"):
                     rev_btn.set_opacity(val)
             info_btn = getattr(row_w, "_info_btn", None)
-            if info_btn is not None and hasattr(info_btn, "set_dimmed"):
-                info_btn.set_dimmed(is_translucent)
+            if info_btn is not None:
+                if hasattr(info_btn, "set_opacity"):
+                    info_btn.set_opacity(val)
+                elif hasattr(info_btn, "set_dimmed"):
+                    info_btn.set_dimmed(is_translucent)
         if hasattr(self, "tgl_auto_update_on_start"):
             self.tgl_auto_update_on_start.setAttribute(Qt.WA_TransparentForMouseEvents, is_translucent)
             if hasattr(self.tgl_auto_update_on_start, "set_opacity"):
@@ -4752,6 +4766,17 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                     f"color: {_blend_hex('#e4e4e4', SETTINGS_CARD_BG, val)}; "
                     f"font-size: {config.FS_PX(10)}px; background: transparent; border: none;"
                 )
+            rev_btn = getattr(row_w, "_revert_btn", None)
+            if rev_btn is not None:
+                rev_btn.setEnabled(not is_translucent)
+                if hasattr(rev_btn, "set_opacity"):
+                    rev_btn.set_opacity(val)
+            info_btn = getattr(row_w, "_info_btn", None)
+            if info_btn is not None:
+                if hasattr(info_btn, "set_opacity"):
+                    info_btn.set_opacity(val)
+                elif hasattr(info_btn, "set_dimmed"):
+                    info_btn.set_dimmed(is_translucent)
         if hasattr(self, "chk_telemetry_geo"):
             self.chk_telemetry_geo.setAttribute(Qt.WA_TransparentForMouseEvents, is_translucent)
             if hasattr(self.chk_telemetry_geo, "set_opacity"):

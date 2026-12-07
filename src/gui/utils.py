@@ -296,6 +296,84 @@ def get_vector_icon(kind: str, size: int = 14, color: str = "#d4d4d4", dpr: floa
     return QIcon(pix) if not pix.isNull() else QIcon()
 
 
+_SMOOTH_INFO_ICON_CLS = None
+
+
+def _get_smooth_info_icon_cls():
+    """Returns the singleton _SmoothInfoIcon QLabel subclass (never allocates per-call classes)."""
+    global _SMOOTH_INFO_ICON_CLS
+    if _SMOOTH_INFO_ICON_CLS is not None:
+        return _SMOOTH_INFO_ICON_CLS
+    from PySide6.QtCore import Qt, QVariantAnimation, QEasingCurve
+    from PySide6.QtGui import QPainter
+    from PySide6.QtWidgets import QLabel
+
+    class _SmoothInfoIcon(QLabel):
+        """
+        Pure-QPainter info icon (zero QGraphicsOpacityEffect) supporting silky-smooth
+        continuous frame-by-frame opacity interpolation (1.0 <-> 0.35) without Qt Fusion's
+        abrupt disabled-state snap or double-darkening.
+        """
+        def __init__(self, parent_w=None, dim_target_op: float = 0.35):
+            super().__init__(parent_w)
+            self._normal_pix = QPixmap()
+            self._dimmed_pix = QPixmap()
+            self._opacity = 1.0
+            self._dimmed = False
+            self._dim_target_op = max(0.05, min(1.0, float(dim_target_op)))
+            self._op_anim = None
+
+        def set_opacity(self, opacity: float) -> None:
+            op = max(0.05, min(1.0, float(opacity)))
+            if abs(op - self._opacity) < 0.002:
+                return
+            self._opacity = op
+            is_dim = (op < 0.9)
+            self._dimmed = is_dim
+            if self.testAttribute(Qt.WA_TransparentForMouseEvents) != is_dim:
+                self.setAttribute(Qt.WA_TransparentForMouseEvents, is_dim)
+            self.update()
+
+        def set_dimmed(self, dimmed: bool, animated: bool = False) -> None:
+            target = self._dim_target_op if dimmed else 1.0
+            self._dimmed = bool(dimmed)
+            if self.testAttribute(Qt.WA_TransparentForMouseEvents) != self._dimmed:
+                self.setAttribute(Qt.WA_TransparentForMouseEvents, self._dimmed)
+            if animated and self.isVisible():
+                if self._op_anim is None:
+                    self._op_anim = QVariantAnimation(self)
+                    self._op_anim.setDuration(220)
+                    self._op_anim.setEasingCurve(QEasingCurve.InOutQuad)
+                    self._op_anim.valueChanged.connect(lambda v: self.set_opacity(float(v)))
+                self._op_anim.stop()
+                self._op_anim.setStartValue(self._opacity)
+                self._op_anim.setEndValue(target)
+                self._op_anim.start()
+            else:
+                if self._op_anim is not None:
+                    self._op_anim.stop()
+                self._opacity = target
+                self.update()
+
+        def paintEvent(self, event) -> None:
+            pix = self._normal_pix
+            if pix is None or pix.isNull():
+                return
+            p = QPainter(self)
+            p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+            p.setOpacity(self._opacity)
+            dpr = pix.devicePixelRatioF() if hasattr(pix, "devicePixelRatioF") and pix.devicePixelRatioF() > 0 else 1.0
+            pw = pix.width() / dpr
+            ph = pix.height() / dpr
+            x = int(round((self.width() - pw) * 0.5))
+            y = int(round((self.height() - ph) * 0.5))
+            p.drawPixmap(x, y, pix)
+            p.end()
+
+    _SMOOTH_INFO_ICON_CLS = _SmoothInfoIcon
+    return _SMOOTH_INFO_ICON_CLS
+
+
 def create_info_icon(
     tooltip_key: str,
     txt_fn=None,
@@ -305,14 +383,14 @@ def create_info_icon(
     parent=None,
 ):
     """
-    Unified (i) information icon factory with HiDPI scaling, dimmed pixmap support,
+    Unified (i) information icon factory with HiDPI scaling, smooth continuous opacity dimming,
     vector SVG fallback (zero emojis), and instant shared_tooltip / IDETooltip hover.
     """
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QCursor, QPainter
-    from PySide6.QtWidgets import QLabel
 
-    info = QLabel(parent)
+    info_cls = _get_smooth_info_icon_cls()
+    info = info_cls(parent, dim_target_op=dim_opacity)
     info.setObjectName("bw_info_icon")
     info.setStyleSheet("QLabel#bw_info_icon { background: transparent; border: none; }")
     sz = config.S(size)
@@ -351,12 +429,6 @@ def create_info_icon(
     info._dimmed_pix = dimmed_pix
     info.setPixmap(scaled_pix)
 
-    def _set_dimmed(dimmed: bool):
-        info.setPixmap(info._dimmed_pix if dimmed else info._normal_pix)
-        info.setEnabled(not dimmed)
-
-    info.set_dimmed = _set_dimmed
-
     if callable(txt_fn):
         tt_text = txt_fn(tooltip_key) or ""
     elif parent is not None and hasattr(parent, "txt"):
@@ -380,7 +452,7 @@ def create_info_icon(
         return getattr(w, "shared_tooltip", None) or getattr(w, "_local_tooltip", None)
 
     def _on_enter(e):
-        if not info.isEnabled():
+        if not info.isEnabled() or getattr(info, "_dimmed", False):
             return
         tip = _resolve_tip()
         if tip:
