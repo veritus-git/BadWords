@@ -614,6 +614,67 @@ class ResolvePythonBridge:
                 return tl
         return None
 
+    @staticmethod
+    def _timeline_unique_id(tl: Any) -> str:
+        if tl is None:
+            return ""
+        try:
+            fn = getattr(tl, "GetUniqueId", None)
+            if callable(fn):
+                uid = fn()
+                if uid:
+                    return str(uid)
+        except Exception:
+            pass
+        return ""
+
+    @classmethod
+    def _is_same_timeline(cls, a: Any, b: Any) -> bool:
+        """
+        Compares two Resolve Timeline handles safely across PyRemoteObject wrappers.
+        # INVARIANT: Resolve Python API returns distinct PyRemoteObject wrapper instances on every
+        # GetTimelineByIndex() call without custom __eq__; never rely on `a != b` alone.
+        """
+        if a is None or b is None:
+            return False
+        if a is b:
+            return True
+        uid_a = cls._timeline_unique_id(a)
+        uid_b = cls._timeline_unique_id(b)
+        if uid_a and uid_b:
+            return uid_a == uid_b
+        return False
+
+    @classmethod
+    def _delete_uncolored_duplicate_timelines(cls, proj: Any, mp: Any, keep_tl: Any, target_name: str) -> None:
+        """
+        Deletes stale uncolored duplicate timelines sharing `target_name` while guaranteeing
+        `keep_tl` (and at least one matching timeline overall) is NEVER deleted.
+        """
+        if not target_name or proj is None or mp is None:
+            return
+        try:
+            total_tls = _as_int(proj.GetTimelineCount(), 0)
+            matching: List[Any] = []
+            for i in range(1, total_tls + 1):
+                t = proj.GetTimelineByIndex(i)
+                if t is not None and _as_str(t.GetName()) == target_name:
+                    matching.append(t)
+            if len(matching) <= 1:
+                return
+            remaining = len(matching)
+            keep_uid = cls._timeline_unique_id(keep_tl)
+            for t in reversed(matching):
+                if remaining <= 1:
+                    break
+                if keep_tl is not None and (cls._is_same_timeline(t, keep_tl) or (keep_uid and cls._timeline_unique_id(t) == keep_uid)):
+                    continue
+                if not cls._timeline_has_colored_clips(t):
+                    mp.DeleteTimelines([t])
+                    remaining -= 1
+        except Exception:
+            pass
+
     @classmethod
     def _resolve_and_activate_timeline(cls, proj: Any, timeline_name: Optional[str]) -> Any:
         if proj is None:
@@ -624,7 +685,7 @@ class ResolvePythonBridge:
         if cur is not None and _as_str(cur.GetName()) == timeline_name:
             return cur
         tl = cls._find_timeline_by_name(proj, timeline_name)
-        if tl is not None and tl != cur:
+        if tl is not None and not cls._is_same_timeline(tl, cur):
             try:
                 proj.SetCurrentTimeline(tl)
             except Exception:
@@ -1925,19 +1986,7 @@ class ResolvePythonBridge:
             except Exception:
                 pass
 
-            try:
-                total_tls = _as_int(proj.GetTimelineCount(), 0)
-                for i in range(total_tls, 0, -1):
-                    t = proj.GetTimelineByIndex(i)
-                    if (
-                        t is not None
-                        and t != imported
-                        and _as_str(t.GetName()) == imported_name
-                        and not self._timeline_has_colored_clips(t)
-                    ):
-                        mp.DeleteTimelines([t])
-            except Exception:
-                pass
+            self._delete_uncolored_duplicate_timelines(proj, mp, imported, imported_name)
 
             try:
                 root = mp.GetRootFolder()
@@ -1950,10 +1999,22 @@ class ResolvePythonBridge:
                     if bw_folder is None:
                         bw_folder = mp.AddSubFolder(root, "BadWords")
                     if bw_folder is not None:
+                        target_clip = None
+                        fallback_clip = None
                         for c in _as_list(root.GetClipList()):
                             if _as_str(c.GetName()) == imported_name:
-                                mp.MoveClips([c], bw_folder)
-                                break
+                                try:
+                                    props = c.GetClipProperty() or {}
+                                    if isinstance(props, dict) and props.get("Type") == "Timeline":
+                                        target_clip = c
+                                        break
+                                except Exception:
+                                    pass
+                                if fallback_clip is None:
+                                    fallback_clip = c
+                        move_clip = target_clip if target_clip is not None else fallback_clip
+                        if move_clip is not None:
+                            mp.MoveClips([move_clip], bw_folder)
             except Exception:
                 pass
 
@@ -2104,10 +2165,7 @@ class ResolvePythonBridge:
             try:
                 mp = proj.GetMediaPool()
                 if mp is not None:
-                    for i in range(_as_int(proj.GetTimelineCount(), 0), 0, -1):
-                        t = proj.GetTimelineByIndex(i)
-                        if t is not None and t != tl and _as_str(t.GetName()) == tl_name and not self._timeline_has_colored_clips(t):
-                            mp.DeleteTimelines([t])
+                    self._delete_uncolored_duplicate_timelines(proj, mp, tl, _as_str(tl_name, ""))
             except Exception:
                 pass
 

@@ -428,25 +428,6 @@ class TestS6AMigrationVcppMacosPredownload(unittest.TestCase):
             dlg_pl.close()
             app.processEvents()
 
-    def test_10_i18n_eleven_languages_model_status_parity_and_no_long_dashes(self):
-        i18n_dir = os.path.join(SRC_DIR, "i18n")
-        files = sorted(glob.glob(os.path.join(i18n_dir, "*.json")))
-        self.assertEqual(len(files), 11)
-        base_keys = None
-        for fp in files:
-            with open(fp, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if base_keys is None:
-                base_keys = set(data.keys())
-            else:
-                self.assertEqual(set(data.keys()), base_keys, f"Key mismatch in {fp}")
-            for key in ("status_model_downloaded_local", "status_model_needs_download"):
-                val = data.get(key, "")
-                self.assertTrue(isinstance(val, str) and len(val.strip()) > 3, f"Empty {key} in {fp}")
-                self.assertNotIn("\u2013", val)
-                self.assertNotIn("\u2014", val)
-            self.assertIn("{size}", data["status_model_needs_download"])
-
 
 if __name__ == "__main__":
     unittest.main()

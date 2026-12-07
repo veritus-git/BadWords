@@ -421,29 +421,6 @@ class TestRelease420Fixes(unittest.TestCase):
             win.close()
             win.deleteLater()
 
-    def test_9_complete_11_lang_i18n_quality_and_no_ellipsis_on_add_marker(self):
-        en = json.loads((SRC / "i18n" / "en.json").read_text(encoding="utf-8"))
-        en_keys = set(en.keys())
-        ph_re = re.compile(r"\{[a-zA-Z0-9_]+\}")
-
-        files = sorted((SRC / "i18n").glob("*.json"))
-        self.assertEqual(len(files), 11)
-        for p in files:
-            d = json.loads(p.read_text(encoding="utf-8"))
-            self.assertEqual(set(d.keys()), en_keys, f"Key mismatch in {p.name}")
-            self.assertFalse(d["lbl_add_custom_marker"].endswith(("...", "…")), p.name)
-            for k in ("lbl_audio_output_device", "opt_audio_device_auto", "tt_audio_output_device"):
-                self.assertTrue(d[k].strip(), f"Empty {p.name}.{k}")
-                if p.name != "en.json":
-                    self.assertNotEqual(d[k], en[k], f"Untranslated {p.name}.{k}")
-            for k, v in d.items():
-                self.assertEqual(set(ph_re.findall(v)), set(ph_re.findall(en[k])), f"Placeholders differ in {p.name}.{k}")
-
-        zh = json.loads((SRC / "i18n" / "zh.json").read_text(encoding="utf-8"))
-        it = json.loads((SRC / "i18n" / "it.json").read_text(encoding="utf-8"))
-        self.assertNotEqual(zh["src_local_file"], "File")
-        self.assertNotEqual(it["src_local_file"], "File")
-
 
 if __name__ == "__main__":
     unittest.main()

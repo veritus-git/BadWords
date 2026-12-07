@@ -3,6 +3,19 @@
 All notable changes to the **BadWords** project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [4.2.2] - 2026-12-07
+### Added
+- **Configurable Local File Proxy Threshold**: Added a **Generate Proxy For** dropdown (`file_mode_proxy_threshold`: `All videos`, `Above 720p (1080p+)`, `Above 1080p (1440p / 4K+)` default, `Above 1440p (4K+)`) inside `Settings -> General -> Local Files Preview Proxy` across all 11 locales (735 keys) with smooth opacity dimming when disabled.
+
+### Changed
+- **Faster Proxy Render Progress & Redesigned Preview Card**: Eliminated 8 KB stdio buffering delays in FFmpeg proxy rendering (`bufsize=1` + `readline()`), reduced Resolve proxy poll interval to `0.25s` with deduplicated signal emission (zero extra UI/CPU load), and redesigned `VideoLoadingWidget` into an elevated BadWords dark card with a tabular emerald `%` badge, gradient progress bar, and refined `Cancel` / `Retry render` buttons.
+- **Parallel Isolated Automated Test Runner (`#016`)**: Upgraded `run_tests.py` to execute test modules in parallel isolated worker processes by default (`--workers`, `--serial`, `--pattern`) and consolidated duplicate 11-locale/version static checks, cutting full suite time from ~9 minutes to ~23 seconds with zero cross-module Qt state leakage.
+
+### Fixed
+- **Crash Report & Support Relay Migration (`#018`)**: Switched `SUPPORT_WEBHOOK_URL` in `src/config/app_constants.py` from `http://frog02.mikr.us:41385/` to `http://frog02.frogvps.dev:41385/` ahead of the December 14 MIKR.US domain retirement.
+- **DaVinci Resolve Python Bridge Timeline Import (`#017`, Issue #21)**: Fixed `ResolvePythonBridge._do_import_timeline_file()` and `_h_reapply_clip_colors()` (plus hardened `BadWords Bridge.lua`) comparing `PyRemoteObject` wrappers via `t != imported`, which deleted newly imported `.drt`/`.xml` timelines and left an empty `"BadWords"` bin. Duplicate cleanup now compares `GetUniqueId()`, never deletes when only one matching timeline exists, and moves `Type == "Timeline"` items into `"BadWords"`.
+- **Black Video Preview Before First Play (`#019`)**: Guarded playhead state during source swaps (`_swapping_media_source`), silently primed `QMediaPlayer` (`setPosition` + `pause()`) on `LoadedMedia`/`BufferedMedia` at the exact current playhead position after video load or proxy completion, and preserved the first video frame in `_VideoCanvasWidget` during visibility transitions.
+
 ## [4.2.1] - 2026-12-07
 ### Added
 - **Unified Video Proxy Progress, Cancel/Retry & Split File Mode Proxy (`#002`, `#013`)**: Unified monotonic `0-100%` FFmpeg/Resolve proxy progress bar with `"Initializing render..."`, clickable `Cancel` and `Retry render` (keeping Video Preview visible), reverted default proxy resolution to `360p`, split settings between **DaVinci Resolve** and **Local Files (>1080p)** (default OFF with a non-intrusive `"Enable proxy (360p)"` + `"Hide"` hint bar), throttled Resolve progress polling (`0.70s`), and immediate session/MAS temp proxy cleanup with live sibling PID protection.

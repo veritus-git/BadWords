@@ -356,6 +356,9 @@ class AudioPreviewWidget(QFrame):
         self._pref_show_video = bool(prefs.get("show_video_preview", True))
         self.show_video = self._pref_show_video
         self._is_audio_only_source = False
+        self._swapping_media_source = False
+        self._pending_initial_frame_pos_ms: Optional[int] = None
+        self._pending_play_seek_ms: Optional[int] = None
         try:
             saved_dh = int(prefs.get("timeline_dock_height", 0) or 0)
             self._custom_media_height = config.S(saved_dh) if saved_dh > 0 else 0
@@ -1450,14 +1453,21 @@ class AudioPreviewWidget(QFrame):
 
         media_path = self._source_video_path if (self._source_video_path and os.path.exists(self._source_video_path)) else self._source_audio_path
         if media_path and os.path.exists(media_path) and self.player is not None:
-            self.player.setSource(QUrl.fromLocalFile(media_path))
             pos_ms = int(state.get("pos_ms", 0) or 0)
+            self._swapping_media_source = True
+            try:
+                self.player.setSource(QUrl.fromLocalFile(media_path))
+            finally:
+                self._swapping_media_source = False
             if pos_ms > 0:
                 self.player.setPosition(pos_ms)
             self.player.setPlaybackRate(float(state.get("rate", 1.0) or 1.0))
             if state.get("was_playing"):
+                self._pending_play_seek_ms = pos_ms if pos_ms > 0 else None
                 self.player.play()
                 self.update_timer.start()
+            elif not getattr(self, "_is_audio_only_source", False):
+                self._prime_video_frame_at(pos_ms)
 
         self.is_collapsed = bool(state.get("is_collapsed", False))
         if hasattr(self, "toggle_tab") and self.toggle_tab:
@@ -1746,11 +1756,17 @@ class AudioPreviewWidget(QFrame):
             except Exception:
                 _prefs_file = {}
         file_proxy_on = bool(_prefs_file.get("file_mode_proxy_enabled", config.DEFAULT_SETTINGS["file_mode_proxy_enabled"]))
+        file_proxy_threshold = str(_prefs_file.get("file_mode_proxy_threshold", config.DEFAULT_SETTINGS["file_mode_proxy_threshold"]) or "above_1080p").lower()
         file_proxy_res = str(_prefs_file.get("file_mode_proxy_resolution", config.DEFAULT_SETTINGS["file_mode_proxy_resolution"]) or "360p").lower()
 
         has_ready_proxy = bool(proxy_path and os.path.isfile(proxy_path))
         is_proxy_cancelled = bool(getattr(self.main_window, "_proxy_render_cancelled", False)) if self.main_window else False
         is_single_4k_file = (snap_type == "file" and num_video_clips == 1 and first_vid_height > 1080)
+        single_matches_threshold = (
+            snap_type == "file"
+            and num_video_clips == 1
+            and config.video_meets_proxy_threshold(first_vid_height, file_proxy_threshold)
+        )
         has_bg_worker = bool(
             self.main_window
             and getattr(self.main_window, "_proxy_worker", None)
@@ -1767,7 +1783,7 @@ class AudioPreviewWidget(QFrame):
                 has_bg_worker
                 or has_res_worker
                 or (num_video_clips > 1)
-                or (is_single_4k_file and file_proxy_on)
+                or (single_matches_threshold and file_proxy_on)
             )
         )
         clips_count = len(getattr(self.main_window, '_current_clips_layout', []) or [])
@@ -1868,7 +1884,14 @@ class AudioPreviewWidget(QFrame):
             self._source_audio_path = target_source
             self.original_audio_path = target_source
             if self.player is not None:
-                self.player.setSource(QUrl.fromLocalFile(target_source))
+                cur_pos_ms = max(0, int(round(float(getattr(self, "_start_pos_s", 0.0) or 0.0) * 1000.0)))
+                self._swapping_media_source = True
+                try:
+                    self.player.setSource(QUrl.fromLocalFile(target_source))
+                finally:
+                    self._swapping_media_source = False
+                if not is_audio_only_now:
+                    self._prime_video_frame_at(cur_pos_ms)
             self.clean_ops = None
             self.current_word_idx = -1
             self.last_jumped_ts = -1.0
@@ -1976,38 +1999,71 @@ class AudioPreviewWidget(QFrame):
             ):
                 self.main_window._maybe_start_resolve_timeline_proxy()
 
+    def _prime_video_frame_at(self, pos_ms: int) -> None:
+        """
+        Schedules silent video frame decoding at `pos_ms` once media finishes loading.
+        In Qt 6 QMediaPlayer (especially Windows), `setSource()` leaves the player in
+        StoppedState where zero frames are decoded until `setPosition()` + `pause()`.
+        """
+        if self.player is None:
+            return
+        target_ms = max(0, int(pos_ms))
+        self._pending_initial_frame_pos_ms = target_ms
+        try:
+            mstatus = self.player.mediaStatus()
+            if mstatus in (QMediaPlayer.LoadedMedia, QMediaPlayer.BufferedMedia):
+                self._apply_pending_initial_frame()
+        except Exception:
+            pass
+
+    def _apply_pending_initial_frame(self) -> None:
+        """Seeks to the pending playhead position and silently pauses to display that exact video frame."""
+        if self.player is None:
+            return
+        if self.player.playbackState() == QMediaPlayer.PlayingState:
+            play_seek = getattr(self, "_pending_play_seek_ms", None)
+            if play_seek is not None:
+                self._pending_play_seek_ms = None
+                try:
+                    self.player.setPosition(max(0, int(play_seek)))
+                except Exception:
+                    pass
+            self._pending_initial_frame_pos_ms = None
+            return
+
+        target_ms = getattr(self, "_pending_initial_frame_pos_ms", None)
+        if target_ms is None:
+            return
+        self._pending_initial_frame_pos_ms = None
+        target_ms = max(0, int(target_ms))
+        dur = self.get_total_duration()
+        if dur > 0:
+            target_ms = min(target_ms, int(round(dur * 1000.0)))
+
+        try:
+            vw = getattr(getattr(self, "video_preview_widget", None), "video_widget", None)
+            if vw is not None and hasattr(vw, "prime_next_frame"):
+                vw.prime_next_frame()
+            self._start_pos_s = target_ms / 1000.0
+            self._clock_anchor_pos_s = self._start_pos_s
+            self._vis_t = self._start_pos_s
+            self._last_player_pos_ms = target_ms
+            if target_ms > 0:
+                self.player.setPosition(target_ms)
+            # INVARIANT: Transition StoppedState -> PausedState on LoadedMedia so Qt 6 decodes
+            # and paints the exact frame at the current playhead without playing audio.
+            self.player.pause()
+            if hasattr(self, "waveform_timeline") and self.waveform_timeline is not None:
+                self.waveform_timeline.set_playhead_time(self._start_pos_s)
+            self._refresh_seek_time_labels(self._start_pos_s)
+        except Exception:
+            pass
+
     def set_background_proxy_video(self, proxy_path: str):
         """Called when background multi-clip proxy generation finishes."""
         if not proxy_path or not os.path.isfile(proxy_path):
             return
         self.video_preview_widget.show_loading(False)
-        if self.player is None:
-            self._source_audio_path = proxy_path
-            self.original_audio_path = proxy_path
-            self.video_preview_widget.show_placeholder(True)
-            return
-        pos = self.player.position()
-        dur = self.get_total_duration()
-        if dur > 0 and pos > int(round(dur * 1000)):
-            pos = int(round(dur * 1000))
-        was_playing = (self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState)
-        self._source_audio_path = proxy_path
-        self.original_audio_path = proxy_path
-        self.player.setSource(QUrl.fromLocalFile(proxy_path))
-        if pos > 0:
-            self.player.setPosition(pos)
-        self._start_pos_s = pos / 1000.0
-        self._clock_anchor_pos_s = self._start_pos_s
-        self._clock_anchor_wall_t = time.monotonic()
-        self._seek_target_ms = int(pos)
-        self._seek_pending_until = time.monotonic() + 0.50
-        self._seek_settling = True
-        self._clock_baseline_ms = int(pos)
-        self._last_player_pos_ms = int(pos)
-        if was_playing and not (dur > 0 and pos >= int(round(dur * 1000))):
-            self._clock_sync_active = True
-            self._clock_priming = True
-            self.player.play()
         self.video_preview_widget.show_placeholder(False)
         if getattr(self, "_is_audio_only_source", False):
             self._is_audio_only_source = False
@@ -2019,6 +2075,46 @@ class AudioPreviewWidget(QFrame):
                     self.btn_toggle_video.setChecked(want_video)
                     self.btn_toggle_video.blockSignals(False)
                 self._apply_modularity_state()
+        if self.player is None:
+            self._source_audio_path = proxy_path
+            self.original_audio_path = proxy_path
+            self.video_preview_widget.show_placeholder(True)
+            return
+        was_playing = (self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState)
+        cur_t_s = max(0.0, float(self._get_audio_t() or 0.0))
+        pos = max(int(round(cur_t_s * 1000.0)), int(self.player.position() or 0) if was_playing else 0)
+        dur = self.get_total_duration()
+        if dur > 0 and pos > int(round(dur * 1000)):
+            pos = int(round(dur * 1000))
+        self._source_audio_path = proxy_path
+        self.original_audio_path = proxy_path
+        self._swapping_media_source = True
+        try:
+            self.player.setSource(QUrl.fromLocalFile(proxy_path))
+        finally:
+            self._swapping_media_source = False
+        if pos > 0:
+            self.player.setPosition(pos)
+        self._start_pos_s = pos / 1000.0
+        self._clock_anchor_pos_s = self._start_pos_s
+        self._clock_anchor_wall_t = time.monotonic()
+        self._vis_t = self._start_pos_s
+        self._vis_wall_t = self._clock_anchor_wall_t
+        self._seek_target_ms = int(pos)
+        self._seek_pending_until = time.monotonic() + 0.50
+        self._seek_settling = True
+        self._clock_baseline_ms = int(pos)
+        self._last_player_pos_ms = int(pos)
+        if was_playing and not (dur > 0 and pos >= int(round(dur * 1000))):
+            self._pending_play_seek_ms = pos if pos > 0 else None
+            self._clock_sync_active = True
+            self._clock_priming = True
+            self.player.play()
+        else:
+            self._prime_video_frame_at(pos)
+            if hasattr(self, "waveform_timeline") and self.waveform_timeline is not None:
+                self.waveform_timeline.set_playhead_time(self._start_pos_s)
+            self._refresh_seek_time_labels(self._start_pos_s)
 
     def load_assembled_audio(self, assembled_audio_path: Optional[str] = None, clean_ops: Optional[List[Dict[str, Any]]] = None) -> None:
         """Called after timeline assembly. Keeps full timeline audio intact and activates real-time skip-cuts."""
@@ -2105,6 +2201,13 @@ class AudioPreviewWidget(QFrame):
 
         if self.player is not None:
             self.player.setPosition(ms)
+            if (
+                not is_playing
+                and not getattr(self, "_is_audio_only_source", False)
+                and self.player.playbackState() == QMediaPlayer.StoppedState
+                and self.player.source().isValid()
+            ):
+                self._prime_video_frame_at(ms)
         self._at_timeline_end = bool(dur > 0 and self._start_pos_s >= max(0.0, dur - 0.05))
 
         if force_word_idx is not None and force_word_idx >= 0:
@@ -2134,6 +2237,9 @@ class AudioPreviewWidget(QFrame):
         return 0.0
 
     def _on_media_status_changed(self, status) -> None:
+        if status in (QMediaPlayer.LoadedMedia, QMediaPlayer.BufferedMedia):
+            if getattr(self, "_pending_initial_frame_pos_ms", None) is not None or getattr(self, "_pending_play_seek_ms", None) is not None:
+                self._apply_pending_initial_frame()
         if status == QMediaPlayer.BufferingMedia:
             if time.monotonic() < float(getattr(self, "_skip_cut_settle_until", 0.0) or 0.0):
                 return
@@ -2537,6 +2643,8 @@ class AudioPreviewWidget(QFrame):
             self.update_timer.stop()
             self._reset_boost_sink()
             if state == QMediaPlayer.StoppedState:
+                if getattr(self, "_swapping_media_source", False):
+                    return
                 self._at_timeline_end = False
                 self._start_pos_s = 0.0
                 self._clock_sync_active = False

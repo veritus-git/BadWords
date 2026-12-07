@@ -150,10 +150,13 @@ DEFAULT_SETTINGS = {
     "resolve_proxy_resolution": "360p",
     "resolve_proxy_codec": "auto",
 
-    # ── Local Files Mode (>1080p) Preview Proxy ──────────────────────────────
-    # False (default, Decision 1A): play original >1080p local files directly and show
-    # a subtle preview banner offering 360p proxy generation if playback stutters.
+    # ── Local Files Mode Preview Proxy ───────────────────────────────────────
+    # False (default, Decision 1A): play original local files directly and show
+    # a subtle preview banner for >1080p videos offering 360p proxy generation.
+    # file_mode_proxy_threshold controls which single-file videos get proxies when enabled:
+    #   'all' | 'above_720p' | 'above_1080p' (default) | 'above_1440p'
     "file_mode_proxy_enabled": False,
+    "file_mode_proxy_threshold": "above_1080p",
     "file_mode_proxy_resolution": "360p",
     # ── Transcript timestamps ───────────────────────────────────────────────
     # False (default): timestamps rounded to nearest second, e.g. [01:08]
@@ -213,4 +216,31 @@ def select_recommended_whisper_model(
     manually in Settings, and LowMemoryError guards critically low free RAM.
     """
     return "large-v3"
+
+
+FILE_MODE_PROXY_THRESHOLDS = ("all", "above_720p", "above_1080p", "above_1440p")
+
+
+def video_meets_proxy_threshold(video_height: int, threshold: str = "above_1080p") -> bool:
+    """
+    Returns True when a single local video with pixel height `video_height` should
+    trigger background proxy generation under `threshold`:
+      - 'all': every video clip regardless of resolution
+      - 'above_720p': videos taller than 720px (1080p, 1440p, 4K+)
+      - 'above_1080p' (default): videos taller than 1080px (1440p, 4K+)
+      - 'above_1440p': videos taller than 1440px (4K+)
+    """
+    tok = str(threshold or "above_1080p").strip().lower()
+    if tok == "all":
+        return True
+    try:
+        h = int(video_height or 0)
+    except Exception:
+        h = 0
+    if tok == "above_720p":
+        return h > 720
+    if tok == "above_1440p":
+        return h > 1440
+    return h > 1080
+
 

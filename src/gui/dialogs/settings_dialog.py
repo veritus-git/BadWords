@@ -2226,6 +2226,32 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             keywords_en="file mode local files preview proxy 4k 2k >1080p 360p disable off",
         )
 
+        self._file_proxy_thresh_options = [
+            ("all", self.txt("opt_file_proxy_thresh_all", "All videos")),
+            ("above_720p", self.txt("opt_file_proxy_thresh_720p", "Above 720p (1080p+)")),
+            ("above_1080p", self.txt("opt_file_proxy_thresh_1080p", "Above 1080p (1440p / 4K+)")),
+            ("above_1440p", self.txt("opt_file_proxy_thresh_1440p", "Above 1440p (4K+)")),
+        ]
+        self._file_proxy_thresh_label_to_key = {lbl: k for k, lbl in self._file_proxy_thresh_options}
+        self._file_proxy_thresh_key_to_label = {k: lbl for k, lbl in self._file_proxy_thresh_options}
+        cur_file_thresh = str(
+            prefs.get("file_mode_proxy_threshold", config.DEFAULT_SETTINGS["file_mode_proxy_threshold"]) or "above_1080p"
+        ).lower()
+        if cur_file_thresh not in self._file_proxy_thresh_key_to_label:
+            cur_file_thresh = "above_1080p"
+        self.dropdown_file_proxy_threshold = CustomDropdown([lbl for _, lbl in self._file_proxy_thresh_options])
+        self.dropdown_file_proxy_threshold.setText(self._file_proxy_thresh_key_to_label[cur_file_thresh])
+        self._row_file_proxy_threshold = self._add_card_row(
+            local_proxy_card, "lbl_file_mode_proxy_threshold", self.dropdown_file_proxy_threshold,
+            self._file_proxy_thresh_key_to_label[config.DEFAULT_SETTINGS["file_mode_proxy_threshold"]],
+            lambda v: self.dropdown_file_proxy_threshold.setText(v),
+            info_key="tt_file_mode_proxy_threshold", is_advanced=False,
+            section_key="sec_local_proxy", tab_key="tab_general",
+            options_static=[lbl for _, lbl in self._file_proxy_thresh_options],
+            keywords_en="local files file mode proxy threshold quality all videos 720p 1080p 1440p 4k",
+        )
+        self.lbl_file_proxy_threshold = self._row_file_proxy_threshold._label_widget
+
         self._file_proxy_res_options = [
             ("360p", "360p (640x360)"),
             ("480p", "480p (854x480)"),
@@ -3021,33 +3047,37 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
     def _apply_file_proxy_options_opacity(self, val: float):
         self._curr_file_proxy_opts_op = float(val)
         is_translucent = (val < 0.9)
-        row_w = getattr(self, "_row_file_proxy_res", None)
-        if row_w is not None:
-            ctrl_c = getattr(row_w, '_ctrl_container', row_w)
-            if ctrl_c.testAttribute(Qt.WA_TransparentForMouseEvents) != is_translucent:
-                ctrl_c.setAttribute(Qt.WA_TransparentForMouseEvents, is_translucent)
-            rev_btn = getattr(row_w, '_revert_btn', None)
-            if rev_btn is not None:
-                if rev_btn.isEnabled() == is_translucent:
-                    rev_btn.setEnabled(not is_translucent)
-                if hasattr(rev_btn, 'set_opacity'):
-                    rev_btn.set_opacity(val)
-            info_btn = getattr(row_w, '_info_btn', None)
-            if info_btn is not None and hasattr(info_btn, 'set_dimmed'):
-                info_btn.set_dimmed(is_translucent)
-        lbl_w = getattr(self, "lbl_file_proxy_res", None)
-        if lbl_w is not None:
-            lbl_w.setStyleSheet(
-                f"font-size: {config.FS_PX(10)}px; color: {_blend_hex('#e4e4e4', SETTINGS_CARD_BG, val)}; background: transparent;"
-            )
-            if lbl_w.testAttribute(Qt.WA_TransparentForMouseEvents) != is_translucent:
-                lbl_w.setAttribute(Qt.WA_TransparentForMouseEvents, is_translucent)
-        dd_w = getattr(self, "dropdown_file_proxy_res", None)
-        if dd_w is not None:
-            if dd_w.isEnabled() == is_translucent:
-                dd_w.setEnabled(not is_translucent)
-            if hasattr(dd_w, 'set_opacity'):
-                dd_w.set_opacity(val)
+        for row_attr, lbl_attr, dd_attr in (
+            ("_row_file_proxy_threshold", "lbl_file_proxy_threshold", "dropdown_file_proxy_threshold"),
+            ("_row_file_proxy_res", "lbl_file_proxy_res", "dropdown_file_proxy_res"),
+        ):
+            row_w = getattr(self, row_attr, None)
+            if row_w is not None:
+                ctrl_c = getattr(row_w, '_ctrl_container', row_w)
+                if ctrl_c.testAttribute(Qt.WA_TransparentForMouseEvents) != is_translucent:
+                    ctrl_c.setAttribute(Qt.WA_TransparentForMouseEvents, is_translucent)
+                rev_btn = getattr(row_w, '_revert_btn', None)
+                if rev_btn is not None:
+                    if rev_btn.isEnabled() == is_translucent:
+                        rev_btn.setEnabled(not is_translucent)
+                    if hasattr(rev_btn, 'set_opacity'):
+                        rev_btn.set_opacity(val)
+                info_btn = getattr(row_w, '_info_btn', None)
+                if info_btn is not None and hasattr(info_btn, 'set_dimmed'):
+                    info_btn.set_dimmed(is_translucent)
+            lbl_w = getattr(self, lbl_attr, None)
+            if lbl_w is not None:
+                lbl_w.setStyleSheet(
+                    f"font-size: {config.FS_PX(10)}px; color: {_blend_hex('#e4e4e4', SETTINGS_CARD_BG, val)}; background: transparent;"
+                )
+                if lbl_w.testAttribute(Qt.WA_TransparentForMouseEvents) != is_translucent:
+                    lbl_w.setAttribute(Qt.WA_TransparentForMouseEvents, is_translucent)
+            dd_w = getattr(self, dd_attr, None)
+            if dd_w is not None:
+                if dd_w.isEnabled() == is_translucent:
+                    dd_w.setEnabled(not is_translucent)
+                if hasattr(dd_w, 'set_opacity'):
+                    dd_w.set_opacity(val)
 
     def _update_file_proxy_options_availability(self, enabled: bool, animated: bool = False):
         target_op = 1.0 if enabled else 0.35
@@ -5477,6 +5507,10 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                 old_prefs.get('resolve_proxy_codec', config.DEFAULT_SETTINGS['resolve_proxy_codec']),
             ),
             'file_mode_proxy_enabled': self._safe_get('tgl_file_mode_proxy', old_prefs.get('file_mode_proxy_enabled', config.DEFAULT_SETTINGS['file_mode_proxy_enabled']), 'isChecked'),
+            'file_mode_proxy_threshold': getattr(self, '_file_proxy_thresh_label_to_key', {}).get(
+                self._safe_get('dropdown_file_proxy_threshold', '', 'currentText'),
+                old_prefs.get('file_mode_proxy_threshold', config.DEFAULT_SETTINGS['file_mode_proxy_threshold']),
+            ),
             'file_mode_proxy_resolution': getattr(self, '_file_proxy_res_label_to_key', {}).get(
                 self._safe_get('dropdown_file_proxy_res', '', 'currentText'),
                 old_prefs.get('file_mode_proxy_resolution', config.DEFAULT_SETTINGS['file_mode_proxy_resolution']),
@@ -5668,6 +5702,9 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             self._update_proxy_options_availability(proxy_on, animated=False)
         file_proxy_on = bool(_g('file_mode_proxy_enabled', config.DEFAULT_SETTINGS['file_mode_proxy_enabled']))
         self._safe_set('tgl_file_mode_proxy', file_proxy_on, 'setChecked')
+        if hasattr(self, 'dropdown_file_proxy_threshold') and hasattr(self, '_file_proxy_thresh_key_to_label'):
+            fthr_k = str(_g('file_mode_proxy_threshold', config.DEFAULT_SETTINGS['file_mode_proxy_threshold']) or 'above_1080p').lower()
+            self.dropdown_file_proxy_threshold.setText(self._file_proxy_thresh_key_to_label.get(fthr_k, self._file_proxy_thresh_key_to_label['above_1080p']))
         if hasattr(self, 'dropdown_file_proxy_res') and hasattr(self, '_file_proxy_res_key_to_label'):
             fres_k = str(_g('file_mode_proxy_resolution', config.DEFAULT_SETTINGS['file_mode_proxy_resolution']) or '360p').lower()
             self.dropdown_file_proxy_res.setText(self._file_proxy_res_key_to_label.get(fres_k, self._file_proxy_res_key_to_label['360p']))
@@ -5962,6 +5999,7 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                 'resolve_proxy_resolution': f"{self.txt('tab_davinci')}: {self.txt('lbl_resolve_proxy_resolution')}",
                 'resolve_proxy_codec': f"{self.txt('tab_davinci')}: {self.txt('lbl_resolve_proxy_codec')}",
                 'file_mode_proxy_enabled': f"{self.txt('tab_general')}: {self.txt('lbl_file_mode_proxy_enabled')}",
+                'file_mode_proxy_threshold': f"{self.txt('tab_general')}: {self.txt('lbl_file_mode_proxy_threshold')}",
                 'file_mode_proxy_resolution': f"{self.txt('tab_general')}: {self.txt('lbl_file_mode_proxy_resolution')}",
                 'custom_markers': f"{self.txt('tab_custom_markers')}: {self.txt('sec_dav_markers')}",
 

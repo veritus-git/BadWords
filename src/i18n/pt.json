@@ -724,8 +724,14 @@
   "btn_enable_file_proxy_res": "Ativar proxy ({res})",
   "btn_hide": "Ocultar",
   "sec_local_proxy": "Proxy de pre-visualizacao de arquivos locais",
-  "lbl_file_mode_proxy_enabled": "Renderizar proxy para arquivos >1080p",
-  "tt_file_mode_proxy_enabled": "Videos <=1080p sempre reproduzem diretamente. Ative para converter videos locais >1080p (2K/4K) em um proxy leve (pode ficar desativado em PCs rapidos).",
+  "lbl_file_mode_proxy_enabled": "Renderizar proxy de arquivos locais",
+  "tt_file_mode_proxy_enabled": "Converte vídeos locais compatíveis em um proxy leve para reprodução mais fluida (deixe desativado em PCs rápidos para reproduzir os originais diretamente).",
   "lbl_file_mode_proxy_resolution": "Resolucao do proxy local",
-  "tt_file_mode_proxy_resolution": "Resolucao de destino para proxys de video locais >1080p (360p recomendado pela velocidade e economia de disco)."
+  "tt_file_mode_proxy_resolution": "Resolução de destino para proxies de prévia de vídeos locais (360p recomendado para geração mais rápida e menor uso de disco).",
+  "lbl_file_mode_proxy_threshold": "Gerar proxy para",
+  "tt_file_mode_proxy_threshold": "Escolha a resolução mínima de vídeo que ativa a geração automática de proxy local (evita recodificar clipes leves de 480p/720p, a menos que Todos os vídeos esteja selecionado).",
+  "opt_file_proxy_thresh_all": "Todos os vídeos",
+  "opt_file_proxy_thresh_720p": "Acima de 720p (1080p+)",
+  "opt_file_proxy_thresh_1080p": "Acima de 1080p (1440p / 4K+)",
+  "opt_file_proxy_thresh_1440p": "Acima de 1440p (4K+)"
 }

@@ -1231,7 +1231,7 @@ class ResolveHandler:
                 return False
         return True
 
-    PROXY_POLL_INTERVAL_SECONDS = 0.70
+    PROXY_POLL_INTERVAL_SECONDS = 0.25
 
     @staticmethod
     def _sleep_interruptible(seconds: float, is_cancelled_cb=None) -> bool:
@@ -1356,6 +1356,7 @@ class ResolveHandler:
                     deadline = time.time() + 600.0
                     ready_idle_since = None
                     last_pct = -1
+                    last_emitted_pct = -1
                     last_progress_ts = time.time()
                     should_retry_next_codec = False
 
@@ -1381,7 +1382,8 @@ class ResolveHandler:
                         if pct > last_pct:
                             last_pct = pct
                             last_progress_ts = time.time()
-                        if progress_callback and "progress" in poll_res:
+                        if progress_callback and "progress" in poll_res and pct != last_emitted_pct:
+                            last_emitted_pct = pct
                             try:
                                 progress_callback(pct)
                             except Exception:
@@ -1674,6 +1676,7 @@ class ResolveHandler:
                     deadline = time.time() + 600.0
                     ready_idle_since = None
                     last_pct = -1
+                    last_emitted_pct = -1
                     last_progress_ts = time.time()
                     runtime_failed = False
 
@@ -1692,7 +1695,8 @@ class ResolveHandler:
                         if pct > last_pct:
                             last_pct = pct
                             last_progress_ts = time.time()
-                        if progress_callback and isinstance(status, dict) and "CompletionPercentage" in status:
+                        if progress_callback and isinstance(status, dict) and "CompletionPercentage" in status and pct != last_emitted_pct:
+                            last_emitted_pct = pct
                             try:
                                 progress_callback(pct)
                             except Exception:

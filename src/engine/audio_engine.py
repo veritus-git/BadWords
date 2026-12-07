@@ -700,6 +700,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
                     text=True,
+                    bufsize=1,
                     encoding='utf-8',
                     errors='replace',
                     **sp_kwargs,
@@ -707,7 +708,10 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 cancelled = False
                 try:
                     if proc.stdout is not None:
-                        for raw_line in proc.stdout:
+                        # Line-buffered readline() avoids Python's 8 KB block buffer so FFmpeg
+                        # `-progress pipe:1` updates stream smoothly every ~0.25-0.5s instead of 10s jumps.
+                        line_iter = iter(proc.stdout.readline, "") if hasattr(proc.stdout, "readline") else proc.stdout
+                        for raw_line in line_iter:
                             if is_cancelled_cb and is_cancelled_cb():
                                 cancelled = True
                                 break

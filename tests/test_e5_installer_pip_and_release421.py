@@ -114,13 +114,14 @@ class TestStageE5InstallerPipLogsAndRelease421(unittest.TestCase):
         self.assertIn("infer={{timing_acc['infer']:.1f}}s", asr_src)
         self.assertIn("align={{timing_acc['align']:.1f}}s", asr_src)
 
-    def test_05_version_421_consistency_static_crt_and_clean_ps1(self):
+    def test_05_release_version_consistency_static_crt_and_clean_ps1(self):
         from config import app_constants
 
-        self.assertEqual(app_constants._DEFAULT_VERSION, "4.2.1")
+        ver = str(app_constants._DEFAULT_VERSION or "").strip()
+        self.assertRegex(ver, r"^\d+\.\d+\.\d+")
 
         cargo_toml = self._read_text("installer/Cargo.toml")
-        self.assertIn('version = "4.2.1"', cargo_toml)
+        self.assertIn(f'version = "{ver}"', cargo_toml)
 
         rn = json.loads(self._read_text("src/config/release_notes.json"))
         self.assertIsInstance(rn.get("changes"), list)
@@ -130,7 +131,7 @@ class TestStageE5InstallerPipLogsAndRelease421(unittest.TestCase):
             self.assertNotIn("\u2013", line)
 
         changelog = self._read_text("CHANGELOG.md")
-        self.assertIn("## [4.2.1]", changelog)
+        self.assertIn(f"## [{ver}]", changelog)
         self.assertNotIn("\u2014", changelog.split("## [4.2.0]")[0])
         self.assertNotIn("\u2013", changelog.split("## [4.2.0]")[0])
 

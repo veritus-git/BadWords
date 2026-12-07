@@ -369,18 +369,6 @@ class TestMacosBridgeSearchFixes(unittest.TestCase):
         self.assertNotIn("isinstance(win, QMainWindow)", tb_src)
         self.assertIn("getattr(win, '_is_popup', False)", tb_src)
 
-        # Version parity across app_constants.py and installer/Cargo.toml
-        with open(os.path.join(_REPO_ROOT, "src", "config", "app_constants.py"), "r", encoding="utf-8") as f:
-            ac_src = f.read()
-        with open(os.path.join(_REPO_ROOT, "installer", "Cargo.toml"), "r", encoding="utf-8") as f:
-            cargo_src = f.read()
-        import re
-        m_py = re.search(r'^_DEFAULT_VERSION\s*=\s*"([^"]+)"', ac_src, re.MULTILINE)
-        m_rs = re.search(r'^version\s*=\s*"([^"]+)"', cargo_src, re.MULTILINE)
-        self.assertIsNotNone(m_py)
-        self.assertIsNotNone(m_rs)
-        self.assertEqual(m_py.group(1), m_rs.group(1))
-
 
 if __name__ == "__main__":
     unittest.main()

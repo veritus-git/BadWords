@@ -17,7 +17,7 @@ import platform
 # APPLICATION INFO
 # ==========================================
 APP_NAME = "BadWords"
-_DEFAULT_VERSION = "4.2.1"
+_DEFAULT_VERSION = "4.2.2"
 
 def _detect_version() -> str:
     # 1. Stamped version file (created by installer, updater, or CI build)
@@ -70,7 +70,7 @@ def _detect_version() -> str:
     return _DEFAULT_VERSION
 
 VERSION = _detect_version()
-SUPPORT_WEBHOOK_URL = "http://frog02.mikr.us:41385/"
+SUPPORT_WEBHOOK_URL = "http://frog02.frogvps.dev:41385/"
 POSTHOG_API_KEY = "phc_mNTg2LuyNaVX8AG7vW63JZKCXr2PLVGGHHT7jNv3BdKR"
 POSTHOG_HOST = "https://eu.i.posthog.com"
 

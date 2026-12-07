@@ -724,8 +724,14 @@
   "btn_enable_file_proxy_res": "Proxy inschakelen ({res})",
   "btn_hide": "Verbergen",
   "sec_local_proxy": "Voorbeeld-proxy voor lokale bestanden",
-  "lbl_file_mode_proxy_enabled": "Proxy renderen voor bestanden >1080p",
-  "tt_file_mode_proxy_enabled": "Video's <=1080p spelen altijd direct af. Schakel dit in om lokale >1080p (2K/4K) video's om te zetten naar een lichte proxy (kan uit blijven op snelle pc's).",
+  "lbl_file_mode_proxy_enabled": "Proxy voor lokale bestanden renderen",
+  "tt_file_mode_proxy_enabled": "Zet geselecteerde lokale video's om in een lichte voorbeeldproxy voor vloeiender afspelen en scrubben (laat uit op snelle pc's om originelen direct af te spelen).",
   "lbl_file_mode_proxy_resolution": "Resolutie lokale proxy",
-  "tt_file_mode_proxy_resolution": "Doelresolutie voor lokale >1080p video-proxy's (360p aanbevolen voor hoogste snelheid en minimaal schijfgebruik)."
+  "tt_file_mode_proxy_resolution": "Doelresolutie voor lokale video-voorbeeldproxies (360p aanbevolen voor de hoogste snelheid en minimaal schijfgebruik).",
+  "lbl_file_mode_proxy_threshold": "Proxy genereren voor",
+  "tt_file_mode_proxy_threshold": "Kies vanaf welke videoresolutie automatisch een lokale proxy wordt gemaakt (voorkomt onnodig hercoderen van lichte 480p/720p-clips, tenzij Alle video's is gekozen).",
+  "opt_file_proxy_thresh_all": "Alle video's",
+  "opt_file_proxy_thresh_720p": "Boven 720p (1080p+)",
+  "opt_file_proxy_thresh_1080p": "Boven 1080p (1440p / 4K+)",
+  "opt_file_proxy_thresh_1440p": "Boven 1440p (4K+)"
 }

@@ -99,9 +99,11 @@ class TestStageE4ProxyProgressSplitSettingsAndCleanup(unittest.TestCase):
         self.assertEqual(config.DEFAULT_SETTINGS["resolve_proxy_resolution"], "360p")
         self.assertEqual(config.DEFAULT_SETTINGS["resolve_proxy_codec"], "auto")
         self.assertFalse(config.DEFAULT_SETTINGS["file_mode_proxy_enabled"])
+        self.assertEqual(config.DEFAULT_SETTINGS["file_mode_proxy_threshold"], "above_1080p")
         self.assertEqual(config.DEFAULT_SETTINGS["file_mode_proxy_resolution"], "360p")
         self.assertEqual(ResolveHandler._resolve_proxy_dimensions("360p"), (640, 360))
-        self.assertGreaterEqual(ResolveHandler.PROXY_POLL_INTERVAL_SECONDS, 0.65)
+        self.assertGreaterEqual(ResolveHandler.PROXY_POLL_INTERVAL_SECONDS, 0.15)
+        self.assertLessEqual(ResolveHandler.PROXY_POLL_INTERVAL_SECONDS, 0.45)
 
     def test_02_multiclip_monotonic_progress_and_cancel_cleanup(self):
         from engine.audio_engine import AudioEngine
@@ -306,8 +308,8 @@ class TestStageE4ProxyProgressSplitSettingsAndCleanup(unittest.TestCase):
             out = rh.render_timeline_video_proxy("Timeline 1", "/tmp", "uid1", progress_callback=lambda _p: None)
 
         self.assertEqual(out, "/tmp/fake_proxy.mp4")
-        # Each 0.70s sleep should total >= 0.65s per poll
-        self.assertGreaterEqual(sum(sleeps), 1.3)
+        # Each 0.25s poll sleep should total >= 0.45s across 2 polls (fast updates without busy-spinning)
+        self.assertGreaterEqual(sum(sleeps), 0.45)
 
         # Native cancel deletes only job_id via DeleteRenderJob, never DeleteAllRenderJobs
         rh.backend = "native"
@@ -419,29 +421,8 @@ class TestStageE4ProxyProgressSplitSettingsAndCleanup(unittest.TestCase):
             dlg.deleteLater()
             self.app.processEvents()
 
-    def test_07_i18n_11_locales_parity_and_no_long_dash_and_render_e4_pngs(self):
-        files = sorted(glob.glob(os.path.join(REPO_ROOT, "src", "i18n", "*.json")))
-        self.assertEqual(len(files), 11)
-        with open(os.path.join(REPO_ROOT, "src", "i18n", "en.json"), encoding="utf-8") as f_en:
-            en = json.load(f_en)
-        e4_keys = [
-            "msg_proxy_initializing", "msg_proxy_cancelled", "btn_retry_proxy_render",
-            "msg_file_proxy_4k_hint", "btn_enable_file_proxy_res", "btn_hide",
-            "sec_local_proxy", "lbl_file_mode_proxy_enabled", "tt_file_mode_proxy_enabled",
-            "lbl_file_mode_proxy_resolution", "tt_file_mode_proxy_resolution",
-            "tt_resolve_render_timeline_proxy", "tt_resolve_proxy_resolution",
-        ]
-        for fp in files:
-            with open(fp, encoding="utf-8") as f_loc:
-                d = json.load(f_loc)
-            self.assertEqual(set(d.keys()), set(en.keys()), f"Key parity mismatch in {fp}")
-            for k in e4_keys:
-                val = str(d.get(k, ""))
-                self.assertTrue(val.strip(), f"Empty {k} in {fp}")
-                self.assertNotIn("\u2014", val)
-                self.assertNotIn("\u2013", val)
-
-        # Render the 4 English UI PNGs into tests/artifacts/ for visual inspection
+    def test_07_render_e4_proxy_preview_and_settings_pngs(self):
+        # Render the 4 English UI PNGs into tests/artifacts/ for visual inspection (i18n parity covered in test_point4)
         art_dir = os.path.join(REPO_ROOT, "tests", "artifacts")
         os.makedirs(art_dir, exist_ok=True)
 

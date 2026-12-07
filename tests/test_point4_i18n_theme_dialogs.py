@@ -121,23 +121,37 @@ class TestPoint4I18nThemeDialogs(unittest.TestCase):
         en = json.load(open(os.path.join(config.ROOT_DIR if hasattr(config, "ROOT_DIR") else os.path.dirname(os.path.dirname(__file__)), "src", "i18n", "en.json"), encoding="utf-8"))
         en_keys = set(en.keys())
         i18n_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "src", "i18n")
+        import re as _re
+        ph_re = _re.compile(r"\{[a-zA-Z0-9_]+\}")
 
-        for path in sorted(glob.glob(os.path.join(i18n_dir, "*.json"))):
+        locale_files = sorted(glob.glob(os.path.join(i18n_dir, "*.json")))
+        self.assertEqual(len(locale_files), 11, "Expected exactly 11 locale files")
+        for path in locale_files:
+            bn = os.path.basename(path)
             data = json.load(open(path, encoding="utf-8"))
-            self.assertEqual(set(data.keys()), en_keys, f"Key mismatch in {os.path.basename(path)}")
+            self.assertEqual(set(data.keys()), en_keys, f"Key mismatch in {bn}")
+            self.assertFalse(data["lbl_add_custom_marker"].endswith(("...", "…")), f"Trailing ellipsis in {bn}")
+            self.assertIn("{size}", data["status_model_needs_download"], f"Missing {{size}} in {bn}")
+            for req_tr in ("lbl_audio_output_device", "opt_audio_device_auto", "tt_audio_output_device"):
+                if bn != "en.json":
+                    self.assertNotEqual(data[req_tr], en[req_tr], f"Untranslated {bn}.{req_tr}")
             for k, v in data.items():
                 self.assertIsInstance(v, str)
                 self.assertTrue(v.strip(), f"Empty translation {path}:{k}")
                 self.assertNotIn("\u2013", v, f"En-dash found in {path}:{k}")
                 self.assertNotIn("\u2014", v, f"Em-dash found in {path}:{k}")
                 self.assertNotIn("3.0", v, f"Obsolete BadWords 3.0 in {path}:{k}")
+                self.assertEqual(set(ph_re.findall(v)), set(ph_re.findall(en[k])), f"Placeholders differ in {bn}:{k}")
                 for g in "🛈🔍⏳⌛✔✓✕🚀💡🔥":
                     self.assertNotIn(g, v, f"UI emoji {g!r} found in {path}:{k}")
 
-        # ZH must have real Chinese translations for updated core keys
+        # ZH & IT must have real translations for updated core keys
         zh = json.load(open(os.path.join(i18n_dir, "zh.json"), encoding="utf-8"))
+        it = json.load(open(os.path.join(i18n_dir, "it.json"), encoding="utf-8"))
         self.assertNotEqual(zh["v4_mig_heading"], en["v4_mig_heading"])
         self.assertNotEqual(zh["msg_settings_export_ok"], en["msg_settings_export_ok"])
+        self.assertNotEqual(zh["src_local_file"], "File")
+        self.assertNotEqual(it["src_local_file"], "File")
 
         # Fallback to English on empty string or missing key
         self.assertEqual(_txt("en", "btn_ok", "Fallback"), en["btn_ok"])

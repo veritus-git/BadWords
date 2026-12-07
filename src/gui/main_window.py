@@ -5421,6 +5421,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         clips_info = getattr(self.engine, "current_clips_info", None) or []
         prefs = self.engine.load_preferences() if hasattr(self.engine, 'load_preferences') else {}
         file_proxy_enabled = bool(prefs.get("file_mode_proxy_enabled", config.DEFAULT_SETTINGS["file_mode_proxy_enabled"])) or bool(force_enable)
+        file_proxy_threshold = str(prefs.get("file_mode_proxy_threshold", config.DEFAULT_SETTINGS["file_mode_proxy_threshold"]) or "above_1080p").lower()
         file_proxy_res = str(prefs.get("file_mode_proxy_resolution", config.DEFAULT_SETTINGS["file_mode_proxy_resolution"]) or "360p").lower()
         target_height = self._parse_proxy_height(file_proxy_res)
 
@@ -5433,13 +5434,16 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 except Exception:
                     first_vid_height = 0
                 break
-        is_single_highres = (len(video_files) == 1 and first_vid_height > 1080)
+        meets_threshold = bool(
+            len(video_files) == 1
+            and (bool(force_enable) or config.video_meets_proxy_threshold(first_vid_height, file_proxy_threshold))
+        )
 
         if not is_multi_video:
-            if not is_single_highres or not file_proxy_enabled:
+            if not meets_threshold or not file_proxy_enabled:
                 return
 
-        allow_single = bool(is_single_highres)
+        allow_single = bool(meets_threshold)
         self._proxy_render_cancelled = False
         self._last_proxy_retry_ctx = {
             "kind": "file",

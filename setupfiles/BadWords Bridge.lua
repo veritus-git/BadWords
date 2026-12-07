@@ -2007,6 +2007,64 @@ handlers.AssembleNestedTimeline = function(req)
     }
 end
 
+local function get_timeline_uid(tl)
+    if not tl then return "" end
+    local ok, uid = pcall(function() return tl:GetUniqueId() end)
+    if ok and uid and tostring(uid) ~= "" then return tostring(uid) end
+    return ""
+end
+
+local function is_same_timeline(a, b)
+    if not a or not b then return false end
+    if a == b then return true end
+    local ua = get_timeline_uid(a)
+    local ub = get_timeline_uid(b)
+    if ua ~= "" and ub ~= "" then return ua == ub end
+    return false
+end
+
+local function delete_uncolored_duplicate_timelines(proj, mp, keep_tl, target_name)
+    if not proj or not mp or not target_name or target_name == "" then return end
+    pcall(function()
+        local total_tls = proj:GetTimelineCount() or 0
+        local matching = {}
+        for i = 1, total_tls do
+            local t = proj:GetTimelineByIndex(i)
+            if t and t:GetName() == target_name then
+                table.insert(matching, t)
+            end
+        end
+        if #matching <= 1 then return end
+        local remaining = #matching
+        for i = #matching, 1, -1 do
+            if remaining <= 1 then break end
+            local t = matching[i]
+            if not is_same_timeline(t, keep_tl) then
+                local has_colors = false
+                for _, tt in ipairs({"video", "audio"}) do
+                    local tc = t:GetTrackCount(tt) or 0
+                    for tr = 1, tc do
+                        local items = t:GetItemListInTrack(tt, tr) or {}
+                        for _, it in ipairs(items) do
+                            local c = it:GetClipColor()
+                            if c and c ~= "" and c ~= "None" and c ~= "null" then
+                                has_colors = true
+                                break
+                            end
+                        end
+                        if has_colors then break end
+                    end
+                    if has_colors then break end
+                end
+                if not has_colors then
+                    pcall(function() mp:DeleteTimelines({ t }) end)
+                    remaining = remaining - 1
+                end
+            end
+        end
+    end)
+end
+
 local function do_import_timeline_file(file_path, timeline_name)
     if not res_app then return { error = "Resolve API object not available" } end
     local pm = res_app:GetProjectManager()
@@ -2118,34 +2176,8 @@ local function do_import_timeline_file(file_path, timeline_name)
         -- Set imported timeline as current active timeline
         pcall(function() proj:SetCurrentTimeline(imported) end)
 
-        -- Clean up any uncolored duplicate timeline with the exact same name
-        pcall(function()
-            local total_tls = proj:GetTimelineCount() or 0
-            for i = total_tls, 1, -1 do
-                local t = proj:GetTimelineByIndex(i)
-                if t and t ~= imported and t:GetName() == imported_name then
-                    local has_colors = false
-                    for _, tt in ipairs({"video", "audio"}) do
-                        local tc = t:GetTrackCount(tt) or 0
-                        for tr = 1, tc do
-                            local items = t:GetItemListInTrack(tt, tr) or {}
-                            for _, it in ipairs(items) do
-                                local c = it:GetClipColor()
-                                if c and c ~= "" and c ~= "None" and c ~= "null" then
-                                    has_colors = true
-                                    break
-                                end
-                            end
-                            if has_colors then break end
-                        end
-                        if has_colors then break end
-                    end
-                    if not has_colors then
-                        pcall(function() mp:DeleteTimelines({ t }) end)
-                    end
-                end
-            end
-        end)
+        -- Clean up any uncolored duplicate timeline with the exact same name (never deleting imported)
+        delete_uncolored_duplicate_timelines(proj, mp, imported, imported_name)
 
         -- Move imported timeline into BadWords folder
         pcall(function()
@@ -2381,35 +2413,10 @@ handlers.ReapplyClipColors = function(req)
         end
     end
 
-    -- Clean up any uncolored duplicate timeline with the same name
+    -- Clean up any uncolored duplicate timeline with the same name (never deleting active tl)
     if req and req.timeline_name and req.timeline_name ~= "" then
-        pcall(function()
-            local total_tls = proj:GetTimelineCount() or 0
-            for i = total_tls, 1, -1 do
-                local t = proj:GetTimelineByIndex(i)
-                if t and t ~= tl and t:GetName() == req.timeline_name then
-                    local has_colors = false
-                    for _, tt in ipairs({"video", "audio"}) do
-                        local tc = t:GetTrackCount(tt) or 0
-                        for tr = 1, tc do
-                            local items = t:GetItemListInTrack(tt, tr) or {}
-                            for _, it in ipairs(items) do
-                                local c = it:GetClipColor()
-                                if c and c ~= "" and c ~= "None" and c ~= "null" then
-                                    has_colors = true
-                                    break
-                                end
-                            end
-                            if has_colors then break end
-                        end
-                        if has_colors then break end
-                    end
-                    if not has_colors then
-                        pcall(function() mp:DeleteTimelines({ t }) end)
-                    end
-                end
-            end
-        end)
+        local mp = proj:GetMediaPool()
+        delete_uncolored_duplicate_timelines(proj, mp, tl, req.timeline_name)
     end
 
     return { ok = true, applied = applied_count }

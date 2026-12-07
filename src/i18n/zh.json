@@ -724,8 +724,14 @@
   "btn_enable_file_proxy_res": "启用代理 ({res})",
   "btn_hide": "隐藏",
   "sec_local_proxy": "本地文件代理预览",
-  "lbl_file_mode_proxy_enabled": "为 >1080p 本地文件渲染代理",
-  "tt_file_mode_proxy_enabled": "<=1080p 视频始终直接播放。开启后可将 >1080p (2K/4K) 本地视频转为轻量代理（高配电脑可保持关闭）。",
+  "lbl_file_mode_proxy_enabled": "渲染本地文件代理",
+  "tt_file_mode_proxy_enabled": "将符合条件的本地视频转换为轻量预览代理，使拖动和播放更流畅 (高性能电脑可保持关闭以直接播放原视频)。",
   "lbl_file_mode_proxy_resolution": "本地代理分辨率",
-  "tt_file_mode_proxy_resolution": "本地 >1080p 视频代理的目标分辨率（推荐 360p，生成最快且占用空间最少）。"
+  "tt_file_mode_proxy_resolution": "本地视频预览代理的目标分辨率 (推荐 360p，生成最快且占用空间最小)。",
+  "lbl_file_mode_proxy_threshold": "生成代理的视频范围",
+  "tt_file_mode_proxy_threshold": "选择触发自动生成本地代理的最低视频分辨率 (除选择所有视频外，可避免对轻量的 480p/720p 视频重复转码)。",
+  "opt_file_proxy_thresh_all": "所有视频",
+  "opt_file_proxy_thresh_720p": "高于 720p (1080p+)",
+  "opt_file_proxy_thresh_1080p": "高于 1080p (1440p / 4K+)",
+  "opt_file_proxy_thresh_1440p": "高于 1440p (4K+)"
 }

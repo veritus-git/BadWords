@@ -39,6 +39,7 @@ class _VideoCanvasWidget(QWidget):
         self.setAttribute(Qt.WA_OpaquePaintEvent, True)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self._frame_image: Optional[QImage] = None
+        self._accept_next_hidden_frame: bool = False
         self._sink: Optional[QVideoSink] = None
         try:
             self._sink = QVideoSink(self)
@@ -57,15 +58,21 @@ class _VideoCanvasWidget(QWidget):
             self._frame_image = None
             self.update()
 
+    def prime_next_frame(self) -> None:
+        """Allows capturing a single initial frame even if visibility settles milliseconds later."""
+        self._accept_next_hidden_frame = True
+
     def _on_frame_changed(self, frame) -> None:
         try:
             if not self.isVisible():
-                return
+                if not self._accept_next_hidden_frame:
+                    return
             if frame is None or not frame.isValid():
                 return
             img = frame.toImage()
             if not img.isNull():
                 self._frame_image = img
+                self._accept_next_hidden_frame = False
                 self.update()
         except Exception:
             pass
@@ -158,83 +165,110 @@ class VideoLoadingWidget(QWidget):
         self.setStyleSheet("background: transparent; border: none;")
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(config.S(14), config.S(10), config.S(14), config.S(10))
-        outer.setSpacing(config.S(6))
+        outer.setContentsMargins(config.S(12), config.S(8), config.S(12), config.S(8))
+        outer.setSpacing(0)
         outer.setAlignment(Qt.AlignCenter)
 
-        # Row 1: Spinner + Status text (+ % when rendering)
+        # Compact elevated BadWords-styled status card inside the #0c0c0c video monitor
+        self._card = QFrame(self)
+        self._card.setObjectName("ProxyStatusCard")
+        self._card.setMinimumWidth(config.S(184))
+        self._card.setMaximumWidth(config.S(276))
+        self._card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+        self._card.setStyleSheet(
+            f"QFrame#ProxyStatusCard {{ "
+            f"background-color: #141414; "
+            f"border: 1px solid #262626; "
+            f"border-radius: {config.S(8)}px; "
+            f"}}"
+        )
+        card_lay = QVBoxLayout(self._card)
+        card_lay.setContentsMargins(config.S(14), config.S(11), config.S(14), config.S(11))
+        card_lay.setSpacing(config.S(8))
+
+        # Row 1: Spinner + Status text + right-aligned tabular % badge
         row_top = QHBoxLayout()
         row_top.setContentsMargins(0, 0, 0, 0)
-        row_top.setSpacing(config.S(6))
-        row_top.setAlignment(Qt.AlignCenter)
+        row_top.setSpacing(config.S(7))
 
-        self._spinner = _VectorSpinner(self)
+        self._spinner = _VectorSpinner(self._card)
         row_top.addWidget(self._spinner, 0, Qt.AlignVCenter)
 
-        self.lbl_status = QLabel(self)
-        self.lbl_status.setAlignment(Qt.AlignCenter)
+        self.lbl_status = QLabel(self._card)
+        self.lbl_status.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self.lbl_status.setWordWrap(True)
         self.lbl_status.setStyleSheet(
-            f"color: #b5b5b5; font-family: '{config.UI_FONT_NAME}'; "
-            f"font-size: {config.FS_PX(8.5)}px; background: transparent; border: none;"
+            f"color: #d8d8d8; font-family: '{config.UI_FONT_NAME}'; font-weight: 500; "
+            f"font-size: {config.FS_PX(8.4)}px; background: transparent; border: none;"
         )
-        row_top.addWidget(self.lbl_status, 0, Qt.AlignVCenter)
+        row_top.addWidget(self.lbl_status, 1, Qt.AlignVCenter)
 
-        self.lbl_pct = QLabel("0%", self)
+        self.lbl_pct = QLabel("0%", self._card)
         self.lbl_pct.setAlignment(Qt.AlignCenter)
         self.lbl_pct.setStyleSheet(
-            f"color: #23a559; font-family: '{config.UI_FONT_NAME}'; font-weight: 600; "
-            f"font-size: {config.FS_PX(8.5)}px; background: transparent; border: none;"
+            f"color: #36d27a; background-color: rgba(35, 165, 89, 0.14); "
+            f"border: 1px solid rgba(35, 165, 89, 0.34); "
+            f"border-radius: {config.S(4)}px; padding: {config.S(1)}px {config.S(6)}px; "
+            f"font-family: '{config.UI_FONT_NAME}'; font-weight: 700; "
+            f"font-size: {config.FS_PX(8.0)}px;"
         )
         self.lbl_pct.hide()
         row_top.addWidget(self.lbl_pct, 0, Qt.AlignVCenter)
-        outer.addLayout(row_top)
+        card_lay.addLayout(row_top)
 
-        # Row 2: Single continuous 0-100% progress bar
-        self.progress_bar = QProgressBar(self)
+        # Row 2: Full-width sleek rounded 0-100% progress track with emerald gradient chunk
+        self.progress_bar = QProgressBar(self._card)
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
         self.progress_bar.setTextVisible(False)
-        self.progress_bar.setFixedHeight(max(4, config.S(5)))
-        self.progress_bar.setMinimumWidth(config.S(110))
-        self.progress_bar.setMaximumWidth(config.S(210))
+        self.progress_bar.setFixedHeight(max(5, config.S(6)))
+        self.progress_bar.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.progress_bar.setStyleSheet(
-            f"QProgressBar {{ background-color: #1f1f1f; border: 1px solid #2b2b2b; border-radius: {config.S(2)}px; }}"
-            f"QProgressBar::chunk {{ background-color: #23a559; border-radius: {config.S(2)}px; }}"
+            f"QProgressBar {{ "
+            f"background-color: #1f1f1f; border: 1px solid #2b2b2b; "
+            f"border-radius: {config.S(3)}px; "
+            f"}}"
+            f"QProgressBar::chunk {{ "
+            f"background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #1e9c50, stop:1 #2fd072); "
+            f"border-radius: {config.S(2)}px; "
+            f"}}"
         )
         self.progress_bar.hide()
-        outer.addWidget(self.progress_bar, 0, Qt.AlignHCenter)
+        card_lay.addWidget(self.progress_bar)
 
-        # Row 3: Cancel / Retry buttons
+        # Row 3: Refined Cancel / Retry pill buttons
         row_btn = QHBoxLayout()
         row_btn.setContentsMargins(0, config.S(2), 0, 0)
         row_btn.setSpacing(config.S(6))
         row_btn.setAlignment(Qt.AlignCenter)
 
-        self.btn_cancel = QPushButton(self._tr("btn_cancel", "Cancel"), self)
+        self.btn_cancel = QPushButton(self._tr("btn_cancel", "Cancel"), self._card)
         self.btn_cancel.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_cancel.setStyleSheet(
-            f"QPushButton {{ background-color: #1b1b1b; color: #cccccc; border: 1px solid #333333; "
-            f"border-radius: {config.S(4)}px; padding: {config.S(3)}px {config.S(10)}px; "
-            f"font-family: '{config.UI_FONT_NAME}'; font-size: {config.FS_PX(8.0)}px; }}"
-            f"QPushButton:hover {{ background-color: #262626; color: #ffffff; border-color: #4a4a4a; }}"
+            f"QPushButton {{ background-color: #1d1d1d; color: #bdbdbd; border: 1px solid #303030; "
+            f"border-radius: {config.S(5)}px; padding: {config.S(4)}px {config.S(14)}px; "
+            f"font-family: '{config.UI_FONT_NAME}'; font-size: {config.FS_PX(8.0)}px; font-weight: 500; }}"
+            f"QPushButton:hover {{ background-color: #272727; color: #f0f0f0; border-color: #454545; }}"
+            f"QPushButton:pressed {{ background-color: #181818; }}"
         )
         self.btn_cancel.clicked.connect(self.cancel_requested.emit)
         row_btn.addWidget(self.btn_cancel)
 
-        self.btn_retry = QPushButton(self._tr("btn_retry_proxy_render", "Retry render"), self)
+        self.btn_retry = QPushButton(self._tr("btn_retry_proxy_render", "Retry render"), self._card)
         self.btn_retry.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_retry.setStyleSheet(
-            f"QPushButton {{ background-color: #173a25; color: #36d27a; border: 1px solid #23a559; "
-            f"border-radius: {config.S(4)}px; padding: {config.S(3)}px {config.S(11)}px; "
-            f"font-family: '{config.UI_FONT_NAME}'; font-size: {config.FS_PX(8.0)}px; font-weight: 600; }}"
-            f"QPushButton:hover {{ background-color: #1f4f32; color: #ffffff; }}"
+            f"QPushButton {{ background-color: #23a559; color: #ffffff; border: 1px solid #2ab866; "
+            f"border-radius: {config.S(5)}px; padding: {config.S(4)}px {config.S(15)}px; "
+            f"font-family: '{config.UI_FONT_NAME}'; font-size: {config.FS_PX(8.1)}px; font-weight: 600; }}"
+            f"QPushButton:hover {{ background-color: #28b863; border-color: #36d27a; }}"
+            f"QPushButton:pressed {{ background-color: #1c8a4a; }}"
         )
         self.btn_retry.clicked.connect(self.retry_requested.emit)
         self.btn_retry.hide()
         row_btn.addWidget(self.btn_retry)
 
-        outer.addLayout(row_btn)
+        card_lay.addLayout(row_btn)
+        outer.addWidget(self._card, 0, Qt.AlignCenter)
 
     def _tr(self, key: str, default: str) -> str:
         try:
@@ -261,6 +295,7 @@ class VideoLoadingWidget(QWidget):
         self.retranslate_buttons()
         init_txt = str(text or "").strip() or self._tr("msg_proxy_initializing", "Initializing render...")
         self.set_text(init_txt)
+        self.lbl_status.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self._spinner.reset()
         self._spinner.show()
         self.progress_bar.setValue(0)
@@ -281,6 +316,7 @@ class VideoLoadingWidget(QWidget):
             self.set_text(text)
         elif not self._text or self._text == self._tr("msg_proxy_initializing", "Initializing render..."):
             self.set_text(self._tr("lbl_generating_preview", "Generating preview..."))
+        self.lbl_status.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self._spinner.show()
         self.progress_bar.setValue(clamped)
         self.progress_bar.show()
@@ -296,6 +332,7 @@ class VideoLoadingWidget(QWidget):
         self._state = "cancelled"
         if self._timer.isActive():
             self._timer.stop()
+        self.lbl_status.setAlignment(Qt.AlignCenter)
         self._spinner.hide()
         self.progress_bar.hide()
         self.lbl_pct.hide()
