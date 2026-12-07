@@ -1,6 +1,6 @@
 # BadWords Development State & Task Tracking
 
-> **Status**: `4.2.2` ready to tag (`4.2.1` shipped on GitHub, `raport/open/` empty, notes `#010`/`#016`/`#017`/`#018`/`#019` closed)
+> **Status**: `4.2.2` shipped on GitHub (`https://github.com/veritus-git/BadWords/releases/tag/4.2.2`, tag `4.2.2` pushed to all 3 remotes, `raport/open/` empty, notes `#010`/`#016`/`#017`/`#018`/`#019` closed)
 > **Last Updated**: 2026-12-07
 > **Active Environment**: Development Workspace (`.dev_workspace/`)
 > **History**: full milestone record (items 1-22), old detailed Sec. 0 bullets and the full per-module test matrix are archived in [`docs/archive/DEV_STATE_HISTORY_v4_1.md`](archive/DEV_STATE_HISTORY_v4_1.md).
