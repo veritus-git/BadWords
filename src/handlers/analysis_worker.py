@@ -184,18 +184,42 @@ class AnalysisWorker(QThread):
 class BackgroundProxyWorker(QThread):
     proxy_ready = Signal(str)
     proxy_failed = Signal(str)
+    proxy_cancelled = Signal()
+    progress = Signal(int)
 
-    def __init__(self, engine, clips_info, output_proxy_mp4: str, target_fps: float = 30.0, source_files: list = None):
+    def __init__(
+        self,
+        engine,
+        clips_info,
+        output_proxy_mp4: str,
+        target_fps: float = 30.0,
+        source_files: list = None,
+        target_height: int = 360,
+        allow_single_clip: bool = False,
+    ):
         super().__init__()
         self.engine = engine
         self.clips_info = clips_info
         self.output_proxy_mp4 = output_proxy_mp4
         self.target_fps = target_fps
         self.source_files = list(source_files or [])
+        self.target_height = int(target_height or 360)
+        self.allow_single_clip = bool(allow_single_clip)
         self._is_cancelled = False
 
     def cancel(self):
         self._is_cancelled = True
+
+    def _cleanup_partial_output(self):
+        import os
+        if self.output_proxy_mp4 and os.path.exists(self.output_proxy_mp4):
+            try:
+                os.remove(self.output_proxy_mp4)
+            except Exception:
+                pass
+        os_doc = getattr(self.engine, "os_doc", None)
+        if os_doc and hasattr(os_doc, "unregister_proxy_temp_path"):
+            os_doc.unregister_proxy_temp_path(self.output_proxy_mp4)
 
     def run(self):
         try:
@@ -207,26 +231,49 @@ class BackgroundProxyWorker(QThread):
                 if clips and clips[0].get("fps"):
                     self.target_fps = float(clips[0].get("fps") or self.target_fps)
             if self._is_cancelled:
+                self._cleanup_partial_output()
+                self.proxy_cancelled.emit()
                 return
+
+            os_doc = getattr(self.engine, "os_doc", None)
+            if os_doc and hasattr(os_doc, "register_proxy_temp_path"):
+                os_doc.register_proxy_temp_path(self.output_proxy_mp4)
+
+            def _on_progress(pct: int):
+                if not self._is_cancelled:
+                    self.progress.emit(int(pct))
+
             ok = self.engine.generate_preview_proxy(
                 clips,
                 self.output_proxy_mp4,
                 target_fps=self.target_fps,
-                is_cancelled_cb=lambda: self._is_cancelled
+                is_cancelled_cb=lambda: self._is_cancelled,
+                target_height=self.target_height,
+                allow_single_clip=self.allow_single_clip,
+                progress_callback=_on_progress,
             )
             if self._is_cancelled:
+                self._cleanup_partial_output()
+                self.proxy_cancelled.emit()
                 return
             if ok and os.path.isfile(self.output_proxy_mp4) and os.path.getsize(self.output_proxy_mp4) > 0:
                 self.proxy_ready.emit(self.output_proxy_mp4)
             else:
+                self._cleanup_partial_output()
                 self.proxy_failed.emit("Proxy generation returned False")
         except Exception as e:
-            self.proxy_failed.emit(str(e))
+            if self._is_cancelled:
+                self._cleanup_partial_output()
+                self.proxy_cancelled.emit()
+            else:
+                self._cleanup_partial_output()
+                self.proxy_failed.emit(str(e))
 
 
 class ResolveTimelineProxyWorker(QThread):
     proxy_ready = Signal(str)
     proxy_failed = Signal(str)
+    proxy_cancelled = Signal()
     progress = Signal(int)
 
     def __init__(self, engine, timeline_name: str, export_path: str, unique_id: str):
@@ -240,6 +287,20 @@ class ResolveTimelineProxyWorker(QThread):
     def cancel(self):
         self._is_cancelled = True
 
+    def _cleanup_partial_outputs(self):
+        import os
+        os_doc = getattr(self.engine, "os_doc", None)
+        for ext in (".mp4", ".mov", ".avi", ".mkv", ".mxf"):
+            for name in (self.unique_id, f"{self.unique_id}_muxed"):
+                cand = os.path.join(self.export_path, f"{name}{ext}")
+                if os.path.isfile(cand):
+                    try:
+                        os.remove(cand)
+                    except Exception:
+                        pass
+                if os_doc and hasattr(os_doc, "unregister_proxy_temp_path"):
+                    os_doc.unregister_proxy_temp_path(cand)
+
     def run(self):
         try:
             import os
@@ -252,13 +313,10 @@ class ResolveTimelineProxyWorker(QThread):
                 if not self._is_cancelled:
                     self.progress.emit(p)
 
-            for ext in (".mp4", ".mov", ".avi", ".mkv", ".mxf"):
-                stale_proxy = os.path.join(self.export_path, f"{self.unique_id}{ext}")
-                if os.path.isfile(stale_proxy):
-                    try:
-                        os.remove(stale_proxy)
-                    except Exception:
-                        pass
+            self._cleanup_partial_outputs()
+            if self._is_cancelled:
+                self.proxy_cancelled.emit()
+                return
 
             prefs = {}
             if hasattr(self.engine, 'load_preferences'):
@@ -266,9 +324,10 @@ class ResolveTimelineProxyWorker(QThread):
                     prefs = self.engine.load_preferences() or {}
                 except Exception:
                     prefs = {}
-            proxy_res = str(prefs.get("resolve_proxy_resolution", "720p") or "720p")
+            proxy_res = str(prefs.get("resolve_proxy_resolution", "360p") or "360p")
             proxy_codec = str(prefs.get("resolve_proxy_codec", "auto") or "auto")
 
+            os_doc = getattr(self.engine, "os_doc", None)
             res_path = handler.render_timeline_video_proxy(
                 self.timeline_name,
                 self.export_path,
@@ -280,22 +339,43 @@ class ResolveTimelineProxyWorker(QThread):
                 proxy_codec=proxy_codec,
             )
             if self._is_cancelled:
+                self._cleanup_partial_outputs()
+                self.proxy_cancelled.emit()
                 return
 
             if res_path and os.path.isfile(res_path) and os.path.getsize(res_path) > 0:
+                if os_doc and hasattr(os_doc, "register_proxy_temp_path"):
+                    os_doc.register_proxy_temp_path(res_path)
                 final_path = res_path
                 audio_wav = getattr(self.engine, 'current_analysis_audio_path', None) or getattr(self.engine, 'last_audio_path', None)
                 if audio_wav and os.path.isfile(audio_wav) and hasattr(self.engine, 'mux_audio_into_proxy'):
                     muxed = self.engine.mux_audio_into_proxy(res_path, audio_wav)
                     if isinstance(muxed, str) and os.path.isfile(muxed):
                         final_path = muxed
+                        if os_doc and hasattr(os_doc, "register_proxy_temp_path"):
+                            os_doc.register_proxy_temp_path(final_path)
+                        if os.path.abspath(final_path) != os.path.abspath(res_path):
+                            try:
+                                os.remove(res_path)
+                            except Exception:
+                                pass
+                            if os_doc and hasattr(os_doc, "unregister_proxy_temp_path"):
+                                os_doc.unregister_proxy_temp_path(res_path)
                 if self._is_cancelled:
+                    self._cleanup_partial_outputs()
+                    self.proxy_cancelled.emit()
                     return
                 self.proxy_ready.emit(final_path)
             else:
+                self._cleanup_partial_outputs()
                 self.proxy_failed.emit("Rendered proxy file not produced")
         except Exception as e:
-            self.proxy_failed.emit(str(e))
+            if self._is_cancelled:
+                self._cleanup_partial_outputs()
+                self.proxy_cancelled.emit()
+            else:
+                self._cleanup_partial_outputs()
+                self.proxy_failed.emit(str(e))
 
 
 

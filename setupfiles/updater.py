@@ -1759,12 +1759,10 @@ def main():
     venv_dir = os.path.join(install_dir, "venv")
     if os.name == "nt":
         venv_py = os.path.join(venv_dir, "Scripts", "python.exe")
-        venv_pip = os.path.join(venv_dir, "Scripts", "pip.exe")
     else:
         venv_py = os.path.join(venv_dir, "bin", "python3")
         if not os.path.isfile(venv_py):
             venv_py = os.path.join(venv_dir, "bin", "python")
-        venv_pip = os.path.join(venv_dir, "bin", "pip")
 
     is_apple_silicon = is_apple_silicon_host()
     has_nvidia_cuda = is_nvidia_cuda_capable()
@@ -1773,7 +1771,7 @@ def main():
     if os.name == "nt":
         ensure_windows_vc_redist(install_dir)
 
-    if os.path.isfile(venv_pip):
+    if os.path.isfile(venv_py):
         is_v4_to_v4 = (curr_tuple[0] >= 4 and target_tuple[0] >= 4)
         probe_before = (
             _probe_venv_imports(venv_py, include_nvidia=has_nvidia_cuda, include_faster_whisper=include_fw)
@@ -1784,13 +1782,13 @@ def main():
         pyside_spec = _pyside6_pkg_spec()
 
         info("Upgrading pip, setuptools & wheel...")
-        subprocess.run([venv_pip, "install", "--upgrade", "pip", "setuptools", "wheel", "--quiet"], capture_output=True, **_sp_hidden_kwargs())
+        subprocess.run([venv_py, "-m", "pip", "install", "--upgrade", "pip", "setuptools", "wheel", "--quiet"], capture_output=True, **_sp_hidden_kwargs())
 
         info("Checking for legacy PyTorch installation...")
-        torch_check = subprocess.run([venv_pip, "show", "torch"], capture_output=True, **_sp_hidden_kwargs())
+        torch_check = subprocess.run([venv_py, "-m", "pip", "show", "torch"], capture_output=True, **_sp_hidden_kwargs())
         if torch_check.returncode == 0:
             info("Uninstalling legacy PyTorch to save disk space...")
-            subprocess.run([venv_pip, "uninstall", "-y", "torch", "torchaudio"], capture_output=True, **_sp_hidden_kwargs())
+            subprocess.run([venv_py, "-m", "pip", "uninstall", "-y", "torch", "torchaudio"], capture_output=True, **_sp_hidden_kwargs())
 
         pkg_plan = _resolve_updater_packages(
             is_v4_to_v4,
@@ -1805,7 +1803,7 @@ def main():
         if remove_pkgs:
             info("No CUDA-capable NVIDIA GPU detected; removing legacy NVIDIA CUDA packages if present...")
             un = subprocess.run(
-                [venv_pip, "uninstall", "-y"] + remove_pkgs,
+                [venv_py, "-m", "pip", "uninstall", "-y"] + remove_pkgs,
                 capture_output=True, text=True, encoding="utf-8", errors="replace", **_sp_hidden_kwargs()
             )
             if un.returncode != 0 and un.stderr:
@@ -1817,7 +1815,7 @@ def main():
             info("PySide6 is already working in venv; skipping live PySide6 upgrade to prevent Windows DLL locks.")
 
         info(f"Checking/upgrading ASR v2 and core dependencies ({', '.join(upgrade_pkgs)})...")
-        r = subprocess.run([venv_pip, "install", "--upgrade"] + upgrade_pkgs,
+        r = subprocess.run([venv_py, "-m", "pip", "install", "--upgrade"] + upgrade_pkgs,
                            capture_output=True, text=True, encoding="utf-8", errors="replace", **_sp_hidden_kwargs())
         for line in r.stdout.splitlines():
             if "Requirement already" not in line:
@@ -1833,14 +1831,14 @@ def main():
         # Hardware acceleration packages (NVIDIA CUDA 12)
         if has_nvidia_cuda:
             info("NVIDIA CUDA-capable GPU detected. Installing/upgrading CUDA 12 packages...")
-            subprocess.run([venv_pip, "install", "--upgrade", "nvidia-cublas-cu12", "nvidia-cudnn-cu12"], capture_output=True, **_sp_hidden_kwargs())
+            subprocess.run([venv_py, "-m", "pip", "install", "--upgrade", "nvidia-cublas-cu12", "nvidia-cudnn-cu12"], capture_output=True, **_sp_hidden_kwargs())
             info("CUDA 12 acceleration libraries ready.")
 
         # Apple Silicon GPU engine (mlx-whisper), without PyTorch (only its model converter needs torch)
         if is_apple_silicon:
             info("Apple Silicon detected. Installing/upgrading the Apple GPU engine (MLX)...")
-            r1 = subprocess.run([venv_pip, "install", "--upgrade", "--no-deps", "mlx-whisper"], capture_output=True, **_sp_hidden_kwargs())
-            r2 = subprocess.run([venv_pip, "install", "--upgrade", "mlx", "numba", "scipy", "tiktoken",
+            r1 = subprocess.run([venv_py, "-m", "pip", "install", "--upgrade", "--no-deps", "mlx-whisper"], capture_output=True, **_sp_hidden_kwargs())
+            r2 = subprocess.run([venv_py, "-m", "pip", "install", "--upgrade", "mlx", "numba", "scipy", "tiktoken",
                                  "more-itertools", "tqdm", "huggingface_hub"], capture_output=True, **_sp_hidden_kwargs())
             if r1.returncode == 0 and r2.returncode == 0:
                 info("Apple GPU engine ready.")
@@ -1866,7 +1864,7 @@ def main():
                 qt_err = (qt_probe.stderr or qt_probe.stdout or "").lower()
                 if "symbol not found" in qt_err or "_os_sync_wait_on_address" in qt_err or "built for macos" in qt_err:
                     subprocess.run(
-                        [venv_pip, "uninstall", "-y", "PySide6", "PySide6-Essentials", "PySide6-Addons", "shiboken6"],
+                        [venv_py, "-m", "pip", "uninstall", "-y", "PySide6", "PySide6-Essentials", "PySide6-Addons", "shiboken6"],
                         capture_output=True, text=True, encoding="utf-8", errors="replace", **_sp_hidden_kwargs()
                     )
                     pyside_spec = "PySide6<6.10"
@@ -1877,7 +1875,7 @@ def main():
                 for p in failed_pkgs
             ]
             rep = subprocess.run(
-                [venv_pip, "install", "--upgrade", "--force-reinstall"] + pip_retry,
+                [venv_py, "-m", "pip", "install", "--upgrade", "--force-reinstall"] + pip_retry,
                 capture_output=True, text=True, encoding="utf-8", errors="replace", **_sp_hidden_kwargs()
             )
             if rep.returncode != 0:

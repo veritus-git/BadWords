@@ -3850,21 +3850,23 @@ def option_install_update(force_main=False, preset_path=None, title="── Stan
 
         if py_auto_installed:
             resolve_lines = (
-                "1. Python 3.12 was installed automatically in the background.\n"
-                "2. Restart DaVinci Resolve so it detects the new environment (a PC reboot may help if needed).\n"
-                "3. Open in Resolve via: Workspace -> Scripts -> BadWords"
+                "1. Standalone: Launch via Desktop shortcut / Start Menu (File Mode or DaVinci Studio).\n"
+                "2. Python 3.12 was installed automatically - restart DaVinci Resolve to detect it.\n"
+                "3. Resolve Studio/Free: Workspace -> Scripts -> BadWords\n"
+                "4. Resolve Free 21.1+: Workspace -> Scripts -> Comp -> BadWords Bridge"
             )
         else:
             resolve_lines = (
-                "1. Restart DaVinci Resolve if it was running during installation.\n"
-                "2. Open in Resolve via: Workspace -> Scripts -> BadWords"
+                "1. Standalone: Launch via Desktop shortcut / Start Menu (File Mode or DaVinci Studio).\n"
+                "2. Resolve Studio/Free: Workspace -> Scripts -> BadWords (restart Resolve if open)\n"
+                "3. Resolve Free 21.1+: Workspace -> Scripts -> Comp -> BadWords Bridge"
             )
 
         console.print(
             Padding(
                 Panel(
                     Text(resolve_lines, style="yellow"),
-                    title="[bold yellow]DaVinci Resolve Note[/bold yellow]",
+                    title="[bold yellow]How to launch BadWords[/bold yellow]",
                     title_align="left",
                     border_style="yellow",
                     padding=(0, 2),

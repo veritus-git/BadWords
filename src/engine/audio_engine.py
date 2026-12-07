@@ -212,7 +212,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                         "-show_entries", "format=duration:format_tags=time_reference,timecode:stream=index,codec_type,codec_name,width,height,r_frame_rate,channels,channel_layout,sample_rate:stream_tags=timecode",
                         "-of", "json", fp
                     ]
-                    res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding='utf-8', errors='replace', timeout=5, **sp_kwargs)
+                    res = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding='utf-8', errors='replace', timeout=5, **sp_kwargs)
                     if res.returncode == 0 and res.stdout.strip():
                         p_data = json.loads(res.stdout.strip())
                         fmt = p_data.get("format", {})
@@ -256,7 +256,8 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             if not probed_ok:
                 try:
                     res = subprocess.run(
-                        [ffmpeg_bin, "-i", fp],
+                        [ffmpeg_bin, "-nostdin", "-i", fp],
+                        stdin=subprocess.DEVNULL,
                         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                         text=True, encoding='utf-8', errors='replace', timeout=5, **sp_kwargs
                     )
@@ -435,7 +436,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
 
         if len(clips_info) == 1:
             cmd = [
-                self.ffmpeg_cmd, "-y",
+                self.ffmpeg_cmd, "-y", "-nostdin",
                 "-threads", "0",
                 "-i", clips_info[0]["path"],
                 "-vn", "-map", "0:a:0?",
@@ -445,7 +446,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             ]
             # INVARIANT: Always decode FFmpeg stderr as UTF-8 with replacement (#016 Windows cp1252 crash).
             try:
-                res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', **sp_kwargs)
+                res = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', **sp_kwargs)
             except OSError as e:
                 log_error(f"extract_and_concat_source_audio: cannot execute '{self.ffmpeg_cmd}': {e}")
                 return False
@@ -463,7 +464,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     callback_status(self.txt("status_extracting_audio", idx=idx+1, total=len(clips_info)))
                 part_path = os.path.join(temp_dir, f"tmp_part_{idx}_{os.getpid()}_{int(time.time())}.wav")
                 cmd = [
-                    self.ffmpeg_cmd, "-y",
+                    self.ffmpeg_cmd, "-y", "-nostdin",
                     "-threads", "0",
                     "-i", clip["path"],
                     "-vn", "-map", "0:a:0?",
@@ -472,7 +473,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     part_path
                 ]
                 # INVARIANT: Always decode FFmpeg stderr as UTF-8 with replacement (#016 Windows cp1252 crash).
-                res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', **sp_kwargs)
+                res = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', **sp_kwargs)
                 if res.returncode != 0 or not os.path.isfile(part_path) or os.path.getsize(part_path) == 0:
                     log_error(f"Failed to extract audio part for {clip['path']}")
                     return False
@@ -487,13 +488,13 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 callback_status(self.txt("status_combining_audio"))
 
             cmd_c = [
-                self.ffmpeg_cmd, "-y",
+                self.ffmpeg_cmd, "-y", "-nostdin",
                 "-f", "concat", "-safe", "0",
                 "-i", concat_txt,
                 "-c", "copy",
                 output_wav
             ]
-            res_c = subprocess.run(cmd_c, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', **sp_kwargs)
+            res_c = subprocess.run(cmd_c, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', **sp_kwargs)
             return res_c.returncode == 0 and os.path.isfile(output_wav) and os.path.getsize(output_wav) > 0
         finally:
             for pw in part_wavs:
@@ -512,13 +513,13 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
         # 1. Try NVIDIA NVENC
         try:
             test_cmd = [
-                self.ffmpeg_cmd, "-y",
+                self.ffmpeg_cmd, "-y", "-nostdin",
                 "-f", "lavfi", "-i", "testsrc=size=64x64:rate=30",
                 "-t", "0.1",
                 "-c:v", "h264_nvenc",
                 "-f", "null", "-"
             ]
-            r = subprocess.run(test_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **sp_kwargs)
+            r = subprocess.run(test_cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **sp_kwargs)
             if r.returncode == 0:
                 self._cached_video_encoder_args = ["-c:v", "h264_nvenc", "-preset", "p1", "-tune", "ll", "-rc", "constqp", "-qp", "32", "-g", "30"]
                 return list(self._cached_video_encoder_args)
@@ -529,13 +530,13 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
         if platform.system() == "Darwin":
             try:
                 test_cmd = [
-                    self.ffmpeg_cmd, "-y",
+                    self.ffmpeg_cmd, "-y", "-nostdin",
                     "-f", "lavfi", "-i", "testsrc=size=64x64:rate=30",
                     "-t", "0.1",
                     "-c:v", "h264_videotoolbox",
                     "-f", "null", "-"
                 ]
-                r = subprocess.run(test_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **sp_kwargs)
+                r = subprocess.run(test_cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **sp_kwargs)
                 if r.returncode == 0:
                     self._cached_video_encoder_args = ["-c:v", "h264_videotoolbox", "-b:v", "1200k", "-g", "30"]
                     return list(self._cached_video_encoder_args)
@@ -545,13 +546,13 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
         # 3. Try Intel QSV
         try:
             test_cmd = [
-                self.ffmpeg_cmd, "-y",
+                self.ffmpeg_cmd, "-y", "-nostdin",
                 "-f", "lavfi", "-i", "testsrc=size=64x64:rate=30",
                 "-t", "0.1",
                 "-c:v", "h264_qsv",
                 "-f", "null", "-"
             ]
-            r = subprocess.run(test_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **sp_kwargs)
+            r = subprocess.run(test_cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **sp_kwargs)
             if r.returncode == 0:
                 self._cached_video_encoder_args = ["-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "32", "-g", "30"]
                 return list(self._cached_video_encoder_args)
@@ -562,52 +563,129 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
         self._cached_video_encoder_args = ["-c:v", "libx264", "-preset", "ultrafast", "-tune", "fastdecode", "-crf", "32", "-g", "30"]
         return list(self._cached_video_encoder_args)
 
-    def generate_preview_proxy(self, clips_info: list, output_proxy_mp4: str, target_fps=30.0, callback_status=None, is_cancelled_cb=None) -> bool:
+    @staticmethod
+    def _proxy_bbox_for_height(target_height: int) -> tuple[int, int]:
+        """Maps requested proxy height (360/480/720/1080) to even 16:9 bounding box (w, h)."""
+        try:
+            h_int = int(target_height)
+        except Exception:
+            h_int = 360
+        mapping = {
+            360: (640, 360),
+            480: (854, 480),
+            720: (1280, 720),
+            1080: (1920, 1080),
+        }
+        return mapping.get(h_int, (640, 360))
+
+    @staticmethod
+    def _parse_ffmpeg_out_time_seconds(line: str) -> float | None:
+        """Parses FFmpeg `-progress pipe:1` time lines (`out_time_us`, `out_time_ms`, `out_time`)."""
+        if not line or "=" not in line:
+            return None
+        key, val = line.strip().split("=", 1)
+        val = val.strip()
+        if val in ("", "N/A"):
+            return None
+        try:
+            if key == "out_time_us":
+                return max(0.0, float(val) / 1_000_000.0)
+            if key == "out_time_ms":
+                # FFmpeg traditionally prints out_time_ms in microseconds despite the name
+                return max(0.0, float(val) / 1_000_000.0)
+            if key == "out_time" and ":" in val:
+                hh, mm, ss = val.split(":", 2)
+                return max(0.0, int(hh) * 3600.0 + int(mm) * 60.0 + float(ss))
+        except Exception:
+            return None
+        return None
+
+    def generate_preview_proxy(
+        self,
+        clips_info: list,
+        output_proxy_mp4: str,
+        target_fps=30.0,
+        callback_status=None,
+        is_cancelled_cb=None,
+        target_height: int = 360,
+        allow_single_clip: bool = False,
+        progress_callback=None,
+    ) -> bool:
         """
-        Generates an ultra-fast, lightweight 360p H.264 preview proxy with short GOP
-        for 100% stutter-free playback and scrubbing in QMediaPlayer.
-        Single clips do not require proxy concatenation.
+        Generates an ultra-fast, lightweight H.264 preview proxy (default 360p) with short GOP
+        for stutter-free playback and scrubbing in QMediaPlayer.
+        Emits one unified monotonic 0-100% progress curve across all clips and supports
+        immediate FFmpeg termination + partial file cleanup on cancel.
         """
         if not clips_info:
             return False
         if not any(c.get("has_video") for c in clips_info):
             return False
 
-        # Single video clip does not need proxy re-encoding; played directly by player
-        if len(clips_info) == 1 and clips_info[0].get("has_video"):
+        # Single <=1080p video clip does not need proxy re-encoding unless explicitly requested (e.g. >1080p)
+        if len(clips_info) == 1 and clips_info[0].get("has_video") and not allow_single_clip:
             return False
 
+        box_w, box_h = self._proxy_bbox_for_height(target_height)
         sp_kwargs = self.os_doc.get_subprocess_kwargs() if hasattr(self.os_doc, 'get_subprocess_kwargs') else {}
-        temp_dir = os.path.dirname(output_proxy_mp4)
+        temp_dir = os.path.dirname(os.path.abspath(output_proxy_mp4))
+        os.makedirs(temp_dir, exist_ok=True)
         part_proxies = []
         concat_txt = os.path.join(temp_dir, f"concat_proxy_{os.getpid()}_{int(time.time())}.txt")
         v_enc_args = self._get_fast_video_encoder_args()
 
+        clip_durations = [max(0.1, float(c.get("duration") or 0.0)) for c in clips_info]
+        total_dur_s = max(0.1, sum(clip_durations))
+        elapsed_before_s = 0.0
+        last_pct = -1
+
+        def _emit_pct(raw_pct: int):
+            nonlocal last_pct
+            clamped = max(0, min(100, int(raw_pct)))
+            if clamped > last_pct:
+                last_pct = clamped
+                if progress_callback:
+                    try:
+                        progress_callback(clamped)
+                    except Exception:
+                        pass
+
+        def _remove_output_if_exists():
+            if output_proxy_mp4 and os.path.exists(output_proxy_mp4):
+                try:
+                    os.remove(output_proxy_mp4)
+                except Exception:
+                    pass
+
         try:
             for idx, clip in enumerate(clips_info):
                 if is_cancelled_cb and is_cancelled_cb():
+                    _remove_output_if_exists()
                     return False
                 if callback_status:
-                    callback_status(self.txt("status_generating_proxy", idx=idx+1, total=len(clips_info)))
+                    callback_status(self.txt("status_generating_proxy_bg"))
+
+                clip_dur_s = clip_durations[idx]
                 part_path = os.path.join(temp_dir, f"tmp_proxy_part_{idx}_{os.getpid()}_{int(time.time())}.mp4")
                 if clip.get("has_video"):
                     cmd = [
-                        self.ffmpeg_cmd, "-y",
+                        self.ffmpeg_cmd, "-y", "-nostdin",
+                        "-progress", "pipe:1",
                         "-threads", "0",
                         "-i", clip["path"],
                         "-sws_flags", "fast_bilinear",
-                        "-vf", "scale=640:360:force_original_aspect_ratio=decrease,pad=640:360:(ow-iw)/2:(oh-ih)/2,setsar=1",
+                        "-vf", f"scale={box_w}:{box_h}:force_original_aspect_ratio=decrease,pad={box_w}:{box_h}:(ow-iw)/2:(oh-ih)/2,setsar=1",
                         "-r", str(target_fps),
                     ] + v_enc_args + [
                         "-c:a", "aac", "-b:a", "64k", "-ar", "48000", "-ac", "1",
                         part_path
                     ]
                 else:
-                    dur_s = max(0.1, float(clip.get("duration", 1.0)))
                     cmd = [
-                        self.ffmpeg_cmd, "-y",
+                        self.ffmpeg_cmd, "-y", "-nostdin",
+                        "-progress", "pipe:1",
                         "-threads", "0",
-                        "-f", "lavfi", "-i", f"color=c=black:s=640x360:r={target_fps}:d={dur_s}",
+                        "-f", "lavfi", "-i", f"color=c=black:s={box_w}x{box_h}:r={target_fps}:d={clip_dur_s}",
                         "-i", clip["path"],
                         "-map", "0:v:0", "-map", "1:a:0",
                     ] + v_enc_args + [
@@ -615,20 +693,72 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                         "-shortest",
                         part_path
                     ]
-                # INVARIANT: Always decode FFmpeg stderr as UTF-8 with replacement (#016 Windows cp1252 crash).
-                res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', **sp_kwargs)
-                if res.returncode == 0 and os.path.isfile(part_path) and os.path.getsize(part_path) > 0:
+
+                proc = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    encoding='utf-8',
+                    errors='replace',
+                    **sp_kwargs,
+                )
+                cancelled = False
+                try:
+                    if proc.stdout is not None:
+                        for raw_line in proc.stdout:
+                            if is_cancelled_cb and is_cancelled_cb():
+                                cancelled = True
+                                break
+                            out_t = self._parse_ffmpeg_out_time_seconds(raw_line)
+                            if out_t is not None:
+                                clip_done = min(clip_dur_s, out_t)
+                                frac = (elapsed_before_s + clip_done) / total_dur_s
+                                _emit_pct(int(min(98.0, max(0.0, frac * 98.0))))
+                    rc = proc.wait()
+                finally:
+                    if cancelled or (is_cancelled_cb and is_cancelled_cb()):
+                        try:
+                            if proc.poll() is None:
+                                proc.terminate()
+                                try:
+                                    proc.wait(timeout=1.0)
+                                except Exception:
+                                    proc.kill()
+                                    proc.wait()
+                        except Exception:
+                            pass
+                        try:
+                            if os.path.exists(part_path):
+                                os.remove(part_path)
+                        except Exception:
+                            pass
+                        _remove_output_if_exists()
+                        return False
+
+                if rc == 0 and os.path.isfile(part_path) and os.path.getsize(part_path) > 0:
                     part_proxies.append(part_path)
+                    elapsed_before_s += clip_dur_s
+                    _emit_pct(int(min(98.0, (elapsed_before_s / total_dur_s) * 98.0)))
                 else:
-                    log_error(f"Proxy generation failed for part {idx}: {res.stderr[-200:]}")
+                    try:
+                        if os.path.exists(part_path):
+                            os.remove(part_path)
+                    except Exception:
+                        pass
+                    log_error(f"Proxy generation failed for part {idx}: rc={rc}")
+                    _remove_output_if_exists()
                     return False
 
             if is_cancelled_cb and is_cancelled_cb():
+                _remove_output_if_exists()
                 return False
 
             if len(part_proxies) == 1:
-                import shutil
-                shutil.move(part_proxies[0], output_proxy_mp4)
+                os.replace(part_proxies[0], output_proxy_mp4)
+                part_proxies.clear()
+                _emit_pct(100)
                 return True
 
             with open(concat_txt, "w", encoding="utf-8") as f:
@@ -636,15 +766,21 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     safe_p = pp.replace("'", "'\\''")
                     f.write(f"file '{safe_p}'\n")
 
+            _emit_pct(99)
             cmd_c = [
-                self.ffmpeg_cmd, "-y",
+                self.ffmpeg_cmd, "-y", "-nostdin",
                 "-f", "concat", "-safe", "0",
                 "-i", concat_txt,
                 "-c", "copy",
                 output_proxy_mp4
             ]
-            res_c = subprocess.run(cmd_c, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', **sp_kwargs)
-            return res_c.returncode == 0 and os.path.isfile(output_proxy_mp4)
+            res_c = subprocess.run(cmd_c, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', **sp_kwargs)
+            ok = res_c.returncode == 0 and os.path.isfile(output_proxy_mp4) and os.path.getsize(output_proxy_mp4) > 0
+            if ok:
+                _emit_pct(100)
+            else:
+                _remove_output_if_exists()
+            return ok
         finally:
             for pp in part_proxies:
                 try: os.remove(pp)

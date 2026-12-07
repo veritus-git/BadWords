@@ -450,17 +450,44 @@ fn friendly_pkg_name(raw: &str) -> String {
     }
 }
 
-/// Executes pip install with live streaming progress updates
-fn run_pip_install_streaming(
+/// Detects transient Windows Defender / antivirus file-lock errors from pip output
+pub fn is_transient_pip_lock_error(output: &str) -> bool {
+    let lower = output.to_lowercase();
+    lower.contains("filenotfounderror")
+        || lower.contains("winerror 32")
+        || lower.contains("permissionerror")
+        || lower.contains("access is denied")
+        || lower.contains("used by another process")
+}
+
+/// Creates a short isolated temp directory for pip to avoid Windows MAX_PATH and Defender cache collisions
+pub fn create_short_pip_tmp_dir() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        let short_root = PathBuf::from(format!("C:\\bw_t{}", std::process::id()));
+        if fs::create_dir_all(&short_root).is_ok() {
+            return short_root;
+        }
+    }
+    let fb = std::env::temp_dir().join(format!("bw_p{}", std::process::id()));
+    let _ = fs::create_dir_all(&fb);
+    fb
+}
+
+/// Executes pip install once (inner attempt with isolated short TMP/TEMP); returns (ok, combined_stderr)
+fn run_pip_install_attempt(
     py_bin: &Path,
     args: &[&str],
+    pip_tmp: &Path,
     main_pct_start: u32,
     main_pct_end: u32,
     status_label: &str,
     default_detail: &str,
     sender: &EventSender,
-) -> bool {
+) -> (bool, String) {
     let mut cmd = os::create_hidden_command(py_bin);
+    cmd.env("TMP", pip_tmp);
+    cmd.env("TEMP", pip_tmp);
     cmd.args(["-m", "pip", "install", "--no-cache-dir"]);
     for arg in args {
         cmd.arg(arg);
@@ -472,7 +499,7 @@ fn run_pip_install_streaming(
         Ok(c) => c,
         Err(e) => {
             emit_log(sender, "ERROR", &format!("Failed to start pip: {}", e));
-            return false;
+            return (false, e.to_string());
         }
     };
 
@@ -578,21 +605,70 @@ fn run_pip_install_streaming(
     let _ = reader_thread.join();
 
     match status {
-        Ok(st) => {
-            if !st.success() && !err_output.trim().is_empty() {
-                emit_log(
-                    sender,
-                    "WARN",
-                    &format!("pip output: {}", err_output.trim()),
-                );
-            }
-            st.success()
-        }
+        Ok(st) => (st.success(), err_output),
         Err(e) => {
             emit_log(sender, "ERROR", &format!("pip process error: {}", e));
-            false
+            (false, e.to_string())
         }
     }
+}
+
+/// Executes pip install with live streaming progress updates, short isolated TMP/TEMP,
+/// and 1 automatic retry (1.5s backoff) on transient Windows Defender file locks.
+fn run_pip_install_streaming(
+    py_bin: &Path,
+    args: &[&str],
+    main_pct_start: u32,
+    main_pct_end: u32,
+    status_label: &str,
+    default_detail: &str,
+    sender: &EventSender,
+) -> bool {
+    let pip_tmp = create_short_pip_tmp_dir();
+    let (ok1, err1) = run_pip_install_attempt(
+        py_bin,
+        args,
+        &pip_tmp,
+        main_pct_start,
+        main_pct_end,
+        status_label,
+        default_detail,
+        sender,
+    );
+    if ok1 {
+        let _ = fs::remove_dir_all(&pip_tmp);
+        return true;
+    }
+
+    if is_transient_pip_lock_error(&err1) {
+        emit_log(
+            sender,
+            "WARN",
+            "Transient file lock detected during pip install (antivirus scan); retrying in 1.5s...",
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let (ok2, err2) = run_pip_install_attempt(
+            py_bin,
+            args,
+            &pip_tmp,
+            main_pct_start,
+            main_pct_end,
+            status_label,
+            default_detail,
+            sender,
+        );
+        let _ = fs::remove_dir_all(&pip_tmp);
+        if !ok2 && !err2.trim().is_empty() {
+            emit_log(sender, "WARN", &format!("pip output: {}", err2.trim()));
+        }
+        return ok2;
+    }
+
+    let _ = fs::remove_dir_all(&pip_tmp);
+    if !err1.trim().is_empty() {
+        emit_log(sender, "WARN", &format!("pip output: {}", err1.trim()));
+    }
+    false
 }
 
 /// Extracts a ZIP archive to a destination directory using the zip crate
@@ -4409,12 +4485,13 @@ fn run_install_core(
         os::record_installed_location(&target_dir);
 
         // 10. Sync ASR v2 environment cleanup (Decision 2A) + Pre-download default large-v3 & ONNX aligners (Decision 3A + 1A)
+        // skip_pip=true avoids redundant onnxruntime pip pass right after setup_python_environment()
         run_asr_sync_and_predownload(
             &target_dir,
             tier,
             prev_version.as_deref(),
             "all",
-            false,
+            true,
             skip_models,
             &skip_flag,
             &sender,
@@ -6320,5 +6397,33 @@ GPU1:
         assert!(!is_linux_shared_lib_error_text(
             "No module named 'PySide6'"
         ));
+    }
+
+    #[test]
+    fn test_hf21_pip_lock_error_detection_and_short_tmp() {
+        assert!(is_transient_pip_lock_error(
+            "ERROR: Could not install packages due to an OSError: [WinError 32] The process cannot access the file because it is being used by another process"
+        ));
+        assert!(is_transient_pip_lock_error(
+            "FileNotFoundError: [Errno 2] No such file or directory: '...\\METADATA'"
+        ));
+        assert!(is_transient_pip_lock_error(
+            "PermissionError: [WinError 5] Access is denied"
+        ));
+        assert!(!is_transient_pip_lock_error(
+            "ERROR: No matching distribution found for nonexistent_pkg"
+        ));
+
+        let tmp_p = create_short_pip_tmp_dir();
+        assert!(tmp_p.is_dir());
+        let _ = std::fs::remove_dir_all(&tmp_p);
+    }
+
+    #[test]
+    fn test_hf19_escape_applescript_str_quotes_and_newlines() {
+        assert_eq!(
+            crate::os::escape_applescript_str("Err \"bad\" \\path\nnext"),
+            "Err \\\"bad\\\" \\\\path\\nnext"
+        );
     }
 }

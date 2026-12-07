@@ -73,11 +73,94 @@ fn configure_renderer(options: &mut eframe::NativeOptions, force_glow: bool) {
     }
 }
 
+fn should_open_interactive_cli_menu(args: &[String]) -> bool {
+    let has_cli = args.iter().any(|a| a == "--cli");
+    if !has_cli || args.iter().any(|a| a == "--headless") {
+        return false;
+    }
+    let has_action = args.iter().any(|a| {
+        matches!(
+            a.as_str(),
+            "--install"
+                | "--update"
+                | "--repair"
+                | "--uninstall"
+                | "--reset"
+                | "--change-dir"
+                | "--version"
+                | "--help"
+                | "--branch"
+                | "--dev"
+        )
+    });
+    !has_action
+}
+
+fn cjk_font_candidate_paths() -> &'static [&'static str] {
+    #[cfg(target_os = "windows")]
+    {
+        &[
+            "C:\\Windows\\Fonts\\msyh.ttc",
+            "C:\\Windows\\Fonts\\msyh.ttf",
+            "C:\\Windows\\Fonts\\simhei.ttf",
+            "C:\\Windows\\Fonts\\simsun.ttc",
+        ]
+    }
+    #[cfg(target_os = "macos")]
+    {
+        &[
+            "/System/Library/Fonts/PingFang.ttc",
+            "/System/Library/Fonts/STHeiti Light.ttc",
+            "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        ]
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        &[
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/opentype/noto/NotoSansSC-Regular.otf",
+            "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+        ]
+    }
+}
+
+fn configure_cjk_fallback_font(ctx: &egui::Context) -> bool {
+    for path in cjk_font_candidate_paths() {
+        if let Ok(bytes) = std::fs::read(path) {
+            if !bytes.is_empty() {
+                let mut fonts = egui::FontDefinitions::default();
+                fonts
+                    .font_data
+                    .insert("cjk_fallback".to_owned(), egui::FontData::from_owned(bytes));
+                if let Some(fam) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+                    fam.push("cjk_fallback".to_owned());
+                }
+                if let Some(fam) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
+                    fam.push("cjk_fallback".to_owned());
+                }
+                ctx.set_fonts(fonts);
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let force_glow = args.iter().any(|a| a == "--renderer-glow");
     if args.iter().any(|a| a == "--terminal") {
         return run_standalone_terminal(force_glow);
+    }
+
+    let is_cli_mode = args.iter().any(|a| a == "--cli" || a == "--headless");
+    if !is_cli_mode {
+        std::panic::set_hook(Box::new(|info| {
+            let msg = format!("Unexpected installer error:\n\n{}", info);
+            os::show_fatal_error_box("BadWords Setup Error", &msg);
+        }));
     }
 
     // Fast non-blocking Mark-of-the-Web strip on Windows (pure NTFS ADS removal, <1ms, zero PowerShell)
@@ -139,8 +222,13 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(move |cc| {
             cc.egui_ctx.set_visuals(egui::Visuals::dark());
+            let has_cjk = configure_cjk_fallback_font(&cc.egui_ctx);
             egui_extras::install_image_loaders(&cc.egui_ctx);
-            Box::new(InstallerApp::new_with_args(&app_args))
+            let mut app = InstallerApp::new_with_args(&app_args);
+            if app.language == Language::Zh && !has_cjk {
+                app.language = Language::En;
+            }
+            Box::new(app)
         }),
     );
 
@@ -190,7 +278,7 @@ fn main() -> eframe::Result<()> {
     res
 }
 
-/// Headless CLI runner for GitHub Actions & automated scripts
+/// Headless & interactive CLI runner for terminals, GitHub Actions & automated scripts
 fn run_headless_cli(args: &[String]) -> eframe::Result<()> {
     println!("[CLI] BadWords Installer {} Headless Engine Initialized", APP_VERSION);
     let (tx, rx) = channel();
@@ -232,7 +320,50 @@ fn run_headless_cli(args: &[String]) -> eframe::Result<()> {
         None
     };
 
-    if args.iter().any(|a| a == "--uninstall") {
+    if should_open_interactive_cli_menu(args) {
+        println!("========================================");
+        println!(" BadWords Installer v{} - CLI Menu", APP_VERSION);
+        println!(" Target directory: {}", target_dir.display());
+        println!("----------------------------------------");
+        println!(" [1] Fresh Install / Update");
+        println!(" [2] Repair installation");
+        println!(" [3] Change install folder / Move");
+        println!(" [4] Reset / Reinstall");
+        println!(" [5] Uninstall BadWords");
+        println!(" [0] Exit");
+        println!("========================================");
+        print!("Select option [1-5, 0]: ");
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
+        let mut choice = String::new();
+        if std::io::stdin().read_line(&mut choice).is_err() {
+            return Ok(());
+        }
+        match choice.trim() {
+            "1" => engine::run_install_with_options(target_dir, create_dt, create_menu, target_ver, skip_models, skip_flag, tx),
+            "2" => engine::run_repair_with_options(target_dir, target_ver, skip_models, skip_flag, tx),
+            "3" => {
+                print!("Enter new destination directory: ");
+                let _ = std::io::stdout().flush();
+                let mut new_dir_s = String::new();
+                if std::io::stdin().read_line(&mut new_dir_s).is_ok() && !new_dir_s.trim().is_empty() {
+                    let old_dir = os::detect_existing_install().unwrap_or(target_dir);
+                    engine::run_move(old_dir, PathBuf::from(new_dir_s.trim()), tx);
+                } else {
+                    return Ok(());
+                }
+            }
+            "4" => {
+                let old_dir = os::detect_existing_install();
+                engine::run_reset(target_dir, old_dir, create_dt, create_menu, target_ver, tx);
+            }
+            "5" => engine::run_uninstall(target_dir, false, tx),
+            _ => {
+                println!("[CLI] Cancelled.");
+                return Ok(());
+            }
+        }
+    } else if args.iter().any(|a| a == "--uninstall") {
         println!("[CLI] Running headless uninstall on: {}", target_dir.display());
         engine::run_uninstall(target_dir, false, tx);
     } else if args.iter().any(|a| a == "--repair") {
@@ -1873,6 +2004,7 @@ impl eframe::App for InstallerApp {
                                                                     Language::Pt => "Selecionar versão do BadWords",
                                                                     Language::Ru => "Выберите версию BadWords",
                                                                     Language::Uk => "Оберіть версію BadWords",
+                                                                    Language::Zh => "选择 BadWords 版本",
                                                                     Language::En => "Select BadWords Version",
                                                                 };
                                                                 ui.heading(
@@ -1892,6 +2024,7 @@ impl eframe::App for InstallerApp {
                                                                     Language::Pt => "Selecione uma versão para instalar.",
                                                                     Language::Ru => "Выберите версию для установки.",
                                                                     Language::Uk => "Виберіть версію для встановлення.",
+                                                                    Language::Zh => "请选择要安装的版本。",
                                                                     Language::En => "Select the version to install.",
                                                                 };
                                                                 ui.label(
@@ -2383,6 +2516,7 @@ impl eframe::App for InstallerApp {
                                                                         Language::Pt => "Erro de instalação",
                                                                         Language::Ru => "Произошла ошибка установки",
                                                                         Language::Uk => "Сталася помилка встановлення",
+                                                                        Language::Zh => "发生安装错误",
                                                                         Language::En => "Installation Error Occurred",
                                                                     }
                                                                 } else {
@@ -2391,20 +2525,49 @@ impl eframe::App for InstallerApp {
 
                                                                 ui.heading(
                                                                     egui::RichText::new(title_text)
-                                                                        .size(21.0)
+                                                                        .size(20.0)
                                                                         .strong()
                                                                         .color(if is_error { egui::Color32::from_rgb(248, 113, 113) } else { egui::Color32::WHITE })
                                                                 );
-                                                                ui.add_space(16.0);
+                                                                ui.add_space(10.0);
 
                                                                 ui.label(
                                                                     egui::RichText::new(&self.status_title)
-                                                                        .size(13.5)
+                                                                        .size(13.0)
                                                                         .color(if is_error { egui::Color32::from_rgb(252, 165, 165) } else { egui::Color32::from_gray(220) })
                                                                 );
-                                                                
+
+                                                                if !is_error && self.action != Some(InstallAction::Uninstall) {
+                                                                    ui.add_space(12.0);
+                                                                    egui::Frame::none()
+                                                                        .fill(egui::Color32::from_rgb(36, 36, 36))
+                                                                        .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(56, 56, 56)))
+                                                                        .rounding(4.0)
+                                                                        .inner_margin(egui::Margin::symmetric(12.0, 9.0))
+                                                                        .show(ui, |ui| {
+                                                                            ui.label(
+                                                                                egui::RichText::new(t.launch_guide_title)
+                                                                                    .size(12.5)
+                                                                                    .strong()
+                                                                                    .color(egui::Color32::from_rgb(54, 210, 122))
+                                                                            );
+                                                                            ui.add_space(4.0);
+                                                                            for guide_line in [
+                                                                                t.launch_guide_desktop,
+                                                                                t.launch_guide_resolve,
+                                                                                t.launch_guide_bridge,
+                                                                            ] {
+                                                                                ui.label(
+                                                                                    egui::RichText::new(guide_line)
+                                                                                        .size(11.8)
+                                                                                        .color(egui::Color32::from_gray(210))
+                                                                                );
+                                                                            }
+                                                                        });
+                                                                }
+
                                                                 if !is_error && self.action == Some(InstallAction::InstallUpdate) {
-                                                                    ui.add_space(20.0);
+                                                                    ui.add_space(12.0);
                                                                     ui.checkbox(&mut self.launch_on_finish, t.launch_checkbox);
                                                                 }
                                                             }
@@ -2453,7 +2616,7 @@ impl eframe::App for InstallerApp {
 
                                         // Popup menu z 10 językami - zaczyna się dokładnie NAD przyciskiem (bez zasłaniania go!)
                                         if self.language_dropdown_open {
-                                            let item_h = 24.0;
+                                            let item_h = 22.0;
                                             let popup_pad = 4.0;
                                             let popup_h = Language::ALL.len() as f32 * item_h + popup_pad * 2.0;
                                             let popup_rect = egui::Rect::from_min_size(
@@ -2690,6 +2853,7 @@ impl eframe::App for InstallerApp {
                                                             Language::Pt => "Fechar",
                                                             Language::Ru => "Закрыть",
                                                             Language::Uk => "Закрити",
+                                                            Language::Zh => "关闭",
                                                             Language::En => "Close",
                                                         }
                                                     } else {
@@ -3173,5 +3337,20 @@ mod main_tests {
 
         let selected = &app.version_items[app.version_selected_index];
         assert_eq!(selected.id, "v4.1.2", "Default selection must point to newest STABLE release, not beta");
+    }
+
+    #[test]
+    fn test_hf19_interactive_cli_menu_vs_ci_flags() {
+        let bare = vec!["badwords-installer".to_string(), "--cli".to_string()];
+        assert!(should_open_interactive_cli_menu(&bare));
+
+        let ci_install = vec!["badwords-installer".to_string(), "--cli".to_string(), "--install".to_string(), "/tmp/bw".to_string()];
+        assert!(!should_open_interactive_cli_menu(&ci_install));
+
+        let ci_repair = vec!["badwords-installer".to_string(), "--cli".to_string(), "--repair".to_string()];
+        assert!(!should_open_interactive_cli_menu(&ci_repair));
+
+        let headless = vec!["badwords-installer".to_string(), "--headless".to_string()];
+        assert!(!should_open_interactive_cli_menu(&headless));
     }
 }

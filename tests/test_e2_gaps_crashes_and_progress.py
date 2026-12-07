@@ -191,10 +191,11 @@ class TestE2TimelineGapsAndCrashes(unittest.TestCase):
             # Generate 4.0s 440Hz stereo source WAV
             subprocess.run(
                 [
-                    ffmpeg_bin, "-y",
+                    ffmpeg_bin, "-y", "-nostdin",
                     "-f", "lavfi", "-i", "sine=frequency=440:duration=4.0:sample_rate=44100",
                     "-ac", "2", src_media,
                 ],
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
                 check=True,

@@ -210,6 +210,7 @@ start_native_executable() {
     shift
     chmod +x "$bin" 2>/dev/null || true
     xattr -d com.apple.quarantine "$bin" 2>/dev/null || true
+    export BADWORDS_BOOTSTRAP=1
 
     # Launch GUI in background detached from this terminal session
     nohup "$bin" "$@" >/dev/null 2>&1 &

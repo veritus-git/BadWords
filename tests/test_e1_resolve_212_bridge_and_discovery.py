@@ -133,7 +133,11 @@ class TestE1Resolve212BridgeAndDiscovery(unittest.TestCase):
         self.assertIn("rawget(_G, \"loadfile\")", lua_src)
         self.assertIn("FILE_MODE_READ", lua_src)
         self.assertIn("file:ReadLine()", lua_src)
+        self.assertIn('type(line) ~= "string"', lua_src)
+        self.assertIn("has_line_endings", lua_src)
         self.assertIn("ld(source, \"@\" .. path)", lua_src)
+        self.assertIn("consumed = true", lua_src)
+        self.assertIn("for _ = 1, 12 do", lua_src)
 
         # 21.1.2+ safe response writer (io -> fu:SavePrefs -> fu:OpenFile + WriteLine -> SetData flush)
         self.assertIn("local function bridge_write(", lua_src)

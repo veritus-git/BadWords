@@ -3,6 +3,19 @@
 All notable changes to the **BadWords** project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [4.2.1] - 2026-12-07
+### Added
+- **Unified Video Proxy Progress, Cancel/Retry & Split File Mode Proxy (`#002`, `#013`)**: Unified monotonic `0-100%` FFmpeg/Resolve proxy progress bar with `"Initializing render..."`, clickable `Cancel` and `Retry render` (keeping Video Preview visible), reverted default proxy resolution to `360p`, split settings between **DaVinci Resolve** and **Local Files (>1080p)** (default OFF with a non-intrusive `"Enable proxy (360p)"` + `"Hide"` hint bar), throttled Resolve progress polling (`0.70s`), and immediate session/MAS temp proxy cleanup with live sibling PID protection.
+- **Installer Launch Guide, 11th Language `zh` & Interactive CLI Menu (`HF-19`, `HF-20`)**: Added compact `"How to launch BadWords"` guide on `Screen::Complete` and `setupfiles/setup.py`, Simplified Chinese (`zh`) installer UI with runtime system CJK font fallback, fixed Portuguese `btn_skip_predownload` typo, added native Linux (`kdialog`/`zenity`/`xmessage`) and macOS (`osascript`) fatal error dialogs + panic hook (suppressed under `BADWORDS_BOOTSTRAP=1`), and restored interactive `[1-5, 0]` CLI menu for bare `--cli` while keeping CI flags non-interactive.
+
+### Changed
+- **Windows Resize Smoothness, Dropdown Dimming & Default Red Remove (`#001`, `#008`, `#015`, `HF-12..17`)**: Masked `_WindowBorderOverlay` to 1px perimeter, cleared `CS_HREDRAW|CS_VREDRAW`, removed fullscreen `FillRect` erase, added smooth `CustomDropdown.set_opacity` + `:disabled` styling, enabled Red (`Violet`) `Remove` by default for new projects with `.bws` persistence and safe legacy empty default, preloaded `SettingsDialog` cleanly, and enforced main-thread macOS runtime icon updates without overwriting Apple Developer ID signatures.
+- **Diagnostics & `pip` Hardening (`HF-21`, `HF-22`)**: Deduplicated `onnxruntime` install in `run_install` (`skip_pip=true` in `asr_sync.py`), isolated short `TMP`/`TEMP` + 1.5s Defender file-lock retry on `pip`, switched `updater.py` to `[venv_py, "-m", "pip", ...]`, deduplicated `PATH` entries in `setup_cuda_dll_paths()`, and added `load/infer/align` timing breakdown to `[ASRv2] Finished`.
+
+### Fixed
+- **DaVinci Resolve 21.1.2 / 21.2 Bridge & Studio Discovery (`#025`-`#029`, `#009`, `#012`, Issue #21)**: Fixed `fusionscript` crash (`#029`), custom-drive Studio detection & connection recovery, and rewrote `BadWords Bridge.lua` around Resolve `OpenFile`/`ReadLine` IPC (`has_line_endings` 65 KB safe join, `consumed = true` break, `0.60s` settle handshake).
+- **Direct Audio Gaps, CJK & Locale Resilience (`#022`-`#024`, `#030`)**: Gap-aware direct multi-clip FFmpeg audio extraction eliminating timeline drift and Resolve render hangs, `-nostdin`/`DEVNULL` subprocess safety, FFmpeg self-healing diagnostics, CP1252/UTF-8 safety, and clean `DL_PROGRESS:` fallback.
+
 ## [4.2.0] - 2026-12-02
 ### Added
 - **ASR v2 Engine (`src/engine/asr_v2.py`, `src/engine/transcription.py`, `src/engine/wcpp_backend.py`)**: Hybrid ASR pipeline combining `faster-whisper` / Vulkan `whisper.cpp` / Apple Silicon `mlx-whisper` with ONNX CTC forced word alignment (`ctc_forced_aligner` / Polish MMS + Wav2Vec2 fallback), Silero VAD chunking, Hungarian script alignment, and live percentage (`DL_PROGRESS:`) model download reporting across all 4 backends.

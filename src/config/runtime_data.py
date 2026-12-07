@@ -476,6 +476,7 @@ class SessionTempManager:
         self.started_at = time.time()
         self._lock = threading.RLock()
         self.active_paths: Set[str] = set()
+        self.session_proxy_paths: Set[str] = set()
         self._session_file = os.path.join(self.temp_dir, f".bw_session_{self.pid}.json")
         self._write_session_lock()
 
@@ -508,13 +509,35 @@ class SessionTempManager:
             return
         norm = os.path.abspath(path)
         with self._lock:
-            if norm in self.active_paths:
-                self.active_paths.discard(norm)
+            changed = norm in self.active_paths or norm in self.session_proxy_paths
+            self.active_paths.discard(norm)
+            self.session_proxy_paths.discard(norm)
+            if changed:
                 self._write_session_lock()
 
-    def _collect_live_sessions(self, include_self: bool = True) -> Tuple[Set[str], Set[str]]:
+    def register_proxy_path(self, path: str) -> None:
+        """Registers a session-generated preview proxy for protection mid-session and immediate removal on close."""
+        if not path:
+            return
+        norm = os.path.abspath(path)
+        with self._lock:
+            changed = norm not in self.active_paths or norm not in self.session_proxy_paths
+            self.active_paths.add(norm)
+            self.session_proxy_paths.add(norm)
+            if changed:
+                self._write_session_lock()
+
+    def unregister_proxy_path(self, path: str) -> None:
+        """Unregisters a session-generated preview proxy from active protection and proxy tracking."""
+        self.unregister_path(path)
+
+    def _collect_live_sessions(
+        self,
+        include_self: bool = True,
+        extra_dirs: Optional[list] = None,
+    ) -> Tuple[Set[str], Set[str]]:
         """
-        Scans `.bw_session_*.json` lock files in temp_dir.
+        Scans `.bw_session_*.json` lock files in temp_dir (and optional extra dirs).
         Removes stale lock files belonging to dead PIDs.
         Returns: (live_lock_files, protected_abs_paths)
         """
@@ -526,36 +549,43 @@ class SessionTempManager:
                 live_locks.add(os.path.abspath(self._session_file))
                 protected.update(self.active_paths)
 
-        if not os.path.isdir(self.temp_dir):
-            return live_locks, protected
+        scan_dirs = [self.temp_dir]
+        for ed in (extra_dirs or []):
+            if ed:
+                ed_abs = os.path.abspath(ed)
+                if ed_abs not in scan_dirs:
+                    scan_dirs.append(ed_abs)
 
-        try:
-            for entry in os.listdir(self.temp_dir):
-                if not (entry.startswith(".bw_session_") and entry.endswith(".json")):
-                    continue
-                lock_fp = os.path.abspath(os.path.join(self.temp_dir, entry))
-                if lock_fp == os.path.abspath(self._session_file):
-                    if include_self:
-                        live_locks.add(lock_fp)
-                    continue
-                try:
-                    with open(lock_fp, "r", encoding="utf-8") as f:
-                        info = json.load(f)
-                    other_pid = int(info.get("pid", -1))
-                    if _is_pid_alive(other_pid):
-                        live_locks.add(lock_fp)
-                        for p in info.get("protected_paths", []):
-                            if p:
-                                protected.add(os.path.abspath(p))
-                    else:
-                        try:
-                            os.remove(lock_fp)
-                        except Exception:
-                            pass
-                except Exception:
-                    pass
-        except Exception:
-            pass
+        for scan_dir in scan_dirs:
+            if not os.path.isdir(scan_dir):
+                continue
+            try:
+                for entry in os.listdir(scan_dir):
+                    if not (entry.startswith(".bw_session_") and entry.endswith(".json")):
+                        continue
+                    lock_fp = os.path.abspath(os.path.join(scan_dir, entry))
+                    if lock_fp == os.path.abspath(self._session_file):
+                        if include_self:
+                            live_locks.add(lock_fp)
+                        continue
+                    try:
+                        with open(lock_fp, "r", encoding="utf-8") as f:
+                            info = json.load(f)
+                        other_pid = int(info.get("pid", -1))
+                        if _is_pid_alive(other_pid):
+                            live_locks.add(lock_fp)
+                            for p in info.get("protected_paths", []):
+                                if p:
+                                    protected.add(os.path.abspath(p))
+                        else:
+                            try:
+                                os.remove(lock_fp)
+                            except Exception:
+                                pass
+                    except Exception:
+                        pass
+            except Exception:
+                pass
 
         return live_locks, protected
 
@@ -583,62 +613,123 @@ class SessionTempManager:
             or filename.startswith("concat_proxy_")
             or filename.startswith("tmp_part_")
             or filename.startswith("tmp_proxy_part_")
+            or filename.startswith("bw_proxy_")
+            or filename.startswith("preview_proxy_")
+        ):
+            return True
+        if f"_{self.pid}." in filename and (
+            filename.startswith("bw_proxy_")
+            or filename.startswith("preview_proxy_")
         ):
             return True
         return False
+
+    def _cleanup_directory(
+        self,
+        target_dir: str,
+        max_age_seconds: int,
+        close_session: bool,
+        live_locks: Set[str],
+        protected_paths: Set[str],
+        closing_proxies: Set[str],
+        now: float,
+    ) -> None:
+        """Sweeps stale/session-owned files inside a single directory while honoring protected_paths."""
+        if not os.path.isdir(target_dir):
+            return
+        for root, dirs, files in os.walk(target_dir, topdown=False):
+            for f in files:
+                fp = os.path.abspath(os.path.join(root, f))
+                if fp in live_locks:
+                    continue
+                if self._is_path_protected(fp, protected_paths):
+                    continue
+                try:
+                    if close_session and (
+                        fp in closing_proxies or self._is_transient_helper_for_current_pid(f)
+                    ):
+                        os.remove(fp)
+                        continue
+                    if now - os.path.getmtime(fp) > max_age_seconds:
+                        os.remove(fp)
+                except Exception:
+                    pass
+
+            for d in dirs:
+                dp = os.path.abspath(os.path.join(root, d))
+                if self._is_path_protected(dp, protected_paths):
+                    continue
+                try:
+                    os.rmdir(dp)
+                except Exception:
+                    pass
 
     def cleanup(
         self,
         max_age_seconds: int = DEFAULT_TEMP_MAX_AGE_SECONDS,
         close_session: bool = False,
         log_err_fn: Optional[Callable[[str], None]] = None,
+        extra_dirs: Optional[list] = None,
     ) -> None:
         """
         Safely cleans stale temporary files older than max_age_seconds (default 24 hours)
         while strictly protecting all files and folders registered to any live session.
-        When close_session=True, also removes the current session lock and one-shot helper files.
+        When close_session=True, immediately removes the current session lock, one-shot helper files,
+        and active preview proxy files belonging only to this closing session.
         """
         try:
             if not os.path.exists(self.temp_dir):
                 os.makedirs(self.temp_dir, exist_ok=True)
-                return
+                if not extra_dirs:
+                    return
 
+            closing_proxies: Set[str] = set()
             if close_session:
                 with self._lock:
+                    closing_proxies = set(self.session_proxy_paths)
                     self.active_paths.clear()
+                    self.session_proxy_paths.clear()
                 if os.path.exists(self._session_file):
                     try:
                         os.remove(self._session_file)
                     except Exception:
                         pass
 
-            live_locks, protected_paths = self._collect_live_sessions(include_self=not close_session)
+            live_locks, protected_paths = self._collect_live_sessions(
+                include_self=not close_session,
+                extra_dirs=extra_dirs,
+            )
+
+            # Immediately remove any session-owned proxies (including those stored in external dirs)
+            # unless still protected by another live BadWords session.
+            if close_session and closing_proxies:
+                for p in closing_proxies:
+                    if not p or p in live_locks or self._is_path_protected(p, protected_paths):
+                        continue
+                    try:
+                        if os.path.isfile(p):
+                            os.remove(p)
+                    except Exception:
+                        pass
+
             now = time.time()
+            dirs_to_clean = [os.path.abspath(self.temp_dir)]
+            for ed in (extra_dirs or []):
+                if ed:
+                    ed_abs = os.path.abspath(ed)
+                    if ed_abs not in dirs_to_clean:
+                        dirs_to_clean.append(ed_abs)
 
-            for root, dirs, files in os.walk(self.temp_dir, topdown=False):
-                for f in files:
-                    fp = os.path.abspath(os.path.join(root, f))
-                    if fp in live_locks:
-                        continue
-                    if self._is_path_protected(fp, protected_paths):
-                        continue
-                    try:
-                        if close_session and self._is_transient_helper_for_current_pid(f):
-                            os.remove(fp)
-                            continue
-                        if now - os.path.getmtime(fp) > max_age_seconds:
-                            os.remove(fp)
-                    except Exception:
-                        pass
-
-                for d in dirs:
-                    dp = os.path.abspath(os.path.join(root, d))
-                    if self._is_path_protected(dp, protected_paths):
-                        continue
-                    try:
-                        os.rmdir(dp)
-                    except Exception:
-                        pass
+            for d_path in dirs_to_clean:
+                self._cleanup_directory(
+                    target_dir=d_path,
+                    max_age_seconds=max_age_seconds,
+                    close_session=close_session,
+                    live_locks=live_locks,
+                    protected_paths=protected_paths,
+                    closing_proxies=closing_proxies,
+                    now=now,
+                )
         except Exception as e:
             if log_err_fn:
                 log_err_fn(f"cleanup_temp: failed to clear temp directory {self.temp_dir}: {e}")

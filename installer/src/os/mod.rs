@@ -77,12 +77,64 @@ pub fn unblock_file_fast(path: &std::path::Path) {
     let _ = path;
 }
 
-/// Displays a native fatal error dialog on Windows (or stderr on Unix)
+/// Escapes backslashes and double quotes for safe embedding inside AppleScript strings
+#[allow(dead_code)]
+pub fn escape_applescript_str(input: &str) -> String {
+    input
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\r', " ")
+        .replace('\n', "\\n")
+}
+
+/// Displays a native fatal error dialog on Windows, macOS (osascript), or Linux (kdialog/zenity/xmessage),
+/// unless suppressed by `BADWORDS_BOOTSTRAP=1` (e.g. bootstrap script handles terminal fallback).
 pub fn show_fatal_error_box(title: &str, message: &str) {
+    eprintln!("[FATAL] {}: {}", title, message);
+    if std::env::var_os("BADWORDS_BOOTSTRAP").is_some_and(|v| v == "1") {
+        return;
+    }
+
     #[cfg(target_os = "windows")]
     windows::show_fatal_error_box(title, message);
-    #[cfg(not(target_os = "windows"))]
-    eprintln!("[FATAL] {}: {}", title, message);
+
+    #[cfg(target_os = "macos")]
+    {
+        let script = format!(
+            "display dialog \"{}\" with title \"{}\" buttons {{\"OK\"}} default button \"OK\" with icon stop",
+            escape_applescript_str(message),
+            escape_applescript_str(title),
+        );
+        let _ = std::process::Command::new("osascript")
+            .args(["-e", &script])
+            .status();
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let has_display =
+            std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some();
+        if !has_display {
+            return;
+        }
+        let ok_kdialog = std::process::Command::new("kdialog")
+            .args(["--error", message, "--title", title])
+            .status()
+            .is_ok_and(|s| s.success());
+        if ok_kdialog {
+            return;
+        }
+        let ok_zenity = std::process::Command::new("zenity")
+            .args(["--error", &format!("--title={}", title), &format!("--text={}", message)])
+            .status()
+            .is_ok_and(|s| s.success());
+        if ok_zenity {
+            return;
+        }
+        let _ = std::process::Command::new("xmessage")
+            .args(["-center", &format!("{}\n\n{}", title, message)])
+            .status();
+    }
 }
 
 /// Strips Mark-of-the-Web (Zone.Identifier) on Windows

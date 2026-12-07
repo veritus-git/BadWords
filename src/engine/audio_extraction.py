@@ -93,7 +93,7 @@ class AudioExtractionMixin:
                 log_info(f"[DirectAudio] single_uncut: in={in_s:.3f}s dur={dur_s:.3f}s")
 
                 cmd = [
-                    self.ffmpeg_cmd, "-y",
+                    self.ffmpeg_cmd, "-y", "-nostdin",
                     "-i",  source_file,
                     "-ss", f"{in_s:.6f}",
                     "-t",  f"{dur_s:.6f}",
@@ -147,7 +147,7 @@ class AudioExtractionMixin:
                 filter_complex = ";".join(filter_parts)
 
                 cmd = [
-                    self.ffmpeg_cmd, "-y",
+                    self.ffmpeg_cmd, "-y", "-nostdin",
                     "-i",  source_file,
                     "-filter_complex", filter_complex,
                     "-map", "[out]",
@@ -158,6 +158,7 @@ class AudioExtractionMixin:
 
             result = subprocess.run(
                 cmd,
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
                 text=True,

@@ -1708,6 +1708,7 @@ class OSDoctor:
             # -version exits cleanly if the binary is valid
             res = subprocess.run(
                 [cmd_path, "-version"],
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
                 text=True,
@@ -2104,6 +2105,7 @@ class OSDoctor:
         if mas_temp:
             try:
                 os.makedirs(mas_temp, exist_ok=True)
+                self._cached_mas_temp_dir = mas_temp
                 if not getattr(self, "_mas_temp_logged", False):
                     self._mas_temp_logged = True
                     log_info(
@@ -2147,6 +2149,34 @@ class OSDoctor:
         if hasattr(self, "_temp_manager") and self._temp_manager:
             self._temp_manager.unregister_path(path)
 
+    def register_proxy_temp_path(self, path: str) -> None:
+        """Registers a session preview proxy file for protection mid-session and cleanup on exit/cancel."""
+        if hasattr(self, "_temp_manager") and self._temp_manager:
+            self._temp_manager.register_proxy_path(path)
+
+    def unregister_proxy_temp_path(self, path: str) -> None:
+        """Unregisters a session preview proxy file when cancelled, replaced, or deleted."""
+        if hasattr(self, "_temp_manager") and self._temp_manager:
+            self._temp_manager.unregister_proxy_path(path)
+
+    def get_mas_exchange_cleanup_dirs(self) -> list:
+        """Returns existing MAS Resolve exchange temp directories to sweep alongside temp_dir without TCC prompts."""
+        dirs = []
+        cached = getattr(self, "_cached_mas_temp_dir", None)
+        if cached and os.path.isdir(cached):
+            dirs.append(os.path.abspath(cached))
+        if self.is_mac:
+            try:
+                for mas_dir in get_macos_app_store_resolve_dirs(self.home_dir):
+                    mt = get_mas_exchange_temp_dir(mas_dir)
+                    if mt and os.path.isdir(mt):
+                        mt_abs = os.path.abspath(mt)
+                        if mt_abs not in dirs:
+                            dirs.append(mt_abs)
+            except Exception:
+                pass
+        return dirs
+
     def cleanup_temp(
         self,
         max_age_seconds: int = DEFAULT_TEMP_MAX_AGE_SECONDS,
@@ -2155,13 +2185,16 @@ class OSDoctor:
         """
         Safely clears stale temporary files older than max_age_seconds (default 24 hours).
         Preserves active temp files registered to the current project or other live BadWords sessions.
+        Also sweeps MAS Resolve exchange temp directories when present.
         """
+        extra_dirs = self.get_mas_exchange_cleanup_dirs()
         if hasattr(self, "_temp_manager") and self._temp_manager:
             self._temp_manager.temp_dir = os.path.abspath(self.temp_dir)
             self._temp_manager.cleanup(
                 max_age_seconds=max_age_seconds,
                 close_session=close_session,
                 log_err_fn=log_error,
+                extra_dirs=extra_dirs,
             )
             return
         try:
@@ -2411,9 +2444,18 @@ class OSDoctor:
                 discovered_bins.append(os.path.abspath(cand_bin))
                         
         if discovered_bins:
-            # 1. Prepend to os.environ["PATH"]
+            # 1. Prepend and deduplicate os.environ["PATH"] entries preserving order (HF-22)
             current_path = os.environ.get("PATH", "")
-            os.environ["PATH"] = os.pathsep.join(discovered_bins) + os.pathsep + current_path
+            raw_parts = list(discovered_bins) + ([p for p in current_path.split(os.pathsep) if p] if current_path else [])
+            deduped_parts = []
+            seen_norm = set()
+            for part in raw_parts:
+                norm_p = os.path.normpath(part)
+                norm_key = os.path.normcase(norm_p) if self.is_win else norm_p
+                if norm_key not in seen_norm:
+                    seen_norm.add(norm_key)
+                    deduped_parts.append(part)
+            os.environ["PATH"] = os.pathsep.join(deduped_parts)
             
             # 2. Add with os.add_dll_directory
             if hasattr(os, "add_dll_directory"):

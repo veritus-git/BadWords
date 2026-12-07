@@ -478,13 +478,37 @@ local function read_request_lua(path)
             local lines = {}
             while true do
                 local ok_line, line = pcall(function() return file:ReadLine() end)
-                if not ok_line or line == nil then
+                if not ok_line or type(line) ~= "string" then
                     break
                 end
                 lines[#lines + 1] = line
             end
             pcall(function() file:Close() end)
-            local source = concat(lines, "\n")
+            -- Resolve File:ReadLine() returns line endings and splits lines > 65535 bytes without adding \n.
+            -- Join directly when lines already carry \r/\n, or when an interior chunk looks >= 65534 bytes (mid-line split).
+            local source = ""
+            if #lines > 0 then
+                local has_line_endings = false
+                for _, ln in ipairs(lines) do
+                    local tail = ln:sub(-1)
+                    if tail == "\n" or tail == "\r" then
+                        has_line_endings = true
+                        break
+                    end
+                end
+                if has_line_endings then
+                    source = concat(lines)
+                else
+                    local parts = {}
+                    for i, ln in ipairs(lines) do
+                        parts[#parts + 1] = ln
+                        if i < #lines and #ln < 65534 then
+                            parts[#parts + 1] = "\n"
+                        end
+                    end
+                    source = concat(parts)
+                end
+            end
             local ld = rawget(_G, "load")
             if type(ld) == "function" then
                 local chunk, err = ld(source, "@" .. path)
@@ -2580,9 +2604,9 @@ if fu then
         fu:SetPrefs("Global.BadWordsBridge.ProbeAck", "")
     end)
 
-    -- 2. Settle window (~0.25s) so an existing loop can observe Stop / respond to ProbeAck
+    -- 2. Settle window (~0.60s max) so an existing loop (polling every ~0.50s) can observe Stop / respond to ProbeAck
     local probe_seen = false
-    for _ = 1, 5 do
+    for _ = 1, 12 do
         bmd.wait(0.05)
         local ok_p, ack_val = pcall(function() return fu:GetPrefs("Global.BadWordsBridge.ProbeAck") end)
         if ok_p and ack_val == my_probe_token then
@@ -2591,6 +2615,9 @@ if fu then
         local ok_st, cur_st = pcall(function() return fu:GetPrefs("Global.BadWordsBridge.Stop") end)
         if ok_st and type(cur_st) == "string" and cur_st ~= "" and cur_st ~= my_stop_token then
             startup_superseded = true
+            break
+        end
+        if probe_seen then
             break
         end
     end
@@ -2737,15 +2764,21 @@ while not quitServer do
             dead_fu_checks = 0
         end
 
-        local ok, req = false, nil
+        local ok, req, was_consumed = false, nil, false
         for attempt = 1, 3 do
             local chunk = read_request_lua(active_req_file)
             if chunk then
                 local call_ok, call_res = pcall(chunk)
-                if call_ok and type(call_res) == "table" and type(call_res.id) == "string" then
-                    ok = true
-                    req = call_res
-                    break
+                if call_ok and type(call_res) == "table" then
+                    if call_res.consumed == true then
+                        was_consumed = true
+                        break
+                    end
+                    if type(call_res.id) == "string" then
+                        ok = true
+                        req = call_res
+                        break
+                    end
                 end
             end
             if attempt < 3 then
@@ -2753,13 +2786,15 @@ while not quitServer do
             end
         end
 
-        if ok and type(req) == "table" and type(req.id) == "string" then
+        if was_consumed then
+            bmd.wait(0.1)
+        elseif ok and type(req) == "table" and type(req.id) == "string" then
             local req_dir = _dir_of_file(active_req_file)
             if req.id == last_request_id then
                 -- Request has already been processed; clean up stale file and wait for next request
                 pcall(function() os.remove(active_req_file) end)
                 if bmd and bmd.fileexists and bmd.fileexists(active_req_file) then
-                    _openfile_write_line(active_req_file, "-- consumed:" .. tostring(req.id))
+                    _openfile_write_line(active_req_file, "return { id = " .. string.format("%q", tostring(req.id)) .. ", consumed = true }")
                 end
                 bmd.wait(0.025)
             else
@@ -2774,7 +2809,7 @@ while not quitServer do
                     bmd.wait(0.03)
                     pcall(function() os.remove(active_req_file) end)
                     if bmd and bmd.fileexists and bmd.fileexists(active_req_file) then
-                        _openfile_write_line(active_req_file, "-- consumed:" .. tostring(req.id))
+                        _openfile_write_line(active_req_file, "return { id = " .. string.format("%q", tostring(req.id)) .. ", consumed = true }")
                     end
 
                 local data = json.decode(req.body)

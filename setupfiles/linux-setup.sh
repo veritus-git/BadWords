@@ -232,6 +232,7 @@ start_native_executable() {
     local bin="$1"
     shift
     chmod +x "$bin" 2>/dev/null || true
+    export BADWORDS_BOOTSTRAP=1
 
     # If headless (no X11 / Wayland display), fall back immediately to terminal installer
     if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then

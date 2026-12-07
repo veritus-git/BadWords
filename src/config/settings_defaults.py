@@ -145,10 +145,16 @@ DEFAULT_SETTINGS = {
     "link_all_cut_tracks": False,
     # ── DaVinci Timeline Video Preview ───────────────────────────────────────
     # False (default, Decision 1B): users opt in via Settings (or the Video Preview link)
-    # to render a timeline video proxy in DaVinci Resolve (720p by default, configurable codec/resolution).
+    # to render a timeline video proxy in DaVinci Resolve (360p by default, configurable codec/resolution).
     "resolve_render_timeline_proxy": False,
-    "resolve_proxy_resolution": "720p",
+    "resolve_proxy_resolution": "360p",
     "resolve_proxy_codec": "auto",
+
+    # ── Local Files Mode (>1080p) Preview Proxy ──────────────────────────────
+    # False (default, Decision 1A): play original >1080p local files directly and show
+    # a subtle preview banner offering 360p proxy generation if playback stutters.
+    "file_mode_proxy_enabled": False,
+    "file_mode_proxy_resolution": "360p",
     # ── Transcript timestamps ───────────────────────────────────────────────
     # False (default): timestamps rounded to nearest second, e.g. [01:08]
     # True: full millisecond precision, e.g. [01:07.986]

@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Szymon Wolarz
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-//! Internationalization (i18n) module supporting 10 languages
-//! English, Polish, German, Spanish, French, Italian, Dutch, Portuguese, Russian, Ukrainian
+//! Internationalization (i18n) module supporting 11 languages
+//! English, Polish, German, Spanish, French, Italian, Dutch, Portuguese, Russian, Ukrainian, Chinese (Simplified)
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Language {
@@ -16,10 +16,11 @@ pub enum Language {
     Pt,
     Ru,
     Uk,
+    Zh,
 }
 
 impl Language {
-    pub const ALL: [Language; 10] = [
+    pub const ALL: [Language; 11] = [
         Language::En,
         Language::Pl,
         Language::De,
@@ -30,6 +31,7 @@ impl Language {
         Language::Pt,
         Language::Ru,
         Language::Uk,
+        Language::Zh,
     ];
 
     #[allow(dead_code)]
@@ -45,6 +47,7 @@ impl Language {
             Language::Pt => "pt",
             Language::Ru => "ru",
             Language::Uk => "uk",
+            Language::Zh => "zh",
         }
     }
 
@@ -60,6 +63,7 @@ impl Language {
             Language::Pt => "Português",
             Language::Ru => "Русский",
             Language::Uk => "Українська",
+            Language::Zh => "中文",
         }
     }
 
@@ -86,6 +90,8 @@ impl Language {
                     return Language::Ru;
                 } else if lower.starts_with("uk") || lower.starts_with("ua") {
                     return Language::Uk;
+                } else if lower.starts_with("zh") {
+                    return Language::Zh;
                 } else if lower.starts_with("en") {
                     return Language::En;
                 }
@@ -111,6 +117,7 @@ impl Language {
                 if s.starts_with("pt") { return Language::Pt; }
                 if s.starts_with("ru") { return Language::Ru; }
                 if s.starts_with("uk") { return Language::Uk; }
+                if s.starts_with("zh") { return Language::Zh; }
             }
         }
 
@@ -171,6 +178,10 @@ impl Language {
                 legacy_version_suffix: "Wersja 3.x - wymagana v4+",
                 reset_path_title: "Folder Nowej Instalacji",
                 reset_path_label: "Wybierz folder docelowy dla nowej instalacji. Domyślnie pozostaje obecny folder.",
+                launch_guide_title: "Jak uruchomić BadWords:",
+                launch_guide_desktop: "- Aplikacja: skrót na Pulpicie / Menu Start",
+                launch_guide_resolve: "- DaVinci Resolve: Workspace -> Scripts -> BadWords",
+                launch_guide_bridge: "- Resolve Free 21.1+: Scripts -> Comp -> BadWords Bridge",
             },
 
             Language::De => Translations {
@@ -225,6 +236,10 @@ impl Language {
                 legacy_version_suffix: "Legacy - v4+ erforderlich",
                 reset_path_title: "Zielordner für Neuinstallation",
                 reset_path_label: "Wählen Sie den Zielordner für die Neuinstallation. Standardmäßig bleibt der aktuelle Ordner.",
+                launch_guide_title: "So starten Sie BadWords:",
+                launch_guide_desktop: "- Standalone: Desktop-Verknüpfung / Startmenü",
+                launch_guide_resolve: "- DaVinci Resolve: Workspace -> Scripts -> BadWords",
+                launch_guide_bridge: "- Resolve Free 21.1+: Scripts -> Comp -> BadWords Bridge",
             },
 
             Language::Es => Translations {
@@ -279,6 +294,10 @@ impl Language {
                 legacy_version_suffix: "Legacy - se requiere v4+",
                 reset_path_title: "Carpeta para Nueva Instalación",
                 reset_path_label: "Elija la carpeta de destino para la nueva instalación. Por defecto permanece la actual.",
+                launch_guide_title: "Cómo abrir BadWords:",
+                launch_guide_desktop: "- Independiente: acceso en Escritorio / Menú Inicio",
+                launch_guide_resolve: "- DaVinci Resolve: Workspace -> Scripts -> BadWords",
+                launch_guide_bridge: "- Resolve Free 21.1+: Scripts -> Comp -> BadWords Bridge",
             },
 
             Language::Fr => Translations {
@@ -333,6 +352,10 @@ impl Language {
                 legacy_version_suffix: "Legacy - v4+ requis",
                 reset_path_title: "Dossier de Nouvelle Installation",
                 reset_path_label: "Choisissez le dossier de destination pour la nouvelle installation. Par défaut, le dossier actuel reste.",
+                launch_guide_title: "Comment lancer BadWords :",
+                launch_guide_desktop: "- Autonome : raccourci Bureau / Menu Démarrer",
+                launch_guide_resolve: "- DaVinci Resolve : Workspace -> Scripts -> BadWords",
+                launch_guide_bridge: "- Resolve Free 21.1+ : Scripts -> Comp -> BadWords Bridge",
             },
 
             Language::It => Translations {
@@ -387,6 +410,10 @@ impl Language {
                 legacy_version_suffix: "Legacy - richiesta v4+",
                 reset_path_title: "Cartella Nuova Installazione",
                 reset_path_label: "Scegli la cartella di destinazione per la nuova installazione. Per impostazione predefinita rimane quella corrente.",
+                launch_guide_title: "Come avviare BadWords:",
+                launch_guide_desktop: "- Standalone: collegamento Desktop / Menu Start",
+                launch_guide_resolve: "- DaVinci Resolve: Workspace -> Scripts -> BadWords",
+                launch_guide_bridge: "- Resolve Free 21.1+: Scripts -> Comp -> BadWords Bridge",
             },
 
             Language::Nl => Translations {
@@ -441,6 +468,10 @@ impl Language {
                 legacy_version_suffix: "Legacy - v4+ vereist",
                 reset_path_title: "Doelmap voor Schone Installatie",
                 reset_path_label: "Kies de doelmap voor de nieuwe installatie. Standaard blijft de huidige map.",
+                launch_guide_title: "BadWords starten:",
+                launch_guide_desktop: "- Losstaand: Bureaublad-snelkoppeling / Startmenu",
+                launch_guide_resolve: "- DaVinci Resolve: Workspace -> Scripts -> BadWords",
+                launch_guide_bridge: "- Resolve Free 21.1+: Scripts -> Comp -> BadWords Bridge",
             },
 
             Language::Pt => Translations {
@@ -486,7 +517,7 @@ impl Language {
                 btn_uninstall: "Desinstalar",
                 btn_repair: "Reparar",
                 btn_move: "Mover",
-                btn_skip_predownload: "Omitir (descargar después)",
+                btn_skip_predownload: "Pular (baixar depois)",
                 
                 terminal_tooltip: "Abrir/Fechar consola de terminal em direto (T)",
                 minimize_tooltip: "Minimizar",
@@ -495,6 +526,10 @@ impl Language {
                 legacy_version_suffix: "Legacy - v4+ necessário",
                 reset_path_title: "Pasta de Nova Instalação",
                 reset_path_label: "Escolha a pasta de destino para a nova instalação. Por padrão, a pasta atual é mantida.",
+                launch_guide_title: "Como iniciar o BadWords:",
+                launch_guide_desktop: "- Standalone: atalho da Área de Trabalho / Iniciar",
+                launch_guide_resolve: "- DaVinci Resolve: Workspace -> Scripts -> BadWords",
+                launch_guide_bridge: "- Resolve Free 21.1+: Scripts -> Comp -> BadWords Bridge",
             },
 
             Language::Ru => Translations {
@@ -549,6 +584,10 @@ impl Language {
                 legacy_version_suffix: "Legacy - требуется v4+",
                 reset_path_title: "Папка для чистой установки",
                 reset_path_label: "Выберите целевую папку для чистой установки. По умолчанию остается текущая.",
+                launch_guide_title: "Как запустить BadWords:",
+                launch_guide_desktop: "- Отдельно: ярлык на Рабочем столе / Пуск",
+                launch_guide_resolve: "- DaVinci Resolve: Workspace -> Scripts -> BadWords",
+                launch_guide_bridge: "- Resolve Free 21.1+: Scripts -> Comp -> BadWords Bridge",
             },
 
             Language::Uk => Translations {
@@ -603,6 +642,10 @@ impl Language {
                 legacy_version_suffix: "Legacy - потрібна v4+",
                 reset_path_title: "Папка для чистого встановлення",
                 reset_path_label: "Оберіть цільову папку для нового встановлення. За замовчуванням залишається поточна.",
+                launch_guide_title: "Як запустити BadWords:",
+                launch_guide_desktop: "- Окремо: ярлик на Робочому столі / Пуск",
+                launch_guide_resolve: "- DaVinci Resolve: Workspace -> Scripts -> BadWords",
+                launch_guide_bridge: "- Resolve Free 21.1+: Scripts -> Comp -> BadWords Bridge",
             },
 
             Language::En => Translations {
@@ -657,6 +700,68 @@ impl Language {
                 legacy_version_suffix: "Legacy - v4+ required",
                 reset_path_title: "Fresh Installation Folder",
                 reset_path_label: "Choose destination folder for the fresh installation. Defaults to current path.",
+                launch_guide_title: "How to launch BadWords:",
+                launch_guide_desktop: "- Standalone: Desktop shortcut / Start Menu",
+                launch_guide_resolve: "- DaVinci Resolve: Workspace -> Scripts -> BadWords",
+                launch_guide_bridge: "- Resolve Free 21.1+: Scripts -> Comp -> BadWords Bridge",
+            },
+
+            Language::Zh => Translations {
+                welcome_title: "欢迎使用 BadWords 安装程序",
+                welcome_intro_prefix: "此向导将引导您安装或管理 BadWords 版本",
+                welcome_close_apps: "建议在继续前关闭其他应用程序。",
+                welcome_prompt: "点击“下一步”选择操作，或点击“取消”退出。",
+
+                menu_title: "安装选项",
+                menu_prompt: "请使用鼠标、方向键或数字键 [1-5] 选择：",
+                opt_install_title: "全新安装 / 更新",
+                opt_install_desc: "部署文件、配置 Python 虚拟环境、FFmpeg 及系统快捷方式。",
+                opt_repair_title: "修复安装",
+                opt_repair_desc: "校验文件完整性、补装缺失依赖并修复快捷方式。",
+                opt_move_title: "迁移安装目录",
+                opt_move_desc: "将 BadWords 程序与隔离环境移动到新文件夹。",
+                opt_reset_title: "重置应用",
+                opt_reset_desc: "清除现有安装与缓存，重新执行纯净安装。",
+                opt_uninstall_title: "卸载 BadWords",
+                opt_uninstall_desc: "移除应用文件、隔离虚拟环境、快捷方式与集成组件。",
+
+                select_path_title: "选择安装文件夹",
+                select_path_label: "将 BadWords 安装到以下目录：",
+                browse_btn: "浏览...",
+                shortcut_desktop: "创建桌面快捷方式",
+                shortcut_menu: "创建开始菜单 / 应用快捷方式",
+                required_disk_space_fmt: "至少需要 {size} 可用磁盘空间。",
+
+                confirm_title: "确认操作",
+                confirm_uninstall_warn: "此操作将彻底删除 BadWords、虚拟环境及 DaVinci Resolve 集成。",
+                checkbox_uninstall_python: "同时卸载 BadWords 专用 Python 环境",
+                confirm_reset_warn: "此操作将清空当前安装并重新部署纯净版本。",
+                confirm_repair_info: "安装程序将检查文件完整性并修复损坏的组件。",
+
+                complete_title: "操作完成",
+                launch_checkbox: "立即启动 BadWords",
+
+                btn_next: "下一步 >",
+                btn_back: "< 返回",
+                btn_cancel: "取消",
+                btn_finish: "完成",
+                btn_reset: "重置并安装",
+                btn_uninstall: "卸载",
+                btn_repair: "修复",
+                btn_move: "迁移",
+                btn_skip_predownload: "跳过 (稍后下载)",
+
+                terminal_tooltip: "打开/关闭实时终端日志 (T)",
+                minimize_tooltip: "最小化",
+                close_tooltip: "关闭",
+                legacy_version_disabled_notice: "由于文件结构变更，仅支持安装 v4+ 版本。",
+                legacy_version_suffix: "旧版 - 需要 v4+",
+                reset_path_title: "全新安装目录",
+                reset_path_label: "选择全新安装的目标文件夹，默认保持当前路径。",
+                launch_guide_title: "如何启动 BadWords:",
+                launch_guide_desktop: "- 独立模式: 桌面快捷方式 / 开始菜单",
+                launch_guide_resolve: "- DaVinci Resolve: Workspace -> Scripts -> BadWords",
+                launch_guide_bridge: "- Resolve Free 21.1+: Scripts -> Comp -> BadWords Bridge",
             },
         }
     }
@@ -665,7 +770,7 @@ impl Language {
 /// Formats a disk size in GB according to language conventions (e.g. "~2,5 GB" or "~2,5 Go")
 pub fn format_disk_size(size_gb: f32, lang: Language) -> String {
     let formatted_num = match lang {
-        Language::En => format!("{:.1}", size_gb),
+        Language::En | Language::Zh => format!("{:.1}", size_gb),
         _ => format!("{:.1}", size_gb).replace('.', ","),
     };
 
@@ -731,6 +836,10 @@ pub struct Translations {
     pub legacy_version_suffix: &'static str,
     pub reset_path_title: &'static str,
     pub reset_path_label: &'static str,
+    pub launch_guide_title: &'static str,
+    pub launch_guide_desktop: &'static str,
+    pub launch_guide_resolve: &'static str,
+    pub launch_guide_bridge: &'static str,
 }
 
 impl Translations {
@@ -1257,12 +1366,7 @@ mod tests {
 
     #[test]
     fn test_required_disk_space_all_languages() {
-        let languages = [
-            Language::Pl, Language::De, Language::Es, Language::Fr, Language::It,
-            Language::Nl, Language::Pt, Language::Ru, Language::Uk, Language::En,
-        ];
-
-        for lang in languages {
+        for lang in Language::ALL {
             let t = lang.t();
             let size_str = format_disk_size(2.5, lang);
             let msg = t.required_disk_space(&size_str);
@@ -1272,6 +1376,23 @@ mod tests {
             let with_badge = format!("{} (NVIDIA CUDA).", trimmed);
             assert!(with_badge.ends_with(")."));
             assert!(!with_badge.contains(".."));
+        }
+    }
+
+    #[test]
+    fn test_hf20_11_languages_zh_pt_and_compact_launch_guide() {
+        assert_eq!(Language::ALL.len(), 11);
+        assert_eq!(Language::Zh.code(), "zh");
+        assert_eq!(Language::Pt.t().btn_skip_predownload, "Pular (baixar depois)");
+        for lang in Language::ALL {
+            let t = lang.t();
+            assert!(!t.launch_guide_title.trim().is_empty());
+            assert!(!t.launch_guide_desktop.trim().is_empty());
+            assert!(!t.launch_guide_resolve.trim().is_empty());
+            assert!(!t.launch_guide_bridge.trim().is_empty());
+            assert!(t.launch_guide_desktop.chars().count() <= 80, "{:?} desktop line too long", lang);
+            assert!(t.launch_guide_resolve.chars().count() <= 80, "{:?} resolve line too long", lang);
+            assert!(t.launch_guide_bridge.chars().count() <= 80, "{:?} bridge line too long", lang);
         }
     }
 }

@@ -827,6 +827,10 @@ class AudioPreviewWidget(QFrame):
         # Left: 16:9 Video Monitor
         self.video_preview_widget = VideoPreviewWidget(self.media_container)
         self.video_preview_widget.open_proxy_settings_requested.connect(self._on_open_resolve_proxy_settings)
+        self.video_preview_widget.proxy_cancel_requested.connect(self._on_proxy_cancel_requested)
+        self.video_preview_widget.proxy_retry_requested.connect(self._on_proxy_retry_requested)
+        self.video_preview_widget.enable_file_proxy_requested.connect(self._on_enable_file_proxy_requested)
+        self.video_preview_widget.file_proxy_hint_dismissed.connect(self._on_file_proxy_hint_dismissed)
         self.media_layout.addWidget(self.video_preview_widget, 0)
 
         # Right: Waveform Timeline Preview Ribbon
@@ -1716,10 +1720,56 @@ class AudioPreviewWidget(QFrame):
                 )
             )
 
-        # Check if we have multiple video clips needing proxy or multi-clip Resolve timeline
+        # Check if we have multiple video clips, active/cancelled proxy, or >1080p single local video
         num_video_clips = len([sf for sf in source_files if os.path.splitext(sf)[1].lower() in (".mov", ".mp4", ".m4v", ".mkv", ".avi", ".webm")])
-        is_bg_proxy_pending = (num_video_clips > 1 and not (proxy_path and os.path.isfile(proxy_path)))
         is_resolve = (snap.get("source_type") == "resolve")
+        eng = getattr(self.main_window, "engine", None) if self.main_window else None
+        clips_info = getattr(eng, "current_clips_info", None) or []
+        first_vid_height = 0
+        for ci in clips_info:
+            if isinstance(ci, dict) and ci.get("has_video"):
+                try:
+                    first_vid_height = max(first_vid_height, int(ci.get("height") or 0))
+                except Exception:
+                    pass
+                break
+        if first_vid_height <= 0:
+            try:
+                first_vid_height = int(snap.get("first_video_height") or 0)
+            except Exception:
+                first_vid_height = 0
+
+        _prefs_file = {}
+        if eng and hasattr(eng, "load_preferences"):
+            try:
+                _prefs_file = eng.load_preferences() or {}
+            except Exception:
+                _prefs_file = {}
+        file_proxy_on = bool(_prefs_file.get("file_mode_proxy_enabled", config.DEFAULT_SETTINGS["file_mode_proxy_enabled"]))
+        file_proxy_res = str(_prefs_file.get("file_mode_proxy_resolution", config.DEFAULT_SETTINGS["file_mode_proxy_resolution"]) or "360p").lower()
+
+        has_ready_proxy = bool(proxy_path and os.path.isfile(proxy_path))
+        is_proxy_cancelled = bool(getattr(self.main_window, "_proxy_render_cancelled", False)) if self.main_window else False
+        is_single_4k_file = (snap_type == "file" and num_video_clips == 1 and first_vid_height > 1080)
+        has_bg_worker = bool(
+            self.main_window
+            and getattr(self.main_window, "_proxy_worker", None)
+            and self.main_window._proxy_worker.isRunning()
+        )
+        has_res_worker = bool(
+            self.main_window
+            and getattr(self.main_window, "_resolve_proxy_worker", None)
+            and self.main_window._resolve_proxy_worker.isRunning()
+        )
+        is_bg_proxy_pending = (
+            not has_ready_proxy
+            and (
+                has_bg_worker
+                or has_res_worker
+                or (num_video_clips > 1)
+                or (is_single_4k_file and file_proxy_on)
+            )
+        )
         clips_count = len(getattr(self.main_window, '_current_clips_layout', []) or [])
         is_complex_resolve = bool(snap.get("is_complex_video"))
         if is_resolve and snap.get("is_complex_video") is None:
@@ -1733,29 +1783,34 @@ class AudioPreviewWidget(QFrame):
                         pass
         _txt = self.main_window.txt if (self.main_window and hasattr(self.main_window, "txt")) else (lambda k, d="": d or k)
 
-        _proxy_enabled_pref = False
-        if self.main_window and getattr(self.main_window, "engine", None) and hasattr(self.main_window.engine, "load_preferences"):
-            try:
-                _p_proxy = self.main_window.engine.load_preferences() or {}
-                _proxy_enabled_pref = bool(_p_proxy.get("resolve_render_timeline_proxy", config.DEFAULT_SETTINGS["resolve_render_timeline_proxy"]))
-            except Exception:
-                _proxy_enabled_pref = False
+        _proxy_enabled_pref = bool(_prefs_file.get("resolve_render_timeline_proxy", config.DEFAULT_SETTINGS["resolve_render_timeline_proxy"]))
 
-        if (is_resolve and (clips_count > 1 or is_complex_resolve) and not (proxy_path and os.path.isfile(proxy_path))):
+        if is_proxy_cancelled and not has_ready_proxy and not has_bg_worker and not has_res_worker:
+            # Stay open in cancelled/retry state; never fall back to raw heavy video
+            target_source = audio_path
+            self.video_preview_widget.show_proxy_cancelled(
+                _txt("msg_proxy_cancelled", "Proxy render cancelled."),
+                _txt("btn_retry_proxy_render", "Retry render"),
+            )
+            is_audio_only_now = False
+        elif (is_resolve and (clips_count > 1 or is_complex_resolve) and not has_ready_proxy):
             # INVARIANT: Never play desynced raw source media when Resolve timeline has trimmed
             # head (left_offset > 0), multiple clips, or complex tracks before proxy is ready.
             target_source = audio_path
-            self.video_preview_widget.show_loading(False)
-            if not _proxy_enabled_pref:
+            if has_res_worker:
+                self.video_preview_widget.show_loading(True, _txt("msg_proxy_initializing", "Initializing render..."))
+            elif not _proxy_enabled_pref:
+                self.video_preview_widget.show_loading(False)
                 self.video_preview_widget.show_proxy_disabled_banner(
                     True,
                     _txt("msg_resolve_proxy_disabled_preview", "DaVinci Resolve video proxy preview is disabled to save resources."),
                     _txt("lnk_enable_resolve_proxy_settings", "Enable in Settings -> DaVinci Resolve"),
                 )
             else:
+                self.video_preview_widget.show_loading(False)
                 self.video_preview_widget.show_placeholder(True, _txt("lbl_davinci_timeline", "DaVinci Resolve Timeline"))
             is_audio_only_now = False
-        elif is_resolve and not video_file and not (proxy_path and os.path.isfile(proxy_path)) and not _proxy_enabled_pref:
+        elif is_resolve and not video_file and not has_ready_proxy and not _proxy_enabled_pref:
             target_source = audio_path
             self.video_preview_widget.show_loading(False)
             self.video_preview_widget.show_proxy_disabled_banner(
@@ -1766,14 +1821,20 @@ class AudioPreviewWidget(QFrame):
             is_audio_only_now = False
         elif is_bg_proxy_pending:
             target_source = audio_path
-            msg = _txt("status_generating_proxy_bg", "Generating video preview...")
-            self.video_preview_widget.show_loading(True, msg)
+            if not self.video_preview_widget.loading_widget.isVisible():
+                msg = _txt("msg_proxy_initializing", "Initializing render...")
+                self.video_preview_widget.show_loading(True, msg)
             is_audio_only_now = False
         else:
             target_source = video_file if (video_file and self.clean_ops is None) else audio_path
             if video_file:
                 self.video_preview_widget.show_loading(False)
                 self.video_preview_widget.show_placeholder(False)
+                hint_dismissed = bool(getattr(self.main_window, "_file_proxy_hint_dismissed", False)) if self.main_window else False
+                if is_single_4k_file and not has_ready_proxy and not file_proxy_on and not hint_dismissed:
+                    self.video_preview_widget.show_file_proxy_hint(True, resolution=file_proxy_res)
+                else:
+                    self.video_preview_widget.show_file_proxy_hint(False)
                 is_audio_only_now = False
             else:
                 self.video_preview_widget.show_loading(False)
@@ -1828,6 +1889,50 @@ class AudioPreviewWidget(QFrame):
     def _on_open_resolve_proxy_settings(self) -> None:
         if self.main_window and hasattr(self.main_window, "_open_resolve_proxy_settings"):
             self.main_window._open_resolve_proxy_settings()
+
+    def _on_proxy_cancel_requested(self) -> None:
+        if self.main_window and hasattr(self.main_window, "_cancel_active_proxy_render"):
+            self.main_window._cancel_active_proxy_render()
+
+    def _on_proxy_retry_requested(self) -> None:
+        if self.main_window and hasattr(self.main_window, "_retry_last_proxy_render"):
+            self.main_window._retry_last_proxy_render()
+
+    def _on_enable_file_proxy_requested(self) -> None:
+        if self.main_window and hasattr(self.main_window, "_enable_file_proxy_from_preview"):
+            self.main_window._enable_file_proxy_from_preview()
+
+    def _on_file_proxy_hint_dismissed(self) -> None:
+        if self.main_window is not None:
+            self.main_window._file_proxy_hint_dismissed = True
+
+    def release_media_for_file(self, target_path: str) -> None:
+        """Stops and detaches QMediaPlayer if it currently holds target_path so Windows unlocks the file."""
+        if not target_path or self.player is None:
+            return
+        try:
+            target_abs = os.path.abspath(target_path)
+            cur_local = self.player.source().toLocalFile() if self.player.source().isValid() else ""
+            cur_src = os.path.abspath(self._source_audio_path) if getattr(self, "_source_audio_path", None) else ""
+            if (cur_local and os.path.abspath(cur_local) == target_abs) or (cur_src == target_abs):
+                self.player.stop()
+                self.player.setSource(QUrl())
+                self._source_audio_path = None
+                self.original_audio_path = None
+        except Exception:
+            pass
+
+    def detach_player(self) -> None:
+        """Cleanly stops and clears QMediaPlayer source prior to session shutdown temp cleanup."""
+        if self.player is None:
+            return
+        try:
+            self.player.stop()
+            self.player.setSource(QUrl())
+        except Exception:
+            pass
+        self._source_audio_path = None
+        self.original_audio_path = None
 
     def refresh_resolve_proxy_banner(self) -> None:
         """Updates the Video Preview Resolve-proxy-disabled banner after Settings changes."""

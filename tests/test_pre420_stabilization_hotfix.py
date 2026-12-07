@@ -142,8 +142,11 @@ class TestPre420StabilizationHotfix(unittest.TestCase):
         from gui.components.video_preview import VideoPreviewWidget
 
         self.assertFalse(config.DEFAULT_SETTINGS["resolve_render_timeline_proxy"])
-        self.assertEqual(config.DEFAULT_SETTINGS["resolve_proxy_resolution"], "720p")
+        self.assertEqual(config.DEFAULT_SETTINGS["resolve_proxy_resolution"], "360p")
         self.assertEqual(config.DEFAULT_SETTINGS["resolve_proxy_codec"], "auto")
+        self.assertFalse(config.DEFAULT_SETTINGS["file_mode_proxy_enabled"])
+        self.assertEqual(config.DEFAULT_SETTINGS["file_mode_proxy_resolution"], "360p")
+        self.assertEqual(ResolveHandler._resolve_proxy_dimensions("360p"), (640, 360))
         self.assertEqual(ResolveHandler._resolve_proxy_dimensions("720p"), (1280, 720))
         self.assertEqual(ResolveHandler._resolve_proxy_dimensions("1080p"), (1920, 1080))
         self.assertIn("prores422proxy", ResolveHandler._user_proxy_codec_tokens("prores_proxy"))

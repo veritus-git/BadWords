@@ -1231,17 +1231,50 @@ class ResolveHandler:
                 return False
         return True
 
+    PROXY_POLL_INTERVAL_SECONDS = 0.70
+
+    @staticmethod
+    def _sleep_interruptible(seconds: float, is_cancelled_cb=None) -> bool:
+        """Sleeps in ~0.1s slices while checking cancellation; immune to mocked time.time() clocks."""
+        total = max(0.0, float(seconds))
+        if total <= 0.0:
+            return bool(is_cancelled_cb and is_cancelled_cb())
+        slice_len = 0.1
+        n_slices = max(1, int(total / slice_len))
+        rem = total - (n_slices * slice_len)
+        for _ in range(n_slices):
+            if is_cancelled_cb and is_cancelled_cb():
+                return True
+            time.sleep(slice_len)
+        if rem > 0.005:
+            if is_cancelled_cb and is_cancelled_cb():
+                return True
+            time.sleep(rem)
+        return bool(is_cancelled_cb and is_cancelled_cb())
+
+    @staticmethod
+    def _cleanup_proxy_candidates(export_path: str, unique_id: str) -> None:
+        if not export_path or not unique_id:
+            return
+        for ext in (".mp4", ".mov", ".avi", ".mkv", ".mxf"):
+            cand = os.path.join(export_path, f"{unique_id}{ext}")
+            if os.path.isfile(cand):
+                try:
+                    os.remove(cand)
+                except Exception:
+                    pass
+
     @staticmethod
     def _resolve_proxy_dimensions(resolution_choice: str) -> tuple[int, int]:
-        """Maps user proxy resolution choice ('360p'/'480p'/'720p'/'1080p') to (width, height). Default: 720p."""
-        r = str(resolution_choice or "720p").strip().lower()
+        """Maps user proxy resolution choice ('360p'/'480p'/'720p'/'1080p') to (width, height). Default: 360p."""
+        r = str(resolution_choice or "360p").strip().lower()
         mapping = {
             "360p": (640, 360),
             "480p": (854, 480),
             "720p": (1280, 720),
             "1080p": (1920, 1080),
         }
-        return mapping.get(r, (1280, 720))
+        return mapping.get(r, (640, 360))
 
     @staticmethod
     def _user_proxy_codec_tokens(codec_choice: str) -> tuple[str, ...]:
@@ -1267,27 +1300,20 @@ class ResolveHandler:
         progress_callback=None,
         is_cancelled_cb=None,
         cleanup_existing: bool = False,
-        proxy_resolution: str = "720p",
+        proxy_resolution: str = "360p",
         proxy_codec: str = "auto",
     ) -> str:
         """
-        Renders a lightweight timeline video proxy (default 720p, configurable resolution & codec)
+        Renders a lightweight timeline video proxy (default 360p, configurable resolution & codec)
         in DaVinci Resolve for 100% visual fidelity of edited timelines (grades, Fusion titles, b-roll, cuts).
         Runs after transcription to prevent GPU/CUDA resource contention.
-        Uses non-blocking Start/Poll/Cancel RPCs over Bridge so Bridge lock is never held
-        across long renders and Assembly/Exit can interrupt rendering instantly.
+        Uses non-blocking Start/Poll/Cancel RPCs with >=0.70s polling so Resolve and Qt GUI never freeze.
         """
         proxy_w, proxy_h = self._resolve_proxy_dimensions(proxy_resolution)
         proxy_codec_pref = str(proxy_codec or "auto").strip().lower() or "auto"
 
-        if cleanup_existing and export_path and unique_id:
-            for ext in (".mp4", ".mov", ".avi", ".mkv", ".mxf"):
-                cand = os.path.join(export_path, f"{unique_id}{ext}")
-                if os.path.isfile(cand):
-                    try:
-                        os.remove(cand)
-                    except Exception:
-                        pass
+        if cleanup_existing:
+            self._cleanup_proxy_candidates(export_path, unique_id)
         if self.backend == 'bridge':
             skip_pairs = []
             skip_descs = []
@@ -1334,20 +1360,12 @@ class ResolveHandler:
                     should_retry_next_codec = False
 
                     while time.time() < deadline:
-                        if is_cancelled_cb and is_cancelled_cb():
+                        if self._sleep_interruptible(self.PROXY_POLL_INTERVAL_SECONDS, is_cancelled_cb):
                             try:
                                 self.bridge_client.call("CancelVideoProxyRender", {"job_id": job_id}, timeout_secs=5.0)
                             except Exception:
                                 pass
-                            return None
-
-                        time.sleep(0.35)
-
-                        if is_cancelled_cb and is_cancelled_cb():
-                            try:
-                                self.bridge_client.call("CancelVideoProxyRender", {"job_id": job_id}, timeout_secs=5.0)
-                            except Exception:
-                                pass
+                            self._cleanup_proxy_candidates(export_path, unique_id)
                             return None
 
                         poll_res = self.bridge_client.call("PollVideoProxyRender", {
@@ -1665,6 +1683,7 @@ class ResolveHandler:
                             except Exception: pass
                             try: self.project.DeleteRenderJob(pid)
                             except Exception: pass
+                            self._cleanup_proxy_candidates(export_path, unique_id)
                             return None
                         status = self.project.GetRenderJobStatus(pid)
                         in_prog = bool(self.project.IsRenderingInProgress())
@@ -1699,7 +1718,13 @@ class ResolveHandler:
                                 except Exception: pass
                                 runtime_failed = True
                                 break
-                        time.sleep(0.25)
+                        if self._sleep_interruptible(self.PROXY_POLL_INTERVAL_SECONDS, is_cancelled_cb):
+                            try: self.project.StopRendering()
+                            except Exception: pass
+                            try: self.project.DeleteRenderJob(pid)
+                            except Exception: pass
+                            self._cleanup_proxy_candidates(export_path, unique_id)
+                            return None
 
                     status = self.project.GetRenderJobStatus(pid)
                     try: self.project.DeleteRenderJob(pid)

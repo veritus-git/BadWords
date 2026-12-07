@@ -2683,6 +2683,28 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         except Exception:
             pass
 
+    def _delete_proxy_file_now(self, proxy_path: str):
+        """Immediately detaches player (if holding file), unregisters tracking, and deletes proxy_path."""
+        if not proxy_path:
+            return
+        ap = getattr(self, 'audio_preview', None) or getattr(self, 'media_preview_bar', None)
+        if ap is not None and hasattr(ap, 'release_media_for_file'):
+            ap.release_media_for_file(proxy_path)
+        proxies_set = getattr(self, '_session_generated_proxies', None)
+        if isinstance(proxies_set, set):
+            proxies_set.discard(os.path.abspath(proxy_path))
+        os_doc = getattr(getattr(self, 'engine', None), 'os_doc', None)
+        if os_doc is not None:
+            if hasattr(os_doc, 'unregister_proxy_temp_path'):
+                os_doc.unregister_proxy_temp_path(proxy_path)
+            elif hasattr(os_doc, 'unregister_active_temp_path'):
+                os_doc.unregister_active_temp_path(proxy_path)
+        try:
+            if os.path.isfile(proxy_path):
+                os.remove(proxy_path)
+        except Exception:
+            pass
+
     def _reset_session_media_state(
         self,
         clear_clips_info: bool = True,
@@ -2691,11 +2713,20 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
     ):
         """Stops leftover media/proxy workers and clears stale session state across project switches."""
         self._set_resolve_proxy_assemble_lock(False)
+        self._proxy_render_cancelled = False
+        self._file_proxy_hint_dismissed = False
+        self._last_proxy_retry_ctx = None
         for _w_attr in ('_resolve_proxy_worker', '_proxy_worker', '_clips_probe_worker'):
             _w = getattr(self, _w_attr, None)
             if _w is not None:
                 self._retire_background_worker(_w)
                 setattr(self, _w_attr, None)
+
+        old_proxy = getattr(getattr(self, 'engine', None), 'current_proxy_video_path', None)
+        if clear_clips_info and old_proxy:
+            proxies_set = getattr(self, '_session_generated_proxies', None) or set()
+            if os.path.abspath(old_proxy) in proxies_set:
+                self._delete_proxy_file_now(old_proxy)
 
         if hasattr(self, 'engine') and self.engine is not None:
             self.engine.current_proxy_video_path = None
@@ -5297,21 +5328,22 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 layout = []
                 clips_info = None
                 try:
-                    if self._is_file and len(self._sfiles) > 1:
+                    if self._is_file and self._sfiles:
                         clips_info = self._engine.probe_media_files(self._sfiles)
                         self._engine.current_clips_info = clips_info
-                        cur_t = 0.0
-                        for c in (clips_info or []):
-                            dur = float(c.get("duration", 0.0))
-                            name = c.get("name") or os.path.basename(c.get("path", ""))
-                            layout.append({
-                                "name": name,
-                                "start": cur_t,
-                                "end": cur_t + dur,
-                                "start_s": cur_t,
-                                "end_s": cur_t + dur,
-                            })
-                            cur_t += dur
+                        if len(self._sfiles) > 1:
+                            cur_t = 0.0
+                            for c in (clips_info or []):
+                                dur = float(c.get("duration", 0.0))
+                                name = c.get("name") or os.path.basename(c.get("path", ""))
+                                layout.append({
+                                    "name": name,
+                                    "start": cur_t,
+                                    "end": cur_t + dur,
+                                    "start_s": cur_t,
+                                    "end_s": cur_t + dur,
+                                })
+                                cur_t += dur
                     elif not self._is_file and getattr(self._engine, 'resolve_handler', None):
                         layout = self._engine.resolve_handler.get_timeline_clips_layout(self._tl_name, self._t_indices) or []
                 except Exception as e:
@@ -5319,13 +5351,22 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                     log_warn(f"_ClipsProbeWorker: {e}")
                 self.ready.emit(layout, clips_info)
 
-        def _on_probe_ready(layout, _clips_info):
+        def _on_probe_ready(layout, clips_info):
             self._current_clips_layout = layout or []
             wf_tl = getattr(self, 'waveform_timeline', None) or getattr(getattr(self, 'audio_preview', None), 'waveform_timeline', None)
             if wf_tl:
                 wf_tl.set_clips_layout(self._current_clips_layout)
-            if is_file_source and len(source_files) > 1:
+            if is_file_source and source_files:
+                snap = getattr(self, '_transcription_source', None)
+                if isinstance(snap, dict) and clips_info:
+                    for ci in clips_info:
+                        if isinstance(ci, dict) and ci.get("has_video") and ci.get("height"):
+                            snap["first_video_height"] = int(ci.get("height") or 0)
+                            break
                 self._maybe_start_background_proxy(source_files)
+                ap = getattr(self, 'audio_preview', None) or getattr(self, 'media_preview_bar', None)
+                if ap and hasattr(ap, 'check_audio_availability'):
+                    ap.check_audio_availability()
 
         worker = _ClipsProbeWorker(self.engine, is_file_source, source_files, selected_tl_name, track_indices)
         worker.ready.connect(_on_probe_ready)
@@ -5364,39 +5405,190 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         if wf_tl:
             wf_tl.set_clips_layout(layout)
 
-    def _maybe_start_background_proxy(self, source_files: list):
-        if not source_files or len(source_files) <= 1:
+    @staticmethod
+    def _parse_proxy_height(res_str: str) -> int:
+        r = str(res_str or "360p").strip().lower()
+        return {"360p": 360, "480p": 480, "720p": 720, "1080p": 1080}.get(r, 360)
+
+    def _maybe_start_background_proxy(self, source_files: list, force_enable: bool = False):
+        if not source_files:
             return
         video_exts = (".mov", ".mp4", ".m4v", ".mkv", ".avi", ".webm")
         video_files = [sf for sf in source_files if sf and os.path.isfile(sf) and os.path.splitext(sf)[1].lower() in video_exts]
-        if len(video_files) <= 1:
+        if not video_files:
             return
 
-        clips_info = getattr(self.engine, "current_clips_info", None)
+        clips_info = getattr(self.engine, "current_clips_info", None) or []
+        prefs = self.engine.load_preferences() if hasattr(self.engine, 'load_preferences') else {}
+        file_proxy_enabled = bool(prefs.get("file_mode_proxy_enabled", config.DEFAULT_SETTINGS["file_mode_proxy_enabled"])) or bool(force_enable)
+        file_proxy_res = str(prefs.get("file_mode_proxy_resolution", config.DEFAULT_SETTINGS["file_mode_proxy_resolution"]) or "360p").lower()
+        target_height = self._parse_proxy_height(file_proxy_res)
+
+        is_multi_video = len(video_files) > 1
+        first_vid_height = 0
+        for ci in clips_info:
+            if isinstance(ci, dict) and ci.get("has_video"):
+                try:
+                    first_vid_height = int(ci.get("height") or 0)
+                except Exception:
+                    first_vid_height = 0
+                break
+        is_single_highres = (len(video_files) == 1 and first_vid_height > 1080)
+
+        if not is_multi_video:
+            if not is_single_highres or not file_proxy_enabled:
+                return
+
+        allow_single = bool(is_single_highres)
+        self._proxy_render_cancelled = False
+        self._last_proxy_retry_ctx = {
+            "kind": "file",
+            "source_files": list(source_files),
+            "target_height": target_height,
+            "allow_single_clip": allow_single,
+        }
+
+        old_proxy = getattr(self.engine, "current_proxy_video_path", None)
+        if old_proxy:
+            self.engine.current_proxy_video_path = None
+            self._delete_proxy_file_now(old_proxy)
+
         temp_dir = self.engine.os_doc.get_temp_folder()
         os.makedirs(temp_dir, exist_ok=True)
-        proxy_path = os.path.join(temp_dir, f"BW_proxy_{os.getpid()}_{len(source_files)}.mp4")
-        if hasattr(self.engine.os_doc, "register_active_temp_path"):
+        import time
+        proxy_path = os.path.join(temp_dir, f"bw_proxy_{os.getpid()}_{int(time.time() * 1000)}.mp4")
+        if not hasattr(self, "_session_generated_proxies") or self._session_generated_proxies is None:
+            self._session_generated_proxies = set()
+        self._session_generated_proxies.add(os.path.abspath(proxy_path))
+        if hasattr(self.engine.os_doc, "register_proxy_temp_path"):
+            self.engine.os_doc.register_proxy_temp_path(proxy_path)
+        elif hasattr(self.engine.os_doc, "register_active_temp_path"):
             self.engine.os_doc.register_active_temp_path(proxy_path)
 
         if hasattr(self, "_proxy_worker") and self._proxy_worker is not None:
             self._retire_background_worker(self._proxy_worker)
             self._proxy_worker = None
 
+        ap = getattr(self, "audio_preview", None) or getattr(self, "media_preview_bar", None)
+        if ap and hasattr(ap, "video_preview_widget"):
+            ap.video_preview_widget.show_loading(True, self.txt("msg_proxy_initializing", "Initializing render..."))
+
         from handlers.analysis_worker import BackgroundProxyWorker
         fps = clips_info[0].get("fps", 30.0) if clips_info else 30.0
         self._proxy_worker = BackgroundProxyWorker(
-            self.engine, clips_info, proxy_path, target_fps=fps, source_files=list(source_files)
+            self.engine,
+            clips_info,
+            proxy_path,
+            target_fps=fps,
+            source_files=list(source_files),
+            target_height=target_height,
+            allow_single_clip=allow_single,
         )
+        self._proxy_worker.progress.connect(self._on_proxy_progress)
         self._proxy_worker.proxy_ready.connect(self._on_bg_proxy_ready)
+        self._proxy_worker.proxy_failed.connect(self._on_bg_proxy_failed)
+        self._proxy_worker.proxy_cancelled.connect(lambda: self._on_proxy_cancelled(is_resolve=False))
         self._proxy_worker.start(QThread.Priority.LowPriority)
+
+    def _on_proxy_progress(self, pct: int):
+        ap = getattr(self, "audio_preview", None) or getattr(self, "media_preview_bar", None)
+        if ap and hasattr(ap, "video_preview_widget"):
+            ap.video_preview_widget.set_loading_progress(pct)
+
+    def _on_proxy_cancelled(self, is_resolve: bool = False):
+        if is_resolve:
+            self._set_resolve_proxy_assemble_lock(False)
+        self._proxy_render_cancelled = True
+        old_proxy = getattr(getattr(self, "engine", None), "current_proxy_video_path", None)
+        if old_proxy:
+            self.engine.current_proxy_video_path = None
+            self._delete_proxy_file_now(old_proxy)
+        ap = getattr(self, "audio_preview", None) or getattr(self, "media_preview_bar", None)
+        if ap and hasattr(ap, "video_preview_widget"):
+            ap.video_preview_widget.show_proxy_cancelled(
+                self.txt("msg_proxy_cancelled", "Proxy render cancelled."),
+                self.txt("btn_retry_proxy_render", "Retry render"),
+            )
+
+    def _on_bg_proxy_failed(self, err_msg: str):
+        from osdoc import log_warn
+        log_warn(f"Background file proxy failed: {err_msg}")
+        ap = getattr(self, "audio_preview", None) or getattr(self, "media_preview_bar", None)
+        if ap and hasattr(ap, "check_audio_availability"):
+            ap.check_audio_availability()
+
+    def _cancel_active_proxy_render(self):
+        self._proxy_render_cancelled = True
+        w_bg = getattr(self, "_proxy_worker", None)
+        if w_bg is not None and w_bg.isRunning():
+            w_bg.cancel()
+        w_res = getattr(self, "_resolve_proxy_worker", None)
+        if w_res is not None and w_res.isRunning():
+            w_res.cancel()
+            self._set_resolve_proxy_assemble_lock(False)
+        ap = getattr(self, "audio_preview", None) or getattr(self, "media_preview_bar", None)
+        if ap and hasattr(ap, "video_preview_widget"):
+            ap.video_preview_widget.show_proxy_cancelled(
+                self.txt("msg_proxy_cancelled", "Proxy render cancelled."),
+                self.txt("btn_retry_proxy_render", "Retry render"),
+            )
+
+    def _retry_last_proxy_render(self):
+        self._proxy_render_cancelled = False
+        ctx = getattr(self, "_last_proxy_retry_ctx", None) or {}
+        if ctx.get("kind") == "resolve":
+            self._maybe_start_resolve_timeline_proxy(ctx.get("timeline_name"))
+            return
+        if ctx.get("kind") == "file" and ctx.get("source_files"):
+            self._maybe_start_background_proxy(ctx["source_files"], force_enable=bool(ctx.get("allow_single_clip")))
+            return
+        snap = getattr(self, "_transcription_source", None) or {}
+        if snap.get("source_type") == "resolve":
+            self._maybe_start_resolve_timeline_proxy(snap.get("timeline_name"))
+        elif snap.get("source_files"):
+            self._maybe_start_background_proxy(snap["source_files"], force_enable=True)
+
+    def _enable_file_proxy_from_preview(self):
+        """Decision 1A: User clicked Enable proxy (360p) on the >1080p hint bar."""
+        self._file_proxy_hint_dismissed = True
+        try:
+            prefs = self.engine.load_preferences() if hasattr(self.engine, "load_preferences") else {}
+            prefs["file_mode_proxy_enabled"] = True
+            if hasattr(self.engine, "save_preferences"):
+                self.engine.save_preferences(prefs)
+            dlg = getattr(self, "_settings_dialog", None)
+            if dlg is not None and hasattr(dlg, "tgl_file_mode_proxy"):
+                dlg.tgl_file_mode_proxy.setChecked(True, animated=False)
+                if hasattr(dlg, "_update_file_proxy_options_availability"):
+                    dlg._update_file_proxy_options_availability(True, animated=False)
+        except Exception:
+            pass
+        ap = getattr(self, "audio_preview", None) or getattr(self, "media_preview_bar", None)
+        if ap and hasattr(ap, "video_preview_widget"):
+            ap.video_preview_widget.show_file_proxy_hint(False)
+        snap = getattr(self, "_transcription_source", None) or {}
+        sfiles = list(snap.get("source_files") or [])
+        if sfiles:
+            self._maybe_start_background_proxy(sfiles, force_enable=True)
 
     def _on_bg_proxy_ready(self, proxy_path: str):
         snap = getattr(self, "_transcription_source", None) or {}
         if snap.get("source_type") != "file":
+            self._delete_proxy_file_now(proxy_path)
             return
+        if getattr(self, "_proxy_render_cancelled", False):
+            self._delete_proxy_file_now(proxy_path)
+            return
+        prev = getattr(self.engine, "current_proxy_video_path", None)
+        if prev and os.path.abspath(prev) != os.path.abspath(proxy_path):
+            self._delete_proxy_file_now(prev)
         self.engine.current_proxy_video_path = proxy_path
-        if hasattr(self.engine.os_doc, "register_active_temp_path"):
+        if not hasattr(self, "_session_generated_proxies") or self._session_generated_proxies is None:
+            self._session_generated_proxies = set()
+        self._session_generated_proxies.add(os.path.abspath(proxy_path))
+        if hasattr(self.engine.os_doc, "register_proxy_temp_path"):
+            self.engine.os_doc.register_proxy_temp_path(proxy_path)
+        elif hasattr(self.engine.os_doc, "register_active_temp_path"):
             self.engine.os_doc.register_active_temp_path(proxy_path)
         ap = getattr(self, "audio_preview", None) or getattr(self, "media_preview_bar", None)
         if ap:
@@ -5487,27 +5679,45 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             except Exception:
                 pass
 
+        self._proxy_render_cancelled = False
+        self._last_proxy_retry_ctx = {"kind": "resolve", "timeline_name": tl_name}
+        old_proxy = getattr(self.engine, "current_proxy_video_path", None)
+        if old_proxy:
+            self.engine.current_proxy_video_path = None
+            self._delete_proxy_file_now(old_proxy)
+
         ap = getattr(self, "audio_preview", None)
         if ap and hasattr(ap, 'video_preview_widget'):
-            msg = self.txt("status_rendering_resolve_proxy", "Rendering DaVinci Resolve timeline preview...")
+            msg = self.txt("msg_proxy_initializing", "Initializing render...")
             ap.video_preview_widget.show_loading(True, msg)
 
         self._set_resolve_proxy_assemble_lock(True)
 
         from handlers.analysis_worker import ResolveTimelineProxyWorker
         self._resolve_proxy_worker = ResolveTimelineProxyWorker(self.engine, tl_name, temp_dir, unique_id)
+        self._resolve_proxy_worker.progress.connect(self._on_proxy_progress)
         self._resolve_proxy_worker.proxy_ready.connect(self._on_resolve_proxy_ready)
         self._resolve_proxy_worker.proxy_failed.connect(self._on_resolve_proxy_failed)
+        self._resolve_proxy_worker.proxy_cancelled.connect(lambda: self._on_proxy_cancelled(is_resolve=True))
         self._resolve_proxy_worker.finished.connect(lambda: self._set_resolve_proxy_assemble_lock(False))
         self._resolve_proxy_worker.start()
 
     def _on_resolve_proxy_ready(self, proxy_path: str):
         self._set_resolve_proxy_assemble_lock(False)
         snap = getattr(self, "_transcription_source", None) or {}
-        if snap.get("source_type") == "file":
+        if snap.get("source_type") == "file" or getattr(self, "_proxy_render_cancelled", False):
+            self._delete_proxy_file_now(proxy_path)
             return
+        prev = getattr(self.engine, "current_proxy_video_path", None)
+        if prev and os.path.abspath(prev) != os.path.abspath(proxy_path):
+            self._delete_proxy_file_now(prev)
         self.engine.current_proxy_video_path = proxy_path
-        if hasattr(self.engine.os_doc, "register_active_temp_path"):
+        if not hasattr(self, "_session_generated_proxies") or self._session_generated_proxies is None:
+            self._session_generated_proxies = set()
+        self._session_generated_proxies.add(os.path.abspath(proxy_path))
+        if hasattr(self.engine.os_doc, "register_proxy_temp_path"):
+            self.engine.os_doc.register_proxy_temp_path(proxy_path)
+        elif hasattr(self.engine.os_doc, "register_active_temp_path"):
             self.engine.os_doc.register_active_temp_path(proxy_path)
         ap = getattr(self, "audio_preview", None) or getattr(self, "media_preview_bar", None)
         if ap:
@@ -6969,6 +7179,16 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 QApplication.instance().removeEventFilter(self)
             except Exception:
                 pass
+
+            # Detach QMediaPlayer before deleting session proxy files (Decision 2A: Windows file lock release)
+            ap_close = getattr(self, 'audio_preview', None) or getattr(self, 'media_preview_bar', None)
+            if ap_close is not None and hasattr(ap_close, 'detach_player'):
+                ap_close.detach_player()
+            for _p_path in list(getattr(self, '_session_generated_proxies', ()) or ()):
+                self._delete_proxy_file_now(_p_path)
+            cur_p = getattr(getattr(self, 'engine', None), 'current_proxy_video_path', None)
+            if cur_p:
+                self._delete_proxy_file_now(cur_p)
 
             # Write clean exit flag
             try:

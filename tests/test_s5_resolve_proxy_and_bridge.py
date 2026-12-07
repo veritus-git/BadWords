@@ -238,7 +238,7 @@ class TestS5ResolveProxyAndBridge(unittest.TestCase):
         self.assertIn("bmd.wait(0.02)", lua_src)
         # Ensure request.lua removal only happens inside the valid-table branch
         m = re.search(
-            r'for attempt = 1, 3 do.*?end\s+if ok and type\(req\) == "table" and type\(req\.id\) == "string" then\s+.*?os\.remove\(active_req_file\)',
+            r'for attempt = 1, 3 do.*?end\s+(?:if was_consumed then\s+bmd\.wait\([^)]+\)\s+else)?if ok and type\(req\) == "table" and type\(req\.id\) == "string" then\s+.*?os\.remove\(active_req_file\)',
             lua_src,
             re.DOTALL,
         )

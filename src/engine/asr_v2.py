@@ -2612,6 +2612,7 @@ try:
 
     _start_parent_watchdog()
 
+    t_load_start = time.perf_counter()
     if backend in ("cuda_fw", "cpu_fw"):
         from faster_whisper import WhisperModel
         print(f"[ASRv2] Loading Faster-Whisper {{model_size}} on {{target_device}} ({{target_compute}})...", flush=True)
@@ -2682,7 +2683,10 @@ try:
             else:
                 raise
 
-    def _run_slice(s_t, e_t, keep_s, keep_e, is_last, cur_lang, prompt_s, hot_s):
+    t_load_s = max(0.0, time.perf_counter() - t_load_start)
+    timing_acc = {{"infer": 0.0, "align": 0.0}}
+
+    def _run_slice_raw(s_t, e_t, keep_s, keep_e, is_last, cur_lang, prompt_s, hot_s):
         s_idx = max(0, int(round(s_t * 16000)))
         e_idx = min(len(audio_array), int(round(e_t * 16000)))
         chunk_audio = audio_array[s_idx:e_idx]
@@ -2810,6 +2814,13 @@ try:
         det_l = normalize_language_code(det_l) or det_l
         return kept, det_l
 
+    def _run_slice(s_t, e_t, keep_s, keep_e, is_last, cur_lang, prompt_s, hot_s):
+        _t0 = time.perf_counter()
+        try:
+            return _run_slice_raw(s_t, e_t, keep_s, keep_e, is_last, cur_lang, prompt_s, hot_s)
+        finally:
+            timing_acc["infer"] += max(0.0, time.perf_counter() - _t0)
+
     detected_lang = lang_arg or "en"
     align_state = {{
         "aligner": preloaded_aligner,
@@ -2828,7 +2839,9 @@ try:
             align_state["aligner"] = Wav2Vec2OnnxAligner(
                 lang=det_lang_for_chunk, models_dir=models_dir, preroll_s=0.025
             )
+        _t_al0 = time.perf_counter()
         words_proc, used_onnx = align_state["aligner"].align_words(words_proc, audio_array, sr=16000)
+        timing_acc["align"] += max(0.0, time.perf_counter() - _t_al0)
         if used_onnx:
             align_state["used_onnx"] = True
         else:
@@ -3004,7 +3017,12 @@ try:
     }}
     with open({repr(safe_json_path)}, "w", encoding="utf-8") as f:
         json.dump(final_data, f)
-    print(f"[ASRv2] Finished ({{srv_state['backend']}}, {{al_spec}}, recovered={{recovered_gaps_total}}) in {{time.perf_counter()-t_start_all:.2f}}s.", flush=True)
+    print(
+        f"[ASRv2] Finished ({{srv_state['backend']}}, {{al_spec}}, recovered={{recovered_gaps_total}}) "
+        f"in {{time.perf_counter()-t_start_all:.2f}}s "
+        f"(load={{t_load_s:.1f}}s, infer={{timing_acc['infer']:.1f}}s, align={{timing_acc['align']:.1f}}s).",
+        flush=True,
+    )
     print("CHUNK_PROGRESS: 100", flush=True)
     print("Transcription Done.", flush=True)
 

@@ -866,6 +866,13 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             target_w = getattr(self, "_row_resolve_proxy", None)
             if target_w is not None:
                 self._navigate_to_target(self.TAB_DAVINCI, target_w)
+        elif section_id == "file_proxy":
+            self.category_list.setCurrentRow(self.TAB_GENERAL)
+            self.stack.setCurrentIndex(self.TAB_GENERAL)
+            self.w_footer.show()
+            target_w = getattr(self, "_row_file_mode_proxy", None)
+            if target_w is not None:
+                self._navigate_to_target(self.TAB_GENERAL, target_w)
         elif section_id == "shortcuts":
             self._navigate_to_target(self.TAB_SHORTCUTS, getattr(self, "_sc_markers_card", None))
         elif section_id == "support":
@@ -2203,6 +2210,60 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
 
         l_gen.addWidget(gen_card)
 
+        # ── Local Files (>1080p) Preview Proxy Card (Decision 1A) ─────────
+        l_gen.addWidget(SettingsSectionLabel(self.txt("sec_local_proxy", "Local Files Preview Proxy"), page_gen))
+        local_proxy_card = SettingsCard(parent=page_gen)
+
+        self.tgl_file_mode_proxy = ToggleSwitch()
+        file_proxy_init = bool(prefs.get("file_mode_proxy_enabled", config.DEFAULT_SETTINGS["file_mode_proxy_enabled"]))
+        self.tgl_file_mode_proxy.setChecked(file_proxy_init, animated=False)
+        self._row_file_mode_proxy = self._add_card_row(
+            local_proxy_card, "lbl_file_mode_proxy_enabled", self.tgl_file_mode_proxy,
+            config.DEFAULT_SETTINGS["file_mode_proxy_enabled"],
+            lambda v: self.tgl_file_mode_proxy.setChecked(v, animated=True),
+            info_key="tt_file_mode_proxy_enabled", add_divider_above=False,
+            section_key="sec_local_proxy", tab_key="tab_general",
+            keywords_en="file mode local files preview proxy 4k 2k >1080p 360p disable off",
+        )
+
+        self._file_proxy_res_options = [
+            ("360p", "360p (640x360)"),
+            ("480p", "480p (854x480)"),
+            ("720p", "720p (1280x720)"),
+            ("1080p", "1080p (1920x1080)"),
+        ]
+        self._file_proxy_res_label_to_key = {lbl: k for k, lbl in self._file_proxy_res_options}
+        self._file_proxy_res_key_to_label = {k: lbl for k, lbl in self._file_proxy_res_options}
+        cur_file_res = str(
+            prefs.get("file_mode_proxy_resolution", config.DEFAULT_SETTINGS["file_mode_proxy_resolution"]) or "360p"
+        ).lower()
+        if cur_file_res not in self._file_proxy_res_key_to_label:
+            cur_file_res = "360p"
+        self.dropdown_file_proxy_res = CustomDropdown([lbl for _, lbl in self._file_proxy_res_options])
+        self.dropdown_file_proxy_res.setText(self._file_proxy_res_key_to_label[cur_file_res])
+        self._row_file_proxy_res = self._add_card_row(
+            local_proxy_card, "lbl_file_mode_proxy_resolution", self.dropdown_file_proxy_res,
+            self._file_proxy_res_key_to_label[config.DEFAULT_SETTINGS["file_mode_proxy_resolution"]],
+            lambda v: self.dropdown_file_proxy_res.setText(v),
+            info_key="tt_file_mode_proxy_resolution", is_advanced=False,
+            section_key="sec_local_proxy", tab_key="tab_general",
+            options_static=[lbl for _, lbl in self._file_proxy_res_options],
+            keywords_en="local files file mode proxy resolution 360p 480p 720p 1080p 4k",
+        )
+        self.lbl_file_proxy_res = self._row_file_proxy_res._label_widget
+
+        self._file_proxy_opts_anim = QVariantAnimation(self)
+        self._file_proxy_opts_anim.setDuration(220)
+        self._file_proxy_opts_anim.setEasingCurve(QEasingCurve.InOutQuad)
+        self._curr_file_proxy_opts_op = 1.0 if file_proxy_init else 0.35
+        self._file_proxy_opts_anim.valueChanged.connect(self._apply_file_proxy_options_opacity)
+        self.tgl_file_mode_proxy.toggled.connect(
+            lambda checked: self._update_file_proxy_options_availability(checked, animated=True)
+        )
+        self._update_file_proxy_options_availability(file_proxy_init, animated=False)
+
+        l_gen.addWidget(local_proxy_card)
+
         # ── Application Folder & Direct Log File Opener [Advanced Only] ───
         w_paths_sec = QWidget(page_gen)
         scope_transparent(w_paths_sec, border_none=False)
@@ -2864,9 +2925,9 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         ]
         self._proxy_res_label_to_key = {lbl: k for k, lbl in self._proxy_res_options}
         self._proxy_res_key_to_label = {k: lbl for k, lbl in self._proxy_res_options}
-        cur_proxy_res = str(prefs.get("resolve_proxy_resolution", config.DEFAULT_SETTINGS["resolve_proxy_resolution"]) or "720p").lower()
+        cur_proxy_res = str(prefs.get("resolve_proxy_resolution", config.DEFAULT_SETTINGS["resolve_proxy_resolution"]) or "360p").lower()
         if cur_proxy_res not in self._proxy_res_key_to_label:
-            cur_proxy_res = "720p"
+            cur_proxy_res = "360p"
         self.dropdown_proxy_res = CustomDropdown([lbl for _, lbl in self._proxy_res_options])
         self.dropdown_proxy_res.setText(self._proxy_res_key_to_label[cur_proxy_res])
         self._row_proxy_res = self._add_card_row(
@@ -2876,7 +2937,7 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             info_key="tt_resolve_proxy_resolution", is_advanced=False,
             section_key="sec_dav_playback", tab_key="tab_davinci",
             options_static=[lbl for _, lbl in self._proxy_res_options],
-            keywords_en="davinci resolve proxy resolution 720p 1080p 480p 360p",
+            keywords_en="davinci resolve proxy resolution 360p 480p 720p 1080p",
         )
         self.lbl_proxy_res = self._row_proxy_res._label_widget
 
@@ -2952,6 +3013,46 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                 dd_w.setEnabled(not is_translucent)
                 if hasattr(dd_w, 'set_opacity'):
                     dd_w.set_opacity(val)
+
+    def _apply_file_proxy_options_opacity(self, val: float):
+        self._curr_file_proxy_opts_op = float(val)
+        is_translucent = (val < 0.9)
+        row_w = getattr(self, "_row_file_proxy_res", None)
+        if row_w is not None:
+            ctrl_c = getattr(row_w, '_ctrl_container', row_w)
+            ctrl_c.setAttribute(Qt.WA_TransparentForMouseEvents, is_translucent)
+            rev_btn = getattr(row_w, '_revert_btn', None)
+            if rev_btn is not None:
+                rev_btn.setEnabled(not is_translucent)
+                if hasattr(rev_btn, 'set_opacity'):
+                    rev_btn.set_opacity(val)
+            info_btn = getattr(row_w, '_info_btn', None)
+            if info_btn is not None and hasattr(info_btn, 'set_dimmed'):
+                info_btn.set_dimmed(is_translucent)
+        lbl_w = getattr(self, "lbl_file_proxy_res", None)
+        if lbl_w is not None:
+            lbl_w.setStyleSheet(
+                f"font-size: {config.FS_PX(10)}px; color: {_blend_hex('#e4e4e4', SETTINGS_CARD_BG, val)}; background: transparent;"
+            )
+            lbl_w.setAttribute(Qt.WA_TransparentForMouseEvents, is_translucent)
+        dd_w = getattr(self, "dropdown_file_proxy_res", None)
+        if dd_w is not None:
+            dd_w.setEnabled(not is_translucent)
+            if hasattr(dd_w, 'set_opacity'):
+                dd_w.set_opacity(val)
+
+    def _update_file_proxy_options_availability(self, enabled: bool, animated: bool = False):
+        target_op = 1.0 if enabled else 0.35
+        if animated and self.isVisible() and hasattr(self, '_file_proxy_opts_anim'):
+            self._file_proxy_opts_anim.stop()
+            self._file_proxy_opts_anim.setStartValue(self._curr_file_proxy_opts_op)
+            self._file_proxy_opts_anim.setEndValue(target_op)
+            self._file_proxy_opts_anim.start()
+        else:
+            if hasattr(self, '_file_proxy_opts_anim'):
+                self._file_proxy_opts_anim.stop()
+            self._curr_file_proxy_opts_op = target_op
+            self._apply_file_proxy_options_opacity(target_op)
 
     def _update_proxy_options_availability(self, enabled: bool, animated: bool = False):
         target_op = 1.0 if enabled else 0.35
@@ -5369,6 +5470,11 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                 self._safe_get('dropdown_proxy_codec', '', 'currentText'),
                 old_prefs.get('resolve_proxy_codec', config.DEFAULT_SETTINGS['resolve_proxy_codec']),
             ),
+            'file_mode_proxy_enabled': self._safe_get('tgl_file_mode_proxy', old_prefs.get('file_mode_proxy_enabled', config.DEFAULT_SETTINGS['file_mode_proxy_enabled']), 'isChecked'),
+            'file_mode_proxy_resolution': getattr(self, '_file_proxy_res_label_to_key', {}).get(
+                self._safe_get('dropdown_file_proxy_res', '', 'currentText'),
+                old_prefs.get('file_mode_proxy_resolution', config.DEFAULT_SETTINGS['file_mode_proxy_resolution']),
+            ),
             'timestamp_precise':    self._safe_get('tgl_timestamp_precise', old_prefs.get('timestamp_precise', config.DEFAULT_SETTINGS['timestamp_precise']), 'isChecked'),
             'show_panel_headers':   self._safe_get('tgl_show_panel_headers', old_prefs.get('show_panel_headers', True), 'isChecked'),
             'auto_check_updates':      self._safe_get('tgl_auto_check_updates', old_prefs.get('auto_check_updates', True), 'isChecked'),
@@ -5547,13 +5653,20 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         proxy_on = bool(_g('resolve_render_timeline_proxy', config.DEFAULT_SETTINGS['resolve_render_timeline_proxy']))
         self._safe_set('tgl_resolve_render_timeline_proxy', proxy_on, 'setChecked')
         if hasattr(self, 'dropdown_proxy_res') and hasattr(self, '_proxy_res_key_to_label'):
-            res_k = str(_g('resolve_proxy_resolution', config.DEFAULT_SETTINGS['resolve_proxy_resolution']) or '720p').lower()
-            self.dropdown_proxy_res.setText(self._proxy_res_key_to_label.get(res_k, self._proxy_res_key_to_label['720p']))
+            res_k = str(_g('resolve_proxy_resolution', config.DEFAULT_SETTINGS['resolve_proxy_resolution']) or '360p').lower()
+            self.dropdown_proxy_res.setText(self._proxy_res_key_to_label.get(res_k, self._proxy_res_key_to_label['360p']))
         if hasattr(self, 'dropdown_proxy_codec') and hasattr(self, '_proxy_codec_key_to_label'):
             cod_k = str(_g('resolve_proxy_codec', config.DEFAULT_SETTINGS['resolve_proxy_codec']) or 'auto').lower()
             self.dropdown_proxy_codec.setText(self._proxy_codec_key_to_label.get(cod_k, self._proxy_codec_key_to_label['auto']))
         if hasattr(self, '_update_proxy_options_availability'):
             self._update_proxy_options_availability(proxy_on, animated=False)
+        file_proxy_on = bool(_g('file_mode_proxy_enabled', config.DEFAULT_SETTINGS['file_mode_proxy_enabled']))
+        self._safe_set('tgl_file_mode_proxy', file_proxy_on, 'setChecked')
+        if hasattr(self, 'dropdown_file_proxy_res') and hasattr(self, '_file_proxy_res_key_to_label'):
+            fres_k = str(_g('file_mode_proxy_resolution', config.DEFAULT_SETTINGS['file_mode_proxy_resolution']) or '360p').lower()
+            self.dropdown_file_proxy_res.setText(self._file_proxy_res_key_to_label.get(fres_k, self._file_proxy_res_key_to_label['360p']))
+        if hasattr(self, '_update_file_proxy_options_availability'):
+            self._update_file_proxy_options_availability(file_proxy_on, animated=False)
         self._safe_set('tgl_timestamp_precise', _g('timestamp_precise', config.DEFAULT_SETTINGS['timestamp_precise']), 'setChecked')
         self._safe_set('tgl_show_panel_headers', _g('show_panel_headers', True), 'setChecked')
         auto_chk = bool(_g('auto_check_updates', True))
@@ -5840,6 +5953,10 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                 'link_all_cut_tracks': f"{self.txt('tab_davinci')}: {self.txt('lbl_link_all_cut_tracks')}",
                 'sync_davinci_chapter': f"{self.txt('tab_davinci')}: {self.txt('chk_sync_davinci')}",
                 'resolve_render_timeline_proxy': f"{self.txt('tab_davinci')}: {self.txt('lbl_resolve_render_timeline_proxy')}",
+                'resolve_proxy_resolution': f"{self.txt('tab_davinci')}: {self.txt('lbl_resolve_proxy_resolution')}",
+                'resolve_proxy_codec': f"{self.txt('tab_davinci')}: {self.txt('lbl_resolve_proxy_codec')}",
+                'file_mode_proxy_enabled': f"{self.txt('tab_general')}: {self.txt('lbl_file_mode_proxy_enabled')}",
+                'file_mode_proxy_resolution': f"{self.txt('tab_general')}: {self.txt('lbl_file_mode_proxy_resolution')}",
                 'custom_markers': f"{self.txt('tab_custom_markers')}: {self.txt('sec_dav_markers')}",
 
                 'model': f"{self.txt('tab_ai_engine')}: {self.txt('lbl_ai_model')}",
