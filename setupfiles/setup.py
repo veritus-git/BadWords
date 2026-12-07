@@ -3852,14 +3852,18 @@ def option_install_update(force_main=False, preset_path=None, title="── Stan
             resolve_lines = (
                 "1. Standalone: Launch via Desktop shortcut / Start Menu (File Mode or DaVinci Studio).\n"
                 "2. Python 3.12 was installed automatically - restart DaVinci Resolve to detect it.\n"
-                "3. Resolve Studio/Free: Workspace -> Scripts -> BadWords\n"
-                "4. Resolve Free 21.1+: Workspace -> Scripts -> Comp -> BadWords Bridge"
+                "3. Resolve Studio / Free <21.1: Workspace -> Scripts -> BadWords (connects automatically).\n"
+                "4. Resolve Free 21.1+ (Bridge):\n"
+                "   - Step 1: In Resolve open Workspace -> Scripts -> BadWords Bridge and keep it running.\n"
+                "   - Step 2: Launch BadWords from Desktop or Start Menu - it connects automatically."
             )
         else:
             resolve_lines = (
                 "1. Standalone: Launch via Desktop shortcut / Start Menu (File Mode or DaVinci Studio).\n"
-                "2. Resolve Studio/Free: Workspace -> Scripts -> BadWords (restart Resolve if open)\n"
-                "3. Resolve Free 21.1+: Workspace -> Scripts -> Comp -> BadWords Bridge"
+                "2. Resolve Studio / Free <21.1: Workspace -> Scripts -> BadWords (restart Resolve if open).\n"
+                "3. Resolve Free 21.1+ (Bridge):\n"
+                "   - Step 1: In Resolve open Workspace -> Scripts -> BadWords Bridge and keep it running.\n"
+                "   - Step 2: Launch BadWords from Desktop or Start Menu - it connects automatically."
             )
 
         console.print(

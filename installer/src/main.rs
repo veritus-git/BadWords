@@ -433,20 +433,37 @@ fn run_standalone_terminal(force_glow: bool) -> eframe::Result<()> {
     )
 }
 
+const TERMINAL_PARENT_PID_ENV: &str = "BADWORDS_INSTALLER_PARENT_PID";
+
 struct StandaloneTerminalApp {
     last_content: String,
+    parent_pid: Option<u32>,
+    last_parent_check: std::time::Instant,
 }
 
 impl StandaloneTerminalApp {
     fn new() -> Self {
+        let parent_pid = std::env::var(TERMINAL_PARENT_PID_ENV)
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .filter(|&pid| pid > 0);
         Self {
             last_content: String::new(),
+            parent_pid,
+            last_parent_check: std::time::Instant::now(),
         }
     }
 }
 
 impl eframe::App for StandaloneTerminalApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.last_parent_check.elapsed() >= Duration::from_millis(250) {
+            self.last_parent_check = std::time::Instant::now();
+            if self.parent_pid.is_some_and(|pid| !crate::os::is_process_alive(pid)) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
+        }
         ctx.request_repaint_after(Duration::from_millis(150));
 
         if let Ok(content) = std::fs::read_to_string(state::log_file_path()) {
@@ -942,16 +959,37 @@ impl InstallerApp {
         p
     }
 
-    fn toggle_terminal(&mut self) {
-        if let Some(ref mut child) = self.terminal_child {
+    fn close_terminal(&mut self) {
+        if let Some(mut child) = self.terminal_child.take() {
             if child.try_wait().ok().flatten().is_none() {
                 let _ = child.kill();
-                self.terminal_child = None;
-                return;
+            }
+            let _ = child.wait();
+        }
+    }
+
+    fn request_close(&mut self, ctx: &egui::Context) {
+        self.close_terminal();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    fn toggle_terminal(&mut self) {
+        let mut was_running = false;
+        if let Some(ref mut child) = self.terminal_child {
+            if child.try_wait().ok().flatten().is_none() {
+                was_running = true;
             }
         }
+        self.close_terminal();
+        if was_running {
+            return;
+        }
         if let Ok(exe) = std::env::current_exe() {
-            if let Ok(child) = std::process::Command::new(exe).arg("--terminal").spawn() {
+            if let Ok(child) = std::process::Command::new(exe)
+                .arg("--terminal")
+                .env(TERMINAL_PARENT_PID_ENV, std::process::id().to_string())
+                .spawn()
+            {
                 self.terminal_child = Some(child);
             }
         }
@@ -1172,12 +1210,25 @@ fn launch_installed_badwords(target: &std::path::Path) {
     }
 }
 
+impl Drop for InstallerApp {
+    fn drop(&mut self) {
+        self.close_terminal();
+    }
+}
+
 impl eframe::App for InstallerApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         [0.0, 0.0, 0.0, 0.0]
     }
 
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.close_terminal();
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if ctx.input(|i| i.viewport().close_requested()) {
+            self.close_terminal();
+        }
         let t = self.language.t();
 
         // Płynna animacja pasków postępu (niezależna od klatkażu, ciągły VSync repaint)
@@ -1290,7 +1341,7 @@ impl eframe::App for InstallerApp {
             if self.language_dropdown_open {
                 self.language_dropdown_open = false;
             } else if self.screen == Screen::Welcome || self.screen == Screen::Menu {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                self.request_close(ctx);
             }
         }
 
@@ -1574,7 +1625,7 @@ impl eframe::App for InstallerApp {
                     if self.launch_on_finish && self.action == Some(InstallAction::InstallUpdate) {
                         launch_installed_badwords(&self.current_target_path());
                     }
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    self.request_close(ctx);
                 }
             }
         }
@@ -1621,7 +1672,7 @@ impl eframe::App for InstallerApp {
                                             
                                             // Zamknij (X)
                                             let (close_rect, close_resp) = ui.allocate_exact_size(button_size.into(), egui::Sense::click());
-                                            if close_resp.clicked() { ctx.send_viewport_cmd(egui::ViewportCommand::Close); }
+                                            if close_resp.clicked() { self.request_close(ctx); }
                                             
                                             let is_close_hovered = close_resp.hovered() || ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| close_rect.contains(p)));
                                             if is_close_hovered {
@@ -2504,72 +2555,15 @@ impl eframe::App for InstallerApp {
                                                             }
 
                                                             Screen::Complete => {
-                                                                let is_error = !self.operation_success;
-                                                                let title_text = if is_error {
-                                                                    match self.language {
-                                                                        Language::Pl => "Wystąpił błąd instalacji",
-                                                                        Language::De => "Installationsfehler aufgetreten",
-                                                                        Language::Es => "Error de instalación",
-                                                                        Language::Fr => "Erreur d'installation survenue",
-                                                                        Language::It => "Errore di installazione",
-                                                                        Language::Nl => "Installatiefout opgetreden",
-                                                                        Language::Pt => "Erro de instalação",
-                                                                        Language::Ru => "Произошла ошибка установки",
-                                                                        Language::Uk => "Сталася помилка встановлення",
-                                                                        Language::Zh => "发生安装错误",
-                                                                        Language::En => "Installation Error Occurred",
-                                                                    }
-                                                                } else {
-                                                                    t.complete_title
-                                                                };
-
-                                                                ui.heading(
-                                                                    egui::RichText::new(title_text)
-                                                                        .size(20.0)
-                                                                        .strong()
-                                                                        .color(if is_error { egui::Color32::from_rgb(248, 113, 113) } else { egui::Color32::WHITE })
+                                                                render_complete_screen(
+                                                                    ui,
+                                                                    self.language,
+                                                                    &t,
+                                                                    self.action,
+                                                                    self.operation_success,
+                                                                    &self.status_title,
+                                                                    &mut self.launch_on_finish,
                                                                 );
-                                                                ui.add_space(10.0);
-
-                                                                ui.label(
-                                                                    egui::RichText::new(&self.status_title)
-                                                                        .size(13.0)
-                                                                        .color(if is_error { egui::Color32::from_rgb(252, 165, 165) } else { egui::Color32::from_gray(220) })
-                                                                );
-
-                                                                if !is_error && self.action != Some(InstallAction::Uninstall) {
-                                                                    ui.add_space(12.0);
-                                                                    egui::Frame::none()
-                                                                        .fill(egui::Color32::from_rgb(36, 36, 36))
-                                                                        .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(56, 56, 56)))
-                                                                        .rounding(4.0)
-                                                                        .inner_margin(egui::Margin::symmetric(12.0, 9.0))
-                                                                        .show(ui, |ui| {
-                                                                            ui.label(
-                                                                                egui::RichText::new(t.launch_guide_title)
-                                                                                    .size(12.5)
-                                                                                    .strong()
-                                                                                    .color(egui::Color32::from_rgb(54, 210, 122))
-                                                                            );
-                                                                            ui.add_space(4.0);
-                                                                            for guide_line in [
-                                                                                t.launch_guide_desktop,
-                                                                                t.launch_guide_resolve,
-                                                                                t.launch_guide_bridge,
-                                                                            ] {
-                                                                                ui.label(
-                                                                                    egui::RichText::new(guide_line)
-                                                                                        .size(11.8)
-                                                                                        .color(egui::Color32::from_gray(210))
-                                                                                );
-                                                                            }
-                                                                        });
-                                                                }
-
-                                                                if !is_error && self.action == Some(InstallAction::InstallUpdate) {
-                                                                    ui.add_space(12.0);
-                                                                    ui.checkbox(&mut self.launch_on_finish, t.launch_checkbox);
-                                                                }
                                                             }
                                                         }
                                                     });
@@ -2691,7 +2685,7 @@ impl eframe::App for InstallerApp {
                                             match self.screen {
                                                 Screen::Welcome => {
                                                     if custom_button(ui, ctx, [100.0, 32.0], t.btn_cancel) {
-                                                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                                        self.request_close(ctx);
                                                     }
                                                     ui.add_space(10.0);
                                                     if custom_button(ui, ctx, [100.0, 32.0], t.btn_next) {
@@ -2701,7 +2695,7 @@ impl eframe::App for InstallerApp {
 
                                                 Screen::Menu => {
                                                     if custom_button(ui, ctx, [100.0, 32.0], t.btn_cancel) {
-                                                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                                        self.request_close(ctx);
                                                     }
                                                     ui.add_space(10.0);
                                                     if custom_button(ui, ctx, [100.0, 32.0], t.btn_back) {
@@ -2711,7 +2705,7 @@ impl eframe::App for InstallerApp {
 
                                                 Screen::SelectBranch => {
                                                     if custom_button(ui, ctx, [100.0, 32.0], t.btn_cancel) {
-                                                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                                        self.request_close(ctx);
                                                     }
                                                     ui.add_space(10.0);
                                                     if !self.branches.is_empty() {
@@ -2729,7 +2723,7 @@ impl eframe::App for InstallerApp {
 
                                                 Screen::SelectVersion => {
                                                     if custom_button(ui, ctx, [100.0, 32.0], t.btn_cancel) {
-                                                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                                        self.request_close(ctx);
                                                     }
                                                     ui.add_space(10.0);
                                                     let action_btn = match self.action {
@@ -2776,7 +2770,7 @@ impl eframe::App for InstallerApp {
 
                                                 Screen::SelectPath => {
                                                     if custom_button(ui, ctx, [100.0, 32.0], t.btn_cancel) {
-                                                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                                        self.request_close(ctx);
                                                     }
                                                     ui.add_space(10.0);
                                                     let btn_label = if self.action == Some(InstallAction::Move) { t.btn_move } else { t.btn_next };
@@ -2803,7 +2797,7 @@ impl eframe::App for InstallerApp {
 
                                                 Screen::ConfirmAction => {
                                                     if custom_button(ui, ctx, [100.0, 32.0], t.btn_cancel) {
-                                                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                                        self.request_close(ctx);
                                                     }
                                                     ui.add_space(10.0);
                                                     let is_uninstall = self.action == Some(InstallAction::Uninstall);
@@ -2863,7 +2857,7 @@ impl eframe::App for InstallerApp {
                                                         if !is_error && self.launch_on_finish && self.action == Some(InstallAction::InstallUpdate) {
                                                             launch_installed_badwords(&self.current_target_path());
                                                         }
-                                                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                                        self.request_close(ctx);
                                                     }
                                                 }
                                             }
@@ -3098,6 +3092,173 @@ fn custom_button(ui: &mut egui::Ui, ctx: &egui::Context, size: [f32; 2], text: &
     );
 
     resp.clicked()
+}
+
+fn render_launch_guide_card(
+    ui: &mut egui::Ui,
+    badge: &str,
+    accent: egui::Color32,
+    title: &str,
+    lines: &[&str],
+    bright_lines: bool,
+) {
+    let width = 392.0;
+    let text_x = 32.0;
+    let wrap_w = width - text_x - 12.0;
+    let line_color = if bright_lines {
+        egui::Color32::from_gray(196)
+    } else {
+        egui::Color32::from_gray(176)
+    };
+    let mut galleys = Vec::with_capacity(lines.len());
+    let mut lines_h = 0.0_f32;
+    for (idx, line) in lines.iter().enumerate() {
+        let galley = ui.painter().layout(
+            (*line).to_string(),
+            egui::FontId::proportional(10.8),
+            line_color,
+            wrap_w,
+        );
+        lines_h += galley.size().y;
+        if idx + 1 < lines.len() {
+            lines_h += 2.5;
+        }
+        galleys.push(galley);
+    }
+
+    let height = (8.0 + 16.5 + 2.5 + lines_h + 8.0).max(50.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    let painter = ui.painter();
+
+    painter.rect(
+        rect,
+        5.0,
+        egui::Color32::from_rgb(24, 24, 24),
+        egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(44, 44, 44)),
+    );
+
+    let bar_rect = egui::Rect::from_min_max(
+        rect.min + egui::vec2(1.0, 4.0),
+        egui::pos2(rect.min.x + 4.0, rect.max.y - 4.0),
+    );
+    painter.rect_filled(bar_rect, 2.0, accent);
+
+    painter.text(
+        rect.min + egui::vec2(12.0, 8.0),
+        egui::Align2::LEFT_TOP,
+        badge,
+        egui::FontId::proportional(14.0),
+        accent,
+    );
+
+    painter.text(
+        rect.min + egui::vec2(text_x, 8.0),
+        egui::Align2::LEFT_TOP,
+        title,
+        egui::FontId::proportional(12.5),
+        egui::Color32::WHITE,
+    );
+
+    let mut cur_y = rect.min.y + 27.0;
+    for galley in galleys {
+        let gh = galley.size().y;
+        painter.galley(egui::pos2(rect.min.x + text_x, cur_y), galley, line_color);
+        cur_y += gh + 2.5;
+    }
+}
+
+fn render_complete_screen(
+    ui: &mut egui::Ui,
+    language: Language,
+    t: &crate::i18n::Translations,
+    action: Option<InstallAction>,
+    operation_success: bool,
+    status_title: &str,
+    launch_on_finish: &mut bool,
+) {
+    let is_error = !operation_success;
+    let title_text = if is_error {
+        match language {
+            Language::Pl => "Wystąpił błąd instalacji",
+            Language::De => "Installationsfehler aufgetreten",
+            Language::Es => "Error de instalación",
+            Language::Fr => "Erreur d'installation survenue",
+            Language::It => "Errore di installazione",
+            Language::Nl => "Installatiefout opgetreden",
+            Language::Pt => "Erro de instalação",
+            Language::Ru => "Произошла ошибка установки",
+            Language::Uk => "Сталася помилка встановлення",
+            Language::Zh => "发生安装错误",
+            Language::En => "Installation Error Occurred",
+        }
+    } else {
+        t.complete_title
+    };
+
+    ui.heading(
+        egui::RichText::new(title_text)
+            .size(19.5)
+            .strong()
+            .color(if is_error {
+                egui::Color32::from_rgb(248, 113, 113)
+            } else {
+                egui::Color32::WHITE
+            }),
+    );
+    ui.add_space(4.0);
+
+    ui.label(
+        egui::RichText::new(status_title)
+            .size(12.2)
+            .color(if is_error {
+                egui::Color32::from_rgb(252, 165, 165)
+            } else {
+                egui::Color32::from_rgb(167, 243, 208)
+            }),
+    );
+
+    if !is_error && action != Some(InstallAction::Uninstall) {
+        ui.add_space(10.0);
+        ui.label(
+            egui::RichText::new(t.launch_guide_title)
+                .size(11.5)
+                .strong()
+                .color(egui::Color32::from_gray(190)),
+        );
+        ui.add_space(6.0);
+
+        render_launch_guide_card(
+            ui,
+            "1",
+            egui::Color32::from_rgb(52, 211, 153),
+            t.launch_guide_desktop_title,
+            &[t.launch_guide_desktop_desc],
+            false,
+        );
+        ui.add_space(6.0);
+        render_launch_guide_card(
+            ui,
+            "2",
+            egui::Color32::from_rgb(56, 189, 248),
+            t.launch_guide_resolve_title,
+            &[t.launch_guide_resolve_desc],
+            false,
+        );
+        ui.add_space(6.0);
+        render_launch_guide_card(
+            ui,
+            "3",
+            egui::Color32::from_rgb(251, 191, 36),
+            t.launch_guide_bridge_title,
+            &[t.launch_guide_bridge_step1, t.launch_guide_bridge_step2],
+            true,
+        );
+    }
+
+    if !is_error && action == Some(InstallAction::InstallUpdate) {
+        ui.add_space(10.0);
+        ui.checkbox(launch_on_finish, t.launch_checkbox);
+    }
 }
 
 fn render_menu_option(
@@ -3352,5 +3513,53 @@ mod main_tests {
 
         let headless = vec!["badwords-installer".to_string(), "--headless".to_string()];
         assert!(!should_open_interactive_cli_menu(&headless));
+    }
+
+    #[test]
+    fn test_screen_complete_launch_cards_fit_bounds_all_11_languages() {
+        let ctx = egui::Context::default();
+        for lang in Language::ALL {
+            let t = lang.t();
+            let mut launch = true;
+            let mut measured_size = egui::Vec2::ZERO;
+            let panel_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(392.0, 415.0));
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(650.0, 550.0))),
+                ..Default::default()
+            };
+            let _ = ctx.run(raw, |ctx| {
+                egui::Area::new(egui::Id::new("test_complete_bounds"))
+                    .fixed_pos(egui::pos2(0.0, 0.0))
+                    .show(ctx, |ui| {
+                        ui.allocate_ui_at_rect(panel_rect, |ui| {
+                            let resp = ui.vertical(|ui| {
+                                ui.set_max_width(392.0);
+                                render_complete_screen(
+                                    ui,
+                                    lang,
+                                    &t,
+                                    Some(InstallAction::InstallUpdate),
+                                    true,
+                                    "BadWords 4.2.1 ready.",
+                                    &mut launch,
+                                );
+                            });
+                            measured_size = resp.response.rect.size();
+                        });
+                    });
+            });
+            assert!(
+                measured_size.x <= 392.5,
+                "{:?} Screen::Complete width overflow: {} > 392",
+                lang,
+                measured_size.x
+            );
+            assert!(
+                measured_size.y <= 415.0,
+                "{:?} Screen::Complete height overflow: {} > 415",
+                lang,
+                measured_size.y
+            );
+        }
     }
 }

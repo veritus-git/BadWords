@@ -340,6 +340,7 @@ class ReloadButton(QPushButton):
         self.setIcon(self._icon_normal)
         self.setIconSize(QSize(self._icon_size, self._icon_size))
         self._opacity = 1.0
+        self._last_reload_bd = None
         self._apply_reload_style(1.0)
 
     def _apply_reload_style(self, opacity: float, bg_blend: str = "#222222") -> None:
@@ -349,6 +350,9 @@ class ReloadButton(QPushButton):
         g = int(round(int(fg[2:4], 16) * op + int(bg[2:4], 16) * (1.0 - op)))
         b = int(round(int(fg[4:6], 16) * op + int(bg[4:6], 16) * (1.0 - op)))
         bd = f"#{r:02x}{g:02x}{b:02x}"
+        if bd == getattr(self, "_last_reload_bd", None):
+            return
+        self._last_reload_bd = bd
         self.setStyleSheet(f"""
             QPushButton {{
                 background-color: transparent;
@@ -459,6 +463,7 @@ class CloseIconButton(QPushButton):
         self.setIcon(self._icon_normal)
         self.setIconSize(QSize(self._icon_size, self._icon_size))
         self._opacity = 1.0
+        self._last_reload_bd = None
         self._apply_reload_style(1.0)
 
     def _apply_reload_style(self, opacity: float, bg_blend: str = "#222222") -> None:
@@ -468,6 +473,9 @@ class CloseIconButton(QPushButton):
         g = int(round(int(fg[2:4], 16) * op + int(bg[2:4], 16) * (1.0 - op)))
         b = int(round(int(fg[4:6], 16) * op + int(bg[4:6], 16) * (1.0 - op)))
         bd = f"#{r:02x}{g:02x}{b:02x}"
+        if bd == getattr(self, "_last_reload_bd", None):
+            return
+        self._last_reload_bd = bd
         self.setStyleSheet(f"""
             QPushButton {{
                 background-color: transparent;
@@ -1437,6 +1445,7 @@ class CustomDropdown(QPushButton):
         self.max_visible_items = 5
         self._opacity = 1.0
         self._last_align_text = ""
+        self._last_style_key = None
         self.setCursor(Qt.PointingHandCursor)
         self.setText(self.txt("txt_select"))
 
@@ -1450,19 +1459,29 @@ class CustomDropdown(QPushButton):
         self._opacity = max(0.0, min(1.0, float(val)))
         self._apply_dropdown_style(getattr(self, "_last_align_text", self.text()))
         is_dim = self._opacity < 0.9 or not self.isEnabled()
-        self.setCursor(Qt.ArrowCursor if is_dim else Qt.PointingHandCursor)
+        target_cursor = Qt.ArrowCursor if is_dim else Qt.PointingHandCursor
+        if self.cursor().shape() != target_cursor:
+            self.setCursor(target_cursor)
         self.update()
 
     def changeEvent(self, event):
         super().changeEvent(event)
         if event.type() == QEvent.Type.EnabledChange:
             is_dim = getattr(self, "_opacity", 1.0) < 0.9 or not self.isEnabled()
-            self.setCursor(Qt.ArrowCursor if is_dim else Qt.PointingHandCursor)
+            target_cursor = Qt.ArrowCursor if is_dim else Qt.PointingHandCursor
+            if self.cursor().shape() != target_cursor:
+                self.setCursor(target_cursor)
 
     def paintEvent(self, event):
         painter = QStylePainter(self)
         opt = QStyleOptionButton()
         self.initStyleOption(opt)
+        op = float(getattr(self, "_opacity", 1.0))
+        if op < 0.99:
+            # Colors are already interpolated via _blend_hex; keep enabled paint state
+            # during transition so Fusion doesn't snap/etch disabled text across 0.9.
+            opt.state |= QStyle.State_Enabled
+            opt.state &= ~(QStyle.State_MouseOver | QStyle.State_HasFocus | QStyle.State_Sunken)
         pad_x = config.S(10) if bool(self.property("large_input")) else config.S(8)
         pad_right = self.property("pad_right")
         pad_r = int(pad_right) if pad_right is not None else pad_x
@@ -1491,9 +1510,15 @@ class CustomDropdown(QPushButton):
         bg_c = _blend_hex("#1e1e1e", bg_blend, op)
         fg_c = _blend_hex("#d4d4d4", bg_blend, op)
         bd_c = _blend_hex("#3a3a3a", bg_blend, op)
-        dis_bg = _blend_hex("#1e1e1e", bg_blend, 0.35)
-        dis_fg = _blend_hex("#d4d4d4", bg_blend, 0.35)
-        dis_bd = _blend_hex("#3a3a3a", bg_blend, 0.35)
+        eff_dis_op = op if op < 0.99 else 0.35
+        dis_bg = _blend_hex("#1e1e1e", bg_blend, eff_dis_op)
+        dis_fg = _blend_hex("#d4d4d4", bg_blend, eff_dis_op)
+        dis_bd = _blend_hex("#3a3a3a", bg_blend, eff_dis_op)
+        hover_bd = config.BTN_BG if op >= 0.9 else bd_c
+        style_key = (align_str, is_large, pad_r, fs, rad, h, bg_c, fg_c, bd_c, dis_bg, dis_fg, dis_bd, hover_bd)
+        if style_key == getattr(self, "_last_style_key", None):
+            return
+        self._last_style_key = style_key
         self.setStyleSheet(f"""
             QPushButton {{
                 background-color: {bg_c};
@@ -1508,7 +1533,7 @@ class CustomDropdown(QPushButton):
                 font-family: "{config.UI_FONT_NAME}", sans-serif;
                 font-size: {fs}px;
             }}
-            QPushButton:hover {{ border-color: {config.BTN_BG}; }}
+            QPushButton:hover {{ border-color: {hover_bd}; }}
             QPushButton:disabled {{
                 background-color: {dis_bg};
                 color: {dis_fg};
@@ -1517,7 +1542,7 @@ class CustomDropdown(QPushButton):
         """)
 
     def mousePressEvent(self, event):
-        if not self.isEnabled():
+        if not self.isEnabled() or getattr(self, "_opacity", 1.0) < 0.9:
             event.ignore()
             return
         super().mousePressEvent(event)

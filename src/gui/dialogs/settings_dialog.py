@@ -2993,10 +2993,12 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             row_w = getattr(self, row_attr, None)
             if row_w is not None:
                 ctrl_c = getattr(row_w, '_ctrl_container', row_w)
-                ctrl_c.setAttribute(Qt.WA_TransparentForMouseEvents, is_translucent)
+                if ctrl_c.testAttribute(Qt.WA_TransparentForMouseEvents) != is_translucent:
+                    ctrl_c.setAttribute(Qt.WA_TransparentForMouseEvents, is_translucent)
                 rev_btn = getattr(row_w, '_revert_btn', None)
                 if rev_btn is not None:
-                    rev_btn.setEnabled(not is_translucent)
+                    if rev_btn.isEnabled() == is_translucent:
+                        rev_btn.setEnabled(not is_translucent)
                     if hasattr(rev_btn, 'set_opacity'):
                         rev_btn.set_opacity(val)
                 info_btn = getattr(row_w, '_info_btn', None)
@@ -3007,10 +3009,12 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                 lbl_w.setStyleSheet(
                     f"font-size: {config.FS_PX(10)}px; color: {_blend_hex('#e4e4e4', SETTINGS_CARD_BG, val)}; background: transparent;"
                 )
-                lbl_w.setAttribute(Qt.WA_TransparentForMouseEvents, is_translucent)
+                if lbl_w.testAttribute(Qt.WA_TransparentForMouseEvents) != is_translucent:
+                    lbl_w.setAttribute(Qt.WA_TransparentForMouseEvents, is_translucent)
             dd_w = getattr(self, dd_attr, None)
             if dd_w is not None:
-                dd_w.setEnabled(not is_translucent)
+                if dd_w.isEnabled() == is_translucent:
+                    dd_w.setEnabled(not is_translucent)
                 if hasattr(dd_w, 'set_opacity'):
                     dd_w.set_opacity(val)
 
@@ -3020,10 +3024,12 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         row_w = getattr(self, "_row_file_proxy_res", None)
         if row_w is not None:
             ctrl_c = getattr(row_w, '_ctrl_container', row_w)
-            ctrl_c.setAttribute(Qt.WA_TransparentForMouseEvents, is_translucent)
+            if ctrl_c.testAttribute(Qt.WA_TransparentForMouseEvents) != is_translucent:
+                ctrl_c.setAttribute(Qt.WA_TransparentForMouseEvents, is_translucent)
             rev_btn = getattr(row_w, '_revert_btn', None)
             if rev_btn is not None:
-                rev_btn.setEnabled(not is_translucent)
+                if rev_btn.isEnabled() == is_translucent:
+                    rev_btn.setEnabled(not is_translucent)
                 if hasattr(rev_btn, 'set_opacity'):
                     rev_btn.set_opacity(val)
             info_btn = getattr(row_w, '_info_btn', None)
@@ -3034,10 +3040,12 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             lbl_w.setStyleSheet(
                 f"font-size: {config.FS_PX(10)}px; color: {_blend_hex('#e4e4e4', SETTINGS_CARD_BG, val)}; background: transparent;"
             )
-            lbl_w.setAttribute(Qt.WA_TransparentForMouseEvents, is_translucent)
+            if lbl_w.testAttribute(Qt.WA_TransparentForMouseEvents) != is_translucent:
+                lbl_w.setAttribute(Qt.WA_TransparentForMouseEvents, is_translucent)
         dd_w = getattr(self, "dropdown_file_proxy_res", None)
         if dd_w is not None:
-            dd_w.setEnabled(not is_translucent)
+            if dd_w.isEnabled() == is_translucent:
+                dd_w.setEnabled(not is_translucent)
             if hasattr(dd_w, 'set_opacity'):
                 dd_w.set_opacity(val)
 
@@ -4696,7 +4704,6 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             self._upd_dim_anim.stop()
             self._upd_dim_anim.setStartValue(self._curr_upd_op)
             self._upd_dim_anim.setEndValue(target_op)
-            self._curr_upd_op = target_op
             self._upd_dim_anim.start()
         else:
             if hasattr(self, "_upd_dim_anim"):
@@ -4728,7 +4735,6 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             self._geo_dim_anim.stop()
             self._geo_dim_anim.setStartValue(self._curr_geo_op)
             self._geo_dim_anim.setEndValue(target_op)
-            self._curr_geo_op = target_op
             self._geo_dim_anim.start()
         else:
             if hasattr(self, "_geo_dim_anim"):

@@ -628,7 +628,19 @@ except Exception as e:
         safe_models_dir = self.os_doc.get_short_path(self.models_dir)
         safe_libs_dir = self.os_doc.get_short_path(self.libs_dir)
         safe_src_dir = self.os_doc.get_short_path(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-        if use_mlx:
+        if is_wcpp:
+            expected_bytes_map = {
+                "tiny": 45_000_000, "tiny.en": 45_000_000,
+                "base": 85_000_000, "base.en": 85_000_000,
+                "small": 265_000_000, "small.en": 265_000_000,
+                "medium": 825_000_000, "medium.en": 825_000_000,
+                "large-v1": 1_660_000_000, "large-v2": 1_660_000_000,
+                "large-v3": 1_660_000_000, "large": 1_660_000_000,
+                "large-v3-turbo": 875_000_000, "turbo": 875_000_000,
+                "distil-large-v3": 850_000_000, "distil-large-v2": 850_000_000,
+                "distil-medium.en": 450_000_000, "distil-small.en": 200_000_000,
+            }
+        elif use_mlx:
             expected_bytes_map = {
                 "tiny": 45_000_000, "tiny.en": 45_000_000,
                 "base": 80_000_000, "base.en": 80_000_000,
@@ -733,7 +745,7 @@ if os.path.exists(src_dir) and src_dir not in sys.path:
 
 {_HF_WIN_NO_SYMLINK_SNIPPET}
 
-_dl_state = {{"last_pct": -1, "tqdm_active": False, "stop": False, "bars": {{}}, "bars_lock": threading.Lock()}}
+_dl_state = {{"last_pct": -1, "tqdm_active": False, "stop": False, "bars": {{}}, "file_bars": {{}}, "transfer_bars": {{}}, "bars_lock": threading.Lock()}}
 
 def _emit_dl_pct(pct: int):
     p = max(0, min(100, int(pct)))
@@ -741,15 +753,65 @@ def _emit_dl_pct(pct: int):
         _dl_state["last_pct"] = p
         print(f"DL_PROGRESS: {{p}}", flush=True)
 
+def _is_transfer_bar(kwargs):
+    name = str(kwargs.get("name") or "").lower()
+    if "transfer" in name:
+        return True
+    desc = str(kwargs.get("desc") or "").lower()
+    if "downloading bytes" in desc:
+        return True
+    bar_fmt = str(kwargs.get("bar_format") or "")
+    return ("{{n_fmt" in bar_fmt) and ("{{total_fmt" not in bar_fmt)
+
+def _compute_dual_bar_pct():
+    f_bars = _dl_state["file_bars"]
+    t_bars = _dl_state["transfer_bars"]
+    f_n = sum(v[0] for v in f_bars.values())
+    f_tot = sum(v[1] for v in f_bars.values())
+    tx_n = sum(v[0] for v in t_bars.values())
+    tx_tot = sum(v[1] for v in t_bars.values())
+    exp = float({expected_dl_bytes})
+    if f_tot > 0:
+        has_main = any(v[1] >= 10_000_000 for v in f_bars.values())
+        if has_main or (exp > 0 and f_tot >= exp * 0.25):
+            denom = f_tot
+        else:
+            denom = max(f_tot, exp)
+    else:
+        denom = max(tx_tot, exp)
+    if denom <= 0:
+        return 0
+    file_pct = min(100.0, (f_n * 100.0) / denom) if f_bars else 0.0
+    if t_bars and tx_n > 0:
+        tx_pct = min(100.0, (tx_n * 100.0) / denom)
+        eff_pct = max(file_pct, min(95.0, tx_pct * 0.95))
+    else:
+        eff_pct = file_pct
+    return max(0, min(99, int(eff_pct)))
+
 class _BwSilentTqdm:
     \"\"\"Pure-ASCII silent tqdm replacement emitting clean DL_PROGRESS lines without raw TTY glyphs.\"\"\"
     def __init__(self, *args, **kwargs):
         self._iterable = args[0] if args else kwargs.get("iterable")
         self.total = float(kwargs.get("total") or 0)
         self.n = float(kwargs.get("initial") or 0)
-        self._is_bytes = bool(kwargs.get("unit") in ("B", "iB", "bytes")) or (self.total > 1024 * 1024)
+        self._is_transfer = _is_transfer_bar(kwargs)
+        self._is_bytes = bool(kwargs.get("unit") in ("B", "iB", "bytes")) or (self.total > 1024 * 1024) or self._is_transfer
         self.disable = False
         self._start_t = time.time()
+        if self._is_bytes and self.total > 0:
+            self._record(emit=False)
+    def _record(self, emit=False):
+        if not self._is_bytes or (self.total <= 0 and float({expected_dl_bytes}) <= 0):
+            return
+        capped_n = min(self.n, self.total) if self.total > 0 else self.n
+        with _dl_state["bars_lock"]:
+            bucket = _dl_state["transfer_bars"] if self._is_transfer else _dl_state["file_bars"]
+            bucket[id(self)] = (max(0.0, capped_n), max(0.0, self.total))
+            _dl_state["bars"] = _dl_state["file_bars"]
+            pct = _compute_dual_bar_pct()
+        if emit and self.n > 0:
+            _emit_dl_pct(pct)
     @property
     def format_dict(self):
         elapsed = max(0.001, time.time() - self._start_t)
@@ -762,31 +824,35 @@ class _BwSilentTqdm:
         }}
     def update(self, n=1):
         self.n += float(n or 0)
-        if self.total > 0 and self._is_bytes:
+        if not self._is_bytes and self.total > 1024 * 1024:
+            self._is_bytes = True
+        if self._is_bytes and (self.total > 0 or float({expected_dl_bytes}) > 0):
             _dl_state["tqdm_active"] = True
+            self._record(emit=True)
+    def _maybe_mark_transfer(self, desc):
+        if desc and "downloading bytes" in str(desc).lower() and not self._is_transfer:
             with _dl_state["bars_lock"]:
-                _dl_state["bars"][id(self)] = (min(self.n, self.total), self.total)
-                sum_n = sum(v[0] for v in _dl_state["bars"].values())
-                sum_tot = sum(v[1] for v in _dl_state["bars"].values())
-                has_main_weights = any(v[1] >= 10_000_000 for v in _dl_state["bars"].values())
-            # Use exact HuggingFace sum_tot once model weights register; fallback to expected_dl_bytes
-            # only before main weights report total or when sum_tot <= 0 (fixes base stuck at ~40%).
-            if sum_tot > 0 and (has_main_weights or sum_tot >= float({expected_dl_bytes}) * 0.25):
-                denom = sum_tot
-            else:
-                denom = max(sum_tot, float({expected_dl_bytes}))
-            if denom > 0:
-                _emit_dl_pct(min(99, int((sum_n * 100.0) / denom)))
-    def set_description(self, *args, **kwargs): pass
-    def set_description_str(self, *args, **kwargs): pass
+                old = _dl_state["file_bars"].pop(id(self), None)
+                self._is_transfer = True
+                self._is_bytes = True
+                if old is not None:
+                    _dl_state["transfer_bars"][id(self)] = old
+    def set_description(self, desc=None, *args, **kwargs): self._maybe_mark_transfer(desc)
+    def set_description_str(self, desc=None, *args, **kwargs): self._maybe_mark_transfer(desc)
     def set_postfix(self, *args, **kwargs): pass
     def set_postfix_str(self, *args, **kwargs): pass
-    def refresh(self, *args, **kwargs): pass
+    def refresh(self, *args, **kwargs):
+        if not self._is_bytes and self.total > 1024 * 1024:
+            self._is_bytes = True
+        if self.total > 0 and self._is_bytes:
+            self._record(emit=False)
     def reset(self, total=None):
         self.n = 0.0
         self._start_t = time.time()
         if total is not None:
             self.total = float(total or 0)
+        if self.total > 0 and self._is_bytes:
+            self._record(emit=False)
     def clear(self, *args, **kwargs): pass
     def display(self, *args, **kwargs): pass
     def write(self, *args, **kwargs): pass

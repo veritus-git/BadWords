@@ -179,9 +179,13 @@ impl Language {
                 reset_path_title: "Folder Nowej Instalacji",
                 reset_path_label: "Wybierz folder docelowy dla nowej instalacji. Domyślnie pozostaje obecny folder.",
                 launch_guide_title: "Jak uruchomić BadWords:",
-                launch_guide_desktop: "- Aplikacja: skrót na Pulpicie / Menu Start",
-                launch_guide_resolve: "- DaVinci Resolve: Workspace -> Scripts -> BadWords",
-                launch_guide_bridge: "- Resolve Free 21.1+: Scripts -> Comp -> BadWords Bridge",
+                launch_guide_desktop_title: "Aplikacja samodzielna",
+                launch_guide_desktop_desc: "Uruchom z Pulpitu lub Menu Start (tryb plików lub DaVinci Studio).",
+                launch_guide_resolve_title: "DaVinci Resolve (Studio / Free <21.1)",
+                launch_guide_resolve_desc: "W Resolve: Workspace -> Scripts -> BadWords. Otwiera program i łączy automatycznie.",
+                launch_guide_bridge_title: "DaVinci Resolve Free 21.1+ (Bridge)",
+                launch_guide_bridge_step1: "1. W Resolve otwórz Workspace -> Scripts -> BadWords Bridge i zostaw włączony.",
+                launch_guide_bridge_step2: "2. Uruchom BadWords z Pulpitu lub Menu Start - połączy się automatycznie.",
             },
 
             Language::De => Translations {
@@ -237,9 +241,13 @@ impl Language {
                 reset_path_title: "Zielordner für Neuinstallation",
                 reset_path_label: "Wählen Sie den Zielordner für die Neuinstallation. Standardmäßig bleibt der aktuelle Ordner.",
                 launch_guide_title: "So starten Sie BadWords:",
-                launch_guide_desktop: "- Standalone: Desktop-Verknüpfung / Startmenü",
-                launch_guide_resolve: "- DaVinci Resolve: Workspace -> Scripts -> BadWords",
-                launch_guide_bridge: "- Resolve Free 21.1+: Scripts -> Comp -> BadWords Bridge",
+                launch_guide_desktop_title: "Eigenständige App",
+                launch_guide_desktop_desc: "Über Desktop oder Startmenü öffnen (Dateimodus oder DaVinci Studio).",
+                launch_guide_resolve_title: "DaVinci Resolve (Studio / Free <21.1)",
+                launch_guide_resolve_desc: "In Resolve: Workspace -> Scripts -> BadWords. Startet die App und verbindet direkt.",
+                launch_guide_bridge_title: "DaVinci Resolve Free 21.1+ (Bridge)",
+                launch_guide_bridge_step1: "1. In Resolve Workspace -> Scripts -> BadWords Bridge starten und offen lassen.",
+                launch_guide_bridge_step2: "2. BadWords über Desktop oder Startmenü öffnen - verbindet automatisch.",
             },
 
             Language::Es => Translations {
@@ -295,9 +303,13 @@ impl Language {
                 reset_path_title: "Carpeta para Nueva Instalación",
                 reset_path_label: "Elija la carpeta de destino para la nueva instalación. Por defecto permanece la actual.",
                 launch_guide_title: "Cómo abrir BadWords:",
-                launch_guide_desktop: "- Independiente: acceso en Escritorio / Menú Inicio",
-                launch_guide_resolve: "- DaVinci Resolve: Workspace -> Scripts -> BadWords",
-                launch_guide_bridge: "- Resolve Free 21.1+: Scripts -> Comp -> BadWords Bridge",
+                launch_guide_desktop_title: "Aplicación independiente",
+                launch_guide_desktop_desc: "Abre desde Escritorio o Menú Inicio (archivos locales o DaVinci Studio).",
+                launch_guide_resolve_title: "DaVinci Resolve (Studio / Free <21.1)",
+                launch_guide_resolve_desc: "En Resolve: Workspace -> Scripts -> BadWords. Abre la app y conecta solo.",
+                launch_guide_bridge_title: "DaVinci Resolve Free 21.1+ (Bridge)",
+                launch_guide_bridge_step1: "1. En Resolve abre Workspace -> Scripts -> BadWords Bridge y déjalo abierto.",
+                launch_guide_bridge_step2: "2. Abre BadWords desde Escritorio o Inicio - se conectará automáticamente.",
             },
 
             Language::Fr => Translations {
@@ -353,9 +365,13 @@ impl Language {
                 reset_path_title: "Dossier de Nouvelle Installation",
                 reset_path_label: "Choisissez le dossier de destination pour la nouvelle installation. Par défaut, le dossier actuel reste.",
                 launch_guide_title: "Comment lancer BadWords :",
-                launch_guide_desktop: "- Autonome : raccourci Bureau / Menu Démarrer",
-                launch_guide_resolve: "- DaVinci Resolve : Workspace -> Scripts -> BadWords",
-                launch_guide_bridge: "- Resolve Free 21.1+ : Scripts -> Comp -> BadWords Bridge",
+                launch_guide_desktop_title: "Application autonome",
+                launch_guide_desktop_desc: "Ouvrir depuis le Bureau ou Menu Démarrer (fichiers ou DaVinci Studio).",
+                launch_guide_resolve_title: "DaVinci Resolve (Studio / Free <21.1)",
+                launch_guide_resolve_desc: "Dans Resolve : Workspace -> Scripts -> BadWords. Ouvre et connecte l'app.",
+                launch_guide_bridge_title: "DaVinci Resolve Free 21.1+ (Bridge)",
+                launch_guide_bridge_step1: "1. Dans Resolve, lancez Workspace -> Scripts -> BadWords Bridge sans le fermer.",
+                launch_guide_bridge_step2: "2. Lancez BadWords depuis le Bureau ou Menu Démarrer - connexion auto.",
             },
 
             Language::It => Translations {
@@ -411,9 +427,13 @@ impl Language {
                 reset_path_title: "Cartella Nuova Installazione",
                 reset_path_label: "Scegli la cartella di destinazione per la nuova installazione. Per impostazione predefinita rimane quella corrente.",
                 launch_guide_title: "Come avviare BadWords:",
-                launch_guide_desktop: "- Standalone: collegamento Desktop / Menu Start",
-                launch_guide_resolve: "- DaVinci Resolve: Workspace -> Scripts -> BadWords",
-                launch_guide_bridge: "- Resolve Free 21.1+: Scripts -> Comp -> BadWords Bridge",
+                launch_guide_desktop_title: "App standalone",
+                launch_guide_desktop_desc: "Apri da Desktop o Menu Start (file locali o DaVinci Studio).",
+                launch_guide_resolve_title: "DaVinci Resolve (Studio / Free <21.1)",
+                launch_guide_resolve_desc: "In Resolve: Workspace -> Scripts -> BadWords. Avvia e collega l'app.",
+                launch_guide_bridge_title: "DaVinci Resolve Free 21.1+ (Bridge)",
+                launch_guide_bridge_step1: "1. In Resolve apri Workspace -> Scripts -> BadWords Bridge e lascialo attivo.",
+                launch_guide_bridge_step2: "2. Avvia BadWords dal Desktop o Menu Start - si collega automaticamente.",
             },
 
             Language::Nl => Translations {
@@ -469,9 +489,13 @@ impl Language {
                 reset_path_title: "Doelmap voor Schone Installatie",
                 reset_path_label: "Kies de doelmap voor de nieuwe installatie. Standaard blijft de huidige map.",
                 launch_guide_title: "BadWords starten:",
-                launch_guide_desktop: "- Losstaand: Bureaublad-snelkoppeling / Startmenu",
-                launch_guide_resolve: "- DaVinci Resolve: Workspace -> Scripts -> BadWords",
-                launch_guide_bridge: "- Resolve Free 21.1+: Scripts -> Comp -> BadWords Bridge",
+                launch_guide_desktop_title: "Losstaande app",
+                launch_guide_desktop_desc: "Open via Bureaublad of Startmenu (bestanden of DaVinci Studio).",
+                launch_guide_resolve_title: "DaVinci Resolve (Studio / Free <21.1)",
+                launch_guide_resolve_desc: "In Resolve: Workspace -> Scripts -> BadWords. Opent en verbindt direct.",
+                launch_guide_bridge_title: "DaVinci Resolve Free 21.1+ (Bridge)",
+                launch_guide_bridge_step1: "1. Start in Resolve Workspace -> Scripts -> BadWords Bridge en laat open.",
+                launch_guide_bridge_step2: "2. Open BadWords vanaf Bureaublad of Startmenu - verbindt automatisch.",
             },
 
             Language::Pt => Translations {
@@ -527,9 +551,13 @@ impl Language {
                 reset_path_title: "Pasta de Nova Instalação",
                 reset_path_label: "Escolha a pasta de destino para a nova instalação. Por padrão, a pasta atual é mantida.",
                 launch_guide_title: "Como iniciar o BadWords:",
-                launch_guide_desktop: "- Standalone: atalho da Área de Trabalho / Iniciar",
-                launch_guide_resolve: "- DaVinci Resolve: Workspace -> Scripts -> BadWords",
-                launch_guide_bridge: "- Resolve Free 21.1+: Scripts -> Comp -> BadWords Bridge",
+                launch_guide_desktop_title: "App independente",
+                launch_guide_desktop_desc: "Abra pelo Ambiente de Trabalho ou Iniciar (ficheiros ou DaVinci Studio).",
+                launch_guide_resolve_title: "DaVinci Resolve (Studio / Free <21.1)",
+                launch_guide_resolve_desc: "No Resolve: Workspace -> Scripts -> BadWords. Abre e liga automaticamente.",
+                launch_guide_bridge_title: "DaVinci Resolve Free 21.1+ (Bridge)",
+                launch_guide_bridge_step1: "1. No Resolve abra Workspace -> Scripts -> BadWords Bridge e deixe ativo.",
+                launch_guide_bridge_step2: "2. Inicie o BadWords pelo atalho normal - ele liga-se automaticamente.",
             },
 
             Language::Ru => Translations {
@@ -585,9 +613,13 @@ impl Language {
                 reset_path_title: "Папка для чистой установки",
                 reset_path_label: "Выберите целевую папку для чистой установки. По умолчанию остается текущая.",
                 launch_guide_title: "Как запустить BadWords:",
-                launch_guide_desktop: "- Отдельно: ярлык на Рабочем столе / Пуск",
-                launch_guide_resolve: "- DaVinci Resolve: Workspace -> Scripts -> BadWords",
-                launch_guide_bridge: "- Resolve Free 21.1+: Scripts -> Comp -> BadWords Bridge",
+                launch_guide_desktop_title: "Отдельное приложение",
+                launch_guide_desktop_desc: "Откройте с Рабочего стола или Пуска (файлы или DaVinci Studio).",
+                launch_guide_resolve_title: "DaVinci Resolve (Studio / Free <21.1)",
+                launch_guide_resolve_desc: "В Resolve: Workspace -> Scripts -> BadWords. Откроет и подключит сразу.",
+                launch_guide_bridge_title: "DaVinci Resolve Free 21.1+ (Bridge)",
+                launch_guide_bridge_step1: "1. В Resolve запустите Workspace -> Scripts -> BadWords Bridge (не закрывая).",
+                launch_guide_bridge_step2: "2. Откройте BadWords с Рабочего стола или Пуска - подключится само.",
             },
 
             Language::Uk => Translations {
@@ -643,9 +675,13 @@ impl Language {
                 reset_path_title: "Папка для чистого встановлення",
                 reset_path_label: "Оберіть цільову папку для нового встановлення. За замовчуванням залишається поточна.",
                 launch_guide_title: "Як запустити BadWords:",
-                launch_guide_desktop: "- Окремо: ярлик на Робочому столі / Пуск",
-                launch_guide_resolve: "- DaVinci Resolve: Workspace -> Scripts -> BadWords",
-                launch_guide_bridge: "- Resolve Free 21.1+: Scripts -> Comp -> BadWords Bridge",
+                launch_guide_desktop_title: "Окрема програма",
+                launch_guide_desktop_desc: "Відкрийте з Робочого столу або Пуску (файли чи DaVinci Studio).",
+                launch_guide_resolve_title: "DaVinci Resolve (Studio / Free <21.1)",
+                launch_guide_resolve_desc: "У Resolve: Workspace -> Scripts -> BadWords. Запустить і підключить саме.",
+                launch_guide_bridge_title: "DaVinci Resolve Free 21.1+ (Bridge)",
+                launch_guide_bridge_step1: "1. У Resolve запустіть Workspace -> Scripts -> BadWords Bridge і лишіть відкритим.",
+                launch_guide_bridge_step2: "2. Відкрийте BadWords з Робочого столу або Пуску - підключиться саме.",
             },
 
             Language::En => Translations {
@@ -701,9 +737,13 @@ impl Language {
                 reset_path_title: "Fresh Installation Folder",
                 reset_path_label: "Choose destination folder for the fresh installation. Defaults to current path.",
                 launch_guide_title: "How to launch BadWords:",
-                launch_guide_desktop: "- Standalone: Desktop shortcut / Start Menu",
-                launch_guide_resolve: "- DaVinci Resolve: Workspace -> Scripts -> BadWords",
-                launch_guide_bridge: "- Resolve Free 21.1+: Scripts -> Comp -> BadWords Bridge",
+                launch_guide_desktop_title: "Standalone app",
+                launch_guide_desktop_desc: "Open from Desktop or Start Menu for File Mode or DaVinci Studio.",
+                launch_guide_resolve_title: "DaVinci Resolve (Studio / Free <21.1)",
+                launch_guide_resolve_desc: "In Resolve: Workspace -> Scripts -> BadWords. Opens app and connects directly.",
+                launch_guide_bridge_title: "DaVinci Resolve Free 21.1+ (Bridge)",
+                launch_guide_bridge_step1: "1. In Resolve open Workspace -> Scripts -> BadWords Bridge and keep running.",
+                launch_guide_bridge_step2: "2. Launch BadWords from Desktop or Start Menu - connects automatically.",
             },
 
             Language::Zh => Translations {
@@ -759,9 +799,13 @@ impl Language {
                 reset_path_title: "全新安装目录",
                 reset_path_label: "选择全新安装的目标文件夹，默认保持当前路径。",
                 launch_guide_title: "如何启动 BadWords:",
-                launch_guide_desktop: "- 独立模式: 桌面快捷方式 / 开始菜单",
-                launch_guide_resolve: "- DaVinci Resolve: Workspace -> Scripts -> BadWords",
-                launch_guide_bridge: "- Resolve Free 21.1+: Scripts -> Comp -> BadWords Bridge",
+                launch_guide_desktop_title: "独立应用模式",
+                launch_guide_desktop_desc: "通过桌面或开始菜单启动 (本地文件或 DaVinci Studio)。",
+                launch_guide_resolve_title: "DaVinci Resolve (Studio / Free <21.1)",
+                launch_guide_resolve_desc: "在 Resolve 中打开 Workspace -> Scripts -> BadWords 即可自动连接。",
+                launch_guide_bridge_title: "DaVinci Resolve Free 21.1+ (Bridge)",
+                launch_guide_bridge_step1: "1. 在 Resolve 中打开 Workspace -> Scripts -> BadWords Bridge 并保持运行。",
+                launch_guide_bridge_step2: "2. 从桌面或开始菜单打开 BadWords - 将自动连接。",
             },
         }
     }
@@ -837,9 +881,13 @@ pub struct Translations {
     pub reset_path_title: &'static str,
     pub reset_path_label: &'static str,
     pub launch_guide_title: &'static str,
-    pub launch_guide_desktop: &'static str,
-    pub launch_guide_resolve: &'static str,
-    pub launch_guide_bridge: &'static str,
+    pub launch_guide_desktop_title: &'static str,
+    pub launch_guide_desktop_desc: &'static str,
+    pub launch_guide_resolve_title: &'static str,
+    pub launch_guide_resolve_desc: &'static str,
+    pub launch_guide_bridge_title: &'static str,
+    pub launch_guide_bridge_step1: &'static str,
+    pub launch_guide_bridge_step2: &'static str,
 }
 
 impl Translations {
@@ -1386,13 +1434,26 @@ mod tests {
         assert_eq!(Language::Pt.t().btn_skip_predownload, "Pular (baixar depois)");
         for lang in Language::ALL {
             let t = lang.t();
-            assert!(!t.launch_guide_title.trim().is_empty());
-            assert!(!t.launch_guide_desktop.trim().is_empty());
-            assert!(!t.launch_guide_resolve.trim().is_empty());
-            assert!(!t.launch_guide_bridge.trim().is_empty());
-            assert!(t.launch_guide_desktop.chars().count() <= 80, "{:?} desktop line too long", lang);
-            assert!(t.launch_guide_resolve.chars().count() <= 80, "{:?} resolve line too long", lang);
-            assert!(t.launch_guide_bridge.chars().count() <= 80, "{:?} bridge line too long", lang);
+            let fields = [
+                t.launch_guide_title,
+                t.launch_guide_desktop_title,
+                t.launch_guide_desktop_desc,
+                t.launch_guide_resolve_title,
+                t.launch_guide_resolve_desc,
+                t.launch_guide_bridge_title,
+                t.launch_guide_bridge_step1,
+                t.launch_guide_bridge_step2,
+            ];
+            for val in fields {
+                assert!(!val.trim().is_empty(), "{:?} has empty launch guide field", lang);
+                assert!(!val.contains('\u{2014}') && !val.contains('\u{2013}'), "{:?} contains long dash: {}", lang, val);
+            }
+            assert!(t.launch_guide_desktop_desc.chars().count() <= 92, "{:?} desktop_desc too long", lang);
+            assert!(t.launch_guide_resolve_desc.chars().count() <= 102, "{:?} resolve_desc too long", lang);
+            assert!(t.launch_guide_bridge_step1.contains("BadWords Bridge"), "{:?} step1 missing BadWords Bridge", lang);
+            assert!(!t.launch_guide_bridge_step1.contains("Comp ->"), "{:?} step1 must not say Comp ->", lang);
+            assert!(t.launch_guide_bridge_step1.chars().count() <= 98, "{:?} step1 too long", lang);
+            assert!(t.launch_guide_bridge_step2.chars().count() <= 96, "{:?} step2 too long", lang);
         }
     }
 }

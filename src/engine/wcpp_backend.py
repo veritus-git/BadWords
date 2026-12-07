@@ -316,55 +316,38 @@ def ensure_wcpp_model_file(model_name: str, primary_models_dir: str) -> Optional
     os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "0"
     os.environ["TQDM_DISABLE"] = "1"
     try:
-        class _WcppSilentTqdm:
-            def __init__(self, *args, **kwargs):
-                self._iterable = args[0] if args else kwargs.get("iterable")
-                self.total = float(kwargs.get("total") or 0)
-                self.n = float(kwargs.get("initial") or 0)
-                self.disable = False
-                self._start_t = time.time()
-                self._last_pct = -1
-                self._is_bytes = bool(kwargs.get("unit") in ("B", "iB", "bytes")) or (self.total > 1024 * 1024)
-            @property
-            def format_dict(self):
-                elapsed = max(0.001, time.time() - self._start_t)
-                return {
-                    "n": self.n,
-                    "total": self.total,
-                    "elapsed": elapsed,
-                    "rate": (self.n / elapsed) if self.n > 0 else None,
-                    "unit": "B" if self._is_bytes else "it",
-                }
-            def update(self, n=1):
-                self.n += float(n or 0)
-                if self.total > 0 and self._is_bytes:
-                    pct = min(99, int((self.n * 100.0) / self.total))
-                    if pct > self._last_pct:
-                        self._last_pct = pct
-                        print(f"DL_PROGRESS: {pct}", flush=True)
-            def set_description(self, *args, **kwargs): pass
-            def set_description_str(self, *args, **kwargs): pass
-            def set_postfix(self, *args, **kwargs): pass
-            def set_postfix_str(self, *args, **kwargs): pass
-            def refresh(self, *args, **kwargs): pass
-            def reset(self, total=None):
-                self.n = 0.0
-                self._start_t = time.time()
-                if total is not None:
-                    self.total = float(total or 0)
-            def clear(self, *args, **kwargs): pass
-            def display(self, *args, **kwargs): pass
-            def write(self, *args, **kwargs): pass
-            def close(self): pass
-            def __iter__(self):
-                if self._iterable is not None:
-                    for item in self._iterable:
-                        yield item
-                        self.update(1)
-            def __enter__(self): return self
-            def __exit__(self, *args): self.close()
-            def __getattr__(self, _name):
-                return lambda *a, **kw: None
+        from engine.hf_progress import make_silent_tqdm_class
+
+        _wcpp_expected_map = {
+            "tiny": 45_000_000, "tiny.en": 45_000_000,
+            "base": 85_000_000, "base.en": 85_000_000,
+            "small": 265_000_000, "small.en": 265_000_000,
+            "medium": 825_000_000, "medium.en": 825_000_000,
+            "large-v1": 1_660_000_000, "large-v2": 1_660_000_000,
+            "large-v3": 1_660_000_000, "large": 1_660_000_000,
+            "large-v3-turbo": 875_000_000, "turbo": 875_000_000,
+            "distil-large-v3": 850_000_000, "distil-large-v2": 850_000_000,
+            "distil-medium.en": 450_000_000, "distil-small.en": 200_000_000,
+        }
+        _wcpp_dl_state: Dict[str, Any] = {
+            "last_pct": -1,
+            "tqdm_active": False,
+            "file_bars": {},
+            "transfer_bars": {},
+            "lock": threading.Lock(),
+        }
+
+        def _emit_wcpp_pct(pct: int) -> None:
+            p = max(0, min(100, int(pct)))
+            if p > _wcpp_dl_state["last_pct"]:
+                _wcpp_dl_state["last_pct"] = p
+                print(f"DL_PROGRESS: {p}", flush=True)
+
+        _WcppSilentTqdm = make_silent_tqdm_class(
+            _wcpp_dl_state,
+            _emit_wcpp_pct,
+            expected_bytes=float(_wcpp_expected_map.get(str(model_name or "").lower(), 250_000_000)),
+        )
 
         from huggingface_hub import hf_hub_download
         try:

@@ -1273,77 +1273,15 @@ def ensure_onnx_aligner_model(
     watcher = threading.Thread(target=_aligner_byte_watcher, daemon=True)
     watcher.start()
     try:
-        class _OnnxSilentTqdm:
-            def __init__(self, *args, **kwargs):
-                self._iterable = args[0] if args else kwargs.get("iterable")
-                self.total = float(kwargs.get("total") or 0)
-                self.n = float(kwargs.get("initial") or 0)
-                self.disable = False
-                self._start_t = time.time()
-                self._is_bytes = bool(kwargs.get("unit") in ("B", "iB", "bytes")) or (self.total > 512 * 1024)
+        from engine.hf_progress import make_silent_tqdm_class
 
-            @property
-            def format_dict(self):
-                elapsed = max(0.001, time.time() - self._start_t)
-                return {
-                    "n": self.n,
-                    "total": self.total,
-                    "elapsed": elapsed,
-                    "rate": (self.n / elapsed) if self.n > 0 else None,
-                    "unit": "B" if self._is_bytes else "it",
-                }
-
-            def update(self, n=1):
-                self.n += float(n or 0)
-                if self.total > 0 and self._is_bytes:
-                    dl_state["tqdm_active"] = True
-                    with dl_state["lock"]:
-                        dl_state["bars"][id(self)] = (min(self.n, self.total), self.total)
-                        sum_n = sum(v[0] for v in dl_state["bars"].values())
-                        sum_tot = sum(v[1] for v in dl_state["bars"].values())
-                        has_main_blob = any(v[1] >= 10_000_000 for v in dl_state["bars"].values())
-                    denom = sum_tot if (sum_tot > 0 and (has_main_blob or sum_tot >= approx_bytes * 0.25)) else max(sum_tot, approx_bytes)
-                    if denom > 0:
-                        _emit_pct(min(99, int((sum_n * 100.0) / denom)))
-
-            def set_description(self, *args, **kwargs): pass
-            def set_description_str(self, *args, **kwargs): pass
-            def set_postfix(self, *args, **kwargs): pass
-            def set_postfix_str(self, *args, **kwargs): pass
-            def refresh(self, *args, **kwargs): pass
-
-            def reset(self, total=None):
-                self.n = 0.0
-                self._start_t = time.time()
-                if total is not None:
-                    self.total = float(total or 0)
-
-            def clear(self, *args, **kwargs): pass
-            def display(self, *args, **kwargs): pass
-            def write(self, *args, **kwargs): pass
-            def close(self): pass
-
-            def __iter__(self):
-                if self._iterable is not None:
-                    for item in self._iterable:
-                        yield item
-                        self.update(1)
-
-            def __enter__(self): return self
-            def __exit__(self, *args): self.close()
-
-            def __getattr__(self, _name):
-                return lambda *a, **kw: None
-
-            @classmethod
-            def get_lock(cls):
-                if not hasattr(cls, "_cls_lock"):
-                    cls._cls_lock = threading.RLock()
-                return cls._cls_lock
-
-            @classmethod
-            def set_lock(cls, lock):
-                cls._cls_lock = lock
+        _OnnxSilentTqdm = make_silent_tqdm_class(
+            dl_state,
+            _emit_pct,
+            expected_bytes=approx_bytes,
+            main_threshold=10_000_000.0,
+            min_byte_total=512 * 1024.0,
+        )
 
         from huggingface_hub import snapshot_download
         patterns = list(spec["required_files"])

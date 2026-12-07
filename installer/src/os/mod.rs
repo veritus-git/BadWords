@@ -861,3 +861,91 @@ pub fn get_primary_monitor_center(win_w: f32, win_h: f32) -> Option<(f32, f32)> 
 
     None
 }
+
+/// Checks whether a process with the given OS PID is currently alive (cross-platform, zero extra deps).
+pub fn is_process_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn OpenProcess(desired_access: u32, inherit_handle: i32, process_id: u32) -> *mut core::ffi::c_void;
+            fn GetExitCodeProcess(process: *mut core::ffi::c_void, exit_code: *mut u32) -> i32;
+            fn CloseHandle(object: *mut core::ffi::c_void) -> i32;
+            fn GetLastError() -> u32;
+        }
+        const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+        const ERROR_ACCESS_DENIED: u32 = 5;
+        const STILL_ACTIVE: u32 = 259;
+
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                return GetLastError() == ERROR_ACCESS_DENIED;
+            }
+            let mut exit_code: u32 = 0;
+            let ok = GetExitCodeProcess(handle, &mut exit_code);
+            let _ = CloseHandle(handle);
+            return ok != 0 && exit_code == STILL_ACTIVE;
+        }
+    }
+
+    #[cfg(unix)]
+    {
+        extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+        }
+        if pid > i32::MAX as u32 {
+            return false;
+        }
+        let rc = unsafe { kill(pid as i32, 0) };
+        if rc == 0 {
+            #[cfg(target_os = "linux")]
+            if let Ok(stat) = std::fs::read_to_string(format!("/proc/{}/stat", pid)) {
+                if let Some(rparen) = stat.rfind(')') {
+                    let after = stat[rparen + 1..].trim_start();
+                    if let Some(state_ch) = after.chars().next() {
+                        if state_ch == 'Z' || state_ch == 'X' {
+                            return false;
+                        }
+                    }
+                }
+            }
+            return true;
+        }
+        return std::io::Error::last_os_error().raw_os_error() == Some(1);
+    }
+
+    #[allow(unreachable_code)]
+    false
+}
+
+#[cfg(test)]
+mod os_tests {
+    use super::*;
+
+    #[test]
+    fn test_is_process_alive_self_zero_and_exited_child() {
+        assert!(!is_process_alive(0));
+        assert!(is_process_alive(std::process::id()));
+
+        #[cfg(unix)]
+        let mut child = std::process::Command::new("sh")
+            .arg("-c")
+            .arg("exit 0")
+            .spawn()
+            .expect("spawn short child");
+        #[cfg(target_os = "windows")]
+        let mut child = create_hidden_command("cmd")
+            .args(["/C", "exit 0"])
+            .spawn()
+            .expect("spawn short child");
+
+        let child_pid = child.id();
+        let _ = child.wait();
+        assert!(!is_process_alive(child_pid));
+    }
+}
