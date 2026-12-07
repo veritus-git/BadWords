@@ -1,6 +1,6 @@
 {
   "changes": [
-    "Reporting Server Migration: Updated the relay endpoint used for automatic crash reports and Settings support pings due to an upstream domain change from our VPS provider, keeping reporting working without interruption.",
+    "Reporting Server Migration: Updated the relay endpoint used for automatic crash reports and Settings support pings due to an upstream domain change from my VPS provider, keeping reporting working without interruption.",
     "DaVinci Resolve Python Bridge Import Fix: Fixed the fallback Python Bridge (used when Resolve's system Python differs from BadWords's 3.12 environment, e.g. Python 3.15) removing freshly imported .drt and .xml timelines and leaving an empty 'BadWords' bin.",
     "Instant Video Preview Frame Before Play: Fixed the black Video Preview screen after loading a video or finishing a proxy render (especially on Windows) so the exact frame at your current playhead appears immediately without clicking Play.",
     "Faster Proxy Progress, Cleaner UI & Local Proxy Threshold: Made proxy render progress update smoothly and frequently without lag, redesigned the Video Preview loading/cancelled card, smoothed (i) info icon fade animations across Settings and Export, and added a 'Generate Proxy For' resolution threshold (All videos / Above 720p / Above 1080p / Above 1440p) for Local Files mode across all 11 languages."

@@ -30,7 +30,7 @@ Always check whether the change is **actually released** in a downloadable tag (
    - Regular change devlogs must be **short and punchy** (~70-160 words: quick intro + 2-5 concise one-line bullets). Never dump walls of text.
    - Only full version releases (`vX.Y.Z`) should be slightly longer with grouped `-` bullets.
 2. **Real Human Voice (Zero Cringe / Zero Corporate Slop)**:
-   - Write casually and naturally, like an indie dev updating fellow video editors.
+   - Write casually and naturally in first-person singular (`I` / `my`) as a solo developer talking to fellow video editors - **NEVER** write `"we"`, `"our"`, or `"us"` to refer to the author.
    - **NEVER** force repeated self-labels or sign-offs like `"Still an 18yo solo dev..."` or `"I'm an 18-year-old developer..."`.
    - **NEVER** use corporate hype (`"We are thrilled to announce"`, `"game-changing"`, `"seamless"`).
    - **NEVER** fabricate features or improvements you did not verify.
