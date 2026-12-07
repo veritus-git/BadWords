@@ -379,13 +379,89 @@ class TestPre421POPolish(unittest.TestCase):
             {"id": "99", "consumed": True},
         )
 
-        # 3c. Wrapper template syntax, isolation, and Python Bridge wiring
+        # 3c. Wrapper template keeps native in-process default when Python versions match,
+        #     and activates Python Bridge ONLY on host Python ABI mismatch or exec() fallback.
         tmpl_src = (REPO_ROOT / "setupfiles" / "resolve_wrapper_template.py").read_text(encoding="utf-8")
         compile(tmpl_src, "BadWords.py", "exec")
-        self.assertNotIn("sys.path.insert(0, _sp_dir)", tmpl_src)
         self.assertIn("[BadWords] Host Python (", tmpl_src)
         self.assertIn("BADWORDS_PY_BRIDGE", tmpl_src)
         self.assertIn("serve_resolve_python_bridge", tmpl_src)
+        idx_abi = tmpl_src.index("if _is_abi_incompatible:")
+        idx_else = tmpl_src.index("\nelse:", idx_abi)
+        idx_sp = tmpl_src.index("sys.path.insert(0, _sp_dir)")
+        self.assertLess(idx_abi, idx_else)
+        self.assertGreater(idx_sp, idx_else, "venv site-packages must NOT be injected in _is_abi_incompatible branch")
+
+        def _run_wrapper_sim(venv_ver_str: str, main_py_body: str):
+            with tempfile.TemporaryDirectory() as wtd:
+                wroot = Path(wtd)
+                (wroot / "venv" / "Lib" / "site-packages").mkdir(parents=True)
+                (wroot / "venv" / "pyvenv.cfg").write_text(f"version = {venv_ver_str}\n", encoding="utf-8")
+                (wroot / "main.py").write_text(main_py_body, encoding="utf-8")
+                (wroot / "api").mkdir(parents=True)
+                (wroot / "api" / "resolve_py_bridge.py").write_text(
+                    "import pathlib\n"
+                    "def serve_resolve_python_bridge(**kw):\n"
+                    "    pathlib.Path(__file__).with_name('bridge_called.flag').write_text(str(bool(kw.get('launch_callback'))), encoding='utf-8')\n"
+                    "    return True\n",
+                    encoding="utf-8",
+                )
+                code_str = tmpl_src.replace("__BADWORDS_INSTALL_DIR__", str(wroot).replace("\\", "/"))
+                ns = {
+                    "__name__": "__main__",
+                    "__file__": str(wroot / "BadWords.py"),
+                    "resolve": object(),
+                    "fusion": object(),
+                    "bmd": object(),
+                }
+                orig_path = list(sys.path)
+                orig_argv = list(sys.argv)
+                orig_emb = os.environ.get("BADWORDS_EMBEDDED")
+                import builtins as _bi
+                orig_bi = {k: getattr(_bi, k, None) for k in ("resolve", "fusion", "bmd", "fu")}
+                try:
+                    exec(compile(code_str, str(wroot / "BadWords.py"), "exec"), ns)
+                    sp_injected = any(str(wroot / "venv") in p for p in sys.path)
+                finally:
+                    sys.path[:] = orig_path
+                    sys.argv[:] = orig_argv
+                    if orig_emb is None:
+                        os.environ.pop("BADWORDS_EMBEDDED", None)
+                    else:
+                        os.environ["BADWORDS_EMBEDDED"] = orig_emb
+                    for k, v in orig_bi.items():
+                        if v is None:
+                            if hasattr(_bi, k):
+                                delattr(_bi, k)
+                        else:
+                            setattr(_bi, k, v)
+                bridge_called = (wroot / "api" / "bridge_called.flag").is_file()
+                return bridge_called, sp_injected, (wroot / "inproc.flag").is_file()
+
+        cur_ver = f"{sys.version_info[0]}.{sys.version_info[1]}.0"
+        # Matching Python: executes in-process, NEVER starts Python Bridge
+        b_called, _sp, ran_inproc = _run_wrapper_sim(
+            cur_ver,
+            "import pathlib; pathlib.Path(__file__).with_name('inproc.flag').write_text('ok')\n",
+        )
+        self.assertTrue(ran_inproc, "Matching Python version must run BadWords in-process by default")
+        self.assertFalse(b_called, "Matching Python version must NOT start external Python Bridge")
+
+        # Mismatching Python (e.g. host vs venv 3.99): starts Python Bridge, NEVER touches venv/site-packages
+        b_called_mm, sp_mm, ran_inproc_mm = _run_wrapper_sim(
+            "3.99.0",
+            "import pathlib; pathlib.Path(__file__).with_name('inproc.flag').write_text('ok')\n",
+        )
+        self.assertFalse(ran_inproc_mm, "ABI mismatch must NOT exec BadWords in-process")
+        self.assertFalse(sp_mm, "ABI mismatch must NOT add venv/site-packages to sys.path")
+        self.assertTrue(b_called_mm, "ABI mismatch must invoke serve_resolve_python_bridge")
+
+        # Matching Python where in-process exec() raises: cleanly falls back to Python Bridge
+        b_called_fb, _sp_fb, _ = _run_wrapper_sim(
+            cur_ver,
+            "raise RuntimeError('simulated in-process boom')\n",
+        )
+        self.assertTrue(b_called_fb, "In-process exec exception must fall back to Python Bridge")
 
         # 3d. Live end-to-end ResolveBridgeClient <-> ResolvePythonBridge over real temp mailbox
         with tempfile.TemporaryDirectory() as td:

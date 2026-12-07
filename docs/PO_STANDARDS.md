@@ -37,7 +37,7 @@ On-demand detailed verification standards and Product Owner engineering preferen
   - Animated disabled controls (`CustomDropdown`) must interpolate `:disabled` colors with live animated opacity (not hardcoded `0.35`) and maintain enabled Fusion paint state during fade transitions so text/borders never snap at `val < 0.9`.
   - Auxiliary child windows spawned by the installer (`--terminal`) must close automatically whenever the main window exits (parent `on_exit`/`Drop`/close cleanup + child parent-PID watchdog for `panic = "abort"` / hard kills).
   - Post-install launch guides must match the installer's elevated numbered card design and explain complete two-step workflows (e.g., start `Workspace -> Scripts -> BadWords Bridge` inside Resolve and keep it running, then open BadWords).
-  - Host-app Python wrappers (`BadWords.py`) must always isolate the desktop app in its own venv/binary process and host a pure-stdlib Python Bridge inside Resolve so host Python version drift (3.8-3.15+), Studio with External Scripting OFF, and Free `< 21.1` connect cleanly.
+  - Host-app Python wrappers (`BadWords.py`) must preserve the fast native in-process launch by default when host Python matches venv Python; isolate into an external process + pure-stdlib Python Bridge ONLY on host Python ABI mismatch (e.g. 3.15 vs 3.12) or in-process `exec()` fallback (never replace compatible default paths with fallbacks).
   - Always run offscreen Qt/unittest commands with explicit `timeout` + `NotificationTimeoutSeconds`, and reset dirty state / block signals before `SettingsDialog.close()` in automated tests so modal `UnsavedChangesDialog.exec()` never hangs headless runs.
 
 ## 3. Crash Report Folder Workflow (`raport/`)
