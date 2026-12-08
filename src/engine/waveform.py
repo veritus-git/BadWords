@@ -275,6 +275,7 @@ class WaveformExtractor:
         if audio_data is None:
             cmd = [
                 ffmpeg_cmd,
+                "-nostdin",
                 "-v", "error",
                 "-y",
                 "-i", file_path,
@@ -287,6 +288,7 @@ class WaveformExtractor:
             try:
                 res = subprocess.run(
                     cmd,
+                    stdin=subprocess.DEVNULL,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
                     check=True,

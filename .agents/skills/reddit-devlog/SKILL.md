@@ -45,10 +45,16 @@ Always check whether the change is **actually released** in a downloadable tag (
 
 - **Skip screenshots completely** if the change has no visible UI difference (bugfixes under the hood, stability, Bridge/IPC, backend, performance). Never attach old unrelated dialogs just to fill space.
 - **Capture real English-UI screenshots** only when the UI/visuals changed:
-  1. Run [capture_ui.py](./scripts/capture_ui.py) with `QT_QPA_PLATFORM=offscreen` targeting the specific view that changed:
+  1. Discover available views, elements, and state flags anytime with:
+     ```bash
+     python3 scripts/capture_ui.py --list
+     ```
+  2. Run `scripts/capture_ui.py` (or the wrapper [capture_ui.py](./scripts/capture_ui.py)) in **`--mode reddit`** (transparent RGBA PNG, rounded corners, and a soft outer shadow so dark UI separates cleanly on both light and dark Reddit backgrounds). It automatically loads `.dev_workspace/mockup_assets/demo.bws` (real waveform, markers, script, `.ogg` metadata) and auto-detects `demo_frame.*` or uses a clean 16:9 studio fallback:
      ```bash
      _BW_AUTO_HEAL_ATTEMPTED=1 BADWORDS_DEV=1 PYTHONPATH=src QT_QPA_PLATFORM=offscreen \
-       python3 .agents/skills/reddit-devlog/scripts/capture_ui.py \
-       --out devlogs/YYYY-MM-DD_<slug> --views <view1> <view2>
+       python3 scripts/capture_ui.py \
+       --mode reddit --width 1600 --height 960 \
+       --out devlogs/YYYY-MM-DD_<slug> --views editor
      ```
-  2. Inspect **every** generated PNG with `read_file` to verify crisp English text and zero clipping.
+     For focused feature posts, isolate a single element (e.g. `--element waveform_timeline --playhead 22 --zoom 5 --word-bounds`, `--element video_preview`, `--view side_by_side`, `--view export_dialog`, or `--view settings_davinci`).
+  3. Inspect **every** generated PNG with `read_file` to verify crisp English text, zero clipping, and clean shadow alpha.
