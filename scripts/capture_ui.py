@@ -14,10 +14,11 @@ Renders real PySide6 widgets under QT_QPA_PLATFORM=offscreen with:
 - Real optional video frame injection (auto-detecting demo_frame.{png,jpg,jpeg,webp}
   in .dev_workspace/mockup_assets/, or rendering a clean 16:9 dark-studio fallback
   without modifying demo_frame.png.placeholder).
-- Arbitrary window dimensions (--width, --height), UI scale (--scale), language (--lang),
-  and full UI state control (welcome modes, processing, editor panels, Side-by-Side,
-  playhead, zoom, word selection, video preview states, search, dialogs).
-- Isolated element capture (--element <alias_or_objectName> [--pad N]) and pixel crop (--crop).
+- Arbitrary window dimensions (--width, --height, or --res 1080p|1440p|4k; default 1920x1080 Full HD),
+  UI scale (--scale), language (--lang), and full UI state control (welcome modes, processing,
+  editor panels, Side-by-Side, playhead, zoom, word selection, video preview states, search, dialogs).
+- Isolated capture of ANY widget (--element <alias | activity | attr.path | objectName[#idx]> [--pad N]),
+  live widget discovery (--inspect), and exact pixel crop (--crop x,y,w,h).
 - Two output modes:
   - raw (default): razor-sharp PNG with zero background, border, or shadow.
   - reddit: RGBA PNG with transparent background, subtle rounded corners, and a
@@ -88,6 +89,20 @@ AVAILABLE_VIEWS: Dict[str, str] = {
     "telemetry": "TelemetryPopup consent dialog",
 }
 
+RESOLUTION_PRESETS: Dict[str, Tuple[int, int]] = {
+    "720p": (1280, 720),
+    "1600": (1600, 960),
+    "1080p": (1920, 1080),
+    "fhd": (1920, 1080),
+    "1440p": (2560, 1440),
+    "qhd": (2560, 1440),
+    "4k": (3840, 2160),
+    "2160p": (3840, 2160),
+}
+
+DEFAULT_WIN_WIDTH = 1920
+DEFAULT_WIN_HEIGHT = 1080
+
 ELEMENT_ALIASES: Dict[str, str] = {
     "waveform_timeline": "AudioPreview -> WaveformTimelineWidget (alias: wt, timeline)",
     "video_preview": "AudioPreview -> VideoPreviewWidget (alias: video)",
@@ -98,6 +113,12 @@ ELEMENT_ALIASES: Dict[str, str] = {
     "sidebar_right": "Right vertical activity icon bar",
     "panel_left": "Left docked activity panel container (alias: activity_left)",
     "panel_right": "Right docked activity panel container (alias: activity_right)",
+    "panel_script": "Left Script Comparison activity panel (auto-opens if needed)",
+    "panel_silence": "Left Silence Reduction activity panel (auto-opens if needed)",
+    "panel_fillers": "Left Filler Words activity panel (auto-opens if needed)",
+    "panel_main": "Right Workspace & Markers activity panel (auto-opens if needed)",
+    "panel_assembly": "Right Timeline Assembly activity panel (auto-opens if needed)",
+    "panel_colors": "Right Custom Marker Colors activity panel (auto-opens if needed)",
     "top_bar": "CustomTitleBar (alias: titlebar)",
     "status_island": "TopStatusIsland notification pill",
     "search_overlay": "SearchOverlayWidget inside transcript",
@@ -105,6 +126,21 @@ ELEMENT_ALIASES: Dict[str, str] = {
     "nle_notice": "ExportDialog NLE .ogg/.opus warning banner",
     "settings_sidebar": "SettingsDialog left category sidebar",
     "notes_card": "UpdateNotifyDialog release notes card",
+}
+
+_ACTIVITY_ELEMENT_MAP: Dict[str, str] = {
+    "panel_script": "script_analysis",
+    "script_analysis": "script_analysis",
+    "panel_silence": "silence",
+    "silence": "silence",
+    "panel_fillers": "fillers",
+    "fillers": "fillers",
+    "panel_main": "main_panel",
+    "main_panel": "main_panel",
+    "panel_assembly": "assembly",
+    "assembly": "assembly",
+    "panel_colors": "colors",
+    "colors": "colors",
 }
 
 _ELEMENT_ALIAS_SYNONYMS: Dict[str, str] = {
@@ -819,7 +855,9 @@ def _apply_editor_options(app, win, args, mockup_dir: str, default_left: str = "
             win.text_canvas._text_selection_current_word_id = sel[1]
         win.text_canvas._calculate_layout()
         win.text_canvas.update()
-        if getattr(args, "scroll_word", None) is not None and hasattr(win, "scroll_area"):
+        if getattr(args, "scroll_top", False) and hasattr(win, "scroll_area"):
+            win.scroll_area.verticalScrollBar().setValue(0)
+        elif getattr(args, "scroll_word", None) is not None and hasattr(win, "scroll_area"):
             target_id = int(args.scroll_word)
             for w in win.text_canvas.words_data:
                 if w.get("id") == target_id and w.get("_rect"):
@@ -893,7 +931,13 @@ def _enter_side_by_side_sync(app, win, args, mockup_dir: str):
 
 
 def _find_element_widget(root, element_name: str):
-    """Finds a target widget by semantic alias or Qt objectName."""
+    """
+    Finds ANY target widget on root by:
+      1. Semantic alias (e.g. waveform_timeline, video_preview, nle_notice)
+      2. Activity panel name (e.g. panel_silence, panel_colors, panel_assembly) - auto-opens it
+      3. Dotted Python attribute path on root (e.g. btn_assemble, audio_preview.btn_play)
+      4. Qt objectName (optionally with #index, e.g. DockPillGroup#1)
+    """
     from PySide6.QtWidgets import QWidget
 
     key = str(element_name or "").strip()
@@ -923,16 +967,125 @@ def _find_element_widget(root, element_name: str):
         if w is not None:
             return w
 
-    # Try exact objectName match (case-sensitive, then case-insensitive)
-    found = root.findChild(QWidget, key)
-    if found is not None:
-        return found
-    for child in root.findChildren(QWidget):
-        if child.objectName().lower() == key.lower():
-            return child
+    # Auto-open and return any specific left/right activity panel
+    if norm in _ACTIVITY_ELEMENT_MAP and hasattr(root, "activities") and hasattr(root, "_toggle_activity"):
+        act_id = _ACTIVITY_ELEMENT_MAP[norm]
+        act_widget = root.activities.get(act_id)
+        if act_widget is not None:
+            from gui.widgets.buttons import SidebarButton
+
+            is_active = any(
+                btn.activity_id == act_id and btn.is_active
+                for btn in root.findChildren(SidebarButton)
+            )
+            if not is_active:
+                root._toggle_activity(act_id)
+            return act_widget
+
+    # Try dotted attribute path on root (e.g. btn_assemble, audio_preview.slider_vol)
+    cur = root
+    attr_ok = True
+    for part in key.split("."):
+        if hasattr(cur, part):
+            cur = getattr(cur, part)
+        else:
+            attr_ok = False
+            break
+    if attr_ok and isinstance(cur, QWidget):
+        return cur
+
+    # Support objectName#index disambiguation (e.g. DockPillGroup#0, DockPillGroup#1)
+    obj_name = key
+    obj_idx: Optional[int] = None
+    if "#" in key:
+        head, tail = key.rsplit("#", 1)
+        if tail.isdigit():
+            obj_name = head
+            obj_idx = int(tail)
+
+    matches = [
+        child for child in root.findChildren(QWidget)
+        if child.objectName() == obj_name
+    ]
+    if not matches:
+        matches = [
+            child for child in root.findChildren(QWidget)
+            if child.objectName().lower() == obj_name.lower()
+        ]
+    if matches:
+        if obj_idx is not None:
+            if 0 <= obj_idx < len(matches):
+                return matches[obj_idx]
+            raise ValueError(
+                f"Element index #{obj_idx} out of range for '{obj_name}' (found {len(matches)} matches)."
+            )
+        visible_matches = [m for m in matches if m.isVisible()]
+        return visible_matches[0] if visible_matches else matches[0]
+
     raise ValueError(
-        f"Unknown element '{element_name}'. Run with --list to see aliases or pass a valid Qt objectName."
+        f"Unknown element '{element_name}'. Run --list or --inspect --view <view> to discover aliases, attr paths, and objectNames."
     )
+
+
+def _inspect_widgets(root) -> None:
+    """Prints all visible widgets on root with attribute paths, objectNames, classes, and geometry."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QWidget
+
+    attr_by_id: Dict[int, List[str]] = {}
+    for attr_name in dir(root):
+        if attr_name.startswith("__"):
+            continue
+        try:
+            val = getattr(root, attr_name)
+        except Exception:
+            continue
+        if isinstance(val, QWidget):
+            attr_by_id.setdefault(id(val), []).append(attr_name)
+            for sub_name in dir(val):
+                if sub_name.startswith("__"):
+                    continue
+                try:
+                    sub_val = getattr(val, sub_name)
+                except Exception:
+                    continue
+                if isinstance(sub_val, QWidget):
+                    attr_by_id.setdefault(id(sub_val), []).append(f"{attr_name}.{sub_name}")
+
+    obj_counts: Dict[str, int] = {}
+    rows: List[str] = []
+    for child in root.findChildren(QWidget):
+        if not child.isVisible() or child.width() <= 0 or child.height() <= 0:
+            continue
+        pos = child.mapTo(root, QPoint(0, 0))
+        oname = child.objectName()
+        oname_disp = "-"
+        if oname:
+            idx = obj_counts.get(oname, 0)
+            obj_counts[oname] = idx + 1
+            oname_disp = f"{oname}" if idx == 0 else f"{oname}#{idx}"
+        attrs = attr_by_id.get(id(child), [])
+        attr_disp = ",".join(attrs[:2]) if attrs else "-"
+        cls_name = child.__class__.__name__
+        txt = ""
+        if hasattr(child, "text") and callable(child.text):
+            try:
+                raw_t = str(child.text() or "").strip().replace("\n", " ")
+                if raw_t:
+                    txt = raw_t[:28]
+            except Exception:
+                pass
+        rows.append(
+            f"  {cls_name:24s} | rect=({pos.x():4d},{pos.y():4d},{child.width():4d},{child.height():4d}) | "
+            f"obj={oname_disp:26s} | attr={attr_disp:30s}" + (f" | {txt!r}" if txt else "")
+        )
+
+    print(f"=== Visible Widgets on {root.__class__.__name__} ({root.width()}x{root.height()}) ===")
+    for r in rows:
+        try:
+            print(r)
+        except BrokenPipeError:
+            return
 
 
 def _grab_target_pixmap(app, root, element_name: Optional[str], pad: int = 0):
@@ -1093,7 +1246,7 @@ def apply_output_mode(
 def _save_final_capture(
     app,
     root,
-    out_path: str,
+    out_path: Optional[str],
     *,
     element: Optional[str] = None,
     pad: int = 0,
@@ -1101,8 +1254,15 @@ def _save_final_capture(
     mode: str = "raw",
     radius: int = 10,
     shadow_pad: int = 24,
+    inspect: bool = False,
 ) -> bool:
     from PySide6.QtCore import QRect
+
+    app.processEvents()
+    if inspect:
+        _inspect_widgets(root)
+    if not out_path:
+        return True
 
     pix = _grab_target_pixmap(app, root, element_name=element, pad=pad)
     if crop is not None:
@@ -1123,7 +1283,7 @@ def _capture_view(
     app,
     engine,
     view: str,
-    out_path: str,
+    out_path: Optional[str],
     args,
     tmp_dir: str,
     bws_path: Optional[str],
@@ -1135,8 +1295,9 @@ def _capture_view(
     from gui.dialogs.update_dialog import UpdateCheckThread, UpdateNotifyDialog
 
     crop = _parse_crop(getattr(args, "crop", None))
-    win_w = int(args.width) if args.width is not None else 1600
-    win_h = int(args.height) if args.height is not None else 960
+    win_w = int(args.width) if args.width is not None else DEFAULT_WIN_WIDTH
+    win_h = int(args.height) if args.height is not None else DEFAULT_WIN_HEIGHT
+    do_inspect = bool(getattr(args, "inspect", False))
 
     if view in ("welcome", "processing", "editor", "side_by_side"):
         win = _create_main_window(engine)
@@ -1179,6 +1340,7 @@ def _capture_view(
                 mode=args.mode,
                 radius=int(args.radius),
                 shadow_pad=int(args.shadow_pad),
+                inspect=do_inspect,
             )
         finally:
             _cleanup_main_window(app, win)
@@ -1223,6 +1385,7 @@ def _capture_view(
                     mode=args.mode,
                     radius=int(args.radius),
                     shadow_pad=int(args.shadow_pad),
+                    inspect=do_inspect,
                 )
             finally:
                 dlg.closeEvent = lambda e: e.accept()
@@ -1268,6 +1431,7 @@ def _capture_view(
                 mode=args.mode,
                 radius=int(args.radius),
                 shadow_pad=int(args.shadow_pad),
+                inspect=do_inspect,
             )
         finally:
             if hasattr(dlg, "_stop_background_tasks"):
@@ -1331,6 +1495,7 @@ def _capture_view(
                 mode=args.mode,
                 radius=int(args.radius),
                 shadow_pad=int(args.shadow_pad),
+                inspect=do_inspect,
             )
         finally:
             dlg.closeEvent = lambda e: e.accept()
@@ -1355,6 +1520,7 @@ def _capture_view(
                 mode=args.mode,
                 radius=int(args.radius),
                 shadow_pad=int(args.shadow_pad),
+                inspect=do_inspect,
             )
         finally:
             pop.close()
@@ -1373,11 +1539,15 @@ def print_catalog():
     print("\nViews (--view <name> or --views <v1> <v2> ...):")
     for k, desc in AVAILABLE_VIEWS.items():
         print(f"  {k:24s} {desc}")
-    print("\nElement Aliases (--element <name> or any Qt objectName):")
+    print("\nElement Aliases (--element <alias | attr.path | objectName[#idx]>):")
     for k, desc in ELEMENT_ALIASES.items():
         print(f"  {k:24s} {desc}")
+    print("  * Any Python attribute path (e.g. btn_assemble, audio_preview.slider_vol)")
+    print("  * Any Qt objectName (e.g. ProxyStatusCard, DockPillGroup#1)")
+    print("  * Run '--view <view> --inspect' to print EVERY visible widget, rect, attr, and objectName!")
     print("\nEditor & State Controls:")
-    print("  --width N --height N     Window size (default 1600x960 for main window; natural size for dialogs)")
+    print("  --res PRESET             720p | 1600 | 1080p/fhd (default 1920x1080) | 1440p/qhd | 4k/2160p")
+    print("  --width N --height N     Custom window size (overrides --res; dialogs use natural size unless set)")
     print("  --scale 75..200          UI scaling percentage (default 100)")
     print("  --lang CODE              UI language across all 11 locales (default en)")
     print("  --bws PATH | --mock      Load custom .bws archive or force built-in mock data")
@@ -1389,7 +1559,7 @@ def print_catalog():
     print("  --zoom FLOAT             Timeline zoom factor (>= 1.0, e.g. 5.0)")
     print("  --view-start SEC         Optional timeline viewport start time in seconds")
     print("  --select-words SPEC      Highlight transcript words (e.g. 15-22 or 4,5,6)")
-    print("  --scroll-word ID         Scroll transcript so word ID is visible")
+    print("  --scroll-word ID         Scroll transcript so word ID is visible (--scroll-top keeps top aligned)")
     print("  --word-bounds/--no-word-bounds, --skip-cuts/--no-skip-cuts, --snap/--no-snap, --cut-silence/--no-cut-silence")
     print("  --search QUERY           Open transcript search overlay with query")
     print("  --source-mode MODE       Welcome screen mode: file | resolve (optional --resolve-connected, --more-accurate)")
@@ -1397,6 +1567,7 @@ def print_catalog():
     print("  --advanced / --basic     Settings mode toggle")
     print("  --beta / --multi-version UpdateNotifyDialog modes")
     print("\nOutput & Cropping Modes:")
+    print("  --inspect                Print all visible widgets on the target view (no --out needed)")
     print("  --out PATH               Output directory OR exact .png file path (for single view)")
     print("  --pad PX                 Include surrounding window context margin around --element")
     print("  --crop X,Y,W,H           Exact pixel crop rectangle after grabbing view/element")
@@ -1410,6 +1581,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Universal BadWords UI screenshot & mockup generator (real .bws, element crops, RAW & Reddit modes)."
     )
     parser.add_argument("--list", action="store_true", help="List all available views, elements, states, and exit.")
+    parser.add_argument("--inspect", action="store_true", help="Print all visible widgets (class, rect, objectName, attr) on the selected view.")
     parser.add_argument("--out", help="Output directory OR exact .png file path (for single view).")
     parser.add_argument("--view", help="Single preset view to capture.")
     parser.add_argument(
@@ -1418,8 +1590,9 @@ def build_parser() -> argparse.ArgumentParser:
         choices=list(AVAILABLE_VIEWS.keys()),
         help="One or more preset views to capture (legacy compatible).",
     )
-    parser.add_argument("--width", type=int, default=None, help="Window width in px (default 1600 for main window).")
-    parser.add_argument("--height", type=int, default=None, help="Window height in px (default 960 for main window).")
+    parser.add_argument("--res", choices=list(RESOLUTION_PRESETS.keys()), default=None, help="Resolution preset (default: 1080p = 1920x1080).")
+    parser.add_argument("--width", type=int, default=None, help="Window width in px (default 1920 for main window).")
+    parser.add_argument("--height", type=int, default=None, help="Window height in px (default 1080 for main window).")
     parser.add_argument("--scale", type=int, default=100, help="UI scale percentage 75..200 (default 100).")
     parser.add_argument("--lang", default="en", help="UI locale code (default en).")
 
@@ -1445,6 +1618,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--view-start", type=float, default=None, help="Timeline viewport start time in seconds.")
     parser.add_argument("--select-words", default=None, help="Select word IDs in transcript (e.g. 15-22 or 4,5,6).")
     parser.add_argument("--scroll-word", type=int, default=None, help="Scroll transcript to word ID.")
+    parser.add_argument("--scroll-top", action="store_true", help="Keep transcript scroll at top (row 0).")
     parser.add_argument("--dock-height", type=int, default=None, help="Override bottom dock media height in px.")
     parser.add_argument("--search", default=None, help="Open search overlay with query string.")
 
@@ -1468,7 +1642,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--multi-version", action="store_true", help="Show < vX.Y.Z > version switcher in UpdateNotifyDialog.")
     parser.add_argument("--update-markdown", default=None, help="Markdown file for UpdateNotifyDialog body.")
 
-    parser.add_argument("--element", default=None, help="Capture isolated widget by alias or Qt objectName.")
+    parser.add_argument("--element", default=None, help="Capture isolated widget by alias, activity name, attr.path, or objectName[#idx].")
     parser.add_argument("--pad", type=int, default=0, help="Context padding in px around --element inside parent window.")
     parser.add_argument("--crop", default=None, help="Manual pixel crop rect: x,y,w,h.")
     parser.add_argument("--mode", choices=["raw", "reddit"], default="raw", help="Output mode: raw (default) or reddit (alpha + soft shadow).")
@@ -1485,8 +1659,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         print_catalog()
         return 0
 
-    if not args.out:
-        parser.error("--out is required unless --list is used.")
+    if not args.out and not args.inspect:
+        parser.error("--out is required unless --list or --inspect is used.")
+
+    if args.res:
+        pw, ph = RESOLUTION_PRESETS[args.res]
+        if args.width is None:
+            args.width = pw
+        if args.height is None:
+            args.height = ph
 
     if args.view:
         if args.view not in AVAILABLE_VIEWS:
@@ -1496,17 +1677,19 @@ def main(argv: Optional[List[str]] = None) -> int:
         views = list(args.views)
     elif args.element:
         views = ["editor"]
+    elif args.inspect:
+        views = ["editor"]
     else:
         views = ["welcome"]
 
-    if args.out.lower().endswith(".png") and len(views) > 1:
+    if args.out and args.out.lower().endswith(".png") and len(views) > 1:
         parser.error("When --out is a .png file path, specify only one view.")
 
     from PySide6.QtWidgets import QApplication
     import config
 
     app = QApplication.instance() or QApplication([])
-    _patch_offscreen_screen(app, args.width or 1600, args.height or 960)
+    _patch_offscreen_screen(app, args.width or DEFAULT_WIN_WIDTH, args.height or DEFAULT_WIN_HEIGHT)
     scale_pct = max(75, min(200, int(args.scale or 100)))
     config.apply_ui_scaling(mode="manual", pct=scale_pct)
     config.apply_dark_app_theme(app)
@@ -1523,12 +1706,14 @@ def main(argv: Optional[List[str]] = None) -> int:
             advanced_settings=bool(args.advanced),
         )
         for idx, view in enumerate(views, start=1):
-            if args.out.lower().endswith(".png"):
-                out_file = args.out
-            else:
-                os.makedirs(args.out, exist_ok=True)
-                suffix = f"{view}_{args.element}" if args.element else view
-                out_file = os.path.join(args.out, f"screenshot_{idx}_{suffix}.png")
+            out_file: Optional[str] = None
+            if args.out:
+                if args.out.lower().endswith(".png"):
+                    out_file = args.out
+                else:
+                    os.makedirs(args.out, exist_ok=True)
+                    suffix = f"{view}_{args.element}" if args.element else view
+                    out_file = os.path.join(args.out, f"screenshot_{idx}_{suffix}.png")
 
             ok = _capture_view(
                 app,
@@ -1542,7 +1727,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             )
             if not ok:
                 raise RuntimeError(f"Failed to save capture for view={view} -> {out_file}")
-            print(f"Saved [{args.mode}]: {out_file}")
+            if out_file:
+                print(f"Saved [{args.mode}]: {out_file}")
 
     return 0
 

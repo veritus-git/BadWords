@@ -16,10 +16,10 @@ Load this skill whenever you add or modify any PySide6 widget, dialog, layout, Q
 2. Wrap every offscreen Qt capture/test command with an explicit `timeout` (e.g. `timeout 90 ...`) and set `NotificationTimeoutSeconds` so a stray modal dialog can never hang a session.
 3. Before closing `SettingsDialog` in headless scripts/tests, clear dirty state or block signals so `UnsavedChangesDialog.exec()` never blocks offscreen runs.
 4. Output inspection PNGs into `tests/artifacts/` in **`--mode raw`** (default: zero outer drop shadow, zero artificial frame, exact rendered widget pixels). Use `--mode reddit` ONLY for `r/BadWordsApp` devlog posts.
-5. When capturing full app/editor previews, dialogs, or isolated components, use `scripts/capture_ui.py` (`python3 scripts/capture_ui.py --list` shows all views, element aliases/`objectName`s, and state controls). It loads `.dev_workspace/mockup_assets/demo.bws` by default (use `--mock` in CI when `.dev_workspace` is absent) and supports arbitrary `--width`/`--height`, `--scale`, `--lang`, `--playhead`, `--zoom`, `--select-words`, `--element` + `--pad`, and `--crop x,y,w,h`:
+5. When capturing full app/editor previews, dialogs, or isolated components, use `scripts/capture_ui.py` (`python3 scripts/capture_ui.py --list` shows views/options and `--view <v> --inspect` prints EVERY visible widget, attribute path, `objectName`, and rect). It defaults to **Full HD (`1920x1080`)** (and supports `--res 1440p`/`4k` or `--width`/`--height`), loads `.dev_workspace/mockup_assets/demo.bws` by default (`--mock` in CI), and captures ANY element (`--element <alias|panel_*|attr.path|objectName[#idx]>` + `--pad`, or `--crop x,y,w,h`):
    ```bash
    timeout 90 python3 scripts/capture_ui.py \
-     --view editor --width 1600 --height 960 --scale 100 --lang en \
+     --view editor --res 1080p --scale 100 --lang en \
      --mode raw --out tests/artifacts/check_editor.png
    ```
 

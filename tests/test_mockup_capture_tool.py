@@ -232,12 +232,10 @@ class TestMockupCaptureTool(unittest.TestCase):
             out_exp = os.path.join(tmp, "export_ogg_raw.png")
             out_crop = os.path.join(tmp, "manual_crop.png")
 
-            # 1) Full editor at custom 1440x900 RAW with playhead, zoom, and word selection
+            # 1) Full editor at default Full HD (1920x1080) RAW with playhead, zoom, and word selection
             rc = capture_ui.main([
                 "--view", "editor",
                 "--bws", bws_path,
-                "--width", "1440",
-                "--height", "900",
                 "--left-panel", "script_analysis",
                 "--right-panel", "main_panel",
                 "--playhead", "3.2",
@@ -250,7 +248,33 @@ class TestMockupCaptureTool(unittest.TestCase):
             self.assertEqual(rc, 0)
             img_ed = QImage(out_editor)
             self.assertFalse(img_ed.isNull())
-            self.assertEqual((img_ed.width(), img_ed.height()), (1440, 900))
+            self.assertEqual((img_ed.width(), img_ed.height()), (1920, 1080))
+
+            # 1b) --inspect lists visible widgets, attr paths, and objectNames cleanly
+            buf_ins = io.StringIO()
+            with redirect_stdout(buf_ins):
+                rc_ins = capture_ui.main([
+                    "--view", "editor",
+                    "--bws", bws_path,
+                    "--inspect",
+                ])
+            self.assertEqual(rc_ins, 0)
+            self.assertIn("Visible Widgets on BadWordsGUI (1920x1080)", buf_ins.getvalue())
+            self.assertIn("audio_preview", buf_ins.getvalue())
+
+            # 1c) Arbitrary activity panel (panel_colors) & objectName#index (DockPillGroup#1)
+            out_colors = os.path.join(tmp, "panel_colors_reddit.png")
+            out_pill = os.path.join(tmp, "zoom_pill_reddit.png")
+            self.assertEqual(
+                capture_ui.main(["--view", "editor", "--bws", bws_path, "--element", "panel_colors", "--mode", "reddit", "--out", out_colors]),
+                0,
+            )
+            self.assertFalse(QImage(out_colors).isNull())
+            self.assertEqual(
+                capture_ui.main(["--view", "editor", "--bws", bws_path, "--element", "DockPillGroup#1", "--pad", "6", "--mode", "reddit", "--out", out_pill]),
+                0,
+            )
+            self.assertFalse(QImage(out_pill).isNull())
 
             # 2) Isolated waveform_timeline in reddit mode (transparent alpha + soft shadow)
             rc = capture_ui.main([

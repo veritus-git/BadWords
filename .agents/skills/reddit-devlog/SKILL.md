@@ -48,13 +48,14 @@ Always check whether the change is **actually released** in a downloadable tag (
   1. Discover available views, elements, and state flags anytime with:
      ```bash
      python3 scripts/capture_ui.py --list
+     python3 scripts/capture_ui.py --view editor --inspect
      ```
-  2. Run `scripts/capture_ui.py` (or the wrapper [capture_ui.py](./scripts/capture_ui.py)) in **`--mode reddit`** (transparent RGBA PNG, rounded corners, and a soft outer shadow so dark UI separates cleanly on both light and dark Reddit backgrounds). It automatically loads `.dev_workspace/mockup_assets/demo.bws` (real waveform, markers, script, `.ogg` metadata) and auto-detects `demo_frame.*` or uses a clean 16:9 studio fallback:
+  2. Run `scripts/capture_ui.py` (or the wrapper [capture_ui.py](./scripts/capture_ui.py)) in **`--mode reddit`** (transparent RGBA PNG, rounded corners, and a soft outer shadow so dark UI separates cleanly on both light and dark Reddit backgrounds). Default main-window size is **Full HD (`1920x1080`)**, with `--res 1440p` / `--res 4k` or custom `--width`/`--height` supported. It automatically loads `.dev_workspace/mockup_assets/demo.bws` (real waveform, markers, script, `.ogg` metadata) and auto-detects `demo_frame.*` or uses a clean 16:9 studio fallback:
      ```bash
      _BW_AUTO_HEAL_ATTEMPTED=1 BADWORDS_DEV=1 PYTHONPATH=src QT_QPA_PLATFORM=offscreen \
        python3 scripts/capture_ui.py \
-       --mode reddit --width 1600 --height 960 \
+       --mode reddit --res 1080p \
        --out devlogs/YYYY-MM-DD_<slug> --views editor
      ```
-     For focused feature posts, isolate a single element (e.g. `--element waveform_timeline --playhead 22 --zoom 5 --word-bounds`, `--element video_preview`, `--view side_by_side`, `--view export_dialog`, or `--view settings_davinci`).
+     For focused feature posts, isolate ANY widget by alias, activity panel (`panel_silence`, `panel_colors`, `panel_assembly`), dotted attribute path (`audio_preview.btn_play`, `btn_assemble`), or `objectName[#idx]` (e.g. `--element waveform_timeline --playhead 22 --zoom 5 --word-bounds`, `--element video_preview`, `--view side_by_side --scroll-top`, `--view export_dialog`, or `--view settings_davinci`).
   3. Inspect **every** generated PNG with `read_file` to verify crisp English text, zero clipping, and clean shadow alpha.
