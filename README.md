@@ -4,7 +4,7 @@
 <br>
 
 <p align="center">
-  <img src="repo/preview.png" alt="BadWords v4 Main Editor Workspace" width="100%">
+  <img src="repo/preview.png" alt="BadWords v4 Main Editor Workspace" width="85%">
 </p>
 
 <br>
@@ -21,8 +21,6 @@
   <a href="#installation"><img src="https://img.shields.io/badge/INSTALLATION-333333?style=for-the-badge&logo=gnubash&logoColor=white"><img src="https://img.shields.io/badge/QUICK_SETUP-168f4d?style=for-the-badge" alt="Quick Setup"></a>
   &nbsp;&nbsp;&nbsp;&nbsp;
   <a href="docs/guide/README.md"><img src="https://img.shields.io/badge/DOCUMENTATION-333333?style=for-the-badge&logo=gitbook&logoColor=white"><img src="https://img.shields.io/badge/USER_GUIDE-168f4d?style=for-the-badge" alt="User Guide"></a>
-  &nbsp;&nbsp;&nbsp;&nbsp;
-  <a href="https://badwords.dev/docs"><img src="https://img.shields.io/badge/SEARCHABLE_DOCS-333333?style=for-the-badge&logo=readthedocs&logoColor=white"><img src="https://img.shields.io/badge/BADWORDS.DEV-168f4d?style=for-the-badge" alt="Online Docs"></a>
   &nbsp;&nbsp;&nbsp;&nbsp;
   <a href="https://buymeacoffee.com/badwords" target="_blank"><img src="https://img.shields.io/badge/SUPPORT-333333?style=for-the-badge&logo=buymeacoffee&logoColor=FFFFFF"><img src="https://img.shields.io/badge/BUY_ME_A_COFFEE-168f4d?style=for-the-badge" alt="Buy Me A Coffee"></a>
 </p>
@@ -55,17 +53,17 @@ Instead of scrubbing hours of waveforms to cut dead air, retakes, and filler wor
 
 1. **Pick a Source:** Connect to an open DaVinci Resolve timeline and choose dialogue audio tracks, or drop local video/audio files into **Standalone File Mode**.
 2. **Analyze or Fast Silence:** Run local AI transcription (or strip dead air instantly with **Fast Silence**).
-3. **Review & Refine:** Color-mark mistakes (`1`-`4`), compare against your script side-by-side, tune silence sliders, and preview with **Skip cuts**.
+3. **Review & Refine:** Color-mark mistakes (`1`-`4`), compare against your script, tune silence sliders, and preview cuts on the waveform with **Skip cuts**.
 4. **Assemble or Export:** Build a new linked timeline inside DaVinci Resolve or export `.xml` / `.fcpxml` / `.otio` / `.edl` for Premiere Pro, Final Cut Pro, or other NLEs.
 
 <p align="center">
-  <img src="repo/heatmap_preview.png" alt="BadWords Script Comparison Side-by-Side and Assembly Options" width="100%">
+  <img src="repo/heatmap_preview.png" alt="BadWords Script Comparison and Color Markers Workspace" width="85%">
 </p>
 
 ## <img src="repo/icons/circle-check.svg" alt="Documentation" width="30" height="30" valign="text-bottom"> Documentation
 
-* **User Guide (GitHub):** [docs/guide/README.md](docs/guide/README.md) - Step-by-step quickstart plus complete reference for every panel, mode, and setting.
-* **Searchable Online Manual:** [badwords.dev/docs](https://badwords.dev/docs) - Automatically synced 1:1 with `docs/guide/` with instant search (`/`).
+* **Online Documentation:** [badwords.dev/docs](https://badwords.dev/docs) - Full user guide with search on the BadWords website.
+* **GitHub User Guide:** [docs/guide/README.md](docs/guide/README.md) - Step-by-step quickstart and complete reference for every panel, mode, and setting.
 * **Technical Overview:** [docs/technical/README.md](docs/technical/README.md) - Architecture, 3-zone layout, ASR v2 pipeline, and DaVinci Resolve IPC notes.
 
 ---
@@ -87,6 +85,24 @@ BadWords uses a unified cross-platform setup wizard built in Rust that installs 
 
 > [!NOTE]
 > The same installer also provides **Repair (`2`)**, **Move (`3`)**, **Reset (`4`)**, and **Uninstall (`5`)**. See [Installation & Setup Options](docs/guide/02-installation.md) for details on all 5 modes.
+
+> [!NOTE]
+> ### Security Notice (Windows SAC & macOS Gatekeeper)
+> BadWords is free and open-source without an expensive commercial code-signing certificate, so security filters like **Windows 11 Smart App Control** or **macOS Gatekeeper** may flag the newly compiled graphical binary.
+>
+> If that happens, the setup script **automatically detects the block and gives you an option to run the Terminal Setup (option 1)**:
+>
+> <p align="center">
+>   <img src="repo/sac_notice.png" alt="Security Fallback Notice" width="70%">
+> </p>
+
+### <img src="repo/icons/terminal.svg" alt="Terminal Setup" width="24" height="24" valign="text-bottom"> Fallback: Terminal Setup
+
+If your system blocks the graphical window, the terminal setup offers **100% of the exact same features and tools**:
+
+<p align="center">
+  <img src="repo/cli_setup_preview.png" alt="Terminal Setup Preview" width="65%">
+</p>
 
 <a id="automated-setup-commands"></a>
 ### <img src="repo/icons/terminal.svg" alt="Option 1" width="24" height="24" valign="text-bottom"> Option 1: Terminal Commands (Recommended)
@@ -119,16 +135,6 @@ Download the standalone binary from the [Releases page](https://github.com/verit
 * **macOS:** Run `xattr -d com.apple.quarantine badwords-setup-macos && chmod +x badwords-setup-macos && ./badwords-setup-macos`.
 * **Linux:** Run `chmod +x badwords-setup-linux && ./badwords-setup-linux`.
 
-> [!NOTE]
-> ### Security & Fallback Notice (Windows SAC & macOS Gatekeeper)
-> BadWords is free and open-source without a paid commercial EV code-signing certificate. If **Windows Smart App Control** or **macOS Gatekeeper** blocks the unsigned GUI binary, the setup script automatically offers an identical **Terminal Installer (option 1)**:
->
-> <p align="center">
->   <img src="repo/sac_notice.png" alt="Security Fallback Notice" width="60%">
->   &nbsp;&nbsp;
->   <img src="repo/cli_setup_preview.png" alt="Terminal Setup Preview" width="60%">
-> </p>
-
 ### <img src="repo/icons/shield-check.svg" alt="Safe" width="24" height="24" valign="text-bottom"> Why these terminal commands are safe
 * **Zero System Interference:** Runs completely inside your user folder without `sudo` or Administrator rights.
 * **Transparent Scripts:** Each command runs the plain-text bootstrap script hosted right in `setupfiles/` in this repository.
@@ -157,17 +163,24 @@ Download the standalone binary from the [Releases page](https://github.com/verit
 
 ---
 
-## <img src="repo/icons/user.svg" alt="About Me" width="30" height="30" valign="text-bottom"> About & Support
+## <img src="repo/icons/user.svg" alt="About Me" width="30" height="30" valign="text-bottom"> A little about me & the project
 
-Hi! I'm Simon, the solo developer behind BadWords. What started as a small personal tool to speed up my own rough cuts grew into a full cross-platform desktop application used by editors across DaVinci Resolve, Premiere Pro, and Final Cut Pro.
+Hi! I am Simon - the 18 year old solo-developer of BadWords. This project started totally randomly. It wasn't planned, it wasn't supposed to become a full-on program. Heck! It wasn't supposed to even leave my computer... but somehow it became the biggest and most advanced project I've made.
+It's probably not the best, the fastest, the cleanest, or the most useful thing you'll see... but while making it, I realized that it could actually be useful not only to me - but for many others.
+So... I made it for everyone.
+It is still in development, it probably has a lot of bugs, "holes", crashes on edge-cases and unoptimized functions. So if you ever stumble upon any problems - feel free to open an Issue or contact me directly.
+Just by using BadWords and sending feedback, you are contributing to this project's community :)
 
-If BadWords saves you time on your edits, consider supporting development with a coffee:
+**Support the Project!**
+If BadWords saved you even a bit of time, consider buying me a coffee. It helps me maintain the project between school and life!
 
-<a href="https://buymeacoffee.com/BadWords" target="_blank"><img src="https://img.buymeacoffee.com/button-api/?text=Bribe%20me%20with%20coffee&emoji=%E2%98%95&slug=BadWords&button_colour=0b8e46&font_colour=ffffff&font_family=Inter&outline_colour=ffffff&coffee_colour=FFFFFF" alt="Bribe Me With Coffee" height="46px"/></a>
+<a href="https://buymeacoffee.com/BadWords" target="_blank"><img src="https://img.buymeacoffee.com/button-api/?text=Bribe%20me%20with%20coffee&emoji=%E2%98%95&slug=BadWords&button_colour=0b8e46&font_colour=ffffff&font_family=Inter&outline_colour=ffffff&coffee_colour=FFFFFF" alt="Bribe Me With Coffee" height="50px"/></a>
+
+---
 
 ## <img src="repo/icons/users.svg" alt="Contribute & Contact" width="30" height="30" valign="text-bottom"> Contribute & Contact
 
-Pull requests, bug reports, and feature ideas are always welcome.
+This is an open-source project. Feel free to open issues or pull requests to improve the tool!
 
 [![Reddit](https://img.shields.io/badge/Reddit-FF4500?style=for-the-badge&logo=reddit&logoColor=white)](https://www.reddit.com/r/badwordsapp)
 [![Email](https://img.shields.io/badge/Email-D14836?style=for-the-badge&logo=gmail&logoColor=white)](mailto:badwords.git@gmail.com)

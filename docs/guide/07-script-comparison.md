@@ -12,4 +12,4 @@ Open the **Script Comparison** panel on the left sidebar to automatically spot r
 - **Side-by-Side View:** Switch to the two-column **Side-by-Side** layout to inspect your intended script lines next to your spoken transcript, including skipped lines and improvisations.
 - **Standalone Analysis (No Script):** Click **Analyze (Standalone)** on unscripted footage (podcasts, interviews, commentary) to automatically flag stutters, false starts, and repeated phrases from speech alone.
 
-![BadWords Script Comparison Side-by-Side View](../../repo/heatmap_preview.png)
+![BadWords Script Comparison and Color Markers Workspace](../../repo/heatmap_preview.png)

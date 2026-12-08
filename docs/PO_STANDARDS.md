@@ -43,6 +43,9 @@ On-demand detailed verification standards and Product Owner engineering preferen
   - Follow `.agents/skills/implementation-planning/SKILL.md`: read-only audit first; tasks fitting one chat (`<=` main + 2 subagents) execute directly after PO approval; larger multi-session plans generate ONE temporary Polish `docs/PLAN_*.md` with a top clickable GitHub Markdown ToC, self-contained per-session prompts, and a Final Verification Prompt for the original chat.
   - After final verification and auto-fixing obvious gaps (asking PO only on major deviations), delete the temporary Polish `docs/PLAN_*.md` and log a concise English record in `docs/archive/IMPLEMENTATIONS.md` (temporary PO plans = Polish; permanent repo docs/archives = English).
   - Detailed visual QA (`ui-visual-qa`), KVM VM (`vm-verification`), and pre-release dashboard/website sync (`release-and-website`, Frog VPS 15-min poll via `/usr/local/bin/badwords-website-sync.sh`) procedures live in `.agents/skills/`.
+- **GitHub `README.md` Presentation & Author Origin Voice (2026-12-08):**
+  - Keep `README.md` top badge rows compact so badges never wrap awkwardly into an uneven second line, keep hero/feature screenshots under `100%` width (`width="85%"` centered) and matched directly to the workflow steps they illustrate, and separate `sac_notice.png` (inside the Security Notice note) from `cli_setup_preview.png` (in its own Terminal Setup section).
+  - Write documentation links in plain human language for end users (never expose internal sync mechanics like "synced 1:1" in README copy), and always preserve the PO's original authentic origin story in the README About section.
 
 ## 3. Crash Report Folder Workflow (`raport/`)
 - **Procedure now lives in `.agents/skills/crash-reports/SKILL.md`** (rules below kept as the PO-level contract).
