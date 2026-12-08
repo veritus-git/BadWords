@@ -159,20 +159,18 @@ Download the standalone binary from the [Releases page](https://github.com/verit
   * **CPU / Integrated GPUs:** Local CPU execution via `faster-whisper` (`int8`) with `whisper.cpp` (`q8_0` / `FP16`) fallback (8 GB RAM minimum).
   * **macOS Apple Silicon (M1-M5):** Native Metal acceleration via `mlx-whisper`.
   * **Word Alignment & VAD:** Silero VAD v6 + local ONNX CTC forced aligner (`wav2vec2` EN ~95 MB / `MMS-FA` multilingual ~317 MB).
-* **Disk Space:** ~2.1-2.6 GB (CPU/Vulkan), ~3.0 GB (Apple Silicon), or ~4.9-5.5 GB (NVIDIA CUDA 12), plus ~1-4 GB for cached AI models.
+* **Disk Space:** ~2.1-2.6 GB (CPU/Vulkan), ~3.0 GB (Apple Silicon), or ~4.9-5.5 GB (NVIDIA CUDA 12), plus ~3 GB for the default `large-v3` model and ONNX word aligner (~95-320 MB) installed during setup (and ~0.5-1.6 GB extra if you download `large-v3-turbo` or other optional models).
 
 ---
 
 ## <img src="repo/icons/user.svg" alt="About Me" width="30" height="30" valign="text-bottom"> A little about me & the project
 
-Hi! I am Simon - the 18 year old solo-developer of BadWords. This project started totally randomly. It wasn't planned, it wasn't supposed to become a full-on program. Heck! It wasn't supposed to even leave my computer... but somehow it became the biggest and most advanced project I've made.
-It's probably not the best, the fastest, the cleanest, or the most useful thing you'll see... but while making it, I realized that it could actually be useful not only to me - but for many others.
-So... I made it for everyone.
-It is still in development, it probably has a lot of bugs, "holes", crashes on edge-cases and unoptimized functions. So if you ever stumble upon any problems - feel free to open an Issue or contact me directly.
-Just by using BadWords and sending feedback, you are contributing to this project's community :)
+Hi! I am Simon, the 18-year-old solo developer behind BadWords. This project started completely randomly - it wasn't planned, and it wasn't even supposed to leave my computer, yet it grew into the biggest and most advanced project I have ever built.
+
+While working on it, I realized it could be useful not just for my own edits, but for many other creators too, so I decided to release it for everyone. BadWords is still actively developed and constantly improving. If you ever run into bugs or edge cases, feel free to open an Issue or contact me directly - simply using BadWords and sharing feedback helps me keep making it better :)
 
 **Support the Project!**
-If BadWords saved you even a bit of time, consider buying me a coffee. It helps me maintain the project between school and life!
+If BadWords saved you some time on your edits, consider buying me a coffee. It helps me maintain and improve the project between school and life!
 
 <a href="https://buymeacoffee.com/BadWords" target="_blank"><img src="https://img.buymeacoffee.com/button-api/?text=Bribe%20me%20with%20coffee&emoji=%E2%98%95&slug=BadWords&button_colour=0b8e46&font_colour=ffffff&font_family=Inter&outline_colour=ffffff&coffee_colour=FFFFFF" alt="Bribe Me With Coffee" height="50px"/></a>
 

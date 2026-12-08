@@ -133,7 +133,7 @@
               <li><strong>Assemble or Export:</strong> Build a brand-new DaVinci Resolve timeline with linked clips, or export FCP7 XML, Apple FCPXML, OpenTimelineIO (<code class="kbd">.otio</code>), or CMX 3600 EDL for Adobe Premiere Pro, Final Cut Pro, and other NLEs.</li>
               </ol>
               <div class="docs-callout"><strong>Non-destructive by design:</strong> BadWords never overwrites your source media or your original DaVinci Resolve timeline. Every <strong>Assemble</strong> action creates a fresh timeline copy.</div>
-              <div class="tilt-stage mt-5"><button class="lightbox-trigger tilt-shot" data-lightbox-caption="BadWords Main Editor Workspace" data-lightbox-src="/assets/img/docs/preview.webp?v=dbacb26f" type="button"><img alt="BadWords Main Editor Workspace" height="1080" loading="lazy" src="/assets/img/docs/preview.webp?v=dbacb26f" width="1920"/></button></div>
+              <div class="tilt-stage mt-5"><button class="lightbox-trigger tilt-shot" data-lightbox-caption="BadWords Main Editor Workspace" data-lightbox-src="/assets/img/docs/preview.webp?v=96c64984" type="button"><img alt="BadWords Main Editor Workspace" height="1052" loading="lazy" src="/assets/img/docs/preview.webp?v=96c64984" width="1920"/></button></div>
             </section>
 
             <section id="installation" data-keywords="install setup repair move reset uninstall branch developer windows macos linux">
@@ -185,7 +185,7 @@
 
             <section id="ai-models" data-keywords="whisper faster-whisper whisper.cpp vulkan mlx cuda gpu cpu nvidia amd intel apple silicon offline models large-v3 turbo medium onnx aligner fp16 q8_0 int8">
               <h2>5. AI Models &amp; Hardware (CUDA/MLX)</h2>
-              <p>AI models download once (~1-4 GB depending on selection) and run 100% locally and offline forever. Configure hardware and decoding options under <strong>Settings -&gt; AI Engine</strong>.</p>
+              <p>AI models are cached locally and run 100% offline forever (the default <code class="kbd">large-v3</code> model and ONNX word aligner are pre-downloaded during setup). Configure hardware and decoding options under <strong>Settings -&gt; AI Engine</strong>.</p>
               <h3>Supported Models</h3>
               <ul>
               <li><strong>Large v3 (Default, Highest Accuracy):</strong> Recommended for crisp word-level timestamps, technical terminology, and tight pause borders across ~100 languages.</li>
@@ -205,7 +205,8 @@
               <li><strong>CPU / Vulkan (Windows &amp; Linux):</strong> ~2.1-2.6 GB for app + ONNX runtime</li>
               <li><strong>Apple Silicon (macOS):</strong> ~3.0 GB for app + MLX runtime</li>
               <li><strong>NVIDIA CUDA 12:</strong> ~4.9-5.5 GB for app + cuBLAS/cuDNN runtime</li>
-              <li><strong>Cached AI &amp; Alignment Models:</strong> +1-4 GB depending on selected Whisper model and aligner</li>
+              <li><strong>Default AI &amp; Alignment Models:</strong> ~3.1 GB for <code class="kbd">large-v3</code> plus ONNX word aligner (~95 MB EN / ~317 MB multilingual) installed during setup</li>
+              <li><strong>Optional Additional Models:</strong> ~480 MB (<code class="kbd">small</code>) to ~1.6 GB (<code class="kbd">large-v3-turbo</code>) if you choose to download extra models later</li>
               </ul>
             </section>
 
@@ -238,7 +239,7 @@
               <li><strong>Side-by-Side View:</strong> Switch to the two-column <strong>Side-by-Side</strong> layout to inspect your intended script lines next to your spoken transcript, including skipped lines and improvisations.</li>
               <li><strong>Standalone Analysis (No Script):</strong> Click <strong>Analyze (Standalone)</strong> on unscripted footage (podcasts, interviews, commentary) to automatically flag stutters, false starts, and repeated phrases from speech alone.</li>
               </ul>
-              <div class="tilt-stage mt-5"><button class="lightbox-trigger tilt-shot" data-lightbox-caption="BadWords Script Comparison and Color Markers Workspace" data-lightbox-src="/assets/img/docs/heatmap_preview.webp?v=c8502a6d" type="button"><img alt="BadWords Script Comparison and Color Markers Workspace" height="1080" loading="lazy" src="/assets/img/docs/heatmap_preview.webp?v=c8502a6d" width="1920"/></button></div>
+              <div class="tilt-stage mt-5"><button class="lightbox-trigger tilt-shot" data-lightbox-caption="BadWords Script Comparison and Color Markers Workspace" data-lightbox-src="/assets/img/docs/heatmap_preview.webp?v=1d420969" type="button"><img alt="BadWords Script Comparison and Color Markers Workspace" height="1440" loading="lazy" src="/assets/img/docs/heatmap_preview.webp?v=1d420969" width="2560"/></button></div>
             </section>
 
             <section id="silence-fillers" data-keywords="silence detection -42db padding keep pause island absorption filler words dictionary override lock">

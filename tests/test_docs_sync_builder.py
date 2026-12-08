@@ -206,7 +206,7 @@ class TestDocsSyncBuilder(unittest.TestCase):
         self.assertNotIn('width="100%"', readme)
         self.assertNotIn("SEARCHABLE_DOCS", readme)
         self.assertNotIn("Automatically synced 1:1", readme)
-        self.assertIn("This project started totally randomly.", readme)
+        self.assertIn("This project started completely randomly", readme)
         self.assertIn("docs/guide/README.md", readme)
         self.assertIn("docs/technical/README.md", readme)
         self.assertIn("badwords.dev/docs", readme)

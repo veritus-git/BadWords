@@ -5,13 +5,13 @@
     "width": 706
   },
   "heatmap_preview.webp": {
-    "height": 1080,
-    "src_sha256": "425d1a781463cd0c25bb633ce07282996078f054e6af71f8e9e068a5b025cb82",
-    "width": 1920
+    "height": 1440,
+    "src_sha256": "0eab71598d6051070c0ae2a325154266e726e5430eac643729b975b6044e314a",
+    "width": 2560
   },
   "preview.webp": {
-    "height": 1080,
-    "src_sha256": "24fcff9079a8997210070f127aa22a1d56873cb333514ec9eb0635c6abe87ae7",
+    "height": 1052,
+    "src_sha256": "8fd1ed4348616b6d51e68945a5af6398777fce409a58ead2f7378c2735d63040",
     "width": 1920
   }
 }

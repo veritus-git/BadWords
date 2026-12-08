@@ -45,7 +45,10 @@ On-demand detailed verification standards and Product Owner engineering preferen
   - Detailed visual QA (`ui-visual-qa`), KVM VM (`vm-verification`), and pre-release dashboard/website sync (`release-and-website`, Frog VPS 15-min poll via `/usr/local/bin/badwords-website-sync.sh`) procedures live in `.agents/skills/`.
 - **GitHub `README.md` Presentation & Author Origin Voice (2026-12-08):**
   - Keep `README.md` top badge rows compact so badges never wrap awkwardly into an uneven second line, keep hero/feature screenshots under `100%` width (`width="85%"` centered) and matched directly to the workflow steps they illustrate, and separate `sac_notice.png` (inside the Security Notice note) from `cli_setup_preview.png` (in its own Terminal Setup section).
-  - Write documentation links in plain human language for end users (never expose internal sync mechanics like "synced 1:1" in README copy), and always preserve the PO's original authentic origin story in the README About section.
+  - Write documentation links in plain human language for end users (never expose internal sync mechanics like "synced 1:1" in README copy), and keep the PO's authentic origin story in the README About section (clean grammar without self-deprecating disclaimers).
+- **2K Public Mockups & Missing-Frame Video Preview Rule (2026-12-08):**
+  - Public/GitHub/Docs/Reddit screenshots (`scripts/capture_ui.py`) MUST be captured in **2K (`1440p`, `2560x1440`) with proportionally scaled UI (`133%` so button/font sizes match `1080p` proportions at 2K sharpness)**; smaller resolutions (`1080p` / `720p`) are strictly for internal agent working checks in `tests/artifacts/`.
+  - Whenever `.dev_workspace/mockup_assets/` has no `demo_frame.*` image, hide `VideoPreviewWidget` completely in `--video-state auto` instead of rendering a synthetic video frame.
 
 ## 3. Crash Report Folder Workflow (`raport/`)
 - **Procedure now lives in `.agents/skills/crash-reports/SKILL.md`** (rules below kept as the PO-level contract).

@@ -338,6 +338,23 @@ class TestMockupCaptureTool(unittest.TestCase):
             img_crop = QImage(out_crop)
             self.assertEqual((img_crop.width(), img_crop.height()), (320, 180))
 
+            # 6) --mode reddit defaults to 2K (2560x1440), hides VideoPreview when no demo_frame exists,
+            #    and supports --favorites + --marker red + --box-select
+            out_2k_reddit = os.path.join(tmp, "editor_2k_reddit.png")
+            rc = capture_ui.main([
+                "--view", "editor",
+                "--bws", bws_path,
+                "--marker", "red",
+                "--favorites", "cut_violet,show_typos",
+                "--box-select", "1-4",
+                "--mode", "reddit",
+                "--shadow-pad", "16",
+                "--out", out_2k_reddit,
+            ])
+            self.assertEqual(rc, 0)
+            img_2k = QImage(out_2k_reddit)
+            self.assertEqual((img_2k.width(), img_2k.height()), (2560 + 32, 1440 + 32))
+
 
 if __name__ == "__main__":
     unittest.main()

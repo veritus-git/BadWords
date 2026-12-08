@@ -681,6 +681,20 @@ def _apply_video_frame_and_state(win, args, mockup_dir: str) -> None:
         ap._apply_modularity_state()
         return
 
+    # Load explicit or auto-detected frame
+    frame_path = discover_video_frame_path(getattr(args, "video_frame", None), mockup_dir=mockup_dir)
+    if req_state == "auto" and not frame_path:
+        # PO rule: when no demo_frame.* exists in mockup_assets, hide Video Preview completely
+        ap._is_audio_only_source = True
+        ap.show_video = False
+        ap._pref_show_video = False
+        if hasattr(ap, "btn_toggle_video"):
+            ap.btn_toggle_video.blockSignals(True)
+            ap.btn_toggle_video.setChecked(False)
+            ap.btn_toggle_video.blockSignals(False)
+        ap._apply_modularity_state()
+        return
+
     # All remaining states display the 16:9 monitor
     ap._is_audio_only_source = False
     ap.show_video = True
@@ -708,8 +722,6 @@ def _apply_video_frame_and_state(win, args, mockup_dir: str) -> None:
         vp.show_proxy_disabled_banner(True)
         return
 
-    # Load explicit or auto-detected frame, or generate studio fallback
-    frame_path = discover_video_frame_path(getattr(args, "video_frame", None), mockup_dir=mockup_dir)
     img = None
     if frame_path:
         loaded = QImage(frame_path)
@@ -816,6 +828,26 @@ def _apply_editor_options(app, win, args, mockup_dir: str, default_left: str = "
     elif getattr(args, "no_cut_silence", False) and hasattr(win, "tgl_silence_cut"):
         win.tgl_silence_cut.setChecked(False, animated=False)
 
+    # Apply requested active marker tool (e.g. red/blue/green/eraser)
+    marker_req = (getattr(args, "marker", None) or "").strip().lower()
+    if marker_req and hasattr(win, "marker_btn_group") and win.marker_btn_group is not None:
+        marker_map = {"red": "bad", "blue": "repeat", "green": "typo", "eraser": "eraser"}
+        target_status = marker_map.get(marker_req, marker_req)
+        for btn in win.marker_btn_group.buttons():
+            if str(btn.property("status_id") or "").lower() == target_status:
+                btn.setChecked(True)
+                break
+
+    # Apply pinned favorites into Workspace & Markers (e.g. cut_violet,show_typos,show_inaudible)
+    favs_spec = getattr(args, "favorites", None)
+    if favs_spec and hasattr(win, "_pin_buttons"):
+        pin_ids = [p.strip() for p in str(favs_spec).split(",") if p.strip()]
+        existing_favs = getattr(win, "_favorite_proxies", {}) or {}
+        for fid in pin_ids:
+            if fid in win._pin_buttons and fid not in existing_favs:
+                win._pin_buttons[fid].click()
+                existing_favs = getattr(win, "_favorite_proxies", {}) or {}
+
     left_p = args.left_panel if args.left_panel is not None else default_left
     right_p = args.right_panel if args.right_panel is not None else default_right
     _set_activity_panels(win, left_p, right_p)
@@ -848,13 +880,7 @@ def _apply_editor_options(app, win, args, mockup_dir: str, default_left: str = "
 
     # Reflow transcript canvas for final center width after panels settle
     if hasattr(win, "text_canvas") and win.text_canvas:
-        sel = _parse_word_selection(args.select_words) if getattr(args, "select_words", None) else None
-        if sel is not None:
-            win.text_canvas._is_text_selecting = True
-            win.text_canvas._text_selection_start_word_id = sel[0]
-            win.text_canvas._text_selection_current_word_id = sel[1]
         win.text_canvas._calculate_layout()
-        win.text_canvas.update()
         if getattr(args, "scroll_top", False) and hasattr(win, "scroll_area"):
             win.scroll_area.verticalScrollBar().setValue(0)
         elif getattr(args, "scroll_word", None) is not None and hasattr(win, "scroll_area"):
@@ -864,6 +890,32 @@ def _apply_editor_options(app, win, args, mockup_dir: str, default_left: str = "
                     y = max(0, int(w["_rect"].top()) - 80)
                     win.scroll_area.verticalScrollBar().setValue(y)
                     break
+
+        sel = _parse_word_selection(args.select_words) if getattr(args, "select_words", None) else None
+        if sel is not None:
+            win.text_canvas._is_text_selecting = True
+            win.text_canvas._text_selection_start_word_id = sel[0]
+            win.text_canvas._text_selection_current_word_id = sel[1]
+
+        box_sel = _parse_word_selection(args.box_select) if getattr(args, "box_select", None) else None
+        if box_sel is not None:
+            from PySide6.QtCore import QPoint
+
+            rects = [
+                w["_rect"]
+                for w in win.text_canvas.words_data
+                if box_sel[0] <= int(w.get("id", -1)) <= box_sel[1] and w.get("_rect") is not None
+            ]
+            if rects:
+                min_x = int(min(r.left() for r in rects)) - 6
+                min_y = int(min(r.top() for r in rects)) - 4
+                max_x = int(max(r.right() for r in rects)) + 6
+                max_y = int(max(r.bottom() for r in rects)) + 4
+                win.text_canvas._is_box_selecting = True
+                win.text_canvas._selection_start_pos = QPoint(min_x, min_y)
+                win.text_canvas._selection_current_pos = QPoint(max_x, max_y)
+
+        win.text_canvas.update()
 
     if getattr(args, "search", None) and hasattr(win, "search_overlay"):
         try:
@@ -1535,7 +1587,7 @@ def print_catalog():
     frame_found = discover_video_frame_path()
     print("=== BadWords UI Mockup & Capture Generator ===")
     print(f"Default .bws : {DEFAULT_BWS_PATH} ({'FOUND' if os.path.isfile(DEFAULT_BWS_PATH) else 'missing -> --mock fallback'})")
-    print(f"Video frame  : {frame_found if frame_found else 'none -> 16:9 dark-studio fallback frame'}")
+    print(f"Video frame  : {frame_found if frame_found else 'none -> Video Preview hidden in auto mode'}")
     print("\nViews (--view <name> or --views <v1> <v2> ...):")
     for k, desc in AVAILABLE_VIEWS.items():
         print(f"  {k:24s} {desc}")
@@ -1546,19 +1598,22 @@ def print_catalog():
     print("  * Any Qt objectName (e.g. ProxyStatusCard, DockPillGroup#1)")
     print("  * Run '--view <view> --inspect' to print EVERY visible widget, rect, attr, and objectName!")
     print("\nEditor & State Controls:")
-    print("  --res PRESET             720p | 1600 | 1080p/fhd (default 1920x1080) | 1440p/qhd | 4k/2160p")
+    print("  --res PRESET             720p | 1600 | 1080p/fhd (raw default) | 1440p/qhd (2K public/reddit default) | 4k/2160p")
     print("  --width N --height N     Custom window size (overrides --res; dialogs use natural size unless set)")
-    print("  --scale 75..200          UI scaling percentage (default 100)")
+    print("  --scale 75..200          UI scaling % (auto-matches 1080p proportions at 2K=133% / 4K=200% if omitted)")
     print("  --lang CODE              UI language across all 11 locales (default en)")
     print("  --bws PATH | --mock      Load custom .bws archive or force built-in mock data")
     print("  --video-frame PATH       Custom video frame image (PNG/JPG/WEBP)")
     print("  --video-state STATE      auto | frame | audio-only | loading | progress | cancelled | resolve-disabled | file-4k-hint | hidden")
     print("  --left-panel NAME        none | script_analysis | silence | fillers")
     print("  --right-panel NAME       none | main_panel | assembly | colors")
+    print("  --marker COLOR           Active marker tool: red | blue | green | eraser")
+    print("  --favorites IDS          Pin Assembly controls to Workspace (e.g. cut_violet,show_inaudible,mark_inaudible,show_typos)")
     print("  --playhead SEC           Timeline playhead position in seconds")
     print("  --zoom FLOAT             Timeline zoom factor (>= 1.0, e.g. 5.0)")
     print("  --view-start SEC         Optional timeline viewport start time in seconds")
-    print("  --select-words SPEC      Highlight transcript words (e.g. 15-22 or 4,5,6)")
+    print("  --select-words SPEC      Simulate active text-selection drag across word IDs (e.g. 15-22)")
+    print("  --box-select SPEC        Simulate active marquee box selection over word IDs (e.g. 15-22)")
     print("  --scroll-word ID         Scroll transcript so word ID is visible (--scroll-top keeps top aligned)")
     print("  --word-bounds/--no-word-bounds, --skip-cuts/--no-skip-cuts, --snap/--no-snap, --cut-silence/--no-cut-silence")
     print("  --search QUERY           Open transcript search overlay with query")
@@ -1593,7 +1648,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--res", choices=list(RESOLUTION_PRESETS.keys()), default=None, help="Resolution preset (default: 1080p = 1920x1080).")
     parser.add_argument("--width", type=int, default=None, help="Window width in px (default 1920 for main window).")
     parser.add_argument("--height", type=int, default=None, help="Window height in px (default 1080 for main window).")
-    parser.add_argument("--scale", type=int, default=100, help="UI scale percentage 75..200 (default 100).")
+    parser.add_argument("--scale", type=int, default=None, help="UI scale percentage 75..200 (auto 133%% at 2K / 200%% at 4K if omitted).")
     parser.add_argument("--lang", default="en", help="UI locale code (default en).")
 
     parser.add_argument("--bws", default=None, help="Path to .bws project (defaults to .dev_workspace/mockup_assets/demo.bws).")
@@ -1613,10 +1668,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     parser.add_argument("--left-panel", default=None, help="Left panel: none | script_analysis | silence | fillers.")
     parser.add_argument("--right-panel", default=None, help="Right panel: none | main_panel | assembly | colors.")
+    parser.add_argument("--marker", default=None, help="Active marker tool: red | blue | green | eraser.")
+    parser.add_argument("--favorites", default=None, help="Comma-separated Assembly favorite IDs to pin (e.g. cut_violet,show_inaudible,show_typos).")
     parser.add_argument("--playhead", type=float, default=None, help="Playhead position in seconds.")
     parser.add_argument("--zoom", type=float, default=None, help="Timeline zoom factor (>= 1.0).")
     parser.add_argument("--view-start", type=float, default=None, help="Timeline viewport start time in seconds.")
     parser.add_argument("--select-words", default=None, help="Select word IDs in transcript (e.g. 15-22 or 4,5,6).")
+    parser.add_argument("--box-select", default=None, help="Simulate active marquee selection box around word IDs (e.g. 15-22).")
     parser.add_argument("--scroll-word", type=int, default=None, help="Scroll transcript to word ID.")
     parser.add_argument("--scroll-top", action="store_true", help="Keep transcript scroll at top (row 0).")
     parser.add_argument("--dock-height", type=int, default=None, help="Override bottom dock media height in px.")
@@ -1662,8 +1720,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not args.out and not args.inspect:
         parser.error("--out is required unless --list or --inspect is used.")
 
-    if args.res:
-        pw, ph = RESOLUTION_PRESETS[args.res]
+    eff_res = args.res
+    if not eff_res and args.mode == "reddit" and args.width is None and args.height is None:
+        eff_res = "1440p"
+    if eff_res:
+        pw, ph = RESOLUTION_PRESETS[eff_res]
         if args.width is None:
             args.width = pw
         if args.height is None:
@@ -1689,8 +1750,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     import config
 
     app = QApplication.instance() or QApplication([])
-    _patch_offscreen_screen(app, args.width or DEFAULT_WIN_WIDTH, args.height or DEFAULT_WIN_HEIGHT)
-    scale_pct = max(75, min(200, int(args.scale or 100)))
+    target_w = args.width or DEFAULT_WIN_WIDTH
+    target_h = args.height or DEFAULT_WIN_HEIGHT
+    _patch_offscreen_screen(app, target_w, target_h)
+    if args.scale is not None:
+        scale_pct = max(75, min(200, int(args.scale)))
+    elif target_w >= 2560:
+        # Match 1920x1080 visual proportions at 2K (133%) / 4K (200%) for razor-sharp HiDPI captures
+        scale_pct = max(100, min(200, int(round(100.0 * float(target_w) / 1920.0))))
+    else:
+        scale_pct = 100
     config.apply_ui_scaling(mode="manual", pct=scale_pct)
     config.apply_dark_app_theme(app)
 

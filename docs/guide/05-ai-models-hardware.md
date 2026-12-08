@@ -9,7 +9,7 @@ doc-meta:
 
 # 5. AI Models & Hardware (CUDA/MLX)
 
-AI models download once (~1-4 GB depending on selection) and run 100% locally and offline forever. Configure hardware and decoding options under **Settings -> AI Engine**.
+AI models are cached locally and run 100% offline forever (the default `large-v3` model and ONNX word aligner are pre-downloaded during setup). Configure hardware and decoding options under **Settings -> AI Engine**.
 
 ## Supported Models
 
@@ -30,4 +30,5 @@ AI models download once (~1-4 GB depending on selection) and run 100% locally an
 - **CPU / Vulkan (Windows & Linux):** ~2.1-2.6 GB for app + ONNX runtime
 - **Apple Silicon (macOS):** ~3.0 GB for app + MLX runtime
 - **NVIDIA CUDA 12:** ~4.9-5.5 GB for app + cuBLAS/cuDNN runtime
-- **Cached AI & Alignment Models:** +1-4 GB depending on selected Whisper model and aligner
+- **Default AI & Alignment Models:** ~3.1 GB for `large-v3` plus ONNX word aligner (~95 MB EN / ~317 MB multilingual) installed during setup
+- **Optional Additional Models:** ~480 MB (`small`) to ~1.6 GB (`large-v3-turbo`) if you choose to download extra models later
