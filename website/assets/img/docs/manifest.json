@@ -1,17 +1,107 @@
 {
+  "01_welcome_file_mode.webp": {
+    "height": 1440,
+    "src_sha256": "0eae7fb49174949dfd5867eabeff31a0a0a6f48cda7109fedd707c36aae9be2a",
+    "width": 2560
+  },
+  "01b_welcome_fast_silence.webp": {
+    "height": 1440,
+    "src_sha256": "ef3a373828e0165ce0df4fd629bef0b12d35ab2aeb0a0905df22cb9b650479df",
+    "width": 2560
+  },
+  "02_welcome_resolve_connected.webp": {
+    "height": 1440,
+    "src_sha256": "b0c367c3e53947758a677c17e39d204c0eee2ee48992a85183c7f1f4fdbdccbb",
+    "width": 2560
+  },
+  "03_editor_workspace.webp": {
+    "height": 1440,
+    "src_sha256": "cfbb48ff8ecf48eb6a442f103405600e4b38fb4e982c8f676134c0c87f23a34a",
+    "width": 2560
+  },
+  "04_transcript_markers.webp": {
+    "height": 1005,
+    "src_sha256": "da35bf6410835f433354d0a436380cd6f6ef039a707922e198ee2463e55fb37c",
+    "width": 1678
+  },
+  "05a_panel_main.webp": {
+    "height": 993,
+    "src_sha256": "06f03489b49824937baa7edc5d85c4f774ff422e6f37d39969f77283f42d472b",
+    "width": 373
+  },
+  "05b_panel_assembly.webp": {
+    "height": 993,
+    "src_sha256": "fe9067adc5bdbb2686d12ecb5b5301939e75f347e7e7718b75224e9011160441",
+    "width": 373
+  },
+  "05c_panel_colors.webp": {
+    "height": 993,
+    "src_sha256": "4be9f6dfaecf3b769388764deb87650cd03bb739bdffc7d57f1e09cd64f706d7",
+    "width": 373
+  },
+  "05d_panel_fillers.webp": {
+    "height": 993,
+    "src_sha256": "0a85e02f3844ccc17be9da8085de52faf4ae56e6e3447430a6135ea38211adae",
+    "width": 373
+  },
+  "06_script_side_by_side.webp": {
+    "height": 1440,
+    "src_sha256": "734d3a6188aed6c68ff625467bb836423878fb0aac2279a5075a4fee50c2ab99",
+    "width": 2560
+  },
+  "07_silence_panel.webp": {
+    "height": 993,
+    "src_sha256": "6e335e0ae8201ec55f4d99dd618b3bd9b43ccd3a08680e835b984bc86e617215",
+    "width": 373
+  },
+  "08_waveform_timeline_edges.webp": {
+    "height": 306,
+    "src_sha256": "29299bb40f34d250cc25fbc6056cc593ff9cc8a7c3f2adb39e42a347f8ec6612",
+    "width": 2528
+  },
+  "09_audio_video_dock.webp": {
+    "height": 404,
+    "src_sha256": "bed20f8fa93fc9878a24954ba0c5e14c704daa772acd198e93b2a632fd60d76c",
+    "width": 2560
+  },
+  "10_export_dialog_ogg.webp": {
+    "height": 646,
+    "src_sha256": "49cfae9f96d96c7808d4dfdd21ec925ad780cf2b59fa610560e635dd9009f8e6",
+    "width": 745
+  },
+  "10b_titlebar_project.webp": {
+    "height": 43,
+    "src_sha256": "ea1e24af2884e8e73d76810835405f366af7b9872bf867178b5bbe41f4f7b397",
+    "width": 2560
+  },
+  "11_settings_general_proxy.webp": {
+    "height": 931,
+    "src_sha256": "766c545bf4d25da7817a65b03ed774f43ffa4b168083504922f6a40ba237d494",
+    "width": 1357
+  },
+  "12_settings_davinci.webp": {
+    "height": 931,
+    "src_sha256": "2f5c8b23d56371701b45420d3c6de234096cbbd28aa2380864b04f719398f76e",
+    "width": 1357
+  },
+  "13_settings_ai_engine.webp": {
+    "height": 931,
+    "src_sha256": "bee0b05bc439c651e01ffc474ad6cf7e9bf8f427d5fbdcf56d53dc0221f8c903",
+    "width": 1357
+  },
+  "14_settings_shortcuts.webp": {
+    "height": 931,
+    "src_sha256": "3758f1c1dff947e01f334fe6a0eb3d01422cb7c5af4e8c2ca0338013dcf63770",
+    "width": 1357
+  },
+  "15_settings_editor.webp": {
+    "height": 931,
+    "src_sha256": "a73fb4beb14f4232f10c8e878d12d0a99d234f5e19189b9611c86f8ad40d4ac1",
+    "width": 1357
+  },
   "gui_setup_preview.webp": {
     "height": 606,
     "src_sha256": "bf1290d300e5352be0a99303b5b5d9d18bfcde36bcdb05a5e75ba92246a90ce9",
     "width": 706
-  },
-  "heatmap_preview.webp": {
-    "height": 1440,
-    "src_sha256": "0eab71598d6051070c0ae2a325154266e726e5430eac643729b975b6044e314a",
-    "width": 2560
-  },
-  "preview.webp": {
-    "height": 1052,
-    "src_sha256": "8fd1ed4348616b6d51e68945a5af6398777fce409a58ead2f7378c2735d63040",
-    "width": 1920
   }
 }

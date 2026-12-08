@@ -474,7 +474,7 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
 
         self.tgl_audio = ToggleSwitch()
         self._audio_pref = self.saved_preserve_audio
-        self.tgl_audio.setChecked(self._audio_pref)
+        self.tgl_audio.setChecked(self._audio_pref, animated=False)
         r_audio.addWidget(self.tgl_audio)
         c_lay.addWidget(self.w_audio_container)
 
@@ -534,7 +534,7 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
             r_conv.addStretch(1)
 
             self.tgl_convert_nle_wav = ToggleSwitch()
-            self.tgl_convert_nle_wav.setChecked(self.saved_convert_nle_wav)
+            self.tgl_convert_nle_wav.setChecked(self.saved_convert_nle_wav, animated=False)
             r_conv.addWidget(self.tgl_convert_nle_wav)
             c_lay.addWidget(w_nle_conv)
 

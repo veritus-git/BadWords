@@ -453,6 +453,7 @@ def _create_isolated_engine(
     rh.is_connected.return_value = bool(resolve_connected)
     rh.is_bridge_connected.return_value = bool(resolve_connected)
     rh.is_free_21_1_or_newer.return_value = False
+    rh.get_current_project_name.return_value = "Podcast Episode 14" if resolve_connected else ""
     rh.get_all_timelines.return_value = ["Main Edit Timeline", "A-Roll Rough Cut"]
     rh.get_current_timeline_name.return_value = "Main Edit Timeline"
     rh.get_timeline_tracks.return_value = ["A1 - Dialogue", "A2 - SFX", "V1 - Camera A"]
@@ -1295,6 +1296,27 @@ def apply_output_mode(
     return out_img
 
 
+def _snap_toggle_switches(root) -> None:
+    """Completes any in-flight ToggleSwitch property animations before grabbing pixels."""
+    try:
+        from PySide6.QtGui import QColor
+        from gui.widgets.buttons import ToggleSwitch
+        import config
+
+        for ts in root.findChildren(ToggleSwitch):
+            if getattr(ts, "_anim_group", None):
+                ts._anim_group.stop()
+            if getattr(ts, "_color_anim", None):
+                ts._color_anim.stop()
+            checked = bool(getattr(ts, "_is_checked", False))
+            ts._bg_color = QColor("#1ed760") if checked else QColor("#555555")
+            thumb_size = config.S(16)
+            ts._thumb_x = float(max(config.S(2), ts.width() - thumb_size - config.S(2))) if checked else float(config.S(2))
+            ts.update()
+    except Exception:
+        pass
+
+
 def _save_final_capture(
     app,
     root,
@@ -1310,6 +1332,7 @@ def _save_final_capture(
 ) -> bool:
     from PySide6.QtCore import QRect
 
+    _snap_toggle_switches(root)
     app.processEvents()
     if inspect:
         _inspect_widgets(root)
@@ -1363,6 +1386,8 @@ def _capture_view(
                 mode = (getattr(args, "source_mode", None) or "file").lower()
                 if hasattr(win, "welcome_page") and hasattr(win.welcome_page, "_apply_source_mode"):
                     win.welcome_page._apply_source_mode(mode, animated=False)
+                if getattr(args, "fast_silence", False) and hasattr(win, "welcome_page") and hasattr(win.welcome_page, "switch_workspace_instant"):
+                    win.welcome_page.switch_workspace_instant(1)
                 if getattr(args, "more_accurate", False) and hasattr(win, "tgl_more_accurate"):
                     win.tgl_more_accurate.setChecked(True)
                     if hasattr(win, "script_container"):
@@ -1423,7 +1448,9 @@ def _capture_view(
             dlg = ExportDialog(win, engine, clips_info, ops, words_data=words, parent=None)
             dlg.setAttribute(__import__("PySide6.QtCore").QtCore.Qt.WA_DeleteOnClose, False)
             try:
-                if args.width is not None and args.height is not None:
+                if hasattr(dlg, "txt_dest_dir") and ".dev_workspace" in (dlg.txt_dest_dir.text() or ""):
+                    dlg.txt_dest_dir.setText(os.path.join(os.path.expanduser("~"), "Videos", "BadWords_Exports"))
+                if getattr(args, "_explicit_size", False) and args.width is not None and args.height is not None:
                     dlg.resize(int(args.width), int(args.height))
                 dlg.show()
                 app.processEvents()
@@ -1469,8 +1496,11 @@ def _capture_view(
             if hasattr(dlg, "_ensure_page_built"):
                 dlg._ensure_page_built(tab_idx)
             dlg.category_list.setCurrentRow(tab_idx)
-            if args.width is not None and args.height is not None:
+            if getattr(args, "_explicit_size", False) and args.width is not None and args.height is not None:
                 dlg.resize(int(args.width), int(args.height))
+            else:
+                import config
+                dlg.resize(config.S(1020), config.S(700))
             dlg.show()
             app.processEvents()
             return _save_final_capture(
@@ -1533,7 +1563,7 @@ def _capture_view(
         )
         dlg.setAttribute(__import__("PySide6.QtCore").QtCore.Qt.WA_DeleteOnClose, False)
         try:
-            if args.width is not None and args.height is not None:
+            if getattr(args, "_explicit_size", False) and args.width is not None and args.height is not None:
                 dlg.resize(int(args.width), int(args.height))
             dlg.show()
             app.processEvents()
@@ -1558,7 +1588,7 @@ def _capture_view(
     if view == "telemetry":
         pop = TelemetryPopup(lang=args.lang)
         try:
-            if args.width is not None and args.height is not None:
+            if getattr(args, "_explicit_size", False) and args.width is not None and args.height is not None:
                 pop.resize(int(args.width), int(args.height))
             pop.show()
             app.processEvents()
@@ -1663,6 +1693,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     parser.add_argument("--source-mode", choices=["file", "resolve"], default=None, help="Welcome screen source mode.")
     parser.add_argument("--resolve-connected", action="store_true", help="Simulate connected DaVinci Resolve.")
+    parser.add_argument("--fast-silence", action="store_true", help="Show Fast Silence tab on Welcome screen.")
     parser.add_argument("--more-accurate", action="store_true", help="Expand script box on welcome screen.")
     parser.add_argument("--progress", type=float, default=None, help="Progress value 0..100 for processing or proxy card.")
 
@@ -1719,6 +1750,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if not args.out and not args.inspect:
         parser.error("--out is required unless --list or --inspect is used.")
+
+    args._explicit_size = (args.width is not None and args.height is not None)
 
     eff_res = args.res
     if not eff_res and args.mode == "reddit" and args.width is None and args.height is None:

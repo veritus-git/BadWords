@@ -3,22 +3,53 @@ doc-meta:
   title: Waveform Timeline & Video Preview
   nav_title: 9. Waveform Timeline & Video Preview
   slug: waveform-preview
-  keywords: waveform playback cut skipping proxy 360p sync playhead keep centered volume boost c key jkl edges padlock
+  keywords: waveform playback skip cuts keep centered proxy 360p 720p 1080p threshold sync playhead volume boost c key jkl edges padlock right click
   order: 9
 -->
 
 # 9. Waveform Timeline & Video Preview
 
-The bottom dock combines an interactive NLE-style waveform timeline with a real-time video monitor so you can verify pacing and word boundaries before assembling.
+The bottom media dock gives you a 60-144 FPS NLE-style waveform timeline and a real-time video monitor so you can inspect every cut, word boundary, and pause before assembling or exporting.
 
-## Playback, Skip Cuts & Navigation
+![Audio Preview Controls, Video Monitor, and Waveform Timeline](images/09_audio_video_dock.png)
 
-- **Real-Time Cut Skipping:** Press <kbd>Space</kbd> to play with **Skip cuts** active - playback jumps cleanly over red/cut regions and dead air so you hear the final edit flow before exporting.
-- **Catch-Playhead (`Keep centered`):** Automatically scrolls pages cleanly while staying out of your way if you manually pan elsewhere on the timeline.
-- **Playhead to Cursor (`C`):** Hold <kbd>C</kbd> while moving your mouse over the waveform to scrub the playhead smoothly to the cursor.
-- **Shuttle & Volume Boost:** Use <kbd>J</kbd> / <kbd>K</kbd> / <kbd>L</kbd> for shuttle playback, <kbd>Ctrl</kbd>+Click any word to jump both BadWords and DaVinci Resolve to that exact frame, and adjust preview volume from `0%` up to `150%`.
+## Top Transport & Toolbar Controls
 
-## Word Edges, Padlocks & Video Proxies
+### Left Group
+- **Timecode Pill (`01:00:00:00`):** Displays your current timeline timecode accurately synced to project frame rate.
+- **Keep centered:** Smooth Catch-Playhead auto-scrolls the transcript and timeline as playback advances. If you manually scroll or pan elsewhere to inspect a distant clip, auto-scroll pauses cleanly without fighting your cursor and resumes when playback catches up.
+- **Tools Pill:**
+  - **Skip cuts** (left icon): When ON, pressing <kbd>Space</kbd> automatically skips over all cut words and cut silence segments so you hear the final edited pacing live.
+  - **Word boundaries** (middle icon): Shows or hides individual word cut lines and labels on the zoomed waveform.
+  - **Magnetic Snapping (`N`)** (magnet icon): Snaps dragged boundaries cleanly to nearby word and silence edges. Hold <kbd>Alt</kbd> or <kbd>Shift</kbd> while dragging to disable snapping temporarily.
 
-- **Trim Word & Silence Edges:** Drag word or silence cut boundaries directly on the waveform; edge locks (padlocks) preserve your fine adjustments across re-calculations.
-- **Preview Proxies:** Configure DaVinci Resolve timeline proxy rendering (`Settings -> DaVinci Resolve`, opt-in) and Standalone Local File proxy resolution thresholds (`All`, `Above 720p`, `Above 1080p` default, `Above 1440p` in [Settings](11-settings-and-shortcuts.md)) so heavy 4K/8K footage scrubs smoothly.
+### Center Group
+- **Play / Pause (`Space`) & Skip Backward / Forward (`Left` / `Right`):** Control playback or jump in 2-second steps.
+- **Seekbar & Final Duration Clock:** Scrub anywhere on the slim progress bar. The left clock shows current position (`0:08`), and the right clock (`1:38`) displays the **final edited duration** after cuts (hover it to see original duration and total seconds removed).
+
+### Right Group
+- **Zoom Pill (`-` / `Fit` / `+`):** Zoom out (<kbd>Ctrl</kbd>+<kbd>-</kbd>), fit the full timeline (<kbd>Shift</kbd>+<kbd>Z</kbd>), or zoom in (<kbd>Ctrl</kbd>+<kbd>=</kbd> or <kbd>Alt</kbd> + Mouse Wheel).
+- **View Toggles Pill:** Independently show or hide the **Video Preview** monitor and the **Waveform Timeline** ribbon.
+- **Speed (`0.5x` - `3.0x`):** Pitch-preserving playback speed (`J` slows/reverses shuttle, `K` resets/stops at `1.0x`, `L` speeds forward).
+- **Volume Slider (`0%` - `150%`):** Includes a center tick mark at `100%` and real-time software gain boost up to `150%` for quiet raw microphone recordings.
+
+## Interactive Waveform Editing, Edges & Padlocks
+
+![Zoomed Waveform Timeline with Word Boundaries and Cut Regions](images/08_waveform_timeline_edges.png)
+
+- **Playhead to Cursor (`C`):** Hold <kbd>C</kbd> while moving your mouse over the waveform to scrub the playhead smoothly right under your cursor.
+- **Jump to Word (`Ctrl + Left Click`):** Clicking any word in the transcript (or double-clicking on the timeline) moves both BadWords and DaVinci Resolve's playhead to that frame.
+- **Resize Dock:** Drag the top edge handle above the dock up or down to resize the waveform height (double-click to reset).
+- **Drag Word & Silence Edges:** Zoom in on the waveform to drag word boundaries or silence cut edges horizontally.
+- **Boundary Padlocks:** After manually adjusting a word boundary, a padlock icon appears above the edge (auto-locking after 3 seconds, or click the padlock immediately to lock/unlock). Locked word and silence blocks are protected from automatic re-calculations and silence slider updates.
+- **Right-Click Context Menu on Waveform:**
+  - *On a word:* **Show '...' in transcript**, **Lock boundary** / **Unlock boundary**, **Reset boundary to BadWords default**, **Add silence block here**, **Zoom to fit (`Shift+Z`)**.
+  - *On a silence block:* **Lock silence block** / **Unlock silence block**, **Keep this audio (don't cut silence)** (or **Don't mark this silence**), **Restore automatic silence**, **Reset to automatic silence**, **Remove manual silence block**.
+
+## Video Preview Monitor & Proxy Thresholds
+
+- **Standalone File Mode:** Plays your local video directly by default. When you load high-resolution footage (`>1080p`), a subtle bar appears at the bottom of the monitor offering **Enable proxy (360p)** (or **Hide**). You can also configure automatic local proxies permanently under **Settings -> General -> Local Files Preview Proxy**:
+  - **Render Local File Proxy** *(OFF by default)*
+  - **Generate Proxy For:** `All videos`, `Above 720p (1080p+)`, `Above 1080p (1440p / 4K+)` *(default)*, or `Above 1440p (4K+)`.
+  - **Local Proxy Resolution:** `360p (640x360)` *(default)*, `480p`, `720p`, or `1080p`.
+- **DaVinci Resolve Mode:** Off by default to save resources (with a direct link to **Enable in Settings -> DaVinci Resolve**). When enabled, renders a lightweight background proxy (`0-100%` progress card with **Cancel** and **Retry render**) and cleans up temporary proxy files automatically when the session closes.
