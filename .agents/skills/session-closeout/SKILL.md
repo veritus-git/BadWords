@@ -11,8 +11,8 @@ description: >-
 Run in order; skip only what the PO explicitly opted out of or what is irrelevant (state which).
 
 1. **Checks (code changes only):** `python3 run_tests.py`; `python3 -m compileall src`; `_BW_AUTO_HEAL_ATTEMPTED=1 PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -c "import gui; print('GUI OK')"`; `cd installer && cargo check && cargo test`.
-2. **GUI changes:** render PNGs into `tests/artifacts/`, inspect EVERY PNG with `read_file`, prune artifacts `>= 2 days` old. Win11/installer/clean-Linux changes: verify in KVM VMs (`badwords-win11`, `badwords-linux-kde`) and give the PO a short Polish manual checklist.
-3. **Docs:** update `docs/DEV_STATE.md` (short milestone line, keep it small); on releases also `src/config/release_notes.json`. Rules in `.agents/rules/*.md` stay `< 4,000` chars (`wc -m`).
+2. **GUI & VM checks:** follow `.agents/skills/ui-visual-qa/SKILL.md` (render RAW PNGs into `tests/artifacts/`, inspect EVERY PNG with `read_file`, prune `>= 2 days` old) and `.agents/skills/vm-verification/SKILL.md` for Win11/installer/clean-Linux changes (verify in KVM VMs and provide a short Polish manual checklist).
+3. **Docs & Release Gate:** update `docs/DEV_STATE.md` (short milestone line, keep it small); if working from a `docs/PLAN_*.md`, tick completed sessions (`[x]`); on releases follow `.agents/skills/release-and-website/SKILL.md` (never tag/publish without PO dashboard approval). Rules in `.agents/rules/*.md` stay `< 4,000` chars (`wc -m`).
 4. **Crash reports:** follow `.agents/skills/crash-reports/SKILL.md`.
 5. **Devlog:** follow `.agents/skills/reddit-devlog/SKILL.md` unless PO opted out.
 6. **Sync:** `src/`, `installer/`, `setupfiles/` -> `/mnt/dump/BadWords FILES/` (no-op if untouched).

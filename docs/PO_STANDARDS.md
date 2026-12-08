@@ -39,6 +39,10 @@ On-demand detailed verification standards and Product Owner engineering preferen
   - Post-install launch guides must match the installer's elevated numbered card design and explain complete two-step workflows (e.g., start `Workspace -> Scripts -> BadWords Bridge` inside Resolve and keep it running, then open BadWords).
   - Host-app Python wrappers (`BadWords.py`) must preserve the fast native in-process launch by default when host Python matches venv Python; isolate into an external process + pure-stdlib Python Bridge ONLY on host Python ABI mismatch (e.g. 3.15 vs 3.12) or in-process `exec()` fallback (never replace compatible default paths with fallbacks).
   - Always run offscreen Qt/unittest commands with explicit `timeout` + `NotificationTimeoutSeconds`, and reset dirty state / block signals before `SettingsDialog.close()` in automated tests so modal `UnsavedChangesDialog.exec()` never hangs headless runs.
+- **Two-Tier AI Planning Workflow, Polish Temp Plans & English Archive (2026-12-08):**
+  - Follow `.agents/skills/implementation-planning/SKILL.md`: read-only audit first; tasks fitting one chat (`<=` main + 2 subagents) execute directly after PO approval; larger multi-session plans generate ONE temporary Polish `docs/PLAN_*.md` with a top clickable GitHub Markdown ToC, self-contained per-session prompts, and a Final Verification Prompt for the original chat.
+  - After final verification and auto-fixing obvious gaps (asking PO only on major deviations), delete the temporary Polish `docs/PLAN_*.md` and log a concise English record in `docs/archive/IMPLEMENTATIONS.md` (temporary PO plans = Polish; permanent repo docs/archives = English).
+  - Detailed visual QA (`ui-visual-qa`), KVM VM (`vm-verification`), and pre-release dashboard/website sync (`release-and-website`, Frog VPS 15-min poll via `/usr/local/bin/badwords-website-sync.sh`) procedures live in `.agents/skills/`.
 
 ## 3. Crash Report Folder Workflow (`raport/`)
 - **Procedure now lives in `.agents/skills/crash-reports/SKILL.md`** (rules below kept as the PO-level contract).

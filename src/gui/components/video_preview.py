@@ -272,9 +272,15 @@ class VideoLoadingWidget(QWidget):
 
     def _tr(self, key: str, default: str) -> str:
         try:
-            from gui.i18n import _txt
+            # INVARIANT (#023): Import _txt from gui.utils (gui.i18n does not exist) so
+            # Cancel/Retry buttons and loading/hint labels respect the active UI language.
+            from gui.utils import _txt
             w = self.window()
-            lang = getattr(w, "lang", "en") if w is not None else "en"
+            lang = (
+                getattr(w, "lang", None)
+                or getattr(getattr(w, "engine", None), "current_lang", None)
+                or "en"
+            )
             return _txt(lang, key, default=default)
         except Exception:
             return default
@@ -505,9 +511,15 @@ class VideoPreviewWidget(QFrame):
 
     def _tr(self, key: str, default: str) -> str:
         try:
-            from gui.i18n import _txt
+            # INVARIANT (#023): Import _txt from gui.utils (gui.i18n does not exist) so
+            # Cancel/Retry buttons and loading/hint labels respect the active UI language.
+            from gui.utils import _txt
             w = self.window()
-            lang = getattr(w, "lang", "en") if w is not None else "en"
+            lang = (
+                getattr(w, "lang", None)
+                or getattr(getattr(w, "engine", None), "current_lang", None)
+                or "en"
+            )
             return _txt(lang, key, default=default)
         except Exception:
             return default

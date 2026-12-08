@@ -1777,13 +1777,22 @@ class AudioPreviewWidget(QFrame):
             and getattr(self.main_window, "_resolve_proxy_worker", None)
             and self.main_window._resolve_proxy_worker.isRunning()
         )
+        has_clips_probe_worker = bool(
+            self.main_window
+            and getattr(self.main_window, "_clips_probe_worker", None)
+            and self.main_window._clips_probe_worker.isRunning()
+        )
+        # INVARIANT (#023): Never display an active "Initializing render..." spinner
+        # when no proxy or clip-probe worker is actually running.
         is_bg_proxy_pending = (
             not has_ready_proxy
             and (
                 has_bg_worker
                 or has_res_worker
-                or (num_video_clips > 1)
-                or (single_matches_threshold and file_proxy_on)
+                or (
+                    has_clips_probe_worker
+                    and ((num_video_clips > 1) or (single_matches_threshold and file_proxy_on))
+                )
             )
         )
         clips_count = len(getattr(self.main_window, '_current_clips_layout', []) or [])

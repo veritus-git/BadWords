@@ -7,10 +7,10 @@ description: Architecture zones, environment isolation, cemented index, coding r
 
 ## 0. Product Owner & Workflow
 - **Language & Scenarios**: Reply in plain **Polish** using `-` only; code/docs/commits in **English** (`src/i18n/*.json` for UI). User is **Product Owner**, not a coder: explain via **real user scenarios** (clicks, screen symptoms), no code or tracebacks unless asked.
-- **Audit-First**: Inspect **read-only** first. Never silently delete workarounds: explain what failure they prevent and ask numbered decisions first.
+- **Audit-First & Two-Tier Planning**: Always inspect **read-only** first. Never silently delete workarounds: explain what failure they prevent and ask numbered decisions first. Small tasks (`<=` main + 2 subagents): implement in the same chat after approval. Larger work: write a temp Polish `docs/PLAN_*.md` (clickable GitHub ToC, per-session prompts, Final Verification Prompt) -> after verification, delete it and log an English summary in `docs/archive/IMPLEMENTATIONS.md` (see `implementation-planning` skill).
 - **Self-Learning**: Capture PO expectations in `lessons_and_standards.md` + `docs/PO_STANDARDS.md`.
-- **Context Map**: Always read `docs/DEV_STATE.md` first. Read `docs/CEMENTED.md` only for the module you touch, `docs/PO_STANDARDS.md` for UI/verification detail, `docs/archive/` only on demand.
-- **Skills (load when relevant)**: `crash-reports` (every code change), `session-closeout` (before reporting ANY finished task), `cementing` (closing a module), `reddit-devlog`, `davinci-resolve-current` (any Resolve work).
+- **Context Map**: Always read `docs/DEV_STATE.md` first. Read `docs/CEMENTED.md` only for the module you touch, `docs/PO_STANDARDS.md` for UI/verification detail, `docs/archive/` (`IMPLEMENTATIONS.md`, history) only on demand.
+- **Skills (load when relevant)**: `implementation-planning` (new features/multi-step plans), `crash-reports` (every code change), `ui-visual-qa` (any GUI/QSS change), `vm-verification` (Windows/installer/clean-Linux), `release-and-website` (releases/website/docs sync), `session-closeout` (before reporting ANY finished task), `cementing` (closing a module), `reddit-devlog`, `davinci-resolve-current` (any Resolve work).
 
 ## 1. 3-Zone Architecture
 - **Red (LOCKED)**: `src/osdoc.py`, `src/gui/components/mixins.py`, `src/api/resolve_bridge.py` - OS paths, stream buffering, hidden subprocesses, Resolve IPC.

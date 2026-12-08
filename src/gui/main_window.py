@@ -3034,6 +3034,15 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                     if words and words[0].get('meta_audio_path'):
                         extracted_audio = words[0].get('meta_audio_path')
 
+                if self.current_source_type == 'file':
+                    imp_snap = getattr(self, '_transcription_source', None) or {}
+                    imp_files = [
+                        sf for sf in (imp_snap.get("source_files") or [])
+                        if sf and os.path.isfile(sf)
+                    ]
+                    if imp_files and not getattr(self.engine, 'current_proxy_video_path', None):
+                        self._maybe_start_background_proxy(imp_files)
+
                 if extracted_audio and os.path.exists(extracted_audio):
                     self.audio_preview.original_audio_path = extracted_audio
                     if hasattr(self.audio_preview, 'waveform_timeline'):
@@ -5306,10 +5315,19 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         QTimer.singleShot(0, _launch_analysis_async)
 
     def _start_async_clips_layout_and_proxy(self, is_file_source: bool, source_files: list, selected_tl_name: str, track_indices: list):
-        """Runs multi-clip ffprobe / Resolve clip-layout discovery on a background QThread (never blocks GUI)."""
+        """Runs media ffprobe / Resolve clip-layout discovery & File Mode proxy auto-start on a background QThread (never blocks GUI)."""
         self._current_clips_layout = []
-        if is_file_source and len(source_files) <= 1:
-            return
+        video_exts = (".mov", ".mp4", ".m4v", ".mkv", ".avi", ".webm")
+        if is_file_source:
+            if not source_files:
+                return
+            # INVARIANT (#023): Single local video files MUST still run async probe +
+            # _maybe_start_background_proxy so File Mode FFmpeg proxy starts automatically
+            # instead of leaving VideoPreview stuck on "Initializing render...".
+            if len(source_files) == 1:
+                only_ext = os.path.splitext(str(source_files[0] or ""))[1].lower()
+                if only_ext not in video_exts:
+                    return
 
         from PySide6.QtCore import QThread, Signal as _Signal
 
@@ -5351,7 +5369,13 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                     log_warn(f"_ClipsProbeWorker: {e}")
                 self.ready.emit(layout, clips_info)
 
+        worker = _ClipsProbeWorker(self.engine, is_file_source, source_files, selected_tl_name, track_indices)
+
         def _on_probe_ready(layout, clips_info):
+            if getattr(self, '_is_closing', False):
+                return
+            if worker is not getattr(self, '_clips_probe_worker', None):
+                return
             self._current_clips_layout = layout or []
             wf_tl = getattr(self, 'waveform_timeline', None) or getattr(getattr(self, 'audio_preview', None), 'waveform_timeline', None)
             if wf_tl:
@@ -5363,12 +5387,12 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                         if isinstance(ci, dict) and ci.get("has_video") and ci.get("height"):
                             snap["first_video_height"] = int(ci.get("height") or 0)
                             break
-                self._maybe_start_background_proxy(source_files)
+                if not getattr(self, '_proxy_render_cancelled', False):
+                    self._maybe_start_background_proxy(source_files)
                 ap = getattr(self, 'audio_preview', None) or getattr(self, 'media_preview_bar', None)
                 if ap and hasattr(ap, 'check_audio_availability'):
                     ap.check_audio_availability()
 
-        worker = _ClipsProbeWorker(self.engine, is_file_source, source_files, selected_tl_name, track_indices)
         worker.ready.connect(_on_probe_ready)
         self._clips_probe_worker = worker
         worker.start()
@@ -5434,6 +5458,12 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 except Exception:
                     first_vid_height = 0
                 break
+        if first_vid_height <= 0:
+            snap = getattr(self, "_transcription_source", None) or {}
+            try:
+                first_vid_height = int(snap.get("first_video_height") or 0)
+            except Exception:
+                first_vid_height = 0
         meets_threshold = bool(
             len(video_files) == 1
             and (bool(force_enable) or config.video_meets_proxy_threshold(first_vid_height, file_proxy_threshold))
@@ -5444,6 +5474,16 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 return
 
         allow_single = bool(meets_threshold)
+        existing_w = getattr(self, "_proxy_worker", None)
+        if (
+            existing_w is not None
+            and existing_w.isRunning()
+            and not getattr(existing_w, "_is_cancelled", False)
+            and list(getattr(existing_w, "source_files", None) or []) == list(source_files)
+            and int(getattr(existing_w, "target_height", 0) or 0) == int(target_height)
+            and bool(getattr(existing_w, "allow_single_clip", False)) == bool(allow_single)
+        ):
+            return
         self._proxy_render_cancelled = False
         self._last_proxy_retry_ctx = {
             "kind": "file",
@@ -6059,6 +6099,20 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         # ── CAPTURE SOURCE SNAPSHOT ──────────────────────────────────────────
         if is_file_source:
             file_paths = getattr(self.drop_zone_0, 'get_files', lambda: [])()
+            prev_snap = getattr(self, '_transcription_source', None) or {}
+            first_video_height = 0
+            for ci in (getattr(self.engine, 'current_clips_info', None) or []):
+                if isinstance(ci, dict) and ci.get("has_video") and ci.get("height"):
+                    try:
+                        first_video_height = int(ci.get("height") or 0)
+                    except Exception:
+                        first_video_height = 0
+                    break
+            if first_video_height <= 0:
+                try:
+                    first_video_height = int(prev_snap.get("first_video_height") or 0)
+                except Exception:
+                    first_video_height = 0
             self._transcription_source = {
                 "source_type":    "file",
                 "source_files":   file_paths,
@@ -6067,6 +6121,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 "track_indices":  [],
                 "all_tracks":     True,
             }
+            if first_video_height > 0:
+                self._transcription_source["first_video_height"] = first_video_height
         else:
             all_tracks_available = list(selected_tracks_combo.options_list) if selected_tracks_combo else []
             selected_track_names = list(selected_tracks_combo.selected_items) if selected_tracks_combo else []
@@ -6107,7 +6163,15 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         if hasattr(self, 'w_track_options'):
             self.w_track_options.refresh_tracks()
 
-        if not is_file_source:
+        if is_file_source:
+            snap_files = list((getattr(self, '_transcription_source', None) or {}).get("source_files") or [])
+            has_ready_proxy = bool(
+                getattr(self.engine, 'current_proxy_video_path', None)
+                and os.path.isfile(self.engine.current_proxy_video_path)
+            )
+            if snap_files and not has_ready_proxy and not getattr(self, '_proxy_render_cancelled', False):
+                self._maybe_start_background_proxy(snap_files)
+        else:
             if hasattr(self.engine, 'resolve_handler') and self.engine.resolve_handler:
                 snap = getattr(self, '_transcription_source', None)
                 if isinstance(snap, dict) and snap.get("is_complex_video") is None:
@@ -6986,6 +7050,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             is_mac = getattr(self.engine.os_doc, 'is_mac', False)
             install_dir = self.engine.os_doc.install_dir
             is_pre = bool(getattr(getattr(self, '_update_thread', None), 'latest_is_prerelease', False)) or is_prerelease_version(latest_ver)
+            ver_notes = list(getattr(getattr(self, '_update_thread', None), 'version_notes', None) or [])
             dlg = UpdateNotifyDialog(
                 parent=self,
                 lang=self.lang,
@@ -6998,6 +7063,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 install_dir=install_dir,
                 release_notes=release_notes,
                 is_prerelease=is_pre,
+                version_notes=ver_notes or None,
             )
             dlg.exec()
         except Exception as e:

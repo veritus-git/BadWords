@@ -51,6 +51,7 @@ def _run_module_subprocess(test_path: str, env: dict) -> dict:
         [sys.executable, "-m", "unittest", "-v", test_path],
         cwd=REPO_ROOT,
         env=env,
+        stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
         encoding="utf-8",

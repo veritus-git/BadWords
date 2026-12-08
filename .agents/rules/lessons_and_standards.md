@@ -19,9 +19,9 @@ When the Product Owner (PO) corrects output, requests missing proof, or states a
 3. **`raport/` (`open/` & `notes/`)**: On every code change (unless PO opts out) follow `crash-reports` skill (check both crash reports in `raport/open/` and open PO note threads in `raport/notes/*/triage.md`) and ALWAYS include the dedicated Polish error section (symptoms, cause, fix).
 4. **Reddit Devlog & Public Voice**: After every change (unless PO opts out) follow `reddit-devlog` skill: short English non-technical post in `devlogs/YYYY-MM-DD_<slug>/post.md`; unreleased = "coming in the next update"; EN UI PNGs ONLY when visuals changed. **Solo-dev voice**: NEVER use "we"/"our"/"us" for the author in releases, issues, devlogs, or public text - always "I"/"my".
 5. **Empirical Verification**: Real Qt widgets (`QT_QPA_PLATFORM=offscreen`), real file/subprocess roundtrips, Resolve 21.1+ limits (`davinci-resolve-current` skill).
-6. **Visual PNG Inspection**: Render GUI changes into `tests/artifacts/`, inspect **every PNG** with `read_file`, prune artifacts `>= 2 days` old.
-7. **KVM VMs (`badwords-win11`, `badwords-linux-kde`)**: Verify Win11/installer/clean-Linux changes there first, then give the PO a short Polish manual checklist.
-8. **State & Release Discipline**: Read `docs/DEV_STATE.md` at start, update after changes; `ROADMAP_CEMENTING.md` + `docs/CEMENTED.md` + `release_notes.json` on closures/releases.
+6. **Visual PNG Inspection (`ui-visual-qa` skill)**: Render GUI changes RAW into `tests/artifacts/`, inspect **every PNG** with `read_file`, prune artifacts `>= 2 days` old.
+7. **KVM VMs (`vm-verification` skill)**: Verify Win11/installer/clean-Linux changes on `badwords-win11` / `badwords-linux-kde` first, then give the PO a short Polish manual checklist.
+8. **Planning, State & Release Discipline**: Follow `implementation-planning` (temp Polish `docs/PLAN_*.md` with GitHub ToC + Final Prompt -> delete + English `docs/archive/IMPLEMENTATIONS.md`) and `release-and-website` (localhost PO approval gate before tagging). Read/update `docs/DEV_STATE.md`.
 9. **Commit & Push**: Every finished task ends with `session-closeout` (commit + `git push all <branch>`), docs-only included.
 
 ## 3. Active Core Engineering Rules

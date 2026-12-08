@@ -102,6 +102,16 @@ _VECTOR_SVGS = {
         '<path d="M6.5 9.5L12 15.2l5.5-5.7" stroke="{color}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>'
         '</svg>'
     ),
+    "chevron_left": (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
+        '<path d="M14.5 6.5L8.8 12l5.7 5.5" stroke="{color}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>'
+        '</svg>'
+    ),
+    "chevron_right": (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
+        '<path d="M9.5 6.5L15.2 12l-5.7 5.5" stroke="{color}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>'
+        '</svg>'
+    ),
     "arrow_right": (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
         '<path d="M4.5 12h14.5M13.8 6.5L19.5 12l-5.7 5.5" stroke="{color}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>'

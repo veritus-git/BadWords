@@ -1,0 +1,45 @@
+---
+name: ui-visual-qa
+description: >-
+  Visual verification standard for BadWords PySide6 UI changes: offscreen widget rendering,
+  scaling/contrast/i18n inspection, mandatory read_file review of every PNG, headless safety,
+  and tests/artifacts cleanup. Load on every GUI, QSS, dialog, or layout change.
+---
+
+# UI Visual QA Workflow
+
+Load this skill whenever you add or modify any PySide6 widget, dialog, layout, QSS style, animation, icon, or translation affecting UI layout.
+
+## 1. Empirical Offscreen Capture Rules
+
+1. Always render **real** PySide6 widgets under `QT_QPA_PLATFORM=offscreen` (`BADWORDS_DEV=1 _BW_AUTO_HEAL_ATTEMPTED=1 PYTHONPATH=src`). Never fake screenshots with mock labels.
+2. Wrap every offscreen Qt capture/test command with an explicit `timeout` (e.g. `timeout 90 ...`) and set `NotificationTimeoutSeconds` so a stray modal dialog can never hang a session.
+3. Before closing `SettingsDialog` in headless scripts/tests, clear dirty state or block signals so `UnsavedChangesDialog.exec()` never blocks offscreen runs.
+4. Output inspection PNGs into `tests/artifacts/` in **RAW** mode (no decorative outer drop shadow or artificial frame; exact rendered widget pixels).
+5. When capturing full app/editor previews or isolated components, use the unified mockup/capture script (upgraded in `#021` to load `.dev_workspace/mockup_assets/demo.bws` and support arbitrary sizes/element crops).
+
+## 2. Mandatory Visual Coverage
+
+Capture all relevant states of the changed UI:
+- Primary desktop size (e.g. `1280x780` or `1600x960`) and, for responsive bars/docks/dialogs, extreme scales (`75%`, `100%`, `150%`, `200%`) or narrow `1280px` width.
+- Both enabled and disabled states (verify smooth dimming `1.0 <-> 0.35`, zero hard black/white snaps, zero nested `QGraphicsOpacityEffect` artifacts inside frameless dialogs).
+- Active localization edge cases (e.g. English `en` plus a longer locale such as Polish `pl` or German `de` when button/label width is tight).
+
+## 3. Mandatory `read_file` Visual Inspection Checklist
+
+Inspect **EVERY** generated PNG with `read_file` before reporting PASS. Check explicitly for:
+- Clipped, truncated, overlapping, or misaligned text/widgets.
+- Low contrast or light-OS palette leaks (verify dark `Fusion` + `QPalette` immunity).
+- System emojis (FORBIDDEN - must be crisp vector SVGs only) or raw native `QToolTip` (must use `IDETooltip` / `shared_tooltip`).
+- Untranslated fallback strings on non-English UI or stray long dashes (`\u2014` / `\u2013`).
+- Broken borders, invisible icons, unintended scrollbars, or empty dead zones.
+
+If any flaw is visible in a PNG, fix it and re-render + re-inspect until clean.
+
+## 4. Artifact Hygiene
+
+At the end of every UI session, prune old temporary PNGs/files (`>= 2 days` old) from `tests/artifacts/`:
+```bash
+find tests/artifacts -maxdepth 2 -type f -mtime +1 -delete 2>/dev/null || true
+```
+Never commit `tests/artifacts/` if gitignored, and never leave stale temporary captures cluttering the workspace.
