@@ -1,10 +1,13 @@
----
-title: DaVinci Resolve (Free 21.1+ & Studio)
-nav_title: 3. DaVinci Resolve (Free 21.1+ & Studio)
-slug: davinci-resolve
-keywords: davinci resolve free 21.1 21.2 bridge lua python studio drt xml ipc mas mac app store
-order: 3
----
+<!--
+doc-meta:
+  title: DaVinci Resolve (Free 21.1+ & Studio)
+  nav_title: 3. DaVinci Resolve (Free 21.1+ & Studio)
+  slug: davinci-resolve
+  keywords: davinci resolve free 21.1 21.2 bridge lua python studio drt xml ipc mas mac app store
+  order: 3
+-->
+
+# 3. DaVinci Resolve (Free 21.1+ & Studio)
 
 BadWords adapts automatically to every edition and version of DaVinci Resolve on Windows, macOS (including Mac App Store builds), and Linux:
 

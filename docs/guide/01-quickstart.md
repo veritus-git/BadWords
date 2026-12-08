@@ -1,10 +1,13 @@
----
-title: Quickstart Overview
-nav_title: 1. Quickstart Overview
-slug: quickstart
-keywords: start overview workflow rough cut how it works beginner
-order: 1
----
+<!--
+doc-meta:
+  title: Quickstart Overview
+  nav_title: 1. Quickstart Overview
+  slug: quickstart
+  keywords: start overview workflow rough cut how it works beginner
+  order: 1
+-->
+
+# 1. Quickstart Overview
 
 BadWords automates roughly 80% of repetitive dialogue rough cutting locally on your own computer. Instead of scrubbing hours of audio waveforms by hand, you edit dialogue like a text document in four clean stages:
 

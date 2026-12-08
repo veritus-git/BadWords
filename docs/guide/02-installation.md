@@ -1,10 +1,13 @@
----
-title: Installation & Setup Options
-nav_title: 2. Installation & Setup Options
-slug: installation
-keywords: install setup repair move reset uninstall branch developer windows macos linux
-order: 2
----
+<!--
+doc-meta:
+  title: Installation & Setup Options
+  nav_title: 2. Installation & Setup Options
+  slug: installation
+  keywords: install setup repair move reset uninstall branch developer windows macos linux
+  order: 2
+-->
+
+# 2. Installation & Setup Options
 
 Visit the [Download page](https://badwords.dev/download), choose **Windows**, **macOS**, or **Linux**, and either paste the one-line terminal command or download the standalone installer binary. No Administrator or `sudo` permissions are required.
 

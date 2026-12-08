@@ -1,10 +1,13 @@
----
-title: Waveform Timeline & Video Preview
-nav_title: 9. Waveform Timeline & Video Preview
-slug: waveform-preview
-keywords: waveform playback cut skipping proxy 360p sync playhead keep centered volume boost c key jkl edges padlock
-order: 9
----
+<!--
+doc-meta:
+  title: Waveform Timeline & Video Preview
+  nav_title: 9. Waveform Timeline & Video Preview
+  slug: waveform-preview
+  keywords: waveform playback cut skipping proxy 360p sync playhead keep centered volume boost c key jkl edges padlock
+  order: 9
+-->
+
+# 9. Waveform Timeline & Video Preview
 
 The bottom dock combines an interactive NLE-style waveform timeline with a real-time video monitor so you can verify pacing and word boundaries before assembling.
 

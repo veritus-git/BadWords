@@ -1,0 +1,17 @@
+{
+  "gui_setup_preview.webp": {
+    "height": 606,
+    "src_sha256": "bf1290d300e5352be0a99303b5b5d9d18bfcde36bcdb05a5e75ba92246a90ce9",
+    "width": 706
+  },
+  "heatmap_preview.webp": {
+    "height": 1080,
+    "src_sha256": "425d1a781463cd0c25bb633ce07282996078f054e6af71f8e9e068a5b025cb82",
+    "width": 1920
+  },
+  "preview.webp": {
+    "height": 1080,
+    "src_sha256": "24fcff9079a8997210070f127aa22a1d56873cb333514ec9eb0635c6abe87ae7",
+    "width": 1920
+  }
+}

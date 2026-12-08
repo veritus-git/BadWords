@@ -66,6 +66,13 @@ class TestDocsSyncBuilder(unittest.TestCase):
             content = md_path.read_text(encoding="utf-8")
             self.assertNotIn("\u2014", content, f"Em dash found in {md_path}")
             self.assertNotIn("\u2013", content, f"En dash found in {md_path}")
+            if md_path.parent == guide_dir and md_path.name != "README.md":
+                self.assertFalse(
+                    content.lstrip().startswith("---"),
+                    f"Use invisible <!-- doc-meta: ... --> instead of YAML frontmatter in {md_path}",
+                )
+                self.assertIn("<!--\ndoc-meta:", content, f"Missing doc-meta comment in {md_path}")
+                self.assertRegex(content, r"(?m)^# \d+\. ", f"Missing top H1 heading in {md_path}")
             for rel_target in _local_targets_from_markdown(content):
                 resolved = (md_path.parent / rel_target).resolve()
                 self.assertTrue(

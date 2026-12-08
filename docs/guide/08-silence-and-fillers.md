@@ -1,10 +1,13 @@
----
-title: Real-Time Silence Tuning & Fillers
-nav_title: 8. Silence Tuning & Fillers
-slug: silence-fillers
-keywords: silence detection -42db padding keep pause island absorption filler words dictionary override lock
-order: 8
----
+<!--
+doc-meta:
+  title: Real-Time Silence Tuning & Fillers
+  nav_title: 8. Silence Tuning & Fillers
+  slug: silence-fillers
+  keywords: silence detection -42db padding keep pause island absorption filler words dictionary override lock
+  order: 8
+-->
+
+# 8. Silence Tuning & Fillers
 
 Open **Silence Detection** on the left sidebar and toggle **Detect and cut silence** (ripple delete) or **Detect and mark silence** (**Tan** timeline markers for manual inspection).
 

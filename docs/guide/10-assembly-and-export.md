@@ -1,10 +1,13 @@
----
-title: Assembly & Multi-NLE Export
-nav_title: 10. Assembly & Multi-NLE Export
-slug: assembly-export
-keywords: assemble export xml fcp7 fcpxml otio edl bws save autosave drop frame 23.976 ogg wav mono stereo
-order: 10
----
+<!--
+doc-meta:
+  title: Assembly & Multi-NLE Export
+  nav_title: 10. Assembly & Multi-NLE Export
+  slug: assembly-export
+  keywords: assemble export xml fcp7 fcpxml otio edl bws save autosave drop frame 23.976 ogg wav mono stereo
+  order: 10
+-->
+
+# 10. Assembly & Multi-NLE Export
 
 Configure cut rules per marker color in the **Assembly** sidebar panel (or pin favorite toggles to the main Workspace panel with the star icon).
 

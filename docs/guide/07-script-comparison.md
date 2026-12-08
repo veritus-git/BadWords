@@ -1,10 +1,13 @@
----
-title: Script Comparison & Side-by-Side
-nav_title: 7. Script Comparison & Side-by-Side
-slug: script-analysis
-keywords: script compare diff docx pdf txt technical terms hotwords side by side standalone analysis retake
-order: 7
----
+<!--
+doc-meta:
+  title: Script Comparison & Side-by-Side
+  nav_title: 7. Script Comparison & Side-by-Side
+  slug: script-analysis
+  keywords: script compare diff docx pdf txt technical terms hotwords side by side standalone analysis retake
+  order: 7
+-->
+
+# 7. Script Comparison & Side-by-Side
 
 Open the **Script Comparison** panel on the left sidebar to automatically spot retakes, mistakes, and deviations from a written script, or detect repetitions in unscripted speech.
 

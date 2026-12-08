@@ -1,10 +1,13 @@
----
-title: AI Models & Hardware (CUDA / Vulkan / MLX / CPU)
-nav_title: 5. AI Models & Hardware (CUDA/MLX)
-slug: ai-models
-keywords: whisper faster-whisper whisper.cpp vulkan mlx cuda gpu cpu nvidia amd intel apple silicon offline models large-v3 turbo medium onnx aligner fp16 q8_0 int8
-order: 5
----
+<!--
+doc-meta:
+  title: AI Models & Hardware (CUDA / Vulkan / MLX / CPU)
+  nav_title: 5. AI Models & Hardware (CUDA/MLX)
+  slug: ai-models
+  keywords: whisper faster-whisper whisper.cpp vulkan mlx cuda gpu cpu nvidia amd intel apple silicon offline models large-v3 turbo medium onnx aligner fp16 q8_0 int8
+  order: 5
+-->
+
+# 5. AI Models & Hardware (CUDA/MLX)
 
 AI models download once (~1-4 GB depending on selection) and run 100% locally and offline forever. Configure hardware and decoding options under **Settings -> AI Engine**.
 

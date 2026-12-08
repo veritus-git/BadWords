@@ -1,10 +1,13 @@
----
-title: Troubleshooting & Support
-nav_title: 12. Troubleshooting & Support
-slug: troubleshooting
-keywords: troubleshooting bug support reddit buy me a coffee contact email issues cuda cublas bridge crash
-order: 12
----
+<!--
+doc-meta:
+  title: Troubleshooting & Support
+  nav_title: 12. Troubleshooting & Support
+  slug: troubleshooting
+  keywords: troubleshooting bug support reddit buy me a coffee contact email issues cuda cublas bridge crash
+  order: 12
+-->
+
+# 12. Troubleshooting & Support
 
 Quick fixes for the most common setup and editing issues:
 

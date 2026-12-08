@@ -85,22 +85,36 @@ def file_hash_token(path: Path, length: int = 10, fallback: str = "20261208") ->
     return digest[:length]
 
 
+_HTML_META_RE = re.compile(
+    r"^\s*<!--\s*\n?\s*doc-meta:\s*\n(.*?)-->\s*",
+    re.S,
+)
+
+
 def parse_frontmatter(raw_text: str, filename: str) -> Tuple[Dict[str, str], str]:
-    """Parses leading YAML frontmatter block (`--- ... ---`) and returns (meta, body)."""
-    lines = raw_text.splitlines(keepends=True)
-    if not lines or lines[0].strip() != "---":
-        raise ValueError(f"{filename} is missing leading YAML frontmatter '---'")
+    """
+    Parses leading metadata from either a GitHub-invisible HTML comment block
+    (`<!--\\ndoc-meta:\\n...\\n-->`) or YAML frontmatter (`--- ... ---`), and returns (meta, body).
+    """
+    m_html = _HTML_META_RE.match(raw_text)
+    if m_html:
+        fm_text = m_html.group(1)
+        body_text = raw_text[m_html.end() :].lstrip("\r\n")
+    else:
+        lines = raw_text.splitlines(keepends=True)
+        if not lines or lines[0].strip() != "---":
+            raise ValueError(f"{filename} is missing leading doc-meta comment or YAML frontmatter")
 
-    end_idx = None
-    for idx in range(1, len(lines)):
-        if lines[idx].strip() == "---":
-            end_idx = idx
-            break
-    if end_idx is None:
-        raise ValueError(f"{filename} has unclosed YAML frontmatter")
+        end_idx = None
+        for idx in range(1, len(lines)):
+            if lines[idx].strip() == "---":
+                end_idx = idx
+                break
+        if end_idx is None:
+            raise ValueError(f"{filename} has unclosed YAML frontmatter")
 
-    fm_text = "".join(lines[1:end_idx])
-    body_text = "".join(lines[end_idx + 1 :]).lstrip("\r\n")
+        fm_text = "".join(lines[1:end_idx])
+        body_text = "".join(lines[end_idx + 1 :]).lstrip("\r\n")
 
     meta: Dict[str, str] = {}
     try:
@@ -166,14 +180,36 @@ def load_chapters(guide_dir: Path) -> List[DocChapter]:
     return chapters
 
 
+def _load_img_manifest(out_img_dir: Path) -> Dict[str, Dict[str, object]]:
+    mf_path = out_img_dir / "manifest.json"
+    if mf_path.is_file():
+        try:
+            data = json.loads(mf_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+    return {}
+
+
+def _save_img_manifest(out_img_dir: Path, manifest: Dict[str, Dict[str, object]]) -> None:
+    out_img_dir.mkdir(parents=True, exist_ok=True)
+    mf_path = out_img_dir / "manifest.json"
+    serialized = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+    if not mf_path.is_file() or mf_path.read_text(encoding="utf-8") != serialized:
+        mf_path.write_text(serialized, encoding="utf-8")
+
+
 def _convert_image_to_webp(
     src_path: Path,
     out_img_dir: Path,
     used_names: Dict[Path, str],
+    manifest: Optional[Dict[str, Dict[str, object]]] = None,
 ) -> Tuple[str, int, int, str]:
     """
     Converts a source image to crisp lossless WebP in out_img_dir and returns
-    (webp_filename, width, height, sha8_token). Deterministic for identical bytes.
+    (webp_filename, width, height, sha8_token). Skips re-encoding if src_sha256
+    matches manifest.json so CI runners with different libwebp builds stay clean.
     """
     resolved = src_path.resolve()
     if resolved not in used_names:
@@ -188,12 +224,24 @@ def _convert_image_to_webp(
     webp_name = used_names[resolved]
     out_img_dir.mkdir(parents=True, exist_ok=True)
     dest_path = out_img_dir / webp_name
+    src_sha256 = hashlib.sha256(resolved.read_bytes()).hexdigest()
+
+    entry = (manifest or {}).get(webp_name) if manifest is not None else None
+    if (
+        dest_path.is_file()
+        and isinstance(entry, dict)
+        and entry.get("src_sha256") == src_sha256
+        and isinstance(entry.get("width"), int)
+        and isinstance(entry.get("height"), int)
+    ):
+        existing_bytes = dest_path.read_bytes()
+        token = hashlib.sha256(existing_bytes).hexdigest()[:8]
+        return webp_name, int(entry["width"]), int(entry["height"]), token
 
     with Image.open(resolved) as im:
         width, height = im.size
         has_alpha = im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info)
         target_im = im.convert("RGBA" if has_alpha else "RGB")
-        # Save deterministically to temp bytes and only rewrite if content differs
         from io import BytesIO
 
         buf = BytesIO()
@@ -202,6 +250,13 @@ def _convert_image_to_webp(
 
     if not dest_path.is_file() or dest_path.read_bytes() != new_bytes:
         dest_path.write_bytes(new_bytes)
+
+    if manifest is not None:
+        manifest[webp_name] = {
+            "src_sha256": src_sha256,
+            "width": width,
+            "height": height,
+        }
 
     token = hashlib.sha256(new_bytes).hexdigest()[:8]
     return webp_name, width, height, token
@@ -213,9 +268,18 @@ def _transform_chapter_html(
     slug_map: Dict[str, str],
     out_img_dir: Path,
     used_images: Dict[Path, str],
+    img_manifest: Optional[Dict[str, Dict[str, object]]] = None,
     img_url_prefix: str = "/assets/img/docs",
 ) -> str:
     soup = BeautifulSoup(raw_html, "html.parser")
+
+    # 0. Drop leading <h1> from chapter body if present (section wrapper emits <h2>{nav_title}</h2>)
+    for child in list(soup.contents):
+        if isinstance(child, NavigableString) and not str(child).strip():
+            continue
+        if isinstance(child, Tag) and child.name == "h1":
+            child.decompose()
+        break
 
     # 1. Blockquotes -> .docs-callout (strip GitHub [!NOTE]/[!TIP]/... tags)
     for bq in list(soup.find_all("blockquote")):
@@ -305,7 +369,9 @@ def _transform_chapter_html(
                 raise FileNotFoundError(
                     f"Image referenced in {chapter.filename} does not exist: {src} ({src_file})"
                 )
-            webp_name, w_val, h_val, tok = _convert_image_to_webp(src_file, out_img_dir, used_images)
+            webp_name, w_val, h_val, tok = _convert_image_to_webp(
+                src_file, out_img_dir, used_images, img_manifest
+            )
             img_url = f"{img_url_prefix}/{webp_name}?v={tok}"
 
         # Keep native crispness for smaller dialogs/crops (<1000px) so CSS never upscales them
@@ -391,6 +457,7 @@ def build_docs_html(
     chapters = load_chapters(guide_dir)
     slug_map = {ch.filename: ch.slug for ch in chapters}
     used_images: Dict[Path, str] = {}
+    img_manifest = _load_img_manifest(out_img_dir)
 
     md_converter = markdown.Markdown(
         extensions=["tables", "fenced_code", "sane_lists"],
@@ -409,6 +476,7 @@ def build_docs_html(
             slug_map,
             out_img_dir,
             used_images,
+            img_manifest,
         )
         active_cls = ' class="is-active"' if idx == 0 else ""
         nav_links_html.append(
@@ -421,11 +489,15 @@ def build_docs_html(
             f'            </section>'
         )
 
+    active_webp = set(used_images.values())
     if clean_orphans and out_img_dir.is_dir():
-        active_webp = set(used_images.values())
         for existing in list(out_img_dir.iterdir()):
             if existing.is_file() and existing.suffix.lower() == ".webp" and existing.name not in active_webp:
                 existing.unlink()
+    if clean_orphans:
+        img_manifest = {k: v for k, v in img_manifest.items() if k in active_webp}
+    if active_webp or (out_img_dir / "manifest.json").is_file():
+        _save_img_manifest(out_img_dir, img_manifest)
 
     css_token = bump_cache or file_hash_token(STYLES_CSS, 10, "20261208")
     js_token = bump_cache or file_hash_token(MAIN_JS, 10, "20261208")

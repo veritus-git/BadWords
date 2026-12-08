@@ -1,10 +1,13 @@
----
-title: Transcript Editor & Color Marking
-nav_title: 6. Transcript Editor & Color Marking
-slug: transcript-editor
-keywords: editor colors red blue green eraser marquee brush text select inaudible search ctrl+f custom markers inline edit context menu
-order: 6
----
+<!--
+doc-meta:
+  title: Transcript Editor & Color Marking
+  nav_title: 6. Transcript Editor & Color Marking
+  slug: transcript-editor
+  keywords: editor colors red blue green eraser marquee brush text select inaudible search ctrl+f custom markers inline edit context menu
+  order: 6
+-->
+
+# 6. Transcript Editor & Color Marking
 
 Words appear in the central transcript canvas bound to frame-accurate timestamps, with live strikethrough previews on any words scheduled to be cut.
 

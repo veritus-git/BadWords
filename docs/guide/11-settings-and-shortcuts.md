@@ -1,10 +1,13 @@
----
-title: Settings & Keyboard Shortcuts
-nav_title: 11. Settings & Keyboard Shortcuts
-slug: settings-reference
-keywords: settings scaling 75% 200% dpi shortcuts custom markers language export import reset audio output
-order: 11
----
+<!--
+doc-meta:
+  title: Settings & Keyboard Shortcuts
+  nav_title: 11. Settings & Keyboard Shortcuts
+  slug: settings-reference
+  keywords: settings scaling 75% 200% dpi shortcuts custom markers language export import reset audio output
+  order: 11
+-->
+
+# 11. Settings & Keyboard Shortcuts
 
 Click the gear icon or press <kbd>Escape</kbd> to open the 9-tab Settings window, complete with live debounced search and **Basic** / **Advanced** view modes.
 

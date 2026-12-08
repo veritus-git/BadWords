@@ -1,10 +1,13 @@
----
-title: Welcome Screen & Standalone Files
-nav_title: 4. Welcome Screen & Standalone Files
-slug: welcome-workspaces
-keywords: welcome screen standalone file drop zone queue fast silence bws import
-order: 4
----
+<!--
+doc-meta:
+  title: Welcome Screen & Standalone Files
+  nav_title: 4. Welcome Screen & Standalone Files
+  slug: welcome-workspaces
+  keywords: welcome screen standalone file drop zone queue fast silence bws import
+  order: 4
+-->
+
+# 4. Welcome Screen & Standalone Files
 
 When BadWords opens, the Welcome Screen gives you two top workspace tabs and two source modes:
 
