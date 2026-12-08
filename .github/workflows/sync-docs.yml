@@ -1,0 +1,52 @@
+name: Sync Website Docs
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "docs/guide/**"
+      - "scripts/build_website_docs.py"
+      - ".github/workflows/sync-docs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-docs-main
+  cancel-in-progress: false
+
+jobs:
+  sync-docs:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install docs builder dependencies
+        run: python3 -m pip install --no-cache-dir markdown pyyaml pillow beautifulsoup4
+
+      - name: Build website/docs/index.html and WebP docs images
+        run: python3 scripts/build_website_docs.py
+
+      - name: Commit and push updated website docs
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add website/docs/index.html website/assets/img/docs/
+          if ! git diff --cached --quiet; then
+            git commit -m "docs: auto-sync website/docs from docs/guide"
+            git push origin main
+          else
+            echo "Website docs already up to date."
+          fi
