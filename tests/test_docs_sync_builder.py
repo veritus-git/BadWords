@@ -230,6 +230,57 @@ class TestDocsSyncBuilder(unittest.TestCase):
         self.assertIn("scripts/build_website_docs.py", wf)
         self.assertIn("website/docs/index.html", wf)
 
+    def test_check_flag_is_strictly_read_only(self):
+        import subprocess
+
+        tmp = Path(tempfile.mkdtemp(prefix="bw_docs_check_"))
+        try:
+            gdir = tmp / "guide"
+            gdir.mkdir(parents=True)
+            img_src = tmp / "shot.png"
+            Image.new("RGB", (320, 180), (22, 156, 86)).save(img_src)
+            (gdir / "01-start.md").write_text(
+                "<!--\ndoc-meta:\n  title: Start\n  nav_title: 1. Start\n  slug: start\n  keywords: start\n  order: 1\n-->\n\n"
+                "# 1. Start\n\nHello.\n\n![Shot](../shot.png)\n",
+                encoding="utf-8",
+            )
+            out_html = tmp / "website" / "docs" / "index.html"
+            out_img = tmp / "website" / "assets" / "img" / "docs"
+            out_html.parent.mkdir(parents=True)
+            stale_html = "<html>stale</html>"
+            out_html.write_text(stale_html, encoding="utf-8")
+
+            cmd = [
+                sys.executable,
+                str(SCRIPTS_DIR / "build_website_docs.py"),
+                "--guide-dir", str(gdir),
+                "--out", str(out_html),
+                "--img-dir", str(out_img),
+                "--version", "4.2.2",
+                "--bump-cache", "testtok",
+                "--check",
+            ]
+            p_stale = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            self.assertEqual(p_stale.returncode, 1)
+            # Must NOT mutate out_html or create out_img on disk in --check mode
+            self.assertEqual(out_html.read_text(encoding="utf-8"), stale_html)
+            self.assertFalse(out_img.exists())
+
+            # Real build writes HTML + WebP, after which --check must pass cleanly
+            p_build = subprocess.run(cmd[:-1], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            self.assertEqual(p_build.returncode, 0, p_build.stderr)
+            p_ok = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            self.assertEqual(p_ok.returncode, 0, p_ok.stderr)
+
+            # Adding an orphan WebP must fail --check without deleting the orphan
+            orphan = out_img / "orphan.webp"
+            orphan.write_bytes(b"orphan")
+            p_orphan = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            self.assertEqual(p_orphan.returncode, 1)
+            self.assertTrue(orphan.is_file())
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()

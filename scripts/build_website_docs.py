@@ -205,11 +205,15 @@ def _convert_image_to_webp(
     out_img_dir: Path,
     used_names: Dict[Path, str],
     manifest: Optional[Dict[str, Dict[str, object]]] = None,
+    *,
+    dry_run: bool = False,
+    dirty_images: Optional[List[str]] = None,
 ) -> Tuple[str, int, int, str]:
     """
     Converts a source image to crisp lossless WebP in out_img_dir and returns
     (webp_filename, width, height, sha8_token). Skips re-encoding if src_sha256
     matches manifest.json so CI runners with different libwebp builds stay clean.
+    When dry_run=True, never writes to disk and records out-of-sync images in dirty_images.
     """
     resolved = src_path.resolve()
     if resolved not in used_names:
@@ -222,7 +226,8 @@ def _convert_image_to_webp(
         used_names[resolved] = cand
 
     webp_name = used_names[resolved]
-    out_img_dir.mkdir(parents=True, exist_ok=True)
+    if not dry_run:
+        out_img_dir.mkdir(parents=True, exist_ok=True)
     dest_path = out_img_dir / webp_name
     src_sha256 = hashlib.sha256(resolved.read_bytes()).hexdigest()
 
@@ -249,9 +254,13 @@ def _convert_image_to_webp(
         new_bytes = buf.getvalue()
 
     if not dest_path.is_file() or dest_path.read_bytes() != new_bytes:
-        dest_path.write_bytes(new_bytes)
+        if dry_run:
+            if dirty_images is not None:
+                dirty_images.append(webp_name)
+        else:
+            dest_path.write_bytes(new_bytes)
 
-    if manifest is not None:
+    if manifest is not None and not dry_run:
         manifest[webp_name] = {
             "src_sha256": src_sha256,
             "width": width,
@@ -270,6 +279,9 @@ def _transform_chapter_html(
     used_images: Dict[Path, str],
     img_manifest: Optional[Dict[str, Dict[str, object]]] = None,
     img_url_prefix: str = "/assets/img/docs",
+    *,
+    dry_run: bool = False,
+    dirty_images: Optional[List[str]] = None,
 ) -> str:
     soup = BeautifulSoup(raw_html, "html.parser")
 
@@ -370,7 +382,12 @@ def _transform_chapter_html(
                     f"Image referenced in {chapter.filename} does not exist: {src} ({src_file})"
                 )
             webp_name, w_val, h_val, tok = _convert_image_to_webp(
-                src_file, out_img_dir, used_images, img_manifest
+                src_file,
+                out_img_dir,
+                used_images,
+                img_manifest,
+                dry_run=dry_run,
+                dirty_images=dirty_images,
             )
             img_url = f"{img_url_prefix}/{webp_name}?v={tok}"
 
@@ -459,11 +476,13 @@ def build_docs_html(
     bump_cache: str = "",
     version_override: str = "",
     clean_orphans: bool = True,
+    dry_run: bool = False,
 ) -> Dict[str, object]:
     version = (version_override or read_app_version()).lstrip("vV").strip()
     chapters = load_chapters(guide_dir)
     slug_map = {ch.filename: ch.slug for ch in chapters}
     used_images: Dict[Path, str] = {}
+    dirty_images: List[str] = []
     img_manifest = _load_img_manifest(out_img_dir)
 
     md_converter = markdown.Markdown(
@@ -484,6 +503,8 @@ def build_docs_html(
             out_img_dir,
             used_images,
             img_manifest,
+            dry_run=dry_run,
+            dirty_images=dirty_images,
         )
         active_cls = ' class="is-active"' if idx == 0 else ""
         nav_links_html.append(
@@ -500,11 +521,15 @@ def build_docs_html(
     if clean_orphans and out_img_dir.is_dir():
         for existing in list(out_img_dir.iterdir()):
             if existing.is_file() and existing.suffix.lower() == ".webp" and existing.name not in active_webp:
-                existing.unlink()
-    if clean_orphans:
-        img_manifest = {k: v for k, v in img_manifest.items() if k in active_webp}
-    if active_webp or (out_img_dir / "manifest.json").is_file():
-        _save_img_manifest(out_img_dir, img_manifest)
+                if dry_run:
+                    dirty_images.append(existing.name)
+                else:
+                    existing.unlink()
+    if not dry_run:
+        if clean_orphans:
+            img_manifest = {k: v for k, v in img_manifest.items() if k in active_webp}
+        if active_webp or (out_img_dir / "manifest.json").is_file():
+            _save_img_manifest(out_img_dir, img_manifest)
 
     css_token = bump_cache or file_hash_token(STYLES_CSS, 10, "20261208")
     js_token = bump_cache or file_hash_token(MAIN_JS, 10, "20261208")
@@ -700,15 +725,19 @@ def build_docs_html(
     full_html = sanitize_ascii_dashes(full_html)
     assert_no_long_dashes(full_html, str(out_html))
 
-    out_html.parent.mkdir(parents=True, exist_ok=True)
-    if not out_html.is_file() or out_html.read_text(encoding="utf-8") != full_html:
-        out_html.write_text(full_html, encoding="utf-8")
+    if not dry_run:
+        out_html.parent.mkdir(parents=True, exist_ok=True)
+        if not out_html.is_file() or out_html.read_text(encoding="utf-8") != full_html:
+            out_html.write_text(full_html, encoding="utf-8")
 
     return {
         "version": version,
         "sections": len(chapters),
         "images": len(used_images),
         "out_html": str(out_html),
+        "html": full_html,
+        "images_out_of_sync": bool(dirty_images),
+        "dirty_images": dirty_images,
     }
 
 
@@ -735,10 +764,10 @@ def main() -> int:
             out_img_dir=args.img_dir,
             bump_cache=args.bump_cache,
             version_override=args.version,
+            dry_run=True,
         )
-        after = args.out.read_text(encoding="utf-8")
-        if before != after:
-            print("Docs HTML was out of sync and has been updated.", file=sys.stderr)
+        if before != res["html"] or res["images_out_of_sync"]:
+            print("Docs HTML/images are out of sync (run without --check to update).", file=sys.stderr)
             return 1
         print(f"Docs OK ({res['sections']} sections, {res['images']} images)")
         return 0

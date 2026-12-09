@@ -16,6 +16,7 @@ Structured, AI-readable archive of completed multi-session implementation plans 
 | 2026-12-01..02 | ASR v2 & `4.2.0` Stabilization (`S0`-`S8`) | `4.2.0` | `docs/STABILIZATION_420_PLAN.md` |
 | 2026-12-02 | Pre-`4.2.0` Critical Hotfixes (`H1`-`H3` + Critical Cut) | `4.2.0` | `docs/PRE_RELEASE_420_HOTFIX_INTAKE.md`, `docs/PRE_RELEASE_420_HOTFIX_PLAN.md` |
 | 2026-12-06..07 | `4.2.1` Rollout (`E1`-`E5`), Backlog Closure & `4.2.2` Patch | `4.2.1`, `4.2.2` | `docs/BACKLOG_421.md`, `docs/RELEASE_421_PLAN.md` |
+| 2026-12-08..09 | Workflow Skills, `4.2.3` UX/Proxy Fixes, UI Generator, Docs & Website Redesign (Sessions 1-8) | `4.2.3` (staged locally) | `docs/PLAN_WDROZENIA_423_UX_DOCS_WEB.md` |
 
 ---
 
@@ -71,3 +72,24 @@ Structured, AI-readable archive of completed multi-session implementation plans 
   - `ROADMAP_CEMENTING.md` **Point 5**: FFmpeg discovery, audio extraction, loudness normalization, silence detection & speech islands.
   - `ROADMAP_CEMENTING.md` **Point 21**: Unified Rust updater replacing legacy `setupfiles/updater.py`.
   - **Architecture Modularization (`4.3+`)**: Gradual decomposition of large files (`main_window.py`, `settings_dialog.py`, `setup.py`, `resolve_handler.py`).
+
+---
+
+## 2026-12-08..09 - Workflow Skills, `4.2.3` UX/Proxy Fixes, UI Generator, Docs & Website Redesign (Sessions 1-8)
+
+- **Retired File:** `docs/PLAN_WDROZENIA_423_UX_DOCS_WEB.md`
+- **Outcome:** All 8 sessions (`#027`, `#023`, `#022`, `#021`, `#026`, `#024`) plus Windows Resolve crash `#031` implemented, visually verified, and passing (`343/343` Python tests, `41/41` Cargo tests, 11 locales at `735` keys, 12 `website/` pages audited, zero open crash reports in `raport/open/`, all 6 notes closed as `"done"`). Held locally on `main` awaiting PO green light to bump/push/tag/publish `4.2.3` (PO-approved copy staged in `.dev_workspace/release_review_decision.json` and `devlogs/2026-12-09_v4-2-3-release/`).
+- **Key PO Decisions Preserved:**
+  - **Two-tier planning & rules (`#027`)**: Keep always-on `.agents/rules/*.md` `< 4,000` chars; move operational procedures into skills (`implementation-planning`, `ui-visual-qa`, `vm-verification`, `release-and-website`); archive temporary Polish plans into this file upon verification.
+  - **Release notes style (`#022`)**: Keep `4.2.0`-`4.2.2` notes intact in their git tags (rendered cleanly by the new dark Markdown renderer); use concise human-friendly English Markdown from `4.2.3` onward.
+  - **Mockup assets (`#021`)**: Default to `.dev_workspace/mockup_assets/demo.bws` (real `.ogg` project with script, markers, and `.ogg -> .wav` export banner); keep `demo_frame.png.placeholder` untouched with a 16:9 dark-studio fallback frame; provide `raw` (clean) and `reddit` (alpha + rounded corners + soft outer shadow) output modes.
+  - **Docs & installer options (`#026`)**: Keep terminal install commands in `README.md` (GitHub) and `/download` only; keep all 5 installer options (`[1]`-`[5]`) + hidden Developer `D` branch selector tip in the synced user guide (`docs/guide/` -> `website/docs/index.html`).
+  - **Website hosting & release gate (`#024`)**: Frog VPS polls GitHub `main` `website/` every 15 minutes via `/usr/local/bin/badwords-website-sync.sh`; every release passes through the reusable `localhost` pre-release review dashboard before pushing/tagging; prereleases (`-beta`/`-rc`) are hard-blocked from syncing the production site.
+- **Delivered Scope (Sessions 1-8 + Final Verification):**
+  - **Session 1 (`#027`)**: Added 4 workflow skills, trimmed rules (`3748`/`3557` chars), retired 5 old `4.2.0`/`4.2.1` plans into this archive.
+  - **Session 2 (`#023` + `#022`)**: Fixed File Mode single-video proxy auto-start (`main_window.py`, `audio_preview.py`), fixed `gui.i18n` -> `gui.utils` import bug in `video_preview.py` (`Cancel` -> `Anuluj`), built custom dark Markdown release-notes renderer, tag-fetched intermediate `release_notes.json` history, `< vX.Y.Z >` switcher, and `#2fd072` GitHub link (`update_dialog.py`, `utils.py`); added `stdin=subprocess.DEVNULL` to `run_tests.py`.
+  - **Session 3 (`#021`)**: Built universal `scripts/capture_ui.py` (with `.agents/skills/reddit-devlog/scripts/capture_ui.py` wrapper) supporting `--list`, `--inspect`, real `.bws` loading, arbitrary resolutions/scales/views/elements/crops, and `raw`/`reddit` modes; added `stdin=DEVNULL` + `-nostdin` hardening in `src/engine/waveform.py`.
+  - **Sessions 4-5 (`#026`)**: Refreshed `README.md`, authored 12-chapter English `docs/guide/` + `docs/technical/` + redirected `docs/USER_GUIDE.md`, built deterministic `scripts/build_website_docs.py` + `.github/workflows/sync-docs.yml` compiling `website/docs/index.html` + 21 WebP images with preserved dark theme, live search, and lightbox.
+  - **Session 6 (`#024` Part 1)**: Built permanent pure-stdlib `localhost` pre-release dashboard (`scripts/release_dashboard.py`, `scripts/release_dashboard/`, `scripts/capture_website_sections.py`) with multi-channel inline editing, live formatted preview, `Before`/`After` slider + Side-by-Side view, embedded `/preview/` site server, and 3 explicit decision actions.
+  - **Sessions 7-8 (`#024` Part 2 + `#031`)**: Audited & redesigned all 12 `website/` pages (added `#whats-new` with `data-bw-*` markers, fixed `privacy/index.html`, populated `site.webmanifest`, updated all 2K RAW -> lossless WebP graphics, built interactive HTML/CSS/JS `Core Modules` rough-cut simulator on `demo.bws` data, fixed `robots.txt` `/dl/`+`/raw/` SEO, upgraded `scripts/sync_website_release.py` + `.github/workflows/sync-website.yml`), fixed `#031` (`PreferencesMixin.txt()` optional `default` in `src/engine/preferences.py`), and completed two PO dashboard reviews for `4.2.3`.
+  - **Final Verification Auto-Fixes**: Replaced stray em-dash on `CHANGELOG.md` line 98 with ASCII `-`, and made `scripts/build_website_docs.py --check` strictly read-only (`dry_run=True`, zero mutations to HTML/WebP/manifest on disk) with regression coverage in `tests/test_docs_sync_builder.py`.

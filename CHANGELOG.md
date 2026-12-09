@@ -95,7 +95,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [4.0.0] - 2026-11-06
 ### Added
-- **Standalone Rough Cut Workstation**: Complete independence from DaVinci Resolve — open video or audio files directly from disk with a multi-file queue and drop zone.
+- **Standalone Rough Cut Workstation**: Complete independence from DaVinci Resolve - open video or audio files directly from disk with a multi-file queue and drop zone.
 - **Multi-Format Timeline Export**: Direct sequence export into Final Cut Pro 7 XML (`.xml`), Final Cut Pro XML (`.fcpxml`), OpenTimelineIO (`.otio`), and CMX 3600 EDL (`.edl`).
 - **Background Video Preview Proxies**: Lightweight 360p video proxy generation in background for ultra-smooth scrub and playback of heavy 4K/8K media.
 - **Marquee Box Selection**: Desktop-style click-and-drag rectangular text selection in the transcript canvas to highlight and mark dialogue in bulk.
