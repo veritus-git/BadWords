@@ -34,7 +34,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="preload" as="image" href="/assets/img/hero-workspace.webp?v=20261209b" fetchpriority="high" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/assets/css/styles.css?v=20261209d" />
+  <link rel="stylesheet" href="/assets/css/styles.css?v=20261209e" />
 
   <script type="application/ld+json">
   {
@@ -373,161 +373,313 @@
       </div>
     </section>
 
-    <section id="workflow" class="section section-alt">
-      <div class="container">
-        <div style="max-width: 44rem;">
-          <p class="eyebrow">Workflow</p>
-          <h2 class="h2-section">Four steps from raw footage to a clean timeline</h2>
-        </div>
-
-        <div class="workflow-grid mt-10">
-          <article class="workflow-step">
-            <span class="workflow-num">01</span>
-            <h3 class="h3-card mt-3" style="font-size:1.02rem;">Select &amp; Transcribe</h3>
-            <p class="mt-2 text-sm text-muted">
-              Connect directly to DaVinci Resolve or drop video/audio files directly into BadWords. Pick your dialogue tracks, language, and AI model.
-            </p>
-          </article>
-
-          <article class="workflow-step">
-            <span class="workflow-num">02</span>
-            <h3 class="h3-card mt-3" style="font-size:1.02rem;">Edit Text &amp; Waveform</h3>
-            <p class="mt-2 text-sm text-muted">
-              Mark words with keys 1-4 (<span class="text-rose">Red</span>, <span class="text-sky">Blue</span>, <span class="text-emerald">Green</span>, Eraser), fix typos inline, and drag cut edges or lock words on the waveform.
-            </p>
-          </article>
-
-          <article class="workflow-step">
-            <span class="workflow-num">03</span>
-            <h3 class="h3-card mt-3" style="font-size:1.02rem;">Compare or Auto-Analyze</h3>
-            <p class="mt-2 text-sm text-muted">
-              Import a .txt, .docx, or .pdf script to spot off-script lines, or run Analyze (Standalone) to flag stutters and repeated takes automatically.
-            </p>
-          </article>
-
-          <article class="workflow-step">
-            <span class="workflow-num">04</span>
-            <h3 class="h3-card mt-3" style="font-size:1.02rem;">Assemble or Export</h3>
-            <p class="mt-2 text-sm text-muted">
-              Build a fresh linked Resolve timeline with color markers, or export FCP7 XML, FCPXML, OTIO, or EDL for Premiere Pro or Final Cut Pro.
-            </p>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <section id="features" class="section section-features">
+    <section id="features" class="section section-alt section-features">
       <div class="container">
         <div class="flex flex-wrap items-center justify-between gap-4">
-          <div style="max-width:42rem;">
-            <p class="eyebrow">Core Modules</p>
-            <h2 class="h2-section">Built for real editing sessions</h2>
+          <div style="max-width:44rem;">
+            <p class="eyebrow">How It Works</p>
+            <h2 class="h2-section">Four steps from raw footage to a clean timeline</h2>
             <p class="sublead">
-              Click any module below to see how it speeds up rough cuts, or <a href="/features" class="text-emerald font-semibold">browse the full feature gallery</a>.
+              Watch how BadWords turns messy dialogue into a frame-accurate rough cut completely offline, or <a href="/features" class="text-emerald font-semibold">browse real app screens</a>.
             </p>
           </div>
           <a href="/features" class="btn btn-sm btn-secondary">All Features &amp; Screens</a>
         </div>
 
-        <div class="grid grid-12 feature-tour-grid mt-10">
-          <div class="feature-tab-list col-span-4" role="tablist" aria-label="BadWords features">
-            <button type="button" role="tab" aria-selected="true" data-feature-tab="verbatim" class="feature-tab is-active">
-              <div class="feature-tab-num">01</div>
-              <div class="feature-tab-title">True Verbatim Transcription</div>
-              <div class="feature-tab-sub">Catches every stutter, "um", and false start word-for-word.</div>
-            </button>
-            <button type="button" role="tab" aria-selected="false" data-feature-tab="script" class="feature-tab">
-              <div class="feature-tab-num">02</div>
-              <div class="feature-tab-title">Smart Script Comparison</div>
-              <div class="feature-tab-sub">Matches your recording against your script to highlight deviations.</div>
-            </button>
-            <button type="button" role="tab" aria-selected="false" data-feature-tab="silence" class="feature-tab">
-              <div class="feature-tab-num">03</div>
-              <div class="feature-tab-title">Instant Silence &amp; Smooth Waveform</div>
-              <div class="feature-tab-sub">Real-time silence sliders, draggable word edges, and cut padlocks.</div>
-            </button>
-            <button type="button" role="tab" aria-selected="false" data-feature-tab="editor" class="feature-tab">
-              <div class="feature-tab-num">04</div>
-              <div class="feature-tab-title">Standalone Mode &amp; Multi-NLE</div>
-              <div class="feature-tab-sub">Drop local video/audio files and export XML, FCPXML, OTIO, EDL.</div>
-            </button>
-            <button type="button" role="tab" aria-selected="false" data-feature-tab="assembly" class="feature-tab">
-              <div class="feature-tab-num">05</div>
-              <div class="feature-tab-title">Assembly Rules &amp; DaVinci Resolve</div>
-              <div class="feature-tab-sub">Per-color cut or marker rules, Lua/Python Bridge, and .drt support.</div>
+        <div id="wfDemo" class="wf-shell mt-10" data-stage="0">
+          <div class="wf-topbar">
+            <div class="wf-steps" role="tablist" aria-label="BadWords workflow stages">
+              <button type="button" role="tab" aria-selected="true" data-wf-step="0" class="wf-step is-active">
+                <span class="wf-step-head">
+                  <span class="wf-step-num">01</span>
+                  <span class="wf-step-title">Import</span>
+                </span>
+                <span class="wf-step-sub">Resolve timeline or local files</span>
+                <span class="wf-step-track" aria-hidden="true"><span class="wf-step-fill"></span></span>
+              </button>
+
+              <button type="button" role="tab" aria-selected="false" data-wf-step="1" class="wf-step">
+                <span class="wf-step-head">
+                  <span class="wf-step-num">02</span>
+                  <span class="wf-step-title">Analyze</span>
+                </span>
+                <span class="wf-step-sub">Local AI &amp; verbatim detection</span>
+                <span class="wf-step-track" aria-hidden="true"><span class="wf-step-fill"></span></span>
+              </button>
+
+              <button type="button" role="tab" aria-selected="false" data-wf-step="2" class="wf-step">
+                <span class="wf-step-head">
+                  <span class="wf-step-num">03</span>
+                  <span class="wf-step-title">Edit</span>
+                </span>
+                <span class="wf-step-sub">Cut words, retakes &amp; silence</span>
+                <span class="wf-step-track" aria-hidden="true"><span class="wf-step-fill"></span></span>
+              </button>
+
+              <button type="button" role="tab" aria-selected="false" data-wf-step="3" class="wf-step">
+                <span class="wf-step-head">
+                  <span class="wf-step-num">04</span>
+                  <span class="wf-step-title">Export</span>
+                </span>
+                <span class="wf-step-sub">Resolve, XML, FCPXML, EDL</span>
+                <span class="wf-step-track" aria-hidden="true"><span class="wf-step-fill"></span></span>
+              </button>
+            </div>
+
+            <button type="button" id="wfPlayToggle" class="wf-ctrl-btn" aria-label="Pause workflow animation" aria-pressed="false" title="Pause / Resume">
+              <svg id="wfIconPause" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+              <svg id="wfIconPlay" class="hidden" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.14v14l11-7-11-7z"/></svg>
+              <span id="wfPlayLabel">Pause</span>
             </button>
           </div>
 
-          <div class="card feature-stage-card col-span-8">
-            <div class="feature-spec-head">
-              <h3 id="featureTitle" class="h3-card" style="font-size:1.18rem;">True Verbatim Transcription</h3>
-              <span id="featureBadge" class="feature-spec-pill">CUDA, Vulkan, MLX &amp; CPU</span>
+          <div class="wf-stage" aria-live="polite">
+            <!-- STAGE 01: IMPORT (DaVinci Resolve OR Local Media -> BadWords) -->
+            <div class="wf-scene is-active" data-wf-scene="0">
+              <div class="wf-import-grid">
+                <div class="wf-source-stack">
+                  <div class="wf-node wf-src-resolve">
+                    <div class="wf-node-head">
+                      <span class="wf-node-icon" aria-hidden="true">
+                        <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path stroke-linecap="round" d="M7 10h6M7 14h10"/></svg>
+                      </span>
+                      <div>
+                        <div class="wf-node-title">DaVinci Resolve</div>
+                        <div class="wf-node-sub">Active timeline via Bridge or Studio</div>
+                      </div>
+                      <span class="wf-dot-live" aria-hidden="true"></span>
+                    </div>
+                    <div class="wf-mini-track" aria-hidden="true">
+                      <span class="wf-mt-v" style="width:36%;">V1</span>
+                      <span class="wf-mt-v" style="width:42%;">V1</span>
+                      <span class="wf-mt-v" style="width:22%;"></span>
+                    </div>
+                    <div class="wf-mini-track" aria-hidden="true">
+                      <span class="wf-mt-a" style="width:62%;">A1 Dialogue - 23.976 fps</span>
+                      <span class="wf-mt-a" style="width:38%;"></span>
+                    </div>
+                  </div>
+
+                  <div class="wf-or-divider" aria-hidden="true"><span>OR</span></div>
+
+                  <div class="wf-node wf-src-file">
+                    <div class="wf-node-head">
+                      <span class="wf-node-icon" aria-hidden="true">
+                        <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 16V4m0 0l-4 4m4-4l4 4M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+                      </span>
+                      <div>
+                        <div class="wf-node-title">Local Video or Audio</div>
+                        <div class="wf-node-sub">Standalone mode - drop files directly</div>
+                      </div>
+                    </div>
+                    <div class="wf-file-chips">
+                      <span class="wf-chip">interview_camA.mov</span>
+                      <span class="wf-chip">.mp4</span>
+                      <span class="wf-chip">.wav</span>
+                      <span class="wf-chip">.ogg</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="wf-flow-svg-wrap" aria-hidden="true">
+                  <svg class="wf-flow-svg" viewBox="0 0 180 220" preserveAspectRatio="none">
+                    <path class="wf-pipe-base" d="M 4 56 C 72 56, 98 110, 176 110" />
+                    <path class="wf-pipe-base" d="M 4 164 C 72 164, 98 110, 176 110" />
+                    <path class="wf-pipe-pulse wf-pipe-top" d="M 4 56 C 72 56, 98 110, 176 110" />
+                    <path class="wf-pipe-pulse wf-pipe-bot" d="M 4 164 C 72 164, 98 110, 176 110" />
+                  </svg>
+                </div>
+
+                <div class="wf-hub-card">
+                  <div class="wf-hub-badge">BadWords Studio</div>
+                  <div class="wf-hub-title">Audio Ready Locally</div>
+                  <p class="wf-hub-sub">Extracts clean dialogue audio straight on your drive. No uploads, no waiting on cloud queues.</p>
+                  <div class="wf-meter">
+                    <div class="wf-meter-bar"></div>
+                  </div>
+                  <div class="wf-hub-meta">
+                    <span>48 kHz mono extract</span>
+                    <span class="text-emerald">0 KB uploaded</span>
+                  </div>
+                </div>
+              </div>
             </div>
 
-            <p id="featureSummary" class="feature-summary" style="font-size:0.9rem;">
-              Standard caption tools clean up speech and hide mistakes. BadWords keeps every stutter, false start, and filler word verbatim - click any word below to paint cuts or drag the silence slider on the real <code class="kbd">demo.bws</code> waveform.
+            <!-- STAGE 02: ANALYZE (Local AI Scan + Verbatim Speech Detection) -->
+            <div class="wf-scene" data-wf-scene="1">
+              <div class="wf-analyze-wrap">
+                <div class="wf-scene-meta">
+                  <span>LOCAL AI ENGINE - CUDA / VULKAN / MLX / CPU</span>
+                  <span class="wf-meta-pill">Verbatim alignment - 100% offline</span>
+                </div>
+
+                <div class="wf-transcript-preview">
+                  <div class="wf-t-row">
+                    <span class="wf-t-time">00:15</span>
+                    <p class="wf-t-text">
+                      <span class="wf-tok wf-tok-blue wf-d1">So, first, let's open... let's open the,</span>
+                      <span class="wf-tok wf-tok-red wf-d2">uh...</span>
+                      <span class="wf-tok wf-tok-blue wf-d2">project settings.</span>
+                      <span class="wf-tok wf-tok-dim wf-d3">(pause 2.4s)</span>
+                    </p>
+                  </div>
+                  <div class="wf-t-row">
+                    <span class="wf-t-time">00:27</span>
+                    <p class="wf-t-text">
+                      <span class="wf-tok wf-tok-red wf-d4">Wait, did I say that right? Let me redo that.</span>
+                      <span class="wf-tok wf-tok-dim wf-d5">(pause 1.8s)</span>
+                    </p>
+                  </div>
+                  <div class="wf-t-row">
+                    <span class="wf-t-time">00:32</span>
+                    <p class="wf-t-text">
+                      <span class="wf-tok wf-tok-clean wf-d6">First, let's open the project settings in DaVinci Resolve and check the export.</span>
+                    </p>
+                  </div>
+                </div>
+
+                <div class="wf-scan-box">
+                  <div class="wf-scan-beam" aria-hidden="true"></div>
+                  <div id="wfAnalyzeBars" class="wf-wave-bars" aria-hidden="true"></div>
+                </div>
+
+                <div class="wf-legend-row">
+                  <span><i class="wf-dot wf-dot-blue"></i>Retake detected</span>
+                  <span><i class="wf-dot wf-dot-red"></i>Stutter / filler</span>
+                  <span><i class="wf-dot wf-dot-dim"></i>Dead silence</span>
+                  <span><i class="wf-dot wf-dot-green"></i>Clean speech kept</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- STAGE 03: EDIT (Cross-Out + Silence Threshold + Ripple-Cut Collapse) -->
+            <div class="wf-scene" data-wf-scene="2">
+              <div class="wf-edit-wrap">
+                <div class="wf-edit-top">
+                  <div class="wf-edit-text-card">
+                    <div class="wf-mini-label">TEXT-DRIVEN CUTTING</div>
+                    <p class="wf-edit-line">
+                      <span class="wf-strike wf-strike-blue">So, first, let's open...</span>
+                      <span class="wf-strike wf-strike-red">Wait, let me redo that.</span>
+                      <span class="wf-keep-phrase">First, let's open the project settings in DaVinci Resolve.</span>
+                    </p>
+                  </div>
+                  <div class="wf-edit-meter-card">
+                    <div class="wf-mini-label">LIVE SILENCE THRESHOLD</div>
+                    <div class="wf-thresh-readout">
+                      <span id="wfThreshDb" class="text-emerald font-mono font-semibold">-42 dB</span>
+                      <span class="mono-meta">Instant preview</span>
+                    </div>
+                    <div class="wf-fake-slider" aria-hidden="true">
+                      <div class="wf-fake-slider-fill"></div>
+                      <div class="wf-fake-slider-knob"></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="wf-ripple-card">
+                  <div class="wf-ripple-head">
+                    <span class="wf-mini-label" style="margin:0;">RIPPLE-CUT TIMELINE PREVIEW</span>
+                    <div class="wf-duration-readout">
+                      <span class="wf-dur-before">18:40</span>
+                      <span class="wf-dur-arrow" aria-hidden="true">-&gt;</span>
+                      <span id="wfDurAfter" class="wf-dur-after">11:05</span>
+                      <span id="wfSavedTag" class="wf-saved-tag">-41% cut</span>
+                    </div>
+                  </div>
+
+                  <div class="wf-ripple-track" aria-hidden="true">
+                    <div class="wf-seg wf-seg-cut wf-seg-blue" style="--seg-grow: 17;"><span>Retake</span></div>
+                    <div class="wf-seg wf-seg-cut wf-seg-sil" style="--seg-grow: 9;"><span>Silence</span></div>
+                    <div class="wf-seg wf-seg-keep" style="--seg-grow: 20;"><span>Take 1</span></div>
+                    <div class="wf-seg wf-seg-cut wf-seg-red" style="--seg-grow: 14;"><span>Mistake</span></div>
+                    <div class="wf-seg wf-seg-cut wf-seg-sil" style="--seg-grow: 7;"><span>Pause</span></div>
+                    <div class="wf-seg wf-seg-keep" style="--seg-grow: 16;"><span>Take 2</span></div>
+                    <div class="wf-seg wf-seg-cut wf-seg-red" style="--seg-grow: 5;"><span>Um</span></div>
+                    <div class="wf-seg wf-seg-keep" style="--seg-grow: 16;"><span>Take 3</span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- STAGE 04: EXPORT (Clean Timeline -> DaVinci Resolve OR Multi-NLE) -->
+            <div class="wf-scene" data-wf-scene="3">
+              <div class="wf-export-grid">
+                <div class="wf-clean-source">
+                  <div class="wf-mini-label">ASSEMBLED ROUGH CUT</div>
+                  <div class="wf-clean-clips" aria-hidden="true">
+                    <span class="wf-cc-clip" style="flex: 1.2;">Take 1</span>
+                    <span class="wf-cc-clip is-marked" style="flex: 1;">Take 2</span>
+                    <span class="wf-cc-clip" style="flex: 0.9;">Take 3</span>
+                    <span class="wf-cc-clip" style="flex: 1.1;">Take 4</span>
+                  </div>
+                  <div class="wf-clean-stats">
+                    <span>11:05 final length</span>
+                    <span class="text-emerald">Frame-accurate</span>
+                  </div>
+                </div>
+
+                <div class="wf-flow-svg-wrap" aria-hidden="true">
+                  <svg class="wf-flow-svg" viewBox="0 0 180 220" preserveAspectRatio="none">
+                    <path class="wf-pipe-base" d="M 4 110 C 82 110, 108 56, 176 56" />
+                    <path class="wf-pipe-base" d="M 4 110 C 82 110, 108 164, 176 164" />
+                    <path class="wf-pipe-pulse wf-pipe-out-top" d="M 4 110 C 82 110, 108 56, 176 56" />
+                    <path class="wf-pipe-pulse wf-pipe-out-bot" d="M 4 110 C 82 110, 108 164, 176 164" />
+                  </svg>
+                </div>
+
+                <div class="wf-dest-stack">
+                  <div class="wf-node wf-dest-resolve">
+                    <div class="wf-node-head">
+                      <span class="wf-node-icon wf-icon-emerald" aria-hidden="true">
+                        <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+                      </span>
+                      <div>
+                        <div class="wf-node-title">DaVinci Resolve Timeline</div>
+                        <div class="wf-node-sub">New linked copy + color marker heatmap</div>
+                      </div>
+                    </div>
+                    <div class="wf-resolve-out" aria-hidden="true">
+                      <span class="wf-ro-c" style="width:28%;"></span>
+                      <span class="wf-ro-c is-amber" style="width:14%;"></span>
+                      <span class="wf-ro-c" style="width:31%;"></span>
+                      <span class="wf-ro-c is-blue" style="width:27%;"></span>
+                    </div>
+                  </div>
+
+                  <div class="wf-node wf-dest-nle">
+                    <div class="wf-node-head">
+                      <span class="wf-node-icon wf-icon-emerald" aria-hidden="true">
+                        <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V4"/></svg>
+                      </span>
+                      <div>
+                        <div class="wf-node-title">Premiere Pro &amp; Final Cut Pro</div>
+                        <div class="wf-node-sub">Multi-NLE timeline export + auto .wav</div>
+                      </div>
+                    </div>
+                    <div class="wf-format-row">
+                      <span class="wf-fmt wf-fmt-1">FCP7 XML</span>
+                      <span class="wf-fmt wf-fmt-2">FCPXML</span>
+                      <span class="wf-fmt wf-fmt-3">OTIO</span>
+                      <span class="wf-fmt wf-fmt-4">EDL</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="wf-footer">
+            <p id="wfCaption" class="wf-caption">
+              Connect straight to your open DaVinci Resolve timeline (Free or Studio), or drop local video and audio files in Standalone Mode.
             </p>
-
-            <div id="bwSimWindow" class="bw-sim-window" aria-label="Interactive BadWords rough cut preview">
-              <div class="bw-sim-toolbar">
-                <div class="bw-sim-brushes" role="group" aria-label="Marking brush">
-                  <button type="button" class="bw-brush-btn is-active" data-brush="bad"><span class="bw-brush-dot" style="background:#ef4444;"></span>[1] Red (Cut)</button>
-                  <button type="button" class="bw-brush-btn" data-brush="repeat"><span class="bw-brush-dot" style="background:#38bdf8;"></span>[2] Blue (Retake)</button>
-                  <button type="button" class="bw-brush-btn" data-brush="typo"><span class="bw-brush-dot" style="background:#23a559;"></span>[3] Green (Deviation)</button>
-                  <button type="button" class="bw-brush-btn" data-brush="ok"><span class="bw-brush-dot" style="background:#a1a1aa;"></span>[4] Eraser</button>
-                </div>
-                <div class="bw-sim-stats">
-                  <span id="bwSimSaved" class="bw-stat-pill">Cut: 18.4s (48%)</span>
-                  <button type="button" id="bwSimReset" class="bw-sim-reset">Reset</button>
-                </div>
-              </div>
-
-              <div id="bwSimContextBar" class="bw-sim-context-bar">
-                <span id="bwSimContextText">Mode: <strong class="text-bright">Verbatim Canvas</strong> - Click words to toggle marks or click waveform to scrub.</span>
-                <span class="font-mono">Source: demo.bws (15.0s - 53.5s)</span>
-              </div>
-
-              <div id="bwSimTranscript" class="bw-sim-transcript" aria-live="polite">
-                <div class="bw-tr-line"><span class="bw-tr-ts">[00:15]</span><span class="bw-tr-words"><span class="bw-w is-repeat">So,</span><span class="bw-w is-repeat">first,</span><span class="bw-w is-repeat">let's</span><span class="bw-w is-repeat">open...</span><span class="bw-w is-repeat">let's</span><span class="bw-w is-repeat">open</span><span class="bw-w is-repeat">the,</span><span class="bw-w is-repeat">uh...</span></span></div>
-                <div class="bw-tr-line"><span class="bw-tr-ts">[00:27]</span><span class="bw-tr-words"><span class="bw-w is-inaud">(...)</span><span class="bw-w is-bad">Wait,</span><span class="bw-w is-bad">did</span><span class="bw-w is-bad">I</span><span class="bw-w is-bad">say</span><span class="bw-w is-bad">XRT</span><span class="bw-w is-bad">or</span><span class="bw-w is-bad">D?</span><span class="bw-w is-bad">Ok,</span><span class="bw-w is-bad">let</span><span class="bw-w is-bad">me</span><span class="bw-w is-bad">redo</span><span class="bw-w is-bad">that.</span></span></div>
-                <div class="bw-tr-line"><span class="bw-tr-ts">[00:32]</span><span class="bw-tr-words"><span class="bw-w">First,</span><span class="bw-w">let's</span><span class="bw-w">open</span><span class="bw-w">the</span><span class="bw-w">project</span><span class="bw-w">settings</span><span class="bw-w">in</span><span class="bw-w">DaVinci</span><span class="bw-w">Resolve</span><span class="bw-w">and</span><span class="bw-w">check</span><span class="bw-w">the</span><span class="bw-w">FCPXML,</span><span class="bw-w is-typo">exported</span><span class="bw-w">at</span><span class="bw-w">23.976</span><span class="bw-w">frames</span><span class="bw-w">per</span><span class="bw-w">second.</span></span></div>
-                <div class="bw-tr-line"><span class="bw-tr-ts">[00:45]</span><span class="bw-tr-words"><span class="bw-w">Now,</span><span class="bw-w">the</span><span class="bw-w">trickiest</span><span class="bw-w">part</span><span class="bw-w is-bad">is,</span><span class="bw-w is-bad">um...</span><span class="bw-w">is</span><span class="bw-w">handling</span><span class="bw-w">config.yaml</span><span class="bw-w">on</span><span class="bw-w">a</span><span class="bw-w">GTX</span><span class="bw-w is-bad">1020...</span></span></div>
-              </div>
-
-              <div class="bw-sim-slider-row">
-                <div class="bw-slider-group">
-                  <label for="bwSimThresh" class="bw-slider-label">Silence Threshold: <strong id="bwSimThreshVal" class="text-emerald">-42 dB</strong></label>
-                  <input id="bwSimThresh" type="range" min="-48" max="-14" step="1" value="-42" class="bw-range" aria-label="Silence Threshold in dB" />
-                </div>
-                <span id="bwSimRuleHint" class="mono-meta" style="font-size:0.69rem;">Auto-cut: Red + Blue + Silence</span>
-              </div>
-
-              <div id="bwSimWaveWrap" class="bw-sim-wave-wrap" title="Click or drag to move playhead">
-                <canvas id="bwSimWave" class="bw-sim-wave-canvas"></canvas>
-              </div>
-
-              <div class="bw-sim-dock">
-                <div class="flex items-center gap-3">
-                  <button type="button" id="bwSimPlay" class="bw-play-btn" aria-label="Play or pause rough-cut preview">Play Preview</button>
-                  <span id="bwSimClock" class="mono-meta text-bright" style="font-size:0.74rem; font-variant-numeric:tabular-nums;">00:15.08</span>
-                </div>
-                <label class="bw-toggle-label">
-                  <input id="bwSimSkipCuts" type="checkbox" checked />
-                  <span>Skip cuts live</span>
-                </label>
-              </div>
-            </div>
-
-            <div class="feature-spec-foot">
-              <span id="featureFootNote">Runs Large v3 (default), Large v3 Turbo, Medium, and Small offline.</span>
-              <a id="featureDeepLink" href="/features#verbatim" class="text-emerald font-semibold">See details -&gt;</a>
-            </div>
+            <a id="wfFooterLink" href="/features" class="text-emerald font-semibold wf-footer-link">See full feature gallery -&gt;</a>
           </div>
         </div>
       </div>
     </section>
 
-    <section id="compare" class="section section-alt">
+    <section id="compare" class="section">
       <div class="container">
         <div class="flex flex-wrap items-center justify-between gap-4">
           <div style="max-width:44rem;">
@@ -599,7 +751,7 @@
       </div>
     </section>
 
-    <section class="section">
+    <section class="section section-alt">
       <div class="container">
         <div class="pillar-grid">
           <div class="pillar-item">
@@ -638,7 +790,7 @@
       </div>
     </section>
 
-    <section id="faq" class="section section-alt">
+    <section id="faq" class="section">
       <div class="container">
         <div class="faq-header">
           <p class="eyebrow">FAQ</p>
@@ -681,7 +833,7 @@
       </div>
     </section>
 
-    <section class="section glow-bottom-center">
+    <section class="section section-alt glow-bottom-center">
       <div class="container">
         <div class="grid grid-2">
           <div class="card card-lg" style="display:flex; flex-direction:column; justify-content:space-between;">
@@ -779,6 +931,6 @@
     </div>
   </div>
 
-  <script src="/assets/js/main.js?v=20261209d" defer></script>
+  <script src="/assets/js/main.js?v=20261209e" defer></script>
 </body>
 </html>

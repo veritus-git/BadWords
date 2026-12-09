@@ -117,558 +117,222 @@
     console.error('Mobile nav init error:', err);
   }
 
-  // 2. Interactive 5-Tab Feature Tour + 1:1 Mini-BadWords Simulator (demo.bws)
+  // 2. Smooth 4-Stage Animated Workflow Showcase (Import -> Analyze -> Edit -> Export)
   try {
-    const featureTabs = document.querySelectorAll('.feature-tab');
-    const featureTitle = document.getElementById('featureTitle');
-    const featureBadge = document.getElementById('featureBadge');
-    const featureSummary = document.getElementById('featureSummary');
-    const featureFootNote = document.getElementById('featureFootNote');
-    const featureDeepLink = document.getElementById('featureDeepLink');
-    const simWin = document.getElementById('bwSimWindow');
+    const wfDemo = document.getElementById('wfDemo');
+    if (wfDemo) {
+      const stepBtns = Array.prototype.slice.call(wfDemo.querySelectorAll('.wf-step'));
+      const scenes = Array.prototype.slice.call(wfDemo.querySelectorAll('.wf-scene'));
+      const captionEl = document.getElementById('wfCaption');
+      const footerLinkEl = document.getElementById('wfFooterLink');
+      const playToggle = document.getElementById('wfPlayToggle');
+      const iconPause = document.getElementById('wfIconPause');
+      const iconPlay = document.getElementById('wfIconPlay');
+      const playLabel = document.getElementById('wfPlayLabel');
+      const analyzeBarsEl = document.getElementById('wfAnalyzeBars');
+      const scanBeamEl = wfDemo.querySelector('.wf-scan-beam');
+      const threshDbEl = document.getElementById('wfThreshDb');
+      const durAfterEl = document.getElementById('wfDurAfter');
+      const savedTagEl = document.getElementById('wfSavedTag');
 
-    if (featureTabs.length && featureTitle && simWin) {
-      const simTranscript = document.getElementById('bwSimTranscript');
-      const simWave = document.getElementById('bwSimWave');
-      const simWaveWrap = document.getElementById('bwSimWaveWrap');
-      const simSaved = document.getElementById('bwSimSaved');
-      const simClock = document.getElementById('bwSimClock');
-      const simThresh = document.getElementById('bwSimThresh');
-      const simThreshVal = document.getElementById('bwSimThreshVal');
-      const simContextText = document.getElementById('bwSimContextText');
-      const simRuleHint = document.getElementById('bwSimRuleHint');
-      const simPlayBtn = document.getElementById('bwSimPlay');
-      const simSkipCuts = document.getElementById('bwSimSkipCuts');
-      const simResetBtn = document.getElementById('bwSimReset');
-      const brushBtns = simWin.querySelectorAll('.bw-brush-btn');
-
-      const T_START = 15.0;
-      const T_END = 53.5;
-      const T_SPAN = T_END - T_START;
-
-      // Exact downsampled 160-bin envelope from .dev_workspace/mockup_assets/demo.bws (15.0s-53.5s)
-      const WAVE_PEAKS = [
-        0.80,0.70,0.07,0.53,0.87,0.57,0.03,0.69,0.03,0.03,0.98,0.98,0.58,0.55,0.67,0.14,
-        0.03,0.03,0.93,0.49,0.07,0.14,0.56,0.27,0.07,0.42,0.46,0.53,0.43,0.03,0.03,0.49,
-        0.56,0.35,0.24,0.25,0.40,0.45,0.34,0.13,0.22,0.03,0.03,0.03,0.03,0.07,0.10,0.34,
-        0.25,0.03,0.03,0.12,0.08,0.15,0.13,0.11,0.10,0.11,0.09,0.03,0.07,0.19,0.14,0.10,
-        0.14,0.04,0.03,0.03,0.03,0.03,0.98,0.09,0.47,0.39,0.89,0.43,0.38,0.34,0.31,0.41,
-        0.23,0.46,0.39,0.27,0.39,0.46,0.17,0.41,0.03,0.27,0.32,0.44,0.56,0.56,0.03,0.47,
-        0.74,0.74,0.59,0.43,0.22,0.47,0.20,0.03,0.63,0.48,0.40,0.03,0.53,0.18,0.09,0.79,
-        0.34,0.65,0.45,0.04,0.03,0.03,0.03,0.03,0.03,0.03,0.03,0.03,0.03,0.03,0.03,0.06,
-        0.92,0.47,0.54,0.43,0.94,0.54,0.48,0.36,0.54,0.21,0.03,0.03,0.38,0.61,0.45,0.71,
-        0.41,0.39,0.40,0.60,0.03,0.13,0.39,0.46,0.38,0.03,0.62,0.59,0.50,0.19,0.13,0.03
-      ];
-
-      // Real word timings from demo.bws (15.08s-53.20s)
-      const BASE_LINES = [
+      const STAGE_DURATION_MS = 5200;
+      const STAGES = [
         {
-          ts: '[00:15]',
-          words: [
-            { t0: 15.08, t1: 15.32, w: 'So,', s: 'repeat' },
-            { t0: 15.56, t1: 15.72, w: 'first,', s: 'repeat' },
-            { t0: 15.86, t1: 16.06, w: "let's", s: 'repeat' },
-            { t0: 16.12, t1: 16.58, w: 'open...', s: 'repeat' },
-            { t0: 17.56, t1: 17.78, w: "let's", s: 'repeat' },
-            { t0: 17.80, t1: 18.02, w: 'open', s: 'repeat' },
-            { t0: 18.04, t1: 18.18, w: 'the,', s: 'repeat' },
-            { t0: 18.42, t1: 18.88, w: 'uh...', s: 'repeat' },
-            { t0: 18.88, t1: 19.36, w: 'project', s: 'repeat' },
-            { t0: 19.44, t1: 20.06, w: 'settings', s: 'repeat' },
-            { t0: 20.06, t1: 20.22, w: 'and', s: 'repeat' },
-            { t0: 20.24, t1: 20.46, w: 'check', s: 'repeat' },
-            { t0: 20.46, t1: 20.66, w: 'the', s: 'repeat' },
-            { t0: 20.76, t1: 21.84, w: 'FCPXML', s: 'repeat' },
-            { t0: 22.02, t1: 22.76, w: 'export.', s: 'repeat' },
-            { t0: 23.02, t1: 27.60, w: '(...)', s: 'ok', inaud: true }
-          ]
+          caption: 'Connect straight to your open DaVinci Resolve timeline (Free or Studio), or drop local video and audio files in Standalone Mode.',
+          linkText: 'See DaVinci Resolve guide ->',
+          linkHref: '/davinci-resolve'
         },
         {
-          ts: '[00:27]',
-          words: [
-            { t0: 27.60, t1: 27.94, w: 'Wait,', s: 'bad' },
-            { t0: 27.96, t1: 28.08, w: 'did', s: 'bad' },
-            { t0: 28.10, t1: 28.14, w: 'I', s: 'bad' },
-            { t0: 28.16, t1: 28.34, w: 'say', s: 'bad' },
-            { t0: 28.40, t1: 28.74, w: 'XRT', s: 'bad' },
-            { t0: 28.76, t1: 28.88, w: 'or', s: 'bad' },
-            { t0: 28.94, t1: 29.10, w: 'D?', s: 'bad' },
-            { t0: 29.18, t1: 29.40, w: 'Ok,', s: 'bad' },
-            { t0: 29.42, t1: 29.52, w: 'let', s: 'bad' },
-            { t0: 29.56, t1: 29.66, w: 'me', s: 'bad' },
-            { t0: 29.70, t1: 29.88, w: 'redo', s: 'bad' },
-            { t0: 29.92, t1: 30.18, w: 'that.', s: 'bad' },
-            { t0: 30.18, t1: 31.86, w: '(...)', s: 'ok', inaud: true }
-          ]
+          caption: 'BadWords transcribes speech locally on CUDA, Vulkan, MLX, or CPU - flagging stutters, retakes, filler words, and dead air verbatim.',
+          linkText: 'Explore AI & transcription ->',
+          linkHref: '/features#verbatim'
         },
         {
-          ts: '[00:31]',
-          words: [
-            { t0: 31.86, t1: 32.16, w: 'First,', s: 'ok' },
-            { t0: 32.28, t1: 32.48, w: "let's", s: 'ok' },
-            { t0: 32.50, t1: 32.72, w: 'open', s: 'ok' },
-            { t0: 32.74, t1: 32.88, w: 'the', s: 'ok' },
-            { t0: 32.92, t1: 33.34, w: 'project', s: 'ok' },
-            { t0: 33.42, t1: 34.04, w: 'settings', s: 'ok' },
-            { t0: 34.10, t1: 34.24, w: 'in', s: 'ok' },
-            { t0: 34.28, t1: 34.80, w: 'DaVinci', s: 'ok' },
-            { t0: 34.84, t1: 35.18, w: 'Resolve', s: 'ok' },
-            { t0: 35.18, t1: 35.34, w: 'and', s: 'ok' },
-            { t0: 35.36, t1: 35.58, w: 'check', s: 'ok' },
-            { t0: 35.58, t1: 35.72, w: 'the', s: 'ok' },
-            { t0: 35.76, t1: 36.70, w: 'FCPXML,', s: 'ok' },
-            { t0: 36.88, t1: 37.38, w: 'exported', s: 'typo' },
-            { t0: 37.38, t1: 37.46, w: 'at', s: 'ok' },
-            { t0: 37.48, t1: 38.44, w: '23.976', s: 'ok' },
-            { t0: 38.54, t1: 38.86, w: 'frames', s: 'ok' },
-            { t0: 38.88, t1: 39.00, w: 'per', s: 'ok' },
-            { t0: 39.04, t1: 39.50, w: 'second.', s: 'ok' }
-          ]
+          caption: 'Cross out bad takes in text or dial in the live silence threshold. Dead gaps collapse instantly into a tight rough cut.',
+          linkText: 'Inspect waveform & editing ->',
+          linkHref: '/features#silence'
         },
         {
-          ts: '[00:46]',
-          words: [
-            { t0: 46.12, t1: 46.46, w: 'Now,', s: 'ok' },
-            { t0: 46.50, t1: 46.60, w: 'the', s: 'ok' },
-            { t0: 46.66, t1: 47.08, w: 'trickiest', s: 'ok' },
-            { t0: 47.12, t1: 47.34, w: 'part', s: 'ok' },
-            { t0: 47.34, t1: 47.48, w: 'is,', s: 'bad' },
-            { t0: 47.52, t1: 47.82, w: 'um...', s: 'bad' },
-            { t0: 48.00, t1: 48.20, w: 'is', s: 'ok' },
-            { t0: 48.24, t1: 48.62, w: 'handling', s: 'ok' },
-            { t0: 48.66, t1: 49.40, w: 'config.yaml', s: 'ok' },
-            { t0: 49.50, t1: 49.58, w: 'on', s: 'ok' },
-            { t0: 49.60, t1: 49.68, w: 'a', s: 'ok' },
-            { t0: 49.70, t1: 50.00, w: 'GTX', s: 'ok' },
-            { t0: 50.04, t1: 50.80, w: '1020...', s: 'bad' },
-            { t0: 51.34, t1: 52.28, w: '1080 Ti.', s: 'ok' },
-            { t0: 52.34, t1: 52.60, w: 'When', s: 'ok' },
-            { t0: 52.62, t1: 52.72, w: 'you', s: 'ok' },
-            { t0: 52.74, t1: 52.94, w: 'click', s: 'ok' },
-            { t0: 52.96, t1: 53.20, w: 'start...', s: 'ok' }
-          ]
+          caption: 'Assemble a fresh, non-destructive DaVinci Resolve timeline with color markers, or export XML, FCPXML, OTIO, and EDL for any editor.',
+          linkText: 'Browse all features ->',
+          linkHref: '/features#assembly'
         }
       ];
 
-      const FEATURE_DATA = {
-        verbatim: {
-          title: 'True Verbatim Transcription',
-          badge: 'CUDA, Vulkan, MLX & CPU',
-          summary: 'Standard caption tools clean up speech and hide mistakes. BadWords keeps every stutter, false start, and filler word verbatim - try painting words or scrubbing the real demo.bws timeline below.',
-          ctx: 'Verbatim Canvas - Click any word to paint with your selected brush, or press Play.',
-          rule: 'Auto-cut: Red + Blue + Silence',
-          brush: 'bad',
-          thresh: -42,
-          foot: 'Runs Large v3 (default), Large v3 Turbo, Medium, and Small offline across ~100 languages.',
-          href: '/features#verbatim'
-        },
-        script: {
-          title: 'Smart Script Comparison',
-          badge: 'Script Diff & Side-by-Side',
-          summary: 'Import a .txt, .docx, or .pdf script to spot off-script deviations in Green while leaving clean takes untouched. Click "exported" below or switch brushes with keys 1-4.',
-          ctx: 'Script Diff: "...check the FCPXML [at / exported] 23.976 frames per second." (Green = Deviation)',
-          rule: 'Green Deviation keeps take by default (toggle per color)',
-          brush: 'typo',
-          thresh: -42,
-          foot: 'Supports Side-by-Side Diff View and hotwords extracted automatically from your script.',
-          href: '/features#script'
-        },
-        silence: {
-          title: 'Instant Silence & Smooth Waveform',
-          badge: 'Real-Time Preview & Sliders',
-          summary: 'Drag the Silence Threshold slider below from -42 dB up to -20 dB and watch pauses update instantaneously across the real waveform without waiting on disk renders.',
-          ctx: 'Live Silence Engine - Drag Silence Threshold slider or click the waveform to scrub.',
-          rule: 'Auto-Norm keeps -42 dB consistent across mics',
-          brush: 'ok',
-          thresh: -34,
-          foot: '60-144 FPS waveform with draggable cut edges, cut padlocks, and Skip cuts playback.',
-          href: '/features#silence'
-        },
-        editor: {
-          title: 'Standalone Mode & Multi-NLE',
-          badge: 'XML / FCPXML / OTIO / EDL',
-          summary: 'Drop MP4, MOV, MKV, or WAV/OGG files directly in File Mode (no Resolve needed), mark mistakes or fix typos inline, and export frame-accurate cuts to any editor.',
-          ctx: 'Standalone Mode - Local proxy threshold + non-blocking .ogg/.opus to 48 kHz .wav export.',
-          rule: 'Outputs FCP7 XML, FCPXML, OTIO, and CMX 3600 EDL',
-          brush: 'repeat',
-          thresh: -42,
-          foot: 'Project saves (.bws) include autosave, undo stack, and Mono/Stereo track preservation.',
-          href: '/features#standalone'
-        },
-        assembly: {
-          title: 'Assembly Rules & DaVinci Resolve',
-          badge: 'Non-Destructive Workflow',
-          summary: 'Choose per marker color whether BadWords auto-cuts clips or leaves them as Resolve timeline markers (heatmap). Works with Resolve Free 21.1+ Lua Bridge, Studio .drt, and MAS.',
-          ctx: 'DaVinci Resolve - Assemble keeps Red/Silence cut while Green/Blue become colored markers.',
-          rule: 'Non-destructive: builds a new linked timeline copy',
-          brush: 'bad',
-          thresh: -42,
-          foot: 'Supports custom non-C: Windows Resolve drives and Studio Fusion/Color retention.',
-          href: '/features#assembly'
-        }
-      };
+      // Build 68 crisp vector waveform bars for Stage 02 (Analyze)
+      const BAR_SPEC = [
+        [28,'k-blue'],[54,'k-blue'],[76,'k-blue'],[42,'k-blue'],[68,'k-blue'],[82,'k-blue'],[46,'k-blue'],[22,'k-blue'],
+        [62,'k-blue'],[78,'k-blue'],[50,'k-blue'],[36,'k-blue'],[66,'k-red'],[72,'k-red'],[44,'k-red'],[30,'k-blue'],
+        [64,'k-blue'],[70,'k-blue'],[38,'k-blue'],[14,'k-sil'],[10,'k-sil'],[12,'k-sil'],[10,'k-sil'],[12,'k-sil'],
+        [10,'k-sil'],[14,'k-sil'],[48,'k-red'],[80,'k-red'],[66,'k-red'],[54,'k-red'],[74,'k-red'],[86,'k-red'],
+        [52,'k-red'],[60,'k-red'],[70,'k-red'],[46,'k-red'],[62,'k-red'],[40,'k-red'],[14,'k-sil'],[10,'k-sil'],
+        [12,'k-sil'],[10,'k-sil'],[12,'k-sil'],[14,'k-sil'],[52,'k-clean'],[88,'k-clean'],[72,'k-clean'],[60,'k-clean'],
+        [94,'k-clean'],[76,'k-clean'],[58,'k-clean'],[82,'k-clean'],[68,'k-clean'],[44,'k-clean'],[74,'k-clean'],[90,'k-clean'],
+        [66,'k-clean'],[50,'k-clean'],[78,'k-clean'],[62,'k-clean'],[84,'k-clean'],[70,'k-clean'],[48,'k-clean'],[64,'k-clean'],
+        [76,'k-clean'],[52,'k-clean'],[34,'k-clean'],[18,'k-clean']
+      ];
+      const barEls = [];
+      if (analyzeBarsEl) {
+        analyzeBarsEl.innerHTML = '';
+        BAR_SPEC.forEach(function (spec) {
+          const b = document.createElement('span');
+          b.className = 'wf-wbar ' + spec[1];
+          b.style.setProperty('--bar-h', spec[0] + '%');
+          analyzeBarsEl.appendChild(b);
+          barEls.push(b);
+        });
+      }
 
-      let wordsState = [];
-      let wordEls = [];
-      let activeBrush = 'bad';
-      let thresholdDb = -42;
-      let playhead = 15.08;
-      let isPlaying = false;
-      let lastRafTs = 0;
+      const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      let activeIdx = 0;
+      let elapsedMs = 0;
+      let paused = reduceMotion;
+      let inView = true;
+      let lastTs = 0;
       let rafId = 0;
-      let draggingWave = false;
 
-      const formatClock = function (sec) {
-        const s = Math.max(0, sec);
-        const mins = Math.floor(s / 60);
-        const rem = (s % 60).toFixed(2).padStart(5, '0');
-        return String(mins).padStart(2, '0') + ':' + rem;
+      const formatMmSs = function (totalSec) {
+        const s = Math.max(0, Math.round(totalSec));
+        const m = Math.floor(s / 60);
+        const r = s % 60;
+        return String(m).padStart(2, '0') + ':' + String(r).padStart(2, '0');
       };
 
-      const isCutStatus = function (status) {
-        return status === 'bad' || status === 'repeat';
+      const updatePlayUi = function () {
+        if (iconPause) iconPause.classList.toggle('hidden', paused);
+        if (iconPlay) iconPlay.classList.toggle('hidden', !paused);
+        if (playLabel) playLabel.textContent = paused ? 'Play' : 'Pause';
+        if (playToggle) {
+          playToggle.setAttribute('aria-pressed', String(paused));
+          playToggle.setAttribute('aria-label', paused ? 'Resume workflow animation' : 'Pause workflow animation');
+        }
       };
 
-      const getCutIntervals = function () {
-        const intervals = [];
-        // Threshold mapping: -48 dB -> peak <= 0.045, -14 dB -> peak <= 0.34
-        const silAmp = 0.045 + ((thresholdDb + 48) / 34) * 0.30;
-        const binDur = T_SPAN / WAVE_PEAKS.length;
-        for (let i = 0; i < WAVE_PEAKS.length; i++) {
-          if (WAVE_PEAKS[i] <= silAmp) {
-            const b0 = T_START + i * binDur;
-            const b1 = b0 + binDur;
-            if (intervals.length && intervals[intervals.length - 1].kind === 'sil' && b0 <= intervals[intervals.length - 1].t1 + 0.01) {
-              intervals[intervals.length - 1].t1 = b1;
-            } else {
-              intervals.push({ t0: b0, t1: b1, kind: 'sil' });
-            }
+      const updateStageDynamicVisuals = function (idx, frac) {
+        // Stage 02 (Analyze): sweep scan beam & colorize passed bars
+        if (idx === 1) {
+          const scanFrac = reduceMotion ? 1 : Math.min(1, Math.max(0, (frac - 0.04) / 0.72));
+          if (scanBeamEl) {
+            scanBeamEl.style.left = (scanFrac * 100).toFixed(2) + '%';
+            scanBeamEl.style.opacity = scanFrac > 0.99 ? '0' : '1';
+          }
+          const cutoff = Math.floor(scanFrac * barEls.length);
+          for (let i = 0; i < barEls.length; i++) {
+            barEls[i].classList.toggle('is-scanned', i < cutoff);
           }
         }
-        wordsState.forEach(function (w) {
-          if (w.s === 'bad' || w.s === 'repeat' || w.s === 'typo') {
-            intervals.push({ t0: w.t0, t1: w.t1, kind: w.s });
-          }
-        });
-        return intervals;
-      };
 
-      const computeSavedMetrics = function () {
-        // Merge actually-cut intervals (sil + bad + repeat) to avoid double counting
-        const merged = [];
-        getCutIntervals()
-          .filter(function (iv) { return iv.kind !== 'typo'; })
-          .sort(function (a, b) { return a.t0 - b.t0; })
-          .forEach(function (iv) {
-            if (!merged.length || iv.t0 > merged[merged.length - 1][1]) {
-              merged.push([iv.t0, iv.t1]);
-            } else {
-              merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], iv.t1);
-            }
-          });
-        let cutSec = 0;
-        merged.forEach(function (r) { cutSec += (r[1] - r[0]); });
-        const pct = Math.min(99, Math.round((cutSec / T_SPAN) * 100));
-        if (simSaved) simSaved.textContent = 'Cut: ' + cutSec.toFixed(1) + 's (' + pct + '%)';
-        return merged;
-      };
+        // Stage 03 (Edit): threshold readout + magnetic ripple collapse + duration countdown
+        if (idx === 2) {
+          const editScene = scenes[2];
+          const sliderFrac = reduceMotion ? 1 : Math.min(1, Math.max(0, (frac - 0.08) / 0.28));
+          const dbVal = Math.round(-52 + sliderFrac * 10);
+          if (threshDbEl) threshDbEl.textContent = String(dbVal) + ' dB';
 
-      const drawWave = function () {
-        if (!simWave || !simWaveWrap) return;
-        const rect = simWaveWrap.getBoundingClientRect();
-        const w = Math.max(240, Math.round(rect.width || 600));
-        const h = 76;
-        const dpr = window.devicePixelRatio || 1;
-        if (simWave.width !== Math.round(w * dpr) || simWave.height !== Math.round(h * dpr)) {
-          simWave.width = Math.round(w * dpr);
-          simWave.height = Math.round(h * dpr);
+          const collapsed = reduceMotion || frac >= 0.40;
+          if (editScene) editScene.classList.toggle('is-collapsed', collapsed);
+
+          const countFrac = reduceMotion ? 1 : Math.min(1, Math.max(0, (frac - 0.40) / 0.24));
+          const eased = 1 - Math.pow(1 - countFrac, 3);
+          const curSec = 1120 - eased * (1120 - 665); // 18:40 -> 11:05
+          if (durAfterEl) durAfterEl.textContent = formatMmSs(curSec);
+          if (savedTagEl) savedTagEl.textContent = '-' + Math.round(eased * 41) + '% cut';
         }
-        const ctx = simWave.getContext('2d');
-        if (!ctx) return;
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.fillStyle = '#121212';
-        ctx.fillRect(0, 0, w, h);
+      };
 
-        // Background color regions
-        const intervals = getCutIntervals();
-        intervals.forEach(function (iv) {
-          const x0 = ((iv.t0 - T_START) / T_SPAN) * w;
-          const x1 = ((iv.t1 - T_START) / T_SPAN) * w;
-          if (iv.kind === 'sil') ctx.fillStyle = 'rgba(113, 113, 122, 0.22)';
-          else if (iv.kind === 'bad') ctx.fillStyle = 'rgba(239, 68, 68, 0.28)';
-          else if (iv.kind === 'repeat') ctx.fillStyle = 'rgba(56, 189, 248, 0.24)';
-          else ctx.fillStyle = 'rgba(35, 165, 89, 0.26)';
-          ctx.fillRect(x0, 0, Math.max(1.5, x1 - x0), h);
+      const activateStage = function (idx, initialFrac) {
+        activeIdx = ((idx % STAGES.length) + STAGES.length) % STAGES.length;
+        const frac = typeof initialFrac === 'number' ? Math.max(0, Math.min(1, initialFrac)) : 0;
+        elapsedMs = frac * STAGE_DURATION_MS;
+        wfDemo.setAttribute('data-stage', String(activeIdx));
+
+        stepBtns.forEach(function (btn, i) {
+          const isAct = i === activeIdx;
+          btn.classList.toggle('is-active', isAct);
+          btn.setAttribute('aria-selected', String(isAct));
+          btn.style.setProperty('--wf-progress', isAct ? (frac * 100).toFixed(2) + '%' : '0%');
         });
 
-        // Subtle center baseline
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
-        ctx.fillRect(0, h / 2, w, 1);
-
-        // Mirrored waveform bars from real demo.bws peaks
-        const step = w / WAVE_PEAKS.length;
-        const barW = Math.max(1.5, step - 1);
-        const silAmp = 0.045 + ((thresholdDb + 48) / 34) * 0.30;
-        for (let i = 0; i < WAVE_PEAKS.length; i++) {
-          const amp = WAVE_PEAKS[i];
-          const tMid = T_START + ((i + 0.5) / WAVE_PEAKS.length) * T_SPAN;
-          let color = '#e4e4e7';
-          if (amp <= silAmp) {
-            color = '#52525b';
+        scenes.forEach(function (sc, i) {
+          sc.classList.remove('is-collapsed');
+          if (i === activeIdx) {
+            // Restart scene CSS choreography cleanly on step switch
+            sc.classList.remove('is-active');
+            void sc.offsetWidth;
+            sc.classList.add('is-active');
           } else {
-            for (let j = 0; j < wordsState.length; j++) {
-              if (tMid >= wordsState[j].t0 && tMid <= wordsState[j].t1) {
-                if (wordsState[j].s === 'bad') color = '#fca5a5';
-                else if (wordsState[j].s === 'repeat') color = '#7dd3fc';
-                else if (wordsState[j].s === 'typo') color = '#86efac';
-                break;
-              }
-            }
+            sc.classList.remove('is-active');
           }
-          const barH = Math.max(2, amp * (h - 14));
-          ctx.fillStyle = color;
-          ctx.fillRect(i * step, (h - barH) / 2, barW, barH);
+        });
+
+        const meta = STAGES[activeIdx];
+        if (captionEl && meta) captionEl.textContent = meta.caption;
+        if (footerLinkEl && meta) {
+          footerLinkEl.textContent = meta.linkText;
+          footerLinkEl.setAttribute('href', meta.linkHref);
         }
 
-        // Crisp BadWords red playhead + top triangle marker
-        const px = Math.max(1, Math.min(w - 1, ((playhead - T_START) / T_SPAN) * w));
-        ctx.fillStyle = '#ef4444';
-        ctx.fillRect(px - 0.75, 0, 1.5, h);
-        ctx.beginPath();
-        ctx.moveTo(px - 5, 0);
-        ctx.lineTo(px + 5, 0);
-        ctx.lineTo(px, 7);
-        ctx.closePath();
-        ctx.fill();
+        updateStageDynamicVisuals(activeIdx, frac);
       };
 
-      const syncPlayingHighlight = function () {
-        if (simClock) simClock.textContent = formatClock(playhead);
-        for (let i = 0; i < wordsState.length; i++) {
-          const w = wordsState[i];
-          const hit = playhead >= w.t0 && playhead <= w.t1;
-          if (wordEls[i]) wordEls[i].classList.toggle('is-playing', hit);
-        }
-      };
+      const tick = function (now) {
+        if (!lastTs) lastTs = now;
+        const dt = Math.min(80, Math.max(0, now - lastTs));
+        lastTs = now;
 
-      const renderWordClass = function (el, item) {
-        el.className = 'bw-w';
-        if (item.inaud) el.classList.add('is-inaud');
-        if (item.s === 'bad') el.classList.add('is-bad');
-        else if (item.s === 'repeat') el.classList.add('is-repeat');
-        else if (item.s === 'typo') el.classList.add('is-typo');
-      };
-
-      const buildTranscript = function () {
-        wordsState = [];
-        wordEls = [];
-        if (!simTranscript) return;
-        simTranscript.innerHTML = '';
-        BASE_LINES.forEach(function (line) {
-          const row = document.createElement('div');
-          row.className = 'bw-tr-line';
-          const ts = document.createElement('span');
-          ts.className = 'bw-tr-ts';
-          ts.textContent = line.ts;
-          const wrap = document.createElement('span');
-          wrap.className = 'bw-tr-words';
-
-          line.words.forEach(function (srcW) {
-            const item = { t0: srcW.t0, t1: srcW.t1, w: srcW.w, s: srcW.s, inaud: !!srcW.inaud };
-            const idx = wordsState.length;
-            wordsState.push(item);
-
-            const el = document.createElement('span');
-            el.textContent = item.w;
-            el.setAttribute('data-widx', String(idx));
-            renderWordClass(el, item);
-            el.addEventListener('click', function () {
-              // Toggle back to clean if clicking same active brush, else paint brush
-              item.s = (item.s === activeBrush) ? 'ok' : activeBrush;
-              renderWordClass(el, item);
-              playhead = item.t0 + 0.02;
-              computeSavedMetrics();
-              syncPlayingHighlight();
-              drawWave();
-            });
-            wordEls.push(el);
-            wrap.appendChild(el);
-          });
-
-          row.appendChild(ts);
-          row.appendChild(wrap);
-          simTranscript.appendChild(row);
-        });
-        computeSavedMetrics();
-        syncPlayingHighlight();
-        drawWave();
-      };
-
-      const setBrush = function (brush) {
-        activeBrush = brush;
-        brushBtns.forEach(function (btn) {
-          btn.classList.toggle('is-active', btn.getAttribute('data-brush') === brush);
-        });
-      };
-
-      brushBtns.forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          setBrush(btn.getAttribute('data-brush'));
-        });
-      });
-
-      if (simThresh) {
-        simThresh.addEventListener('input', function () {
-          thresholdDb = Number(simThresh.value);
-          if (simThreshVal) simThreshVal.textContent = String(thresholdDb) + ' dB';
-          computeSavedMetrics();
-          drawWave();
-        });
-      }
-
-      const scrubFromClientX = function (clientX) {
-        if (!simWaveWrap) return;
-        const rect = simWaveWrap.getBoundingClientRect();
-        const frac = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
-        playhead = T_START + frac * T_SPAN;
-        syncPlayingHighlight();
-        drawWave();
-      };
-
-      if (simWaveWrap) {
-        simWaveWrap.addEventListener('pointerdown', function (e) {
-          draggingWave = true;
-          try { simWaveWrap.setPointerCapture(e.pointerId); } catch (_) {}
-          scrubFromClientX(e.clientX);
-        });
-        simWaveWrap.addEventListener('pointermove', function (e) {
-          if (draggingWave) scrubFromClientX(e.clientX);
-        });
-        simWaveWrap.addEventListener('pointerup', function () { draggingWave = false; });
-        simWaveWrap.addEventListener('pointercancel', function () { draggingWave = false; });
-      }
-
-      const stopPlayback = function () {
-        isPlaying = false;
-        if (rafId) cancelAnimationFrame(rafId);
-        rafId = 0;
-        if (simPlayBtn) simPlayBtn.textContent = 'Play Preview';
-      };
-
-      const tickPlayback = function (now) {
-        if (!isPlaying) return;
-        const dt = lastRafTs ? Math.min(0.08, (now - lastRafTs) / 1000) : 0.016;
-        lastRafTs = now;
-        playhead += dt;
-
-        if (simSkipCuts && simSkipCuts.checked) {
-          const cutRanges = computeSavedMetrics();
-          for (let i = 0; i < cutRanges.length; i++) {
-            if (playhead >= cutRanges[i][0] && playhead < cutRanges[i][1]) {
-              playhead = cutRanges[i][1] + 0.01;
-              break;
-            }
-          }
-        }
-        if (playhead >= T_END) {
-          playhead = T_START;
-        }
-        syncPlayingHighlight();
-        drawWave();
-        rafId = requestAnimationFrame(tickPlayback);
-      };
-
-      if (simPlayBtn) {
-        simPlayBtn.addEventListener('click', function () {
-          if (isPlaying) {
-            stopPlayback();
+        if (!paused && inView && !document.hidden) {
+          elapsedMs += dt;
+          if (elapsedMs >= STAGE_DURATION_MS) {
+            activateStage(activeIdx + 1, 0);
           } else {
-            isPlaying = true;
-            lastRafTs = 0;
-            simPlayBtn.textContent = 'Pause Preview';
-            rafId = requestAnimationFrame(tickPlayback);
+            const frac = elapsedMs / STAGE_DURATION_MS;
+            if (stepBtns[activeIdx]) {
+              stepBtns[activeIdx].style.setProperty('--wf-progress', (frac * 100).toFixed(2) + '%');
+            }
+            updateStageDynamicVisuals(activeIdx, frac);
           }
-        });
-      }
-
-      if (simResetBtn) {
-        simResetBtn.addEventListener('click', function () {
-          stopPlayback();
-          thresholdDb = -42;
-          if (simThresh) simThresh.value = '-42';
-          if (simThreshVal) simThreshVal.textContent = '-42 dB';
-          playhead = 15.08;
-          setBrush('bad');
-          buildTranscript();
-        });
-      }
-
-      // Keyboard 1-4 brush switching when simulator area is focused
-      simWin.setAttribute('tabindex', '0');
-      simWin.addEventListener('keydown', function (e) {
-        if (e.key === '1') setBrush('bad');
-        else if (e.key === '2') setBrush('repeat');
-        else if (e.key === '3') setBrush('typo');
-        else if (e.key === '4') setBrush('ok');
-        else if (e.key === ' ') {
-          e.preventDefault();
-          if (simPlayBtn) simPlayBtn.click();
         }
-      });
-
-      window.addEventListener('resize', drawWave, { passive: true });
-      buildTranscript();
-
-      const stageCard = document.querySelector('.feature-stage-card');
-      let switchTimer = 0;
-
-      const renderFeature = function (key) {
-        const data = FEATURE_DATA[key];
-        if (!data) return;
-
-        if (stageCard) {
-          stageCard.classList.add('is-switching');
-          if (switchTimer) clearTimeout(switchTimer);
-        }
-
-        featureTitle.textContent = data.title;
-        if (featureBadge) featureBadge.textContent = data.badge;
-        if (featureSummary) featureSummary.textContent = data.summary;
-        if (simContextText) simContextText.textContent = data.ctx;
-        if (simRuleHint) simRuleHint.textContent = data.rule;
-        if (featureFootNote) featureFootNote.textContent = data.foot;
-        if (featureDeepLink) featureDeepLink.setAttribute('href', data.href);
-
-        if (data.brush) setBrush(data.brush);
-        if (typeof data.thresh === 'number' && simThresh) {
-          thresholdDb = data.thresh;
-          simThresh.value = String(data.thresh);
-          if (simThreshVal) simThreshVal.textContent = String(data.thresh) + ' dB';
-          computeSavedMetrics();
-          drawWave();
-        }
-
-        featureTabs.forEach(function (btn) {
-          const active = btn.getAttribute('data-feature-tab') === key;
-          btn.classList.toggle('is-active', active);
-          btn.setAttribute('aria-selected', String(active));
-        });
-
-        if (stageCard) {
-          switchTimer = setTimeout(function () {
-            stageCard.classList.remove('is-switching');
-          }, 90);
-        }
+        rafId = requestAnimationFrame(tick);
       };
 
-      featureTabs.forEach(function (btn) {
+      stepBtns.forEach(function (btn) {
         btn.addEventListener('click', function () {
-          renderFeature(btn.getAttribute('data-feature-tab'));
+          const target = Number(btn.getAttribute('data-wf-step') || '0');
+          activateStage(target, 0);
         });
       });
+
+      if (playToggle) {
+        playToggle.addEventListener('click', function () {
+          paused = !paused;
+          lastTs = 0;
+          updatePlayUi();
+        });
+      }
+
+      if ('IntersectionObserver' in window) {
+        const obs = new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            inView = entry.isIntersecting;
+            if (inView) lastTs = 0;
+          });
+        }, { threshold: 0.15 });
+        obs.observe(wfDemo);
+      }
+
+      // Deterministic hook for automated visual inspection of each stage
+      window.__bwSetWorkflowStage = function (idx, frac) {
+        paused = true;
+        updatePlayUi();
+        activateStage(Number(idx) || 0, typeof frac === 'number' ? frac : 0.72);
+      };
+
+      updatePlayUi();
+      activateStage(0, reduceMotion ? 0.75 : 0);
+      if (!rafId) rafId = requestAnimationFrame(tick);
     }
   } catch (err) {
-    console.error('Feature showcase error:', err);
+    console.error('Workflow showcase error:', err);
   }
 
   // 3. Clipboard Copy Button on Download Pages
