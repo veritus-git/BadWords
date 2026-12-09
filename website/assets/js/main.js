@@ -159,28 +159,49 @@
         }
       ];
 
-      // Build 68 crisp vector waveform bars for Stage 02 (Analyze)
-      const BAR_SPEC = [
-        [28,'k-blue'],[54,'k-blue'],[76,'k-blue'],[42,'k-blue'],[68,'k-blue'],[82,'k-blue'],[46,'k-blue'],[22,'k-blue'],
-        [62,'k-blue'],[78,'k-blue'],[50,'k-blue'],[36,'k-blue'],[66,'k-red'],[72,'k-red'],[44,'k-red'],[30,'k-blue'],
-        [64,'k-blue'],[70,'k-blue'],[38,'k-blue'],[14,'k-sil'],[10,'k-sil'],[12,'k-sil'],[10,'k-sil'],[12,'k-sil'],
-        [10,'k-sil'],[14,'k-sil'],[48,'k-red'],[80,'k-red'],[66,'k-red'],[54,'k-red'],[74,'k-red'],[86,'k-red'],
-        [52,'k-red'],[60,'k-red'],[70,'k-red'],[46,'k-red'],[62,'k-red'],[40,'k-red'],[14,'k-sil'],[10,'k-sil'],
-        [12,'k-sil'],[10,'k-sil'],[12,'k-sil'],[14,'k-sil'],[52,'k-clean'],[88,'k-clean'],[72,'k-clean'],[60,'k-clean'],
-        [94,'k-clean'],[76,'k-clean'],[58,'k-clean'],[82,'k-clean'],[68,'k-clean'],[44,'k-clean'],[74,'k-clean'],[90,'k-clean'],
-        [66,'k-clean'],[50,'k-clean'],[78,'k-clean'],[62,'k-clean'],[84,'k-clean'],[70,'k-clean'],[48,'k-clean'],[64,'k-clean'],
-        [76,'k-clean'],[52,'k-clean'],[34,'k-clean'],[18,'k-clean']
-      ];
+      // Build 180 fine, realistic studio-style waveform spikes for Stage 02 (Analyze)
+      const BAR_COUNT = 180;
       const barEls = [];
       if (analyzeBarsEl) {
         analyzeBarsEl.innerHTML = '';
-        BAR_SPEC.forEach(function (spec) {
+        for (let i = 0; i < BAR_COUNT; i++) {
+          const t = i / (BAR_COUNT - 1);
+          let kind = 'k-clean';
+          let env = 0;
+          if (t < 0.18) {
+            kind = 'k-blue';
+            env = 0.25 + 0.72 * Math.abs(Math.sin(i * 0.43 + 0.4)) * (0.45 + 0.55 * Math.abs(Math.cos(i * 0.17)));
+          } else if (t < 0.225) {
+            kind = 'k-red';
+            env = 0.35 + 0.60 * Math.abs(Math.sin(i * 0.72));
+          } else if (t < 0.295) {
+            kind = 'k-blue';
+            env = 0.22 + 0.68 * Math.abs(Math.sin(i * 0.51 + 1.1)) * (0.5 + 0.5 * Math.sin(i * 0.23 + 0.7));
+          } else if (t < 0.39) {
+            kind = 'k-sil';
+            env = 0;
+          } else if (t < 0.555) {
+            kind = 'k-red';
+            env = 0.20 + 0.78 * Math.abs(Math.sin(i * 0.47 + 0.2)) * (0.4 + 0.6 * Math.abs(Math.cos(i * 0.19)));
+          } else if (t < 0.635) {
+            kind = 'k-sil';
+            env = 0;
+          } else {
+            kind = 'k-clean';
+            const fadeOut = t > 0.94 ? (1 - t) / 0.06 : 1;
+            env = (0.24 + 0.76 * Math.abs(Math.sin(i * 0.41 + 0.9)) * (0.38 + 0.62 * Math.abs(Math.cos(i * 0.16)))) * fadeOut;
+          }
+          // Add crisp speech micro-syllable dips inside non-silent regions
+          if (kind !== 'k-sil' && ((i % 13 === 0) || (i % 19 === 0))) {
+            env *= 0.24;
+          }
+          const hPct = kind === 'k-sil' ? 3 : Math.max(8, Math.min(98, Math.round(env * 96)));
           const b = document.createElement('span');
-          b.className = 'wf-wbar ' + spec[1];
-          b.style.setProperty('--bar-h', spec[0] + '%');
+          b.className = 'wf-wbar ' + kind;
+          b.style.setProperty('--bar-h', hPct + '%');
           analyzeBarsEl.appendChild(b);
           barEls.push(b);
-        });
+        }
       }
 
       const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
