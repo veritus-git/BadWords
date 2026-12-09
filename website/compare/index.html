@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>BadWords vs Gling, Descript & Resolve Studio</title>
-  <meta name="description" content="Free, offline alternative to Gling and Descript. Compare local transcription, script diffing, DaVinci Resolve Free 21.1+ support, and $0 MIT licensing." />
+  <meta name="description" content="Free, offline alternative to Gling and Descript. Compare local transcription, script comparison, DaVinci Resolve Free 21.1+ support, and $0 MIT licensing." />
   <meta name="robots" content="index, follow, max-image-preview:large" />
   <link rel="canonical" href="https://badwords.dev/compare" />
 
@@ -13,12 +13,12 @@
   <meta property="og:title" content="BadWords vs Gling, Descript &amp; Resolve Studio - Free Local Alternative" />
   <meta property="og:description" content="Zero subscriptions, zero cloud uploads. See how BadWords stacks up against Gling, Descript, and DaVinci Resolve Studio." />
   <meta property="og:url" content="https://badwords.dev/compare" />
-  <meta property="og:image" content="https://badwords.dev/assets/img/og-image.png?v=20261127n" />
+  <meta property="og:image" content="https://badwords.dev/assets/img/og-image.png?v=20261209a" />
 
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="BadWords vs Gling &amp; Descript - Free Local Alternative" />
   <meta name="twitter:description" content="Save $180-$360/year and keep raw footage off cloud servers." />
-  <meta name="twitter:image" content="https://badwords.dev/assets/img/og-image.png?v=20261127n" />
+  <meta name="twitter:image" content="https://badwords.dev/assets/img/og-image.png?v=20261209a" />
 
   <link rel="icon" href="/favicon.ico" sizes="any" />
   <link rel="icon" type="image/png" sizes="32x32" href="/assets/img/favicon-32x32.png" />
@@ -28,7 +28,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/assets/css/styles.css?v=202612072033" />
+  <link rel="stylesheet" href="/assets/css/styles.css?v=20261209a" />
 
   <script type="application/ld+json">
   {
@@ -49,7 +49,7 @@
             "name": "How is BadWords different from Gling?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Gling charges a monthly subscription and requires uploading audio/video to cloud servers. BadWords is completely free (MIT open source), processes everything offline on your own GPU or CPU, adds script comparison (.txt/.docx/.pdf), and integrates directly with DaVinci Resolve Free 21.1+ and Studio."
+              "text": "Gling charges a monthly subscription and uploads audio/video to cloud servers. BadWords is free (MIT open source), processes everything offline on your GPU or CPU, adds script comparison (.txt/.docx/.pdf), and integrates directly with DaVinci Resolve Free 21.1+ and Studio."
             }
           },
           {
@@ -65,7 +65,7 @@
             "name": "Why use BadWords if I already own DaVinci Resolve Studio?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Resolve Studio's built-in transcription smooths out stutters and does not offer script diffing, island-absorbed live RAM silence sliders, or per-color timeline heatmaps. BadWords acts as a specialized pre-edit workstation and keeps optional .drt or linked FCP7 XML workflows."
+              "text": "Resolve Studio's built-in transcription smooths out stutters and does not offer script comparison, smart pause cleanup with live silence sliders, draggable word edges, or per-color timeline heatmaps. BadWords works as a focused rough-cut companion with linked FCP7 XML or Studio .drt support."
             }
           }
         ]
@@ -119,7 +119,7 @@
         <p class="eyebrow">Alternatives &amp; Benchmarks</p>
         <h1 class="h1-page">The free, local alternative to Gling and Descript</h1>
         <p class="lead">
-          Keep your client footage on your own drives, eliminate monthly per-hour transcription fees, and export frame-accurate cuts straight to your NLE.
+          Keep client footage on your own drives, skip monthly per-hour fees, and export frame-accurate cuts straight to your editor.
         </p>
       </div>
     </section>
@@ -147,7 +147,7 @@
               </tr>
               <tr>
                 <th scope="row">Processing Location</th>
-                <td class="col-bw-cell">100% Local (CUDA / MLX / CPU)</td>
+                <td class="col-bw-cell">100% Local (CUDA / Vulkan / MLX / CPU)</td>
                 <td class="text-muted">Cloud upload</td>
                 <td class="text-muted">Cloud upload</td>
                 <td class="text-body">Local</td>
@@ -175,21 +175,21 @@
               </tr>
               <tr>
                 <th scope="row">Script Comparison (.docx/.pdf)</th>
-                <td class="col-bw-cell">DNA-inspired diff + tech terms</td>
+                <td class="col-bw-cell">Built-in diff + tech terms</td>
                 <td class="text-muted">No</td>
                 <td class="text-muted">No</td>
                 <td class="text-muted">No</td>
               </tr>
               <tr>
                 <th scope="row">Verbatim Stutters &amp; Inaudibles</th>
-                <td class="col-bw-cell">Preserves stutters + (...) flags</td>
+                <td class="col-bw-cell">Preserves stutters + (...) blocks</td>
                 <td class="text-muted">Standard text</td>
                 <td class="text-muted">Standard text</td>
                 <td class="text-muted">Smooths speech</td>
               </tr>
               <tr>
-                <th scope="row">Silence Sliders Speed</th>
-                <td class="col-bw-cell">&lt;5 ms live in RAM + islands</td>
+                <th scope="row">Silence &amp; Edge Editing</th>
+                <td class="col-bw-cell">Instant sliders + draggable edges</td>
                 <td class="text-muted">Server / slow</td>
                 <td class="text-muted">Render wait</td>
                 <td class="text-muted">Static threshold</td>
@@ -203,21 +203,21 @@
             <p class="eyebrow">vs Gling</p>
             <h2 class="h3-card mt-2">No cloud queues or hour caps</h2>
             <p class="mt-3 text-sm text-muted">
-              Long 4K podcasts and gameplay sessions take ages to upload to cloud tools and burn through monthly quotas fast. BadWords reads local audio directly, accelerates on NVIDIA CUDA, AMD/Intel Vulkan GPUs, and Apple Silicon MLX, and adds DNA-inspired script comparison.
+              Long 4K podcasts and gameplay sessions take ages to upload and burn through monthly quotas fast. BadWords reads local audio directly, accelerates on CUDA, Vulkan, and Apple Silicon MLX, and adds script comparison.
             </p>
           </div>
           <div class="card card-lg">
             <p class="eyebrow">vs Descript</p>
             <h2 class="h3-card mt-2">Built for NLE editors, not lock-in</h2>
             <p class="mt-3 text-sm text-muted">
-              Descript tries to replace your entire editor behind a subscription and cloud project format. BadWords focuses purely on turning raw dialogue into a clean, frame-accurate XML/EDL or Resolve timeline so you finish in your real NLE.
+              Descript tries to replace your entire editor behind a subscription and cloud format. BadWords turns raw dialogue into a clean, frame-accurate XML, FCPXML, OTIO, EDL, or Resolve timeline so you finish in your real NLE.
             </p>
           </div>
           <div class="card card-lg">
             <p class="eyebrow">vs Resolve Studio</p>
             <h2 class="h3-card mt-2">Works on Resolve Free 21.1+ too</h2>
             <p class="mt-3 text-sm text-muted">
-              Even if you own Resolve Studio, BadWords catches stutters Resolve smooths over, supports script diffing, and builds colored timeline heatmaps. And on Resolve Free, BadWords gives you text-based rough cutting for $0.
+              Even if you own Resolve Studio, BadWords catches stutters Resolve smooths over, supports script comparison, lets you drag word cut edges on the waveform, and builds colored timeline heatmaps.
             </p>
           </div>
         </div>
@@ -230,16 +230,16 @@
         <h2 class="h2-section">Frequently asked questions</h2>
         <div class="mt-8" style="display:flex; flex-direction:column; gap:0.85rem; max-width:54rem;">
           <details class="faq-item">
-            <summary><span>How fast does local AI transcription run without paying for cloud GPUs?</span><span class="faq-plus">+</span></summary>
-            <p>On NVIDIA CUDA, AMD/Intel Vulkan GPUs (<code class="kbd">whisper.cpp q5_0</code>), or Apple Silicon M1-M5 Macs (native MLX), a 30-minute video typically transcribes in minutes. On CPU-only laptops, quantized <code class="kbd">whisper.cpp</code> (<code class="kbd">q5_0</code>) runs cleanly offline without internet.</p>
+            <summary><span>How fast does local AI transcription run without cloud GPUs?</span><span class="faq-plus">+</span></summary>
+            <p>On NVIDIA CUDA, AMD/Intel Vulkan discrete GPUs (<code class="kbd">FP16</code> / <code class="kbd">q8_0</code>), or Apple Silicon M1-M5 Macs (native MLX), a 30-minute video typically transcribes in minutes using Large v3 (default) or Large v3 Turbo. CPU-only systems and integrated GPUs run cleanly offline via <code class="kbd">faster-whisper int8</code>.</p>
           </details>
           <details class="faq-item">
             <summary><span>Are my client videos or NDA interviews ever uploaded anywhere?</span><span class="faq-plus">+</span></summary>
-            <p>Never. All audio extraction, Whisper inference, script diffing, and timeline assembly happen strictly on your own disk and RAM. See our <a href="/privacy" class="text-emerald">Privacy Policy</a> for details on optional anonymous telemetry.</p>
+            <p>Never. All audio extraction, speech recognition, word alignment, script comparison, and timeline export happen strictly on your own disk and RAM. See the <a href="/privacy" class="text-emerald">Privacy Policy</a> for details on optional anonymous telemetry and crash reporting.</p>
           </details>
           <details class="faq-item">
             <summary><span>Which NLEs can import timelines cut with BadWords?</span><span class="faq-plus">+</span></summary>
-            <p>DaVinci Resolve (Free 21.1+, Free &lt;=21.0, and Studio), Adobe Premiere Pro, Apple Final Cut Pro, and any NLE supporting FCP7 XML, FCPXML, OpenTimelineIO (.otio), or CMX 3600 EDL. Original media clips stay linked and untouched.</p>
+            <p>DaVinci Resolve (Free 21.1+, Free &lt;=21.0, and Studio), Adobe Premiere Pro, Apple Final Cut Pro, and any NLE supporting FCP7 XML, FCPXML, OpenTimelineIO (.otio), or CMX 3600 EDL. Original media clips stay linked and untouched, and <code class="kbd">.ogg</code>/<code class="kbd">.opus</code> audio converts automatically to 48 kHz <code class="kbd">.wav</code> on export.</p>
           </details>
         </div>
 
@@ -293,6 +293,6 @@
       </div>
     </div>
   </footer>
-  <script src="/assets/js/main.js?v=202612072033" defer></script>
+  <script src="/assets/js/main.js?v=20261209a" defer></script>
 </body>
 </html>

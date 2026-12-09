@@ -13,14 +13,14 @@
   <meta property="og:title" content="BadWords - Cleaner Timelines, Faster." />
   <meta property="og:description" content="Free, 100% local AI rough cut editor. Transcribe offline, delete silences and mistakes like text, and export frame-accurate timelines to any NLE." />
   <meta property="og:url" content="https://badwords.dev/" />
-  <meta property="og:image" content="https://badwords.dev/assets/img/og-image.png?v=20261127n" />
+  <meta property="og:image" content="https://badwords.dev/assets/img/og-image.png?v=20261209a" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
 
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="BadWords - Free Local AI Rough Cut Video Editor" />
   <meta name="twitter:description" content="Automate ~80% of dialogue rough cuts offline on your GPU or CPU. Free MIT open source." />
-  <meta name="twitter:image" content="https://badwords.dev/assets/img/og-image.png?v=20261127n" />
+  <meta name="twitter:image" content="https://badwords.dev/assets/img/og-image.png?v=20261209a" />
 
   <link rel="icon" href="/favicon.ico" sizes="any" />
   <link rel="icon" type="image/png" sizes="32x32" href="/assets/img/favicon-32x32.png" />
@@ -31,9 +31,9 @@
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="preload" as="image" href="/assets/img/hero-workspace.webp?v=20261127m" fetchpriority="high" />
+  <link rel="preload" as="image" href="/assets/img/hero-workspace.webp?v=20261209a" fetchpriority="high" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/assets/css/styles.css?v=202612072033" />
+  <link rel="stylesheet" href="/assets/css/styles.css?v=20261209a" />
 
   <script type="application/ld+json">
   {
@@ -56,24 +56,24 @@
         "license": "https://opensource.org/licenses/MIT",
         "url": "https://badwords.dev/",
         "downloadUrl": "https://badwords.dev/download",
-        "screenshot": "https://badwords.dev/assets/img/hero-workspace.webp?v=20261127m",
+        "screenshot": "https://badwords.dev/assets/img/hero-workspace.webp?v=20261209a",
         "sameAs": [
           "https://github.com/veritus-git/BadWords",
           "https://www.reddit.com/r/badwordsapp"
         ],
-        "description": "Free, 100% local open-source AI rough cut studio. Transcribe dialogue offline with Faster-Whisper CUDA, AMD/Intel Vulkan & CPU whisper.cpp, Apple MLX, and ONNX word alignment, delete silences and bad takes via text editing, and export frame-accurate timelines to DaVinci Resolve, Premiere Pro, and Final Cut Pro.",
+        "description": "Free, 100% local open-source AI rough cut studio. Transcribe dialogue offline with Faster-Whisper CUDA, AMD/Intel Vulkan FP16/q8_0, local CPU int8, Apple Silicon MLX, and ONNX word alignment, delete silences and bad takes like text, and export frame-accurate timelines to DaVinci Resolve, Premiere Pro, and Final Cut Pro.",
         "offers": {
           "@type": "Offer",
           "price": "0",
           "priceCurrency": "USD"
         },
         "featureList": [
-          "100% offline local AI transcription (NVIDIA CUDA, AMD/Intel Vulkan GPU, CPU whisper.cpp q5_0, and Apple Silicon MLX + ONNX forced alignment)",
-          "Text-based rough cutting with color markers and marquee selection",
-          "Instant silence removal with island absorption in under 5 ms",
-          "DNA-inspired script comparison for .txt, .docx, and .pdf",
-          "DaVinci Resolve Free 21.1+ Lua Bridge and Studio support",
-          "Standalone FCP7 XML, FCPXML, OpenTimelineIO, and CMX 3600 EDL export"
+          "100% offline local AI transcription (NVIDIA CUDA, AMD/Intel Vulkan GPU FP16/q8_0, CPU faster-whisper int8, Apple Silicon MLX, and ONNX word alignment)",
+          "Text and waveform rough cutting with color markers, word-edge handles, padlocks, and marquee selection",
+          "Instant silence detection and live cut preview with automatic cleanup of coughs and desk bumps inside pauses",
+          "Script comparison for .txt, .docx, and .pdf plus script-free analysis",
+          "DaVinci Resolve Free 21.1+ Lua Bridge, Studio Python Bridge fallback, and Mac App Store support",
+          "Standalone FCP7 XML, FCPXML, OpenTimelineIO, and CMX 3600 EDL export with automatic .ogg to .wav conversion"
         ],
         "author": {
           "@type": "Person",
@@ -97,7 +97,7 @@
             "name": "Does BadWords work with DaVinci Resolve Free 21.1 and newer?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. While Blackmagic Design disabled external Python scripting in DaVinci Resolve Free 21.1+, BadWords includes a built-in Lua Bridge (Workspace -> Scripts -> BadWords Bridge) and exports linked FCP7 XML timelines."
+              "text": "Yes. Even though Blackmagic Design disabled external Python scripting in DaVinci Resolve Free 21.1+, BadWords includes a built-in Lua Bridge (Workspace -> Scripts -> BadWords Bridge) and exports linked FCP7 XML timelines."
             }
           },
           {
@@ -105,7 +105,7 @@
             "name": "Do I need DaVinci Resolve to use BadWords?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "No. BadWords v4 runs in Standalone Mode on Windows, macOS, and Linux. You can drop video or audio files directly into BadWords and export FCP7 XML, FCPXML, OTIO, or EDL timelines."
+              "text": "No. BadWords v4 runs completely standalone on Windows, macOS, and Linux. Drop video or audio files directly into BadWords and export FCP7 XML, FCPXML, OTIO, or EDL timelines."
             }
           },
           {
@@ -113,7 +113,7 @@
             "name": "Do my videos or audio files ever get uploaded to the cloud?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Never. Transcription (Faster-Whisper CUDA, whisper.cpp Vulkan/CPU, Apple MLX, and ONNX word alignment), silence detection, script comparison, and timeline export run strictly offline on your own drive and RAM."
+              "text": "Never. Transcription (Faster-Whisper CUDA/CPU, Vulkan whisper.cpp, Apple MLX, and ONNX word alignment), silence detection, script comparison, and timeline export run strictly offline on your own drive."
             }
           },
           {
@@ -121,7 +121,7 @@
             "name": "What hardware or GPU do I need for fast local transcription?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "BadWords accelerates across all major GPUs: NVIDIA CUDA (driver 525+), AMD Radeon & Intel Arc/iGPU via Vulkan (whisper.cpp q5_0), and Apple Silicon Macs (native MLX). PCs without dedicated GPUs run cleanly offline via quantized CPU whisper.cpp (q5_0)."
+              "text": "BadWords accelerates on NVIDIA CUDA (driver 525+), AMD Radeon and Intel Arc discrete GPUs via Vulkan (FP16/q8_0), and Apple Silicon Macs (native MLX). Integrated GPUs and CPU-only systems run reliably offline via faster-whisper int8."
             }
           },
           {
@@ -129,7 +129,7 @@
             "name": "Can I use BadWords without a written script, like on podcasts or gameplay?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. Use Standalone Analysis to detect stutters, repeated takes, and filler words automatically from speech, or switch to the Fast Silence tab to strip dead air in seconds without running AI transcription."
+              "text": "Yes. Use Analyze (Standalone) to flag stutters, repeated takes, and filler words automatically from speech, or switch to the Silence Detection tab on startup to remove dead air in seconds without running AI transcription."
             }
           },
           {
@@ -137,7 +137,7 @@
             "name": "How does BadWords handle filler words, coughs, and desk bumps?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "BadWords includes an editable filler word dictionary plus island absorption inside silence detection, which automatically swallows short breaths, coughs, and mic bumps trapped inside pauses."
+              "text": "BadWords includes an editable filler word dictionary plus smart pause cleanup inside silence detection, which automatically catches short breaths, coughs, and desk bumps trapped inside quiet pauses."
             }
           }
         ]
@@ -164,7 +164,7 @@
 
       <div class="header-actions">
         <a href="https://github.com/veritus-git/BadWords" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-secondary">
-          <svg width="15" height="15" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+          <svg width="16" height="16" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
             <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z" />
           </svg>
           <span>GitHub</span>
@@ -233,16 +233,16 @@
         <div class="hero-showcase tilt-stage">
           <button
             type="button"
-            data-lightbox-src="/assets/img/hero-workspace.webp?v=20261127m"
-            data-lightbox-caption="BadWords v4.2.2 - Script Comparison, Color-Coded Transcript &amp; Live Cut-Skipping Waveform"
+            data-lightbox-src="/assets/img/hero-workspace.webp?v=20261209a"
+            data-lightbox-caption="BadWords v4.2.2 - Script Comparison, Color-Coded Transcript &amp; Interactive Waveform Timeline"
             aria-label="Open BadWords workspace screenshot fullscreen"
             class="lightbox-trigger tilt-shot"
           >
-              <img
-              src="/assets/img/hero-workspace.webp?v=20261127m"
+            <img
+              src="/assets/img/hero-workspace.webp?v=20261209a"
               alt="BadWords v4 desktop workspace showing script comparison panel, color-coded verbatim transcript, marking modes, and interactive waveform timeline"
-              width="1920"
-              height="1052"
+              width="2560"
+              height="1440"
               loading="eager"
               decoding="async"
               fetchpriority="high"
@@ -258,7 +258,7 @@
             </div>
             <div>
               <h2 class="proof-title">100% Local &amp; Free (MIT)</h2>
-              <p class="proof-desc">Offline on NVIDIA CUDA, AMD/Intel Vulkan, Apple MLX, or CPU. Zero cloud fees.</p>
+              <p class="proof-desc">Runs offline on NVIDIA CUDA, AMD/Intel Vulkan, Apple MLX, or CPU. Zero cloud fees.</p>
             </div>
           </div>
 
@@ -268,7 +268,7 @@
             </div>
             <div>
               <h2 class="proof-title">Automates ~80% of Rough Cuts</h2>
-              <p class="proof-desc">Flags silences, stutters, retakes, and off-script takes with live &lt;5 ms RAM tuning.</p>
+              <p class="proof-desc">Flags silences, stutters, retakes, and off-script lines with instant live slider updates.</p>
             </div>
           </div>
 
@@ -291,7 +291,7 @@
           <p class="eyebrow">Why BadWords</p>
           <h2 class="h2-section">Stop scrubbing hours of waveforms</h2>
           <p class="sublead">
-            Built for dialogue-heavy footage - podcasts, talking heads, interviews, gameplays, and scripted videos. Automate the repetitive rough cut locally so you spend time on real editing.
+            Built for dialogue-heavy footage - podcasts, talking heads, interviews, gameplay, and scripted videos. Automate the repetitive rough cut locally so you can focus on real editing.
           </p>
         </div>
 
@@ -300,8 +300,8 @@
             <p class="eyebrow eyebrow-muted">Before</p>
             <h3 class="h3-card mt-2">Manual Timeline Scrubbing</h3>
             <ul class="bullet-list text-muted">
-              <li><span class="bullet-dot-muted"></span><span>Zooming into waveforms for hours on podcasts, interviews, or gameplays just to cut dead air.</span></li>
-              <li><span class="bullet-dot-muted"></span><span>Re-listening to three or four repeated takes on scripted talking-head shoots to find the clean line.</span></li>
+              <li><span class="bullet-dot-muted"></span><span>Zooming into waveforms for hours on podcasts, interviews, or gameplay just to cut dead air.</span></li>
+              <li><span class="bullet-dot-muted"></span><span>Re-listening to three or four repeated takes on scripted shoots to find the clean line.</span></li>
               <li><span class="bullet-dot-muted"></span><span>Hunting down every "um", stutter, false start, and desk bump across long dialogue tracks.</span></li>
               <li><span class="bullet-dot-muted"></span><span>Paying $15-$30+/month for cloud rough-cut subscriptions or waiting on slow uploads for multi-GB media.</span></li>
             </ul>
@@ -312,16 +312,62 @@
             <h3 class="h3-card mt-2">With BadWords</h3>
             <ul class="bullet-list">
               <li><span class="bullet-dot"></span><span>Read your verbatim transcript and cross out bad takes in minutes instead of scrubbing waveforms.</span></li>
-              <li><span class="bullet-dot"></span><span>Compare against your script (.txt/.docx/.pdf) to highlight only deviations and skip clean 1:1 takes.</span></li>
-              <li><span class="bullet-dot"></span><span>Auto-flag filler words and tune silence cuts live in under 5 ms with island absorption for coughs and bumps.</span></li>
-              <li><span class="bullet-dot"></span><span>Assemble a brand-new, non-destructive timeline with linked audio-video clips - 100% local and free forever.</span></li>
+              <li><span class="bullet-dot"></span><span>Compare against your script (.txt/.docx/.pdf) to highlight only deviations and skip clean takes.</span></li>
+              <li><span class="bullet-dot"></span><span>Auto-flag filler words and tune silence cuts live while catching short coughs and desk bumps inside pauses.</span></li>
+              <li><span class="bullet-dot"></span><span>Build a brand-new, non-destructive timeline with linked audio and video clips - 100% local and free forever.</span></li>
             </ul>
           </div>
         </div>
       </div>
     </section>
 
-    <section id="workflow" class="section">
+    <section id="whats-new" class="section">
+      <div class="container">
+        <div class="card card-lg card-accent">
+          <div class="release-shell">
+            <div>
+              <p class="eyebrow">What's New</p>
+              <h2 class="h2-section" style="font-size:1.85rem;" data-bw-version="4.2.2" data-bw-tpl="Latest Release: v{ver}">Latest Release: v4.2.2</h2>
+              <div class="release-meta-row mt-3">
+                <span class="release-ver-tag" data-bw-version="4.2.2" data-bw-tpl="v{ver}">v4.2.2</span>
+                <span class="mono-meta">Released <span data-bw-release-date>07.12.2026</span></span>
+              </div>
+              <p class="sublead mt-4">
+                <span data-bw-release-summary>Faster proxy render progress, instant video frame display before pressing Play, configurable Local Files proxy thresholds, and DaVinci Resolve Python Bridge import fixes.</span>
+              </p>
+              <div class="mt-6 flex flex-wrap gap-2">
+                <a href="/download" class="btn btn-sm btn-primary">Download Free</a>
+                <a href="/changelog" class="btn btn-sm btn-secondary">Full Changelog</a>
+                <a href="/docs" class="btn btn-sm btn-surface">User Guide</a>
+              </div>
+            </div>
+
+            <div>
+              <ul class="release-list" data-bw-release-list>
+                <li>
+                  <span class="bullet-dot"></span>
+                  <span><strong>Instant Video Frame Preview:</strong> Fixed black preview frames after loading a video or finishing a proxy render so the exact frame at your playhead appears right away.</span>
+                </li>
+                <li>
+                  <span class="bullet-dot"></span>
+                  <span><strong>Configurable Local Proxy Threshold:</strong> Choose when BadWords generates preview proxies for local videos (All videos, Above 720p, Above 1080p, or Above 1440p) with smoother render progress.</span>
+                </li>
+                <li>
+                  <span class="bullet-dot"></span>
+                  <span><strong>DaVinci Resolve Python Bridge Fix:</strong> Fixed timeline imports under Resolve's fallback Python Bridge so newly imported .drt and .xml timelines always stay intact inside the BadWords bin.</span>
+                </li>
+                <li>
+                  <span class="bullet-dot"></span>
+                  <span><strong>Support &amp; Crash Relay Migration:</strong> Updated the built-in crash report and feedback relay endpoint so in-app diagnostics and Settings support requests work reliably.</span>
+                </li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="workflow" class="section section-alt">
       <div class="container">
         <div style="max-width: 44rem;">
           <p class="eyebrow">Workflow</p>
@@ -333,15 +379,15 @@
             <span class="workflow-num">01</span>
             <h3 class="h3-card mt-3" style="font-size:1.02rem;">Select &amp; Transcribe</h3>
             <p class="mt-2 text-sm text-muted">
-              Connect directly to DaVinci Resolve or drop video/audio files in Standalone Mode. Pick tracks, language, and AI model.
+              Connect directly to DaVinci Resolve or drop video/audio files directly into BadWords. Pick your dialogue tracks, language, and AI model.
             </p>
           </article>
 
           <article class="workflow-step">
             <span class="workflow-num">02</span>
-            <h3 class="h3-card mt-3" style="font-size:1.02rem;">Edit like a Document</h3>
+            <h3 class="h3-card mt-3" style="font-size:1.02rem;">Edit Text &amp; Waveform</h3>
             <p class="mt-2 text-sm text-muted">
-              Color-code words with keys 1-4: <span class="text-rose">Red</span> for mistakes, <span class="text-sky">Blue</span> for retakes, <span class="text-emerald">Green</span> for script deviations, and Eraser to keep.
+              Mark words with keys 1-4 (<span class="text-rose">Red</span>, <span class="text-sky">Blue</span>, <span class="text-emerald">Green</span>, Eraser), fix typos inline, and drag cut edges or lock words on the waveform.
             </p>
           </article>
 
@@ -349,7 +395,7 @@
             <span class="workflow-num">03</span>
             <h3 class="h3-card mt-3" style="font-size:1.02rem;">Compare or Auto-Analyze</h3>
             <p class="mt-2 text-sm text-muted">
-              Import a .txt, .docx, or .pdf script for DNA-inspired diffing, or run Standalone Analysis to auto-flag stutters and repeated takes.
+              Import a .txt, .docx, or .pdf script to spot off-script lines, or run Analyze (Standalone) to flag stutters and repeated takes automatically.
             </p>
           </article>
 
@@ -357,21 +403,21 @@
             <span class="workflow-num">04</span>
             <h3 class="h3-card mt-3" style="font-size:1.02rem;">Assemble or Export</h3>
             <p class="mt-2 text-sm text-muted">
-              Generate a fresh Resolve timeline with linked clips and markers, or export FCP7 XML, FCPXML, OTIO, or EDL for Premiere or Final Cut.
+              Build a fresh linked Resolve timeline with color markers, or export FCP7 XML, FCPXML, OTIO, or EDL for Premiere Pro or Final Cut Pro.
             </p>
           </article>
         </div>
       </div>
     </section>
 
-    <section id="features" class="section section-alt">
+    <section id="features" class="section section-features">
       <div class="container">
         <div class="flex flex-wrap items-center justify-between gap-4">
           <div style="max-width:42rem;">
             <p class="eyebrow">Core Modules</p>
             <h2 class="h2-section">Built for real editing sessions</h2>
             <p class="sublead">
-              Click any module below to inspect how it works under the hood, or <a href="/features" class="text-emerald font-semibold">browse the full feature gallery</a>.
+              Click any module below to see how it speeds up rough cuts, or <a href="/features" class="text-emerald font-semibold">browse the full feature gallery</a>.
             </p>
           </div>
           <a href="/features" class="btn btn-sm btn-secondary">All Features &amp; Screens</a>
@@ -387,12 +433,12 @@
             <button type="button" role="tab" aria-selected="false" data-feature-tab="script" class="feature-tab">
               <div class="feature-tab-num">02</div>
               <div class="feature-tab-title">Smart Script Comparison</div>
-              <div class="feature-tab-sub">DNA-inspired alignment highlights only deviations from your script.</div>
+              <div class="feature-tab-sub">Matches your recording against your script to highlight deviations.</div>
             </button>
             <button type="button" role="tab" aria-selected="false" data-feature-tab="silence" class="feature-tab">
               <div class="feature-tab-num">03</div>
-              <div class="feature-tab-title">Instant Silence &amp; Fast Silence</div>
-              <div class="feature-tab-sub">Auto-norm -42 dB, island absorption, and &lt;5 ms RAM sliders.</div>
+              <div class="feature-tab-title">Instant Silence &amp; Smooth Waveform</div>
+              <div class="feature-tab-sub">Real-time silence sliders, draggable word edges, and cut padlocks.</div>
             </button>
             <button type="button" role="tab" aria-selected="false" data-feature-tab="editor" class="feature-tab">
               <div class="feature-tab-num">04</div>
@@ -401,19 +447,19 @@
             </button>
             <button type="button" role="tab" aria-selected="false" data-feature-tab="assembly" class="feature-tab">
               <div class="feature-tab-num">05</div>
-              <div class="feature-tab-title">Assembly Panel &amp; Heatmap</div>
-              <div class="feature-tab-sub">Per-color cut or marker rules, frame-accurate XML, and .drt.</div>
+              <div class="feature-tab-title">Assembly Rules &amp; DaVinci Resolve</div>
+              <div class="feature-tab-sub">Per-color cut or marker rules, Lua/Python Bridge, and .drt support.</div>
             </button>
           </div>
 
           <div class="card feature-stage-card col-span-8">
             <div class="feature-spec-head">
               <h3 id="featureTitle" class="h3-card" style="font-size:1.22rem;">True Verbatim Transcription</h3>
-              <span id="featureBadge" class="feature-spec-pill">CUDA, Vulkan, MLX &amp; ONNX</span>
+              <span id="featureBadge" class="feature-spec-pill">CUDA, Vulkan, MLX &amp; CPU</span>
             </div>
 
             <p id="featureSummary" class="feature-summary">
-              Standard subtitles clean up speech and hide mistakes. BadWords preserves every stutter, false start, and filler word with word-level timestamps so nothing slips into the final cut.
+              Standard caption tools clean up speech and hide mistakes. BadWords keeps every stutter, false start, and filler word with exact word timestamps so nothing slips into your cut.
             </p>
 
             <div class="feature-demo-panel">
@@ -436,12 +482,12 @@
 
             <ul id="featureBullets" class="bullet-list" style="margin-top:0.25rem;">
               <li><span class="bullet-dot"></span><span>Catches every stutter, "um", and false start across ~100 spoken languages.</span></li>
-              <li><span class="bullet-dot"></span><span>Flags unintelligible audio as (...) for quick manual inspection.</span></li>
-              <li><span class="bullet-dot"></span><span>Word-level timestamps sync playback and DaVinci Resolve playhead jumps.</span></li>
+              <li><span class="bullet-dot"></span><span>Groups unintelligible mumbling as (...) blocks you can adjust or lock on the timeline.</span></li>
+              <li><span class="bullet-dot"></span><span>Click any word to jump playback and the DaVinci Resolve playhead straight to that moment.</span></li>
             </ul>
 
             <div class="feature-spec-foot">
-              <span id="featureFootNote">Supports Large Turbo (default), Large v3, and Medium offline.</span>
+              <span id="featureFootNote">Runs Large v3 (default), Large v3 Turbo, Medium, and Small offline.</span>
               <a id="featureDeepLink" href="/features#verbatim" class="text-emerald font-semibold">See details -&gt;</a>
             </div>
           </div>
@@ -449,14 +495,14 @@
       </div>
     </section>
 
-    <section id="compare" class="section">
+    <section id="compare" class="section section-alt">
       <div class="container">
         <div class="flex flex-wrap items-center justify-between gap-4">
           <div style="max-width:44rem;">
             <p class="eyebrow">Comparison</p>
             <h2 class="h2-section">How BadWords compares</h2>
             <p class="sublead">
-              A free, local alternative to paid cloud rough-cut tools like Gling or Descript, and a dedicated companion to DaVinci Resolve Free and Studio.
+              A free, offline alternative to paid cloud rough-cut subscriptions, and a dedicated dialogue companion to DaVinci Resolve Free and Studio.
             </p>
           </div>
           <a href="/compare" class="btn btn-sm btn-secondary">Detailed Comparison</a>
@@ -498,20 +544,20 @@
                 <td class="text-muted">Resolve only</td>
               </tr>
               <tr>
-              <th scope="row">True Verbatim Stutter Detection</th>
-              <td class="col-bw-cell">ASR v2 + ONNX Alignment</td>
+                <th scope="row">True Verbatim Stutter Detection</th>
+                <td class="col-bw-cell">Verbatim AI + word alignment</td>
                 <td class="text-muted">Standard transcription</td>
                 <td class="text-muted">Cleans/smooths speech</td>
               </tr>
               <tr>
-                <th scope="row">Script Diff + Tech Terms</th>
-                <td class="col-bw-cell">Built-in DNA-inspired diff</td>
+                <th scope="row">Script Comparison</th>
+                <td class="col-bw-cell">Built-in .txt / .docx / .pdf diff</td>
                 <td class="text-muted">Not available / limited</td>
                 <td class="text-muted">Not available</td>
               </tr>
               <tr>
-                <th scope="row">Real-Time Silence Tuning</th>
-                <td class="col-bw-cell">&lt;5 ms in RAM + island absorption</td>
+                <th scope="row">Live Silence &amp; Edge Tuning</th>
+                <td class="col-bw-cell">Instant sliders + draggable edges</td>
                 <td class="text-muted">Cloud/re-render wait</td>
                 <td class="text-muted">Basic static cut</td>
               </tr>
@@ -521,7 +567,7 @@
       </div>
     </section>
 
-    <section class="section section-alt">
+    <section class="section">
       <div class="container">
         <div class="pillar-grid">
           <div class="pillar-item">
@@ -542,7 +588,7 @@
             <p class="eyebrow">Performance</p>
             <h3 class="h3-card">Hardware &amp; AI Models</h3>
             <p class="mt-1 text-sm text-muted">
-              NVIDIA CUDA, AMD/Intel Vulkan GPUs, Apple Silicon MLX, and lightweight CPU (q5_0), paired with ONNX word alignment. Models in Settings: Large v3 (default), Turbo, Medium (~2.1-5.5 GB app + 1-4 GB models).
+              NVIDIA CUDA, AMD/Intel Vulkan discrete GPUs (FP16/q8_0), Apple Silicon MLX, and CPU/iGPU (int8), paired with ONNX word alignment. Models: Large v3 (default), Turbo, Medium, and Small.
             </p>
           </div>
 
@@ -553,20 +599,20 @@
             <p class="eyebrow">Compatibility</p>
             <h3 class="h3-card">Platforms &amp; Languages</h3>
             <p class="mt-1 text-sm text-muted">
-              Runs on Windows, macOS, and Linux (Wayland &amp; X11) with zero admin/sudo setup. App interface available in 11 languages, and AI speech transcription supports ~100 languages.
+              Runs on Windows, macOS, and Linux (Wayland &amp; X11) with zero admin/sudo setup. App interface localized into 11 languages, with AI transcription across ~100 spoken languages.
             </p>
           </div>
         </div>
       </div>
     </section>
 
-    <section id="faq" class="section">
+    <section id="faq" class="section section-alt">
       <div class="container">
         <div class="faq-header">
           <p class="eyebrow">FAQ</p>
           <h2 class="h2-section">Frequently asked questions</h2>
           <p class="sublead mx-auto">
-            Everything editors ask before switching from cloud rough-cut subscriptions or manual waveform scrubbing.
+            Quick answers before you switch from paid cloud tools or manual waveform cutting.
           </p>
         </div>
 
@@ -577,50 +623,47 @@
           </details>
           <details class="faq-item">
             <summary><span>Does BadWords work with DaVinci Resolve Free 21.1 and newer?</span><span class="faq-plus">+</span></summary>
-            <p>Yes. While Blackmagic Design disabled external Python scripting in DaVinci Resolve Free 21.1+, BadWords includes a built-in Lua Bridge (Workspace -&gt; Scripts -&gt; BadWords Bridge) and exports linked FCP7 XML timelines.</p>
+            <p>Yes. Even though Blackmagic Design disabled external Python scripting in DaVinci Resolve Free 21.1+, BadWords includes a built-in Lua Bridge (Workspace -&gt; Scripts -&gt; BadWords Bridge) and exports linked FCP7 XML timelines.</p>
           </details>
           <details class="faq-item">
             <summary><span>Do I need DaVinci Resolve to use BadWords?</span><span class="faq-plus">+</span></summary>
-            <p>No. BadWords v4 runs in Standalone Mode on Windows, macOS, and Linux. You can drop video or audio files directly into BadWords and export FCP7 XML, FCPXML, OTIO, or EDL timelines.</p>
+            <p>No. BadWords v4 runs completely standalone on Windows, macOS, and Linux. Drop video or audio files directly into BadWords and export FCP7 XML, FCPXML, OTIO, or EDL timelines.</p>
           </details>
           <details class="faq-item">
             <summary><span>Do my videos or audio files ever get uploaded to the cloud?</span><span class="faq-plus">+</span></summary>
-            <p>Never. Transcription (Faster-Whisper CUDA, whisper.cpp Vulkan/CPU, Apple Silicon MLX, and ONNX alignment), silence detection, script comparison, and timeline export run strictly offline on your own drive and RAM.</p>
+            <p>Never. Transcription (Faster-Whisper CUDA/CPU, Vulkan whisper.cpp, Apple Silicon MLX, and ONNX alignment), silence detection, script comparison, and timeline export run strictly offline on your own drive.</p>
           </details>
           <details class="faq-item">
             <summary><span>What hardware or GPU do I need for fast local transcription?</span><span class="faq-plus">+</span></summary>
-            <p>NVIDIA CUDA GPUs (driver 525+), AMD Radeon / Intel Arc &amp; integrated GPUs via Vulkan (whisper.cpp q5_0), and Apple Silicon Macs (native MLX) all run accelerated locally. CPU-only systems run quantized whisper.cpp q5_0 offline.</p>
+            <p>NVIDIA CUDA GPUs (driver 525+), AMD Radeon / Intel Arc discrete GPUs via Vulkan (FP16/q8_0), and Apple Silicon Macs (native MLX) all run accelerated locally. Integrated GPUs and CPU-only systems run reliably offline via faster-whisper int8.</p>
           </details>
           <details class="faq-item">
             <summary><span>Can I use BadWords without a written script, like on podcasts or gameplay?</span><span class="faq-plus">+</span></summary>
-            <p>Yes. Use Standalone Analysis to detect stutters, repeated takes, and filler words automatically from speech, or switch to the Fast Silence tab to strip dead air in seconds without running AI transcription.</p>
+            <p>Yes. Use Analyze (Standalone) to flag stutters, repeated takes, and filler words automatically from speech, or switch to the Silence Detection tab on startup to strip dead air in seconds without running AI transcription.</p>
           </details>
           <details class="faq-item">
             <summary><span>How does BadWords handle filler words, coughs, and desk bumps?</span><span class="faq-plus">+</span></summary>
-            <p>BadWords includes an editable filler word dictionary plus island absorption inside silence detection, which automatically swallows short breaths, coughs, and mic bumps trapped inside pauses.</p>
+            <p>BadWords includes an editable filler word dictionary plus smart pause cleanup inside silence detection, which automatically catches short breaths, coughs, and desk bumps trapped inside quiet pauses.</p>
           </details>
         </div>
       </div>
     </section>
 
-    <section class="section section-alt glow-bottom-center">
+    <section class="section glow-bottom-center">
       <div class="container">
         <div class="grid grid-2">
           <div class="card card-lg" style="display:flex; flex-direction:column; justify-content:space-between;">
             <div>
-              <p class="eyebrow">Current Release</p>
-              <h2 class="h3-card mt-2" style="font-size:1.38rem;" data-bw-version="4.2.2" data-bw-tpl="Version {ver} (Early Access)">Version 4.2.2 (Early Access)</h2>
+              <p class="eyebrow">Get Started</p>
+              <h2 class="h3-card mt-2" style="font-size:1.38rem;">Try BadWords on real footage</h2>
               <p class="mt-3 text-sm text-muted">
-                Released <span data-bw-release-date>07.12.2026</span> - <span data-bw-release-summary>Reporting Server Migration: Updated the relay endpoint used for automatic crash reports and Settings support pings due to an upstream domain change from my VPS provider...</span>
-              </p>
-              <p class="mt-3 text-sm text-body">
-                <strong class="text-bright">Next up:</strong> v4.2.2 polish with installer self-update checks, cache cleanup, and extra DaVinci Resolve edge cases.
+                Install in under a minute with zero admin or sudo permissions. Follow the quickstart guide to make your first rough cut in three minutes, or check the latest release notes.
               </p>
             </div>
             <div class="mt-6 flex flex-wrap gap-2" style="border-top:1px solid var(--border-subtle); padding-top:1.1rem;">
               <a href="/download" class="btn btn-sm btn-primary">Download Free</a>
+              <a href="/docs" class="btn btn-sm btn-surface">Read Docs</a>
               <a href="/changelog" class="btn btn-sm btn-surface">Changelog</a>
-              <a href="/docs" class="btn btn-sm btn-surface">Docs</a>
             </div>
           </div>
 
@@ -700,6 +743,6 @@
     </div>
   </div>
 
-  <script src="/assets/js/main.js?v=202612072033" defer></script>
+  <script src="/assets/js/main.js?v=20261209a" defer></script>
 </body>
 </html>

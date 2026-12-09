@@ -476,11 +476,74 @@ code, pre { font-family: var(--font-mono); }
   box-shadow: 0 2px 0 var(--emerald) inset, var(--shadow-card);
 }
 .card-hover {
-  transition: border-color 0.16s ease-out, background-color 0.16s ease-out, transform 0.16s ease-out;
+  transition: border-color 0.18s ease-out, background-color 0.18s ease-out, transform 0.18s var(--ease-out-expo), box-shadow 0.18s ease-out;
 }
 .card-hover:hover {
   border-color: var(--border-strong);
   background-color: var(--surface-2);
+  transform: translateY(-2px);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 12px 26px -16px rgba(0, 0, 0, 0.72);
+}
+
+/* Latest Release ("What's New") Section */
+.release-shell {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1.75rem;
+  align-items: start;
+}
+@media (min-width: 1024px) {
+  .release-shell {
+    grid-template-columns: 5fr 7fr;
+    gap: 2.25rem;
+  }
+}
+.release-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+}
+.release-ver-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  border-radius: 0.45rem;
+  border: 1px solid var(--emerald-border);
+  background: var(--emerald-soft);
+  padding: 0.22rem 0.62rem;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--emerald-light);
+}
+.release-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+.release-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+  padding: 0.9rem 1.05rem;
+  border-radius: 0.65rem;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  font-size: 0.875rem;
+  line-height: 1.58;
+  color: var(--text-body);
+  transition: border-color 0.16s ease-out, background-color 0.16s ease-out;
+}
+.release-list li:hover {
+  border-color: var(--border-strong);
+  background: var(--surface);
+}
+.release-list strong {
+  color: var(--text-bright);
 }
 
 /* Open Editorial Proof Strip Below Hero Screenshot (Zero Heavy Boxes) */
@@ -546,6 +609,7 @@ code, pre { font-family: var(--font-mono); }
   position: relative;
   padding-top: 1.15rem;
   border-top: 1px solid var(--border-strong);
+  transition: border-color 0.2s ease-out;
 }
 .workflow-step::before {
   content: "";
@@ -555,6 +619,13 @@ code, pre { font-family: var(--font-mono); }
   width: 2.25rem;
   height: 2px;
   background: var(--emerald-bright);
+  transition: width 0.24s var(--ease-out-expo);
+}
+.workflow-step:hover {
+  border-top-color: var(--border-hover);
+}
+.workflow-step:hover::before {
+  width: 3.75rem;
 }
 .workflow-num {
   font-family: var(--font-mono);
@@ -736,6 +807,11 @@ code, pre { font-family: var(--font-mono); }
   flex-direction: column;
   justify-content: space-between;
   gap: 1.25rem;
+  transition: opacity 0.16s ease-out, transform 0.18s var(--ease-out-expo);
+}
+.feature-stage-card.is-switching {
+  opacity: 0.72;
+  transform: translateY(2px);
 }
 .feature-spec-head {
   display: flex;

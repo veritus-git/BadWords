@@ -12,7 +12,7 @@
   <meta property="og:title" content="Changelog (v1.0.0 - v4.2.2) - BadWords" />
   <meta property="og:description" content="Full release timeline of BadWords across v4, v3, v2, and v1." />
   <meta property="og:url" content="https://badwords.dev/changelog" />
-  <meta property="og:image" content="https://badwords.dev/assets/img/og-image.png?v=20261127n" />
+  <meta property="og:image" content="https://badwords.dev/assets/img/og-image.png?v=20261209a" />
 
   <link rel="icon" href="/favicon.ico" sizes="any" />
   <link rel="apple-touch-icon" sizes="180x180" href="/assets/img/apple-touch-icon.png" />
@@ -20,7 +20,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/assets/css/styles.css?v=202612072033" />
+  <link rel="stylesheet" href="/assets/css/styles.css?v=20261209a" />
 
   <script type="application/ld+json">
   {
@@ -93,14 +93,39 @@
     <section class="section section-alt">
       <div class="container">
         <div id="changelogList" class="mx-auto" style="max-width:56rem; display:flex; flex-direction:column; gap:1.35rem;">
-        <article class="card card-lg card-accent" data-release-major="4" data-release-version="4.2.0">
+        <article class="card card-lg card-accent" data-release-major="4" data-release-version="4.2.2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="h3-card" style="font-size:1.35rem;">v4.2.2 - Video Preview, Proxy Thresholds &amp; Resolve Import Fix</h2>
+            <span class="mono-meta text-emerald">2026-12-07</span>
+          </div>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><span><strong>Instant Video Preview Frame:</strong> Fixed black Video Preview screens after loading a video or finishing a proxy render (especially on Windows) so the frame at your current playhead appears immediately without clicking Play.</span></li>
+            <li><span class="bullet-dot"></span><span><strong>Configurable Local Proxy Threshold &amp; Faster Progress:</strong> Added a "Generate Proxy For" resolution threshold (All videos, Above 720p, Above 1080p, Above 1440p) under Settings -&gt; General across all 11 languages, paired with smoother real-time proxy progress updates and a redesigned loading/retry card.</span></li>
+            <li><span class="bullet-dot"></span><span><strong>DaVinci Resolve Python Bridge Import Fix:</strong> Fixed the fallback Python Bridge deleting newly imported .drt and .xml timelines and leaving an empty "BadWords" bin when Resolve uses a different Python version than BadWords.</span></li>
+            <li><span class="bullet-dot"></span><span><strong>Support &amp; Crash Relay Migration:</strong> Updated the automatic crash report and Settings support relay endpoint after an upstream domain change so reporting continues without interruption.</span></li>
+          </ul>
+        </article>
+
+        <article class="card card-lg" data-release-major="4" data-release-version="4.2.1">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="h3-card" style="font-size:1.35rem;">v4.2.1 - Resolve 21.1.2/21.2 Bridge, Gap Sync &amp; Installer Polish</h2>
+            <span class="mono-meta text-emerald">2026-12-07</span>
+          </div>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><span><strong>DaVinci Resolve 21.1.2 / 21.2 Bridge &amp; Custom Drives:</strong> Rebuilt the Lua Bridge for stricter Resolve sandboxing, added automatic Python Bridge fallback for mismatched Studio Python versions, and added automatic detection for custom Windows Resolve drives.</span></li>
+            <li><span class="bullet-dot"></span><span><strong>Multi-Clip Gap Sync &amp; Unified Proxy Progress:</strong> Preserved exact silent gaps between timeline clips during direct audio extraction, added unified 0-100% proxy progress with Cancel/Retry, and split Local Files vs DaVinci Resolve proxy settings.</span></li>
+            <li><span class="bullet-dot"></span><span><strong>Installer &amp; UI Polish:</strong> Added Simplified Chinese (11th installer language), clear two-step BadWords Bridge launch instructions, automatic terminal log window cleanup, smoother Windows resizing, and Red ("Remove") enabled by default for new projects.</span></li>
+          </ul>
+        </article>
+
+        <article class="card card-lg" data-release-major="4" data-release-version="4.2.0">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h2 class="h3-card" style="font-size:1.35rem;">v4.2.0 - Release Update</h2>
             <span class="mono-meta text-emerald">2026-12-02</span>
           </div>
           <ul class="bullet-list">
             <li><span class="bullet-dot"></span><span>Major Release 4.2.0: Brand new ASR v2 speech &amp; word-alignment engine (faster-whisper + ONNX CTC word aligner + Silero VAD + custom script alignment), automatically matched to your hardware (NVIDIA CUDA, GPU Vulkan, CPU INT8, or Apple Silicon MLX).</span></li>
-            <li><span class="bullet-dot"></span><span>Rebuilt DaVinci Resolve style Timeline &amp; Editor: interactive pan/zoom waveform (60-144 FPS), padlocks above waveform, draggable word boundaries &amp; silence cuts, Analyze (Compare) transcript color preservation with Compare Undo, and working Eraser on Standalone retakes.</span></li>
+            <li><span class="bullet-dot"></span><span>Rebuilt DaVinci Resolve style Timeline &amp; Editor: smooth interactive pan/zoom waveform, padlocks above waveform, draggable word boundaries &amp; silence cuts, Analyze (Compare) transcript color preservation with Compare Undo, and working Eraser on Standalone retakes.</span></li>
             <li><span class="bullet-dot"></span><span>Synced Audio Playback &amp; Device Switching: playhead and transcript word highlighting stay tightly locked to actual audio output (including seek settling and buffering recovery), plus live headphone/speaker hotplug switching and Audio Output Device selection in Settings.</span></li>
             <li><span class="bullet-dot"></span><span>Snappier UI &amp; Non-Blocking Analysis: instant Settings opening, non-blocking file drop duration probing, responsive Analysis launch and fast session switching without UI freezes.</span></li>
             <li><span class="bullet-dot"></span><span>Standalone &amp; NLE Export Fixes: auto-conversion of .ogg and unsupported audio formats to .wav on export, independent single-channel mono tracks when exporting Stereo with Preserve original audio tracks, and hardened 360p Resolve proxy rendering.</span></li>
@@ -165,7 +190,7 @@
           </div>
           <ul class="bullet-list">
             <li><span class="bullet-dot"></span><span>Full Standalone Mode (no Resolve required) with FCP7 XML, FCPXML, OTIO, and EDL export + 360p video proxies.</span></li>
-            <li><span class="bullet-dot"></span><span>Interactive waveform timeline with real-time cut skipping, sub-5 ms RAM silence tuning, Apple Silicon MLX (~11x), marquee box selection, FCP7 XML default for Resolve Free 21.1+, and Rust GUI installer.</span></li>
+            <li><span class="bullet-dot"></span><span>Interactive waveform timeline with real-time cut skipping, instant live silence tuning, Apple Silicon MLX (~11x), marquee box selection, FCP7 XML default for Resolve Free 21.1+, and Rust GUI installer.</span></li>
           </ul>
         </article>
 
@@ -289,6 +314,6 @@
       </div>
     </div>
   </footer>
-  <script src="/assets/js/main.js?v=202612072033" defer></script>
+  <script src="/assets/js/main.js?v=20261209a" defer></script>
 </body>
 </html>

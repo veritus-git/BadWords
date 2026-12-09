@@ -160,8 +160,8 @@
       const FEATURE_DATA = {
         verbatim: {
           title: 'True Verbatim Transcription',
-          badge: 'Faster-Whisper & MLX',
-          summary: 'Standard subtitles clean up speech and hide mistakes. BadWords preserves every stutter, false start, and filler word with word-level timestamps so nothing slips into the final cut.',
+          badge: 'CUDA, Vulkan, MLX & CPU',
+          summary: 'Standard caption tools clean up speech and hide mistakes. BadWords keeps every stutter, false start, and filler word with exact word timestamps so nothing slips into your cut.',
           demoLabel: 'Live Transcript Canvas Output',
           rows: [
             { type: 'transcript', parts: [
@@ -180,89 +180,97 @@
           ],
           bullets: [
             'Catches every stutter, "um", and false start across ~100 spoken languages.',
-            'Flags unintelligible audio as (...) for quick manual inspection.',
-            'Word-level timestamps sync playback and DaVinci Resolve playhead jumps.'
+            'Groups unintelligible mumbling as (...) blocks you can adjust or lock on the timeline.',
+            'Click any word to jump playback and the DaVinci Resolve playhead straight to that moment.'
           ],
-          foot: 'Supports Large Turbo (default), Large v3, and Medium offline.',
+          foot: 'Runs Large v3 (default), Large v3 Turbo, Medium, and Small offline.',
           href: '/features#verbatim'
         },
         script: {
           title: 'Smart Script Comparison',
-          badge: 'DNA-Inspired Alignment',
-          summary: 'Import a .txt, .docx, or .pdf script and let BadWords align every spoken take against your intended lines - clean 1:1 takes stay untouched while mistakes pop out immediately.',
+          badge: 'Script Diff & Side-by-Side',
+          summary: 'Import a .txt, .docx, or .pdf script and let BadWords match every spoken take against your written lines. Clean 1:1 takes stay untouched while mistakes pop out immediately.',
           demoLabel: 'Script vs Spoken Alignment',
           rows: [
             { type: 'kv', label: 'Script line', value: '"...just type cat in front of that path."', valCls: 'text-bright' },
             { type: 'kv', label: 'Spoken take #1', value: '"...type the comment cat in front..." (flagged)', valCls: 'text-emerald' },
-            { type: 'kv', label: 'Hotword boost', value: 'Auto-extracted tech terms & names -> Whisper prompt', valCls: 'text-body' }
+            { type: 'kv', label: 'Hotword boost', value: 'Picks up tech terms & brand names from your script', valCls: 'text-body' }
           ],
           bullets: [
             'Skips clean 1:1 scripted lines so you only review deviations and retakes.',
-            'Extracts technical terms and brand names from your script to improve AI accuracy.',
-            'Includes Side-by-Side Comparison View and script-free Standalone Analysis.'
+            'Side-by-Side view compares your original script beside the verbatim transcript.',
+            'Includes script-free Standalone Analysis for podcasts, interviews, and gameplay.'
           ],
           foot: 'Works with .txt, .docx, .pdf, or pasted clipboard scripts.',
           href: '/features#script'
         },
         silence: {
-          title: 'Instant Silence & Fast Silence',
-          badge: '<5 ms Live RAM Engine',
-          summary: 'Auto-normalized audio loudness makes the default -42 dB threshold work out of the box across microphones, with live sliders that update cut regions in RAM without re-rendering.',
-          demoLabel: 'Real-Time RAM Parameters',
+          title: 'Instant Silence & Smooth Waveform',
+          badge: 'Real-Time Preview & Sliders',
+          summary: 'Auto-normalized loudness makes the default -42 dB threshold work reliably across microphones. Drag silence sliders and see cut regions update immediately on the waveform.',
+          demoLabel: 'Live Silence & Waveform Controls',
           rows: [
             { type: 'kv', label: 'Auto-Norm Threshold', value: '-42.0 dB (consistent across mics)', valCls: 'text-emerald' },
-            { type: 'kv', label: 'Island Absorption', value: 'Swallows desk bumps, breaths & coughs in pauses', valCls: 'text-bright' },
-            { type: 'kv', label: 'Fast Silence Mode', value: 'Cuts full podcasts/gameplay in seconds (no AI)', valCls: 'text-body' }
+            { type: 'kv', label: 'Smart Pause Cleanup', value: 'Catches short breaths, coughs & desk bumps in pauses', valCls: 'text-bright' },
+            { type: 'kv', label: 'Waveform Editing', value: 'Drag word edges, lock cuts with padlocks, hold C to scrub', valCls: 'text-body' }
           ],
           bullets: [
-            'Tune silence threshold, pause removal %, min clip, and padding in under 5 ms.',
-            'Bottom waveform player skips red and silence cuts live when you press Space.',
-            'Switch to the Fast Silence tab when you only want dead air removed.'
+            'Tune silence threshold, pause percentage, min clip, and padding without waiting.',
+            'Press Space to play with live Skip cuts and up to 150% volume boost.',
+            'Use the Silence Detection tab on startup to strip dead air in seconds without AI.'
           ],
-          foot: 'Zero FFmpeg waiting while dragging silence sliders.',
+          foot: 'Smooth, lag-free waveform zooming and Keep centered playhead follow.',
           href: '/features#silence'
         },
         editor: {
           title: 'Standalone Mode & Multi-NLE',
           badge: 'XML / FCPXML / OTIO / EDL',
-          summary: 'No DaVinci Resolve required. Drop MP4, MOV, MKV, or WAV files straight onto BadWords, cut by dragging across text or boxes, and export frame-accurate timelines to any editor.',
+          summary: 'No DaVinci Resolve required. Drop MP4, MOV, MKV, or WAV/OGG files straight into BadWords, edit text or waveform boundaries, and export frame-accurate timelines to any editor.',
           demoLabel: 'Supported Input & Export Pipeline',
           rows: [
-            { type: 'kv', label: 'Drop Queue', value: 'Multi-file video/audio + automatic 360p proxies', valCls: 'text-bright' },
-            { type: 'kv', label: 'Selection Modes', value: 'Text Select (LMB), Marquee Box (RMB), Brush, Keys 1-4', valCls: 'text-body' },
+            { type: 'kv', label: 'Local File Drop', value: 'Multi-file video/audio + configurable proxy threshold', valCls: 'text-bright' },
+            { type: 'kv', label: 'Selection & Edits', value: 'Text Select (LMB), Marquee Box, Brush, Inline Word Edit', valCls: 'text-body' },
             { type: 'kv', label: 'Timeline Formats', value: 'FCP7 XML, Apple FCPXML, OpenTimelineIO, CMX 3600 EDL', valCls: 'text-emerald' }
           ],
           bullets: [
-            'Works independently on Windows, macOS, and Linux (Wayland & X11).',
-            'Exact rational NTSC framerates (24000/1001, 30000/1001, 60000/1001) with zero drift.',
+            'Auto-converts .ogg, .opus, and .wma audio to compatible 48 kHz .wav on export.',
+            'Exact NTSC frame rates (23.976, 29.97, 59.94) and clean Mono vs Stereo audio tracks.',
             'Project saves (.bws) include background autosave and crash recovery.'
           ],
           foot: 'Ready for DaVinci Resolve, Premiere Pro, Final Cut Pro & Kdenlive.',
           href: '/features#standalone'
         },
         assembly: {
-          title: 'Assembly Panel & Heatmap',
-          badge: 'Non-Destructive Rules',
-          summary: 'Decide per marker color whether BadWords cuts a clip out automatically or keeps it as a colored timeline marker for manual timing tweaks inside DaVinci Resolve.',
-          demoLabel: 'Per-Color Assembly Matrix',
+          title: 'Assembly Rules & DaVinci Resolve',
+          badge: 'Non-Destructive Workflow',
+          summary: 'Choose per marker color whether BadWords auto-cuts a clip or keeps it as a colored timeline marker for manual timing tweaks inside DaVinci Resolve.',
+          demoLabel: 'Per-Color Assembly & Resolve Bridge',
           rows: [
-            { type: 'kv', label: 'Red (Errors) & Silence', value: 'Auto-cut on Assemble (linked A/V clips)', valCls: 'text-rose' },
+            { type: 'kv', label: 'Red (Errors) & Silence', value: 'Auto-cut on Assemble (linked video + audio)', valCls: 'text-rose' },
             { type: 'kv', label: 'Blue (Retakes) / Green (Typos)', value: 'Cut or keep as Resolve colored clip markers', valCls: 'text-sky' },
-            { type: 'kv', label: 'Resolve Free 21.1+ & Studio', value: 'Lua Bridge + linked FCP7 XML or Studio .drt', valCls: 'text-emerald' }
+            { type: 'kv', label: 'Resolve Free 21.1+ & Studio', value: 'Lua Bridge + Python Bridge fallback + MAS support', valCls: 'text-emerald' }
           ],
           bullets: [
             'Creates a brand-new timeline copy so original footage and edits stay untouched.',
-            'Timeline Heatmap lets you preserve comedic timing and inspect edge cases visually.',
-            'Optional Studio .drt mode retains Color node grades, Fusion comps, and Fairlight FX.'
+            'Supports custom non-C: Windows Resolve drives and Mac App Store containers.',
+            'Optional Studio .drt mode retains Color grades, Fusion comps, and Fairlight FX.'
           ],
-          foot: 'Custom color markers can also be pinned with dedicated shortcuts.',
-          href: '/davinci-resolve'
+          foot: 'Add custom marker categories (B-Roll, Zoom, SFX) with your own shortcuts.',
+          href: '/features#assembly'
         }
       };
+
+      const stageCard = document.querySelector('.feature-stage-card');
+      let switchTimer = 0;
 
       const renderFeature = function (key) {
         const data = FEATURE_DATA[key];
         if (!data) return;
+
+        if (stageCard) {
+          stageCard.classList.add('is-switching');
+          if (switchTimer) clearTimeout(switchTimer);
+        }
 
         featureTitle.textContent = data.title;
         if (featureBadge) featureBadge.textContent = data.badge;
@@ -289,6 +297,12 @@
           btn.classList.toggle('is-active', active);
           btn.setAttribute('aria-selected', String(active));
         });
+
+        if (stageCard) {
+          switchTimer = setTimeout(function () {
+            stageCard.classList.remove('is-switching');
+          }, 90);
+        }
       };
 
       featureTabs.forEach(function (btn) {
@@ -579,7 +593,22 @@
       const notes = summarizeNotes(rel.body);
       const summaryEl = document.querySelector('[data-bw-release-summary]');
       if (summaryEl && notes && notes.length) {
-        summaryEl.textContent = 'Released ' + (dateDot || 'recently') + ' - ' + notes[0];
+        summaryEl.textContent = notes[0];
+      }
+
+      const releaseListEl = document.querySelector('[data-bw-release-list]');
+      if (releaseListEl && notes && notes.length) {
+        releaseListEl.innerHTML = '';
+        notes.forEach(function (line) {
+          const li = document.createElement('li');
+          const dot = document.createElement('span');
+          dot.className = 'bullet-dot';
+          const txt = document.createElement('span');
+          txt.textContent = line;
+          li.appendChild(dot);
+          li.appendChild(txt);
+          releaseListEl.appendChild(li);
+        });
       }
 
       // Inject newest release card on /changelog if not yet present in static HTML
