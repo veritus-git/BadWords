@@ -13,7 +13,7 @@ BadWords uses a unified, cross-platform setup wizard for **Windows**, **macOS**,
 
 To download the installer or copy the setup command for your operating system, visit the [Download page](https://badwords.dev/download).
 
-![BadWords Setup Wizard Options 1 through 5](../../repo/gui_setup_preview.png)
+![BadWords Setup Wizard Options 1 through 5](images/gui_setup_preview.png)
 
 ## The 5 Setup Options
 

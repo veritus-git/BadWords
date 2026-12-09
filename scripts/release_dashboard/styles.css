@@ -559,10 +559,18 @@ button, textarea, input {
   margin-bottom: 6px;
 }
 
+.editor-pane,
+.preview-pane {
+  display: flex;
+  flex-direction: column;
+}
+
 .channel-textarea {
   width: 100%;
-  min-height: 220px;
+  flex: 1 1 auto;
+  min-height: 180px;
   resize: vertical;
+  overflow: hidden;
   background: var(--bg);
   color: var(--text-bright);
   border: 1px solid var(--border);
@@ -581,9 +589,8 @@ button, textarea, input {
 
 /* Formatted Release Notes Preview (matches BadWords UpdateNotifyDialog) */
 .md-preview {
-  min-height: 220px;
-  max-height: 460px;
-  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 180px;
   background: #131518;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -772,15 +779,18 @@ button, textarea, input {
 
 .ba-before-wrap {
   position: absolute;
-  inset: 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  overflow: hidden;
   clip-path: inset(0 calc(100% - var(--split)) 0 0);
   will-change: clip-path;
 }
 
 .ba-before-wrap .ba-img {
-  height: 100%;
-  object-fit: cover;
-  object-position: top left;
+  width: 100%;
+  height: auto;
 }
 
 .ba-badge {

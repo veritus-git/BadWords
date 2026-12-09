@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Optional version override (e.g. 4.2.0)"
+        description: "Optional version override (e.g. 4.2.3)"
         required: false
         default: ""
 
@@ -35,10 +35,15 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      - name: Sync website HTML, changelog, and binary sizes
+      - name: Sync website HTML, What's New, changelog, and binary sizes
         run: |
+          # Note: Curated UI screenshots (RAW -> lossless WebP from .dev_workspace/mockup_assets/demo.bws)
+          # are refreshed locally via `python3 scripts/sync_website_release.py --refresh-screenshots`
+          # during the localhost PO pre-release review gate; CI syncs release copy, #whats-new,
+          # changelog, binary sizes, and cache tokens after release/installer builds complete.
           CACHE_VER="$(date -u +%Y%m%d%H%M)"
           VER_ARG=""
+          DATE_ARG=""
           TARGET_VER=""
           if [ -n "${{ github.event.inputs.version }}" ]; then
             TARGET_VER="${{ github.event.inputs.version }}"
@@ -46,11 +51,19 @@ jobs:
           elif [ "${{ github.event_name }}" = "release" ]; then
             TARGET_VER="${{ github.event.release.tag_name }}"
             VER_ARG="--version $TARGET_VER"
+            PUB_DATE="${{ github.event.release.published_at }}"
+            if [ -n "$PUB_DATE" ]; then
+              DATE_ARG="--date ${PUB_DATE:0:10}"
+            fi
           elif [ "${{ github.event_name }}" = "workflow_run" ]; then
             HEAD_REF="${{ github.event.workflow_run.head_branch }}"
             if [[ "$HEAD_REF" == *-* ]]; then
               echo "Skipping website sync: workflow_run ref '$HEAD_REF' is a prerelease/feature tag."
               exit 0
+            fi
+            if [[ "$HEAD_REF" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              TARGET_VER="${HEAD_REF#v}"
+              VER_ARG="--version $TARGET_VER"
             fi
           fi
           if [ -z "$TARGET_VER" ]; then
@@ -60,7 +73,7 @@ jobs:
             echo "Skipping website sync: target version '$TARGET_VER' is a prerelease/beta."
             exit 0
           fi
-          python3 scripts/sync_website_release.py $VER_ARG --fetch-sizes --bump-cache "$CACHE_VER"
+          python3 scripts/sync_website_release.py $VER_ARG $DATE_ARG --fetch-sizes --bump-cache "$CACHE_VER"
 
       - name: Commit and push website updates
         run: |
@@ -68,7 +81,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if ! git diff --quiet website/; then
             git add website/
-            git commit -m "website: auto-sync release version, changelog, and binary sizes"
+            git commit -m "website: auto-sync release version, #whats-new, changelog, and binary sizes"
             git push origin main
           else
             echo "Website already up to date."

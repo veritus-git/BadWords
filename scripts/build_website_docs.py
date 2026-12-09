@@ -424,7 +424,8 @@ def _transform_chapter_html(
             span.string = txt
             strong.replace_with(span)
 
-    # 6. Demote body headings (h1/h2 -> h3, h3 -> h4) since the section wrapper uses <h2>
+    # 6. Demote body headings (h1/h2 -> h3, h3 -> h4) and assign stable anchors
+    seen_sub_ids: Dict[str, int] = {}
     for h_tag in list(soup.find_all(["h1", "h2", "h3", "h4"])):
         if h_tag.name in ("h1", "h2"):
             h_tag.name = "h3"
@@ -432,6 +433,12 @@ def _transform_chapter_html(
             h_tag.name = "h4"
         elif h_tag.name == "h4":
             h_tag.name = "h5"
+        if h_tag.name in ("h3", "h4") and not h_tag.get("id"):
+            sub_slug = re.sub(r"[^a-z0-9]+", "-", h_tag.get_text().lower()).strip("-") or "topic"
+            base_id = f"{chapter.slug}-{sub_slug}"
+            n = seen_sub_ids.get(base_id, 0) + 1
+            seen_sub_ids[base_id] = n
+            h_tag["id"] = base_id if n == 1 else f"{base_id}-{n}"
 
     # 7. Tables -> <div class="table-wrap mt-4"><table class="compare-table" style="min-width:460px;">
     for tbl in list(soup.find_all("table")):
@@ -514,8 +521,9 @@ def build_docs_html(
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>BadWords v{version} Documentation &amp; User Guide</title>
-  <meta name="description" content="Official manual for BadWords v{version}: installation, Standalone Mode, Resolve Free 21.1+ Lua Bridge, local AI models, silence tuning, and XML/OTIO/EDL export." />
-  <meta name="robots" content="index, follow, max-image-preview:large" />
+  <meta name="description" content="Official manual for BadWords v{version}: installation, Standalone Mode, DaVinci Resolve 19-22+ Free/Studio Lua Bridge, local AI models, silence tuning, and XML/OTIO/EDL export." />
+  <meta name="keywords" content="BadWords documentation, BadWords user guide, DaVinci Resolve rough cut, local AI video editor, silence removal, filler words, FCP7 XML export, faster-whisper, whisper.cpp, mlx-whisper" />
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
   <link rel="canonical" href="https://badwords.dev/docs" />
 
   <meta property="og:type" content="article" />
@@ -617,6 +625,7 @@ def build_docs_html(
           </aside>
 
           <article class="docs-article">
+            <div id="docsSearchResults" class="docs-search-results hidden" aria-live="polite"></div>
             <div id="docsEmptyState" class="card card-lg hidden" style="margin-bottom:2rem;">
               <p class="text-bright font-semibold">No documentation sections matched your search.</p>
               <p class="mt-1 text-sm text-muted">Try keywords like <code class="kbd">Bridge</code>, <code class="kbd">XML</code>, <code class="kbd">silence</code>, <code class="kbd">MLX</code>, or <code class="kbd">shortcuts</code>.</p>
@@ -657,6 +666,8 @@ def build_docs_html(
         <div>
           <h3 class="footer-heading">Community &amp; Contact</h3>
           <ul class="footer-links">
+            <li><a href="https://www.youtube.com/@badwordsapp" target="_blank" rel="noopener noreferrer">YouTube (@badwordsapp)</a></li>
+            <li><a href="https://www.tiktok.com/@badwords" target="_blank" rel="noopener noreferrer">TikTok (@badwords)</a></li>
             <li><a href="https://www.reddit.com/r/badwordsapp" target="_blank" rel="noopener noreferrer">Reddit (r/badwordsapp)</a></li>
             <li><a href="https://buymeacoffee.com/badwords" target="_blank" rel="noopener noreferrer">Support - Buy Me a Coffee</a></li>
             <li><a href="https://github.com/veritus-git/BadWords" target="_blank" rel="noopener noreferrer">GitHub &amp; Issues</a></li>

@@ -307,10 +307,12 @@
         } else if (mode === 'edit') {
           tabEdit.classList.add('active');
           editorGrid.classList.add('mode-edit-only');
+          autoSizeTextarea(textarea);
         } else {
           tabPrev.classList.add('active');
           editorGrid.classList.add('mode-preview-only');
         }
+        if (mode === 'split') autoSizeTextarea(textarea);
       }
       tabSplit.addEventListener('click', function () { setMode('split'); });
       tabEdit.addEventListener('click', function () { setMode('edit'); });
@@ -349,6 +351,12 @@
     const charStats = el('span', '');
     const diffStatus = el('span', '', 'Bez zmian względem wersji przygotowanej przez agenta');
 
+    function autoSizeTextarea(ta) {
+      if (!ta) return;
+      ta.style.height = 'auto';
+      ta.style.height = Math.max(180, ta.scrollHeight + 4) + 'px';
+    }
+
     function refreshChannelMeta() {
       const cur = textarea.value;
       state.channels[id].edited = cur;
@@ -371,6 +379,7 @@
       if (previewBox) {
         previewBox.innerHTML = renderMarkdownHtml(cur);
       }
+      autoSizeTextarea(textarea);
       updateLiveStats();
     }
 
@@ -420,6 +429,7 @@
 
     card.appendChild(body);
     refreshChannelMeta();
+    requestAnimationFrame(function () { autoSizeTextarea(textarea); });
     return card;
   }
 
@@ -532,6 +542,16 @@
       stage.appendChild(divider);
       stage.appendChild(handle);
       sliderViewWrap.appendChild(stage);
+
+      function syncStageMinHeight() {
+        const h1 = afterImg.getBoundingClientRect().height || 0;
+        const h2 = beforeImg.getBoundingClientRect().height || 0;
+        const maxH = Math.max(h1, h2);
+        if (maxH > 0) stage.style.minHeight = Math.ceil(maxH) + 'px';
+      }
+      afterImg.addEventListener('load', syncStageMinHeight);
+      beforeImg.addEventListener('load', syncStageMinHeight);
+      window.addEventListener('resize', syncStageMinHeight);
 
       const rangeBar = el('div', 'ba-range-bar');
       rangeBar.appendChild(el('span', '', afterLabelText));

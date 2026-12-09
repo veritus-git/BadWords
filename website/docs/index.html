@@ -4,8 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>BadWords v4.2.2 Documentation &amp; User Guide</title>
-  <meta name="description" content="Official manual for BadWords v4.2.2: installation, Standalone Mode, Resolve Free 21.1+ Lua Bridge, local AI models, silence tuning, and XML/OTIO/EDL export." />
-  <meta name="robots" content="index, follow, max-image-preview:large" />
+  <meta name="description" content="Official manual for BadWords v4.2.2: installation, Standalone Mode, DaVinci Resolve 19-22+ Free/Studio Lua Bridge, local AI models, silence tuning, and XML/OTIO/EDL export." />
+  <meta name="keywords" content="BadWords documentation, BadWords user guide, DaVinci Resolve rough cut, local AI video editor, silence removal, filler words, FCP7 XML export, faster-whisper, whisper.cpp, mlx-whisper" />
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
   <link rel="canonical" href="https://badwords.dev/docs" />
 
   <meta property="og:type" content="article" />
@@ -27,7 +28,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/assets/css/styles.css?v=21e11bdc16" />
+  <link rel="stylesheet" href="/assets/css/styles.css?v=20261209d" />
 
   <script type="application/ld+json">
   {
@@ -118,6 +119,7 @@
           </aside>
 
           <article class="docs-article">
+            <div id="docsSearchResults" class="docs-search-results hidden" aria-live="polite"></div>
             <div id="docsEmptyState" class="card card-lg hidden" style="margin-bottom:2rem;">
               <p class="text-bright font-semibold">No documentation sections matched your search.</p>
               <p class="mt-1 text-sm text-muted">Try keywords like <code class="kbd">Bridge</code>, <code class="kbd">XML</code>, <code class="kbd">silence</code>, <code class="kbd">MLX</code>, or <code class="kbd">shortcuts</code>.</p>
@@ -127,15 +129,15 @@
               <h2>1. Quickstart Overview</h2>
               <p>BadWords automates roughly 80% of repetitive dialogue rough cutting locally on your computer. Instead of scrubbing through hours of audio waves by hand to slice out pauses, stumbles, and repeated takes, you review and mark your recording just like editing a text document.</p>
               <p>Nothing is uploaded to the cloud, and your original media files or source timelines are never modified.</p>
-              <h3>Your First Rough Cut in 3 Minutes</h3>
+              <h3 id="quickstart-your-first-rough-cut-in-3-minutes">Your First Rough Cut in 3 Minutes</h3>
               <p>Whether you edit inside <strong>DaVinci Resolve</strong> or drop local video/audio files directly into <strong>Standalone File Mode</strong>, the workflow follows the same four steps:</p>
-              <h4>Step 1: Pick Your Source</h4>
+              <h4 id="quickstart-step-1-pick-your-source">Step 1: Pick Your Source</h4>
               <ul>
               <li><strong>Working with local files (no editor open):</strong> Launch BadWords, keep <strong>Source</strong> set to <strong>File</strong>, and drag your video or audio file into the drop zone.</li>
               <li><strong>Working with DaVinci Resolve (Free 21.1+ / 22+):</strong> Open your project in DaVinci Resolve, run <strong>Workspace -&gt; Scripts -&gt; BadWords Bridge</strong> once, then open BadWords from your Desktop or Application Menu and set <strong>Source</strong> to <strong>DaVinci Resolve</strong>.</li>
               <li><strong>Working with DaVinci Resolve Studio:</strong> Launch BadWords from <strong>Workspace -&gt; Scripts -&gt; BadWords</strong> inside Resolve (or launch BadWords directly with <em>External scripting using: Local</em> enabled in Resolve Preferences). Confirm your <strong>Timeline Selection</strong> and check the dialogue audio tracks (for example <code class="kbd">A1</code>).</li>
               </ul>
-              <h4>Step 2: Analyze (or Strip Silence Only)</h4>
+              <h4 id="quickstart-step-2-analyze-or-strip-silence-only">Step 2: Analyze (or Strip Silence Only)</h4>
               <ol>
               <li>Choose the <strong>Language</strong> spoken in your recording (or leave the default detection prompt).</li>
               <li>Optional: if you read from a written script, toggle <strong>More accurate transcription</strong> ON and paste or import your script (<code class="kbd">.txt</code>, <code class="kbd">.docx</code>, or <code class="kbd">.pdf</code>) so BadWords can extract technical terms and match takes automatically.</li>
@@ -143,7 +145,7 @@
                  - <em>Only want dead air removed from a podcast or gameplay video?</em> Switch to the <strong>Silence Detection</strong> tab at the top of the Welcome screen and click <strong>Run Detection</strong> to skip speech recognition completely.</li>
               </ol>
               <div class="docs-callout">The default <strong>Large v3</strong> AI model and word aligner are pre-downloaded during installation. If you choose a different model later in Settings, BadWords downloads it once into your local <code class="kbd">models/</code> folder and runs completely offline from then on.</div>
-              <h4>Step 3: Review, Paint Mistakes &amp; Tune Pauses</h4>
+              <h4 id="quickstart-step-3-review-paint-mistakes-tune-pauses">Step 3: Review, Paint Mistakes &amp; Tune Pauses</h4>
               <p>Once analysis finishes, your speech appears in the center transcript canvas synchronized with the interactive waveform dock at the bottom:</p>
               <div class="tilt-stage mt-5"><button class="lightbox-trigger tilt-shot" data-lightbox-caption="BadWords Main Editor Workspace" data-lightbox-src="/assets/img/docs/03_editor_workspace.webp?v=9ea6e3c9" type="button"><img alt="BadWords Main Editor Workspace" height="1440" loading="lazy" src="/assets/img/docs/03_editor_workspace.webp?v=9ea6e3c9" width="2560"/></button></div>
               <ol>
@@ -157,7 +159,7 @@
               <li><strong>Jump anywhere instantly:</strong> Hold <span class="kbd">Ctrl</span> + Left Click on any word to jump both BadWords and the DaVinci Resolve playhead to that exact frame.</li>
               <li><strong>Trim pauses live:</strong> Open <strong>Silence Detection</strong> on the left sidebar and toggle <strong>Detect and cut silence</strong>. Move the sliders (<code class="kbd">Silence threshold (dB)</code>, <code class="kbd">Keep pause (s)</code>, <code class="kbd">Pauses to remove (%)</code>) and watch the dark cut regions update in real time on the waveform.</li>
               </ol>
-              <h4>Step 4: Assemble or Export</h4>
+              <h4 id="quickstart-step-4-assemble-or-export">Step 4: Assemble or Export</h4>
               <ul>
               <li><strong>In DaVinci Resolve mode:</strong> Click the green <strong>Assemble</strong> button at the bottom of the right sidebar. BadWords builds a brand-new timeline named <code class="kbd">&lt;Timeline-Name&gt; BadWords Edit 1</code> with frame-accurate cuts and color-coded clips, leaving your original timeline 100% untouched.</li>
               <li><strong>In Standalone File Mode:</strong> Click the green <strong>Export</strong> button to save a <strong>Final Cut Pro 7 XML (<code class="kbd">.xml</code>)</strong>, <strong>OpenTimelineIO (<code class="kbd">.otio</code>)</strong>, <strong>Apple FCPXML (<code class="kbd">.fcpxml</code>)</strong>, or <strong>CMX 3600 EDL (<code class="kbd">.edl</code>)</strong> timeline for DaVinci Resolve, Premiere Pro, Final Cut Pro, or any other compatible editor.</li>
@@ -168,8 +170,8 @@
               <h2>2. Installation &amp; Setup Options</h2>
               <p>BadWords uses a unified, cross-platform setup wizard for <strong>Windows</strong>, <strong>macOS</strong>, and <strong>Linux</strong> that installs an isolated Python 3.12 runtime, portable FFmpeg, local AI dependencies, and DaVinci Resolve integration scripts inside your user folder. No Administrator or <code class="kbd">sudo</code> permissions are required.</p>
               <p>To download the installer or copy the setup command for your operating system, visit the <a class="text-emerald font-semibold" href="/download">Download page</a>.</p>
-              <div class="tilt-stage mt-5" style="max-width:706px;"><button class="lightbox-trigger tilt-shot" data-lightbox-caption="BadWords Setup Wizard Options 1 through 5" data-lightbox-src="/assets/img/docs/gui_setup_preview.webp?v=7922c23f" type="button"><img alt="BadWords Setup Wizard Options 1 through 5" height="606" loading="lazy" src="/assets/img/docs/gui_setup_preview.webp?v=7922c23f" width="706"/></button></div>
-              <h3>The 5 Setup Options</h3>
+              <div class="tilt-stage mt-5" style="max-width:650px;"><button class="lightbox-trigger tilt-shot" data-lightbox-caption="BadWords Setup Wizard Options 1 through 5" data-lightbox-src="/assets/img/docs/gui_setup_preview.webp?v=7735cee9" type="button"><img alt="BadWords Setup Wizard Options 1 through 5" height="550" loading="lazy" src="/assets/img/docs/gui_setup_preview.webp?v=7735cee9" width="650"/></button></div>
+              <h3 id="installation-the-5-setup-options">The 5 Setup Options</h3>
               <p>Whether you are installing BadWords for the first time or re-running the setup tool later for maintenance, the setup screen offers five numbered choices (<code class="kbd">[1]</code>-<code class="kbd">[5]</code>):</p>
               <ul>
               <li><strong>[1] Fresh Install / Update:</strong> Installs BadWords into your chosen folder (or updates an existing installation in place). Sets up the isolated Python 3.12 virtual environment, FFmpeg, hardware-matched AI runtime (NVIDIA CUDA, AMD/Intel Vulkan, Apple MLX, or CPU + ONNX aligner), desktop/menu shortcuts, DaVinci Resolve scripts, and pre-downloads the default <code class="kbd">large-v3</code> model and aligners. Your existing settings, <code class="kbd">.bws</code> projects, and cached models are preserved during updates.</li>
@@ -179,7 +181,7 @@
               <li><strong>[5] Uninstall BadWords:</strong> Cleanly removes application files, the isolated <code class="kbd">venv</code>, desktop/menu shortcuts, and DaVinci Resolve script integrations (with an optional prompt for the standalone Python runtime if you no longer need it).</li>
               </ul>
               <div class="docs-callout"><strong>Developer tip (Install a specific branch):</strong> On the 5-option setup menu screen (<code class="kbd">[1]</code>-<code class="kbd">[5]</code>), press <strong><code class="kbd">D</code></strong> on your keyboard to open the branch selector and download/install a specific branch directly from the GitHub repository.</div>
-              <h3>Graphical vs Terminal Setup &amp; Security Prompts</h3>
+              <h3 id="installation-graphical-vs-terminal-setup-security-prompts">Graphical vs Terminal Setup &amp; Security Prompts</h3>
               <p>Because BadWords is free and open-source without a paid commercial code-signing certificate, operating system filters can occasionally pause the graphical installer binary:</p>
               <ul>
               <li><strong>Windows 11 Smart App Control / SmartScreen:</strong> If Windows blocks the GUI binary, the bootstrapper detects the block automatically and launches the terminal version of the setup wizard instead, which provides 100% of the exact same options (<code class="kbd">[1]</code>-<code class="kbd">[5]</code>). If you downloaded <code class="kbd">.exe</code> manually and SmartScreen warns you, right-click the file -&gt; <strong>Properties</strong> -&gt; check <strong>Unblock</strong> -&gt; <strong>Apply</strong>.</li>
@@ -192,8 +194,8 @@
               <h2>3. DaVinci Resolve (Free 21.1+ &amp; Studio)</h2>
               <p>BadWords supports every edition of DaVinci Resolve (Free and Studio, including Mac App Store builds) on Windows, macOS, and Linux. Because Blackmagic Design restricts external scripting in newer Free releases, BadWords automatically picks the right connection method for your setup.</p>
               <div class="tilt-stage mt-5"><button class="lightbox-trigger tilt-shot" data-lightbox-caption="Welcome Screen Connected to DaVinci Resolve via Bridge" data-lightbox-src="/assets/img/docs/02_welcome_resolve_connected.webp?v=95c44724" type="button"><img alt="Welcome Screen Connected to DaVinci Resolve via Bridge" height="1440" loading="lazy" src="/assets/img/docs/02_welcome_resolve_connected.webp?v=95c44724" width="2560"/></button></div>
-              <h3>Connecting by DaVinci Resolve Edition</h3>
-              <h4>DaVinci Resolve Free 21.1+ / 22+ (Lua Bridge Mode)</h4>
+              <h3 id="davinci-resolve-connecting-by-davinci-resolve-edition">Connecting by DaVinci Resolve Edition</h3>
+              <h4 id="davinci-resolve-davinci-resolve-free-21-1-22-lua-bridge-mode">DaVinci Resolve Free 21.1+ / 22+ (Lua Bridge Mode)</h4>
               <p>Starting in DaVinci Resolve Free 21.1, Blackmagic Design disabled external Python scripting and scriptable <code class="kbd">.drt</code> timeline export. To keep everything working seamlessly on the Free edition:</p>
               <ol>
               <li>Open your project in <strong>DaVinci Resolve</strong>.</li>
@@ -203,26 +205,26 @@
               <li>On the Welcome screen, switch <strong>Source</strong> to <strong>DaVinci Resolve</strong>. The status indicator turns green: <code class="kbd">Connected (Bridge): &lt;Project Name&gt;</code>.
                  - You can click <strong>Reconnect</strong> (refresh arrow) if you opened Resolve after BadWords, or <strong>Stop Bridge</strong> to cleanly shut down the Lua script running inside Resolve.</li>
               </ol>
-              <h4>DaVinci Resolve Studio (Any Version)</h4>
+              <h4 id="davinci-resolve-davinci-resolve-studio-any-version">DaVinci Resolve Studio (Any Version)</h4>
               <p>You can run BadWords in two ways on Studio:</p>
               <ul>
               <li><strong>From inside Resolve:</strong> Click <strong>Workspace -&gt; Scripts -&gt; BadWords</strong>. If Resolve's host Python version matches BadWords's Python 3.12 runtime, BadWords runs natively in-process. If there is a Python ABI mismatch (for example Resolve using Python 3.15), BadWords automatically launches as an isolated external process backed by an in-Resolve Python Bridge so it never crashes.</li>
               <li><strong>Standalone desktop launch:</strong> Open <strong>DaVinci Resolve Preferences -&gt; System -&gt; General</strong> and set <strong>External scripting using</strong> to <strong>Local</strong>. Save, restart Resolve, and launch BadWords directly from your Desktop or Application Menu.</li>
               </ul>
-              <h4>DaVinci Resolve Free 21.0 and Older</h4>
+              <h4 id="davinci-resolve-davinci-resolve-free-21-0-and-older">DaVinci Resolve Free 21.0 and Older</h4>
               <p>Both launching directly from <strong>Workspace -&gt; Scripts -&gt; BadWords</strong> and connecting via <strong>BadWords Bridge</strong> are supported.</p>
-              <h4>Custom Windows Drives &amp; Mac App Store (MAS)</h4>
+              <h4 id="davinci-resolve-custom-windows-drives-mac-app-store-mas">Custom Windows Drives &amp; Mac App Store (MAS)</h4>
               <ul>
               <li><strong>Custom Windows Drives:</strong> If DaVinci Resolve is installed on a non-system drive (for example <code class="kbd">D:\davinciresolve\</code>), BadWords automatically locates it via running process paths and the Windows Registry.</li>
               <li><strong>Mac App Store Builds:</strong> Apple App Sandbox restricts Mac App Store builds from external Python API connections. BadWords automatically deploys a single sandbox-compatible Bridge script and routes temporary exchange files inside the Resolve container without creating duplicate menu entries.</li>
               </ul>
-              <h3>Selecting Timelines &amp; Audio Tracks</h3>
+              <h3 id="davinci-resolve-selecting-timelines-audio-tracks">Selecting Timelines &amp; Audio Tracks</h3>
               <ul>
               <li><strong>Timeline Selection:</strong> Lists every timeline in your currently open DaVinci Resolve project. Click the <strong>Refresh</strong> button next to the dropdown if you just created or renamed a timeline.</li>
               <li><strong>Track/s Selection:</strong> Select one, several, or <strong>All tracks</strong> (<code class="kbd">A1</code>, <code class="kbd">A2</code>, etc.) containing spoken dialogue.</li>
               <li><strong>Important:</strong> When multiple dialogue tracks are selected, BadWords mixes them into a single combined audio stream for transcription so the AI hears the full conversation. All of your selected audio and video tracks are still preserved cleanly on the assembled timeline.</li>
               </ul>
-              <h3>FCP7 XML (Default) vs Native <code class="kbd">.drt</code> Assembly</h3>
+              <h3 id="davinci-resolve-fcp7-xml-default-vs-native-drt-assembly">FCP7 XML (Default) vs Native <code class="kbd">.drt</code> Assembly</h3>
               <p>Configure your Resolve assembly pipeline under <strong>Settings -&gt; DaVinci Resolve</strong>:</p>
               <div class="tilt-stage mt-5"><button class="lightbox-trigger tilt-shot" data-lightbox-caption="Settings DaVinci Resolve Tab" data-lightbox-src="/assets/img/docs/12_settings_davinci.webp?v=3586733e" type="button"><img alt="Settings DaVinci Resolve Tab" height="931" loading="lazy" src="/assets/img/docs/12_settings_davinci.webp?v=3586733e" width="1357"/></button></div>
               <ul>
@@ -236,7 +238,7 @@
               <li><strong>Preserve original tracks order (Advanced View):</strong> Keeps exact source track indices (<code class="kbd">A3</code> stays on <code class="kbd">A3</code>, <code class="kbd">V2</code> stays on <code class="kbd">V2</code>) instead of compacting tracks down from <code class="kbd">1</code>.</li>
               <li><strong>Sync DaVinci Timeline on Chapter Switch:</strong> When switching between saved versions in the top titlebar <strong>Version</strong> menu (<code class="kbd">Original</code>, <code class="kbd">BadWords Edit 1</code>, ...), DaVinci Resolve automatically switches its active timeline to match.</li>
               </ul>
-              <h3>DaVinci Timeline Video Preview Proxy</h3>
+              <h3 id="davinci-resolve-davinci-timeline-video-preview-proxy">DaVinci Timeline Video Preview Proxy</h3>
               <p>By default, <strong>Render DaVinci Timeline Preview Proxy</strong> is <strong>OFF</strong> to save CPU/GPU time and disk space. In this mode, the <strong>Video Preview</strong> monitor shows a notice with a direct link to <strong>Enable in Settings -&gt; DaVinci Resolve</strong>, while audio scrubbing and the waveform timeline work at full speed.</p>
               <p>Turn <strong>Render DaVinci Timeline Preview Proxy</strong> <strong>ON</strong> if you want to see Resolve's full composite timeline video (including B-roll, titles, or transitions) inside BadWords's bottom video monitor:</p>
               <ul>
@@ -250,8 +252,8 @@
               <h2>4. Welcome Screen &amp; Standalone Files</h2>
               <p>When you launch BadWords, the <strong>Welcome Screen</strong> gives you two top workspace tabs (<strong>Transcript</strong> and <strong>Silence Detection</strong>) and lets you switch smoothly between <strong>File</strong> mode and <strong>DaVinci Resolve</strong> mode.</p>
               <div class="tilt-stage mt-5"><button class="lightbox-trigger tilt-shot" data-lightbox-caption="BadWords Welcome Screen in Standalone File Mode" data-lightbox-src="/assets/img/docs/01_welcome_file_mode.webp?v=fc59fabe" type="button"><img alt="BadWords Welcome Screen in Standalone File Mode" height="1440" loading="lazy" src="/assets/img/docs/01_welcome_file_mode.webp?v=fc59fabe" width="2560"/></button></div>
-              <h3>Top Workspace Tabs</h3>
-              <h4>1. Transcript Workspace (Full AI Rough Cutting)</h4>
+              <h3 id="welcome-workspaces-top-workspace-tabs">Top Workspace Tabs</h3>
+              <h4 id="welcome-workspaces-1-transcript-workspace-full-ai-rough-cutting">1. Transcript Workspace (Full AI Rough Cutting)</h4>
               <p>Use this tab for dialogue videos, tutorials, interviews, and scripted takes where you want verbatim speech-to-text, filler detection, script matching, and word-level cutting:</p>
               <ul>
               <li><strong>Source:</strong> Choose <strong>File</strong> to edit local video/audio files without opening any NLE, or <strong>DaVinci Resolve</strong> to pull directly from an open Resolve project. Hover or click the <code class="kbd">(i)</code> icon next to <strong>Source</strong> to inspect detected Resolve edition status (Free / Studio / Mac App Store).</li>
@@ -260,7 +262,7 @@
               <li><strong>Import Project:</strong> Load an existing <code class="kbd">.bws</code> project archive to resume editing, adjust silence sliders, or export again without re-transcribing.</li>
               <li><strong>Analyze:</strong> Starts audio extraction, local AI transcription, and initial silence detection, then opens the main editor.</li>
               </ul>
-              <h4>2. Silence Detection (Fast Silence Mode)</h4>
+              <h4 id="welcome-workspaces-2-silence-detection-fast-silence-mode">2. Silence Detection (Fast Silence Mode)</h4>
               <p>Click <strong>Silence Detection</strong> in the top switcher when you only want to strip dead air with zero speech recognition (ideal for podcasts, gaming clips, music-heavy edits, or long multi-hour recordings).</p>
               <div class="tilt-stage mt-5"><button class="lightbox-trigger tilt-shot" data-lightbox-caption="Welcome Screen in Fast Silence Mode" data-lightbox-src="/assets/img/docs/01b_welcome_fast_silence.webp?v=791f479b" type="button"><img alt="Welcome Screen in Fast Silence Mode" height="1440" loading="lazy" src="/assets/img/docs/01b_welcome_fast_silence.webp?v=791f479b" width="2560"/></button></div>
               <ul>
@@ -271,7 +273,7 @@
               <li><strong>In DaVinci Resolve mode:</strong> Choose between <strong>Cut silence directly</strong> (ripple-deletes pauses on a brand-new timeline) or <strong>Mark silence with color</strong> (keeps clips intact and tags quiet gaps with <strong>Tan</strong> clip color in Resolve). Clicking <strong>Run Detection</strong> builds <code class="kbd">&lt;Timeline-Name&gt; BadWords Edit 1</code> immediately.</li>
               <li><strong>In Standalone File mode:</strong> Clicking <strong>Run Detection</strong> opens the full interactive <a class="text-emerald font-semibold" href="#waveform-preview">Waveform Timeline &amp; Video Preview</a> editor in seconds (without transcription) so you can tune silence sliders live in RAM, lock or keep individual pauses, preview with <strong>Skip cuts</strong>, and export cleanly.</li>
               </ul>
-              <h3>Standalone File Mode Queue</h3>
+              <h3 id="welcome-workspaces-standalone-file-mode-queue">Standalone File Mode Queue</h3>
               <p>When <strong>Source</strong> is set to <strong>File</strong>, the drop zone lets you work completely independently of DaVinci Resolve:</p>
               <ul>
               <li><strong>Supported Formats:</strong> <code class="kbd">MP4</code>, <code class="kbd">MOV</code>, <code class="kbd">MKV</code>, <code class="kbd">AVI</code>, <code class="kbd">WEBM</code>, <code class="kbd">M4V</code>, <code class="kbd">WAV</code>, <code class="kbd">MP3</code>, <code class="kbd">FLAC</code>, <code class="kbd">M4A</code>, <code class="kbd">AAC</code>, <code class="kbd">OGG</code>, <code class="kbd">OPUS</code>, and <code class="kbd">WMA</code>.</li>
@@ -287,7 +289,7 @@
               <p>BadWords runs 100% locally on your own hardware using the <strong>ASR v2</strong> pipeline: Silero VAD v6 smart voice-activity chunking, local Whisper transcription, and local ONNX forced word alignment. Once downloaded, models live permanently in your local <code class="kbd">models/</code> folder and work completely offline forever.</p>
               <p>Configure your model, device, and decoding parameters under <strong>Settings -&gt; AI Engine</strong> (note: <strong>AI Engine</strong> is unlocked when <strong>Advanced View</strong> is active at the top of Settings, though <strong>Whisper Model</strong> and <strong>Device</strong> are also easy to adjust there).</p>
               <div class="tilt-stage mt-5"><button class="lightbox-trigger tilt-shot" data-lightbox-caption="Settings AI Engine Tab" data-lightbox-src="/assets/img/docs/13_settings_ai_engine.webp?v=955ed73b" type="button"><img alt="Settings AI Engine Tab" height="931" loading="lazy" src="/assets/img/docs/13_settings_ai_engine.webp?v=955ed73b" width="1357"/></button></div>
-              <h3>Supported Whisper Models</h3>
+              <h3 id="ai-models-supported-whisper-models">Supported Whisper Models</h3>
               <div class="table-wrap mt-4"><table class="compare-table" style="min-width:460px;">
               <thead>
               <tr>
@@ -344,13 +346,13 @@
               </tbody>
               </table></div>
               <div class="docs-callout">Because BadWords calculates frame-accurate cuts directly from recognized words, using models below <strong>Medium</strong> (<code class="kbd">Small</code>, <code class="kbd">Base</code>, <code class="kbd">Tiny</code>) increases word errors and missed hesitation sounds. Stick to <strong>Large v3</strong> or <strong>Large v3 Turbo</strong> whenever your hardware allows.</div>
-              <h3>Model Availability &amp; Low-RAM Protection</h3>
+              <h3 id="ai-models-model-availability-low-ram-protection">Model Availability &amp; Low-RAM Protection</h3>
               <ul>
               <li><strong>Pre-downloaded During Setup:</strong> The installer pre-downloads <strong>Large v3</strong> plus the ONNX word aligners (<code class="kbd">wav2vec2-base-960h</code> ~95 MB for English; <code class="kbd">MMS-FA</code> ~317 MB for multilingual audio) and Silero VAD v6.</li>
               <li><strong>Local Status Indicator:</strong> Under <strong>Settings -&gt; AI Engine</strong>, BadWords checks your <code class="kbd">models/</code> folder with zero lag and displays either <code class="kbd">Downloaded locally</code> (green check) or <code class="kbd">Requires internet connection to download on next analysis (~X GB)</code>.</li>
               <li><strong>Low-RAM Safety Guard:</strong> Before loading heavy weights, BadWords checks available free RAM (<code class="kbd">1.2 / 2.2 / 3.5 GB</code> depending on backend) and warns you clearly if other heavy apps need to be closed or if a lighter model should be selected.</li>
               </ul>
-              <h3>Hardware Acceleration Backends (ASR v2)</h3>
+              <h3 id="ai-models-hardware-acceleration-backends-asr-v2">Hardware Acceleration Backends (ASR v2)</h3>
               <p>When <strong>Device</strong> is set to <strong>Auto</strong>, BadWords picks the fastest reliable backend on your machine automatically:</p>
               <ul>
               <li><strong>NVIDIA CUDA 12 (<code class="kbd">faster-whisper</code>):</strong> Automatic GPU acceleration on NVIDIA graphics cards (driver <code class="kbd">&gt;= 525</code>, discrete GPUs with <code class="kbd">&gt;= 6 GB</code> VRAM recommended for <code class="kbd">large-v3</code>).</li>
@@ -358,7 +360,7 @@
               <li><strong>CPU &amp; Integrated GPUs:</strong> Integrated GPUs (Intel UHD/Iris/Arc iGPU, AMD Vega/Radeon 780M, and older GPUs) and CPU-only systems run reliably offline via <code class="kbd">faster-whisper</code> (<code class="kbd">int8</code>) using your physical CPU core count, with automatic <code class="kbd">whisper.cpp</code> (<code class="kbd">q8_0</code> / <code class="kbd">FP16</code>) fallback. Settings displays an amber notice in CPU mode reminding you that <code class="kbd">Large v3</code> keeps full accuracy at slower CPU speeds and that <code class="kbd">Medium</code> or <code class="kbd">Small</code> can be chosen for long recordings.</li>
               <li><strong>Apple Silicon (M1-M5):</strong> Native Metal GPU acceleration on macOS via <code class="kbd">mlx-whisper</code>.</li>
               </ul>
-              <h3>Disk Space Summary</h3>
+              <h3 id="ai-models-disk-space-summary">Disk Space Summary</h3>
               <ul>
               <li><strong>CPU / Vulkan runtime (Windows &amp; Linux):</strong> ~2.1-2.6 GB (app + isolated Python + FFmpeg + ONNX)</li>
               <li><strong>Apple Silicon runtime (macOS):</strong> ~3.0 GB (app + MLX runtime)</li>
@@ -371,7 +373,7 @@
               <h2>6. Transcript Editor &amp; Color Marking</h2>
               <p>After transcription finishes, BadWords opens the <strong>Transcript Editor</strong>. Every word on screen is bound to its exact start and end timestamp on the audio track, and words scheduled to be removed appear with a live strikethrough preview.</p>
               <div class="tilt-stage mt-5"><button class="lightbox-trigger tilt-shot" data-lightbox-caption="Transcript Canvas with Color Markers and Selection" data-lightbox-src="/assets/img/docs/04_transcript_markers.webp?v=d0a1027c" type="button"><img alt="Transcript Canvas with Color Markers and Selection" height="1005" loading="lazy" src="/assets/img/docs/04_transcript_markers.webp?v=d0a1027c" width="1678"/></button></div>
-              <h3>Built-In Color Markers &amp; Resolve Clip Colors</h3>
+              <h3 id="transcript-editor-built-in-color-markers-resolve-clip-colors">Built-In Color Markers &amp; Resolve Clip Colors</h3>
               <p>Paint words by clicking or dragging across them. Manual color marks always take priority over automatic Script Comparison or Filler passes, and every edit supports full <strong>Undo / Redo</strong> (<span class="kbd">Ctrl</span>+<span class="kbd">Z</span> / <span class="kbd">Ctrl</span>+<span class="kbd">Y</span>).</p>
               <div class="table-wrap mt-4"><table class="compare-table" style="min-width:460px;">
               <thead>
@@ -428,7 +430,7 @@
               </tbody>
               </table></div>
               <div class="docs-callout"><strong>Reserved colors:</strong> Standard <strong>Green</strong> (<code class="kbd">Olive</code>), <strong>Blue</strong> (<code class="kbd">Navy</code>), <strong>Tan</strong> (silence), and <strong>Chocolate</strong> (inaudible) are reserved for built-in states and cannot be selected for custom markers so clip colors never collide inside DaVinci Resolve.</div>
-              <h3>Mouse Selection Modes &amp; Right-Click Editing</h3>
+              <h3 id="transcript-editor-mouse-selection-modes-right-click-editing">Mouse Selection Modes &amp; Right-Click Editing</h3>
               <p>Configure how your Left Mouse Button behaves under <strong>Settings -&gt; Editor &amp; Canvas -&gt; Left Mouse Button (LMB)</strong>:</p>
               <ul>
               <li><strong>Text Selection (Notepad)</strong> <em>(Default LMB)</em>: Drag across lines cleanly like selecting text in a text editor; releasing applies the active marker color.</li>
@@ -444,7 +446,7 @@
               <li><strong>Jump to waveform:</strong> Scrolls and centers the bottom waveform timeline directly on that word.</li>
               <li><strong>Delete from transcript:</strong> Removes a hallucinated word token from the transcript.</li>
               </ul>
-              <h3>Workspace &amp; Markers Panel (Right Sidebar)</h3>
+              <h3 id="transcript-editor-workspace-markers-panel-right-sidebar">Workspace &amp; Markers Panel (Right Sidebar)</h3>
               <div class="tilt-stage mt-5" style="max-width:373px;"><button class="lightbox-trigger tilt-shot" data-lightbox-caption="Workspace and Markers Sidebar Panel" data-lightbox-src="/assets/img/docs/05a_panel_main.webp?v=2b4c22b8" type="button"><img alt="Workspace and Markers Sidebar Panel" height="993" loading="lazy" src="/assets/img/docs/05a_panel_main.webp?v=2b4c22b8" width="373"/></button></div>
               <ul>
               <li><strong>Marking Mode:</strong> Switch between <strong>Red (Errors)</strong>, <strong>Blue (Retakes)</strong>, <strong>Green (Typos)</strong>, <strong>Eraser (Clear)</strong>, and any custom markers you created.</li>
@@ -453,10 +455,10 @@
               <li><strong>Pinned Favorites:</strong> Displays any toggles or color <strong>Auto-Cut (<code class="kbd">A</code>)</strong> buttons you starred (<code class="kbd">★</code>) in the <strong>Assembly</strong> panel so you can control them from one tab.</li>
               <li><strong>Analysis Timer &amp; Action Button:</strong> Shows how long analysis took (<code class="kbd">Analyzed in X:XX min</code>) above the green <strong>Assemble</strong> (Resolve mode) or <strong>Export</strong> (File mode) button.</li>
               </ul>
-              <h3>Colors in This Edit Panel (Color Legend)</h3>
+              <h3 id="transcript-editor-colors-in-this-edit-panel-color-legend">Colors in This Edit Panel (Color Legend)</h3>
               <div class="tilt-stage mt-5" style="max-width:373px;"><button class="lightbox-trigger tilt-shot" data-lightbox-caption="Colors in This Edit Panel" data-lightbox-src="/assets/img/docs/05c_panel_colors.webp?v=5f7a8a2c" type="button"><img alt="Colors in This Edit Panel" height="993" loading="lazy" src="/assets/img/docs/05c_panel_colors.webp?v=5f7a8a2c" width="373"/></button></div>
               <p>Click the palette icon on the right activity bar to open <strong>Colors in this edit</strong>. It summarizes every active marker color in your current project, shows how many segments and seconds are <strong>kept</strong> vs <strong>removed</strong>, reminds you of the corresponding DaVinci Resolve clip color, and gives you quick <strong>Remove</strong> checkboxes synced directly with <strong>Assembly Options</strong>.</p>
-              <h3>Live Transcript Search</h3>
+              <h3 id="transcript-editor-live-transcript-search">Live Transcript Search</h3>
               <p>Click the magnifying glass icon in the top-right corner of the transcript canvas or press <span class="kbd">Ctrl</span>+<span class="kbd">F</span> (<span class="kbd">Cmd</span>+<span class="kbd">F</span> on macOS):</p>
               <ul>
               <li>Highlights every match across the transcript with a live counter (<code class="kbd">e.g. 4/18</code>).</li>
@@ -469,7 +471,7 @@
               <h2>7. Script Comparison &amp; Side-by-Side</h2>
               <p>Open the <strong>Script Comparison</strong> panel (top icon on the left sidebar) when you want BadWords to detect mistakes and retakes automatically, either against a written script or directly from speech repetitions.</p>
               <div class="tilt-stage mt-5"><button class="lightbox-trigger tilt-shot" data-lightbox-caption="Side-by-Side Script Comparison View" data-lightbox-src="/assets/img/docs/06_script_side_by_side.webp?v=1fe26481" type="button"><img alt="Side-by-Side Script Comparison View" height="1440" loading="lazy" src="/assets/img/docs/06_script_side_by_side.webp?v=1fe26481" width="2560"/></button></div>
-              <h3>Comparing Against a Script (<code class="kbd">Analyze (Compare)</code>)</h3>
+              <h3 id="script-analysis-comparing-against-a-script-analyze-compare">Comparing Against a Script (<code class="kbd">Analyze (Compare)</code>)</h3>
               <ol>
               <li>Paste your written script into the text area or click <strong>Import Script</strong> to load a <code class="kbd">.txt</code>, <code class="kbd">.docx</code>, or <code class="kbd">.pdf</code> file (click <strong>Clear</strong> to reset the box).
                  - <em>Pro tip:</em> If you import your script on the Welcome screen using <strong>More accurate transcription</strong> before running <strong>Analyze</strong>, BadWords feeds unique technical terms, names, and file paths from your script into Whisper as hotwords and runs the comparison automatically.</li>
@@ -481,30 +483,30 @@
                  - <strong>Minor phrasing tweaks or misheard words</strong> are painted <span class="badge-green">3 - Green</span> (Typos). You can toggle green typo highlights anytime via <strong>Show detected typos</strong> in the <a class="text-emerald font-semibold" href="#assembly-export">Assembly panel</a>.</li>
               <li>Any words you already painted manually keep their manual color (<code class="kbd">manual_status</code> always overrides automatic passes).</li>
               </ol>
-              <h3>Side-by-Side View (BETA)</h3>
+              <h3 id="script-analysis-side-by-side-view-beta">Side-by-Side View (BETA)</h3>
               <p>Click <strong>Side-by-Side View (BETA)</strong> in the <strong>Script Comparison</strong> panel to switch the center canvas into a synchronized two-column comparison:</p>
               <ul>
               <li><strong>Left Column:</strong> Your original written script split into aligned lines with timestamps (unspoken or omitted lines are clearly marked <code class="kbd">skipped</code>).</li>
               <li><strong>Right Column:</strong> What was actually spoken in the recording, with <strong>Red</strong>, <strong>Blue</strong>, and <strong>Green</strong> tags aligned next to each intended line.</li>
               <li>Click <strong>Go back to default view</strong> in the <strong>Script Comparison</strong> sidebar whenever you want to return to the standard single-column transcript editor.</li>
               </ul>
-              <h3>Script-Free Repetition Detection (<code class="kbd">Analyze (Standalone)</code>)</h3>
+              <h3 id="script-analysis-script-free-repetition-detection-analyze-standalone">Script-Free Repetition Detection (<code class="kbd">Analyze (Standalone)</code>)</h3>
               <p>When editing unscripted footage (podcasts, interviews, vlogs, commentary), leave the script box empty and click <strong>Analyze (Standalone)</strong>. BadWords scans the spoken transcript for false starts, stutters, and repeated phrases, highlighting earlier discarded takes in <span class="badge-blue">2 - Blue</span> so you can review and cut them quickly.</p>
             </section>
 
             <section id="silence-fillers" data-keywords="silence detection -42db padding keep pause island absorption filler words dictionary override lock">
               <h2>8. Silence Tuning &amp; Fillers</h2>
               <p>Dead air and vocal hesitations eat up most of your rough-cut time. BadWords gives you two dedicated left-sidebar panels (<strong>Silence Detection</strong> and <strong>Filler Words</strong>) that update cuts live without waiting for re-renders.</p>
-              <h3>Silence Detection Panel</h3>
+              <h3 id="silence-fillers-silence-detection-panel">Silence Detection Panel</h3>
               <p>Click the silence icon on the left sidebar to open <strong>Silence Detection</strong>:</p>
               <div class="tilt-stage mt-5" style="max-width:373px;"><button class="lightbox-trigger tilt-shot" data-lightbox-caption="Silence Detection Sidebar Panel" data-lightbox-src="/assets/img/docs/07_silence_panel.webp?v=f65442e3" type="button"><img alt="Silence Detection Sidebar Panel" height="993" loading="lazy" src="/assets/img/docs/07_silence_panel.webp?v=f65442e3" width="373"/></button></div>
-              <h4>Mode Toggles</h4>
+              <h4 id="silence-fillers-mode-toggles">Mode Toggles</h4>
               <ul>
               <li><strong>Detect and cut silence:</strong> Automatically ripple-deletes detected pauses during <strong>Assemble</strong> or <strong>Export</strong>, and previews the cuts live as dark hatched blocks on the waveform timeline.</li>
               <li><strong>Detect and mark silence:</strong> Keeps silent pauses on your DaVinci Resolve timeline, tagging them with the <strong>Tan</strong> clip color for manual inspection.</li>
               <li>At the bottom of the panel, a live counter shows exactly how much time is being saved (for example <code class="kbd">20 pauses cut · 0:18 removed (16%)</code>).</li>
               </ul>
-              <h4>Real-Time In-RAM Sliders (&lt; 5 ms)</h4>
+              <h4 id="silence-fillers-real-time-in-ram-sliders-5-ms">Real-Time In-RAM Sliders (&lt; 5 ms)</h4>
               <p>Because BadWords normalizes audio loudness automatically and pre-scans quiet segments once during analysis, dragging any slider recalculates cut boundaries directly in RAM in under 5 ms with zero FFmpeg waiting:</p>
               <ul>
               <li><strong>Silence threshold (dB)</strong> <em>(default <code class="kbd">-42.0</code>)</em>: Volume level below which normalized audio is treated as silence. Lower values (e.g. <code class="kbd">-50.0</code>) catch only deep silence; higher values (e.g. <code class="kbd">-30.0</code>) also cut room hum or soft background noise.</li>
@@ -515,7 +517,7 @@
               <li><strong>Island Absorption:</strong> Tiny non-speech sounds trapped inside a pause (breaths, desk bumps, clicks, coughs) are absorbed into the surrounding silence automatically instead of creating unwanted 2-frame audio blips.</li>
               </ul>
               <p>Click the <code class="kbd">↺</code> button next to any parameter to revert it to default. If you manually lock or edit specific silence blocks on the <a class="text-emerald font-semibold" href="#waveform-preview">waveform timeline</a>, global slider changes respect those locks.</p>
-              <h3>Filler Words Panel</h3>
+              <h3 id="silence-fillers-filler-words-panel">Filler Words Panel</h3>
               <p>Click the chat/filler icon on the left sidebar to open <strong>Filler Words</strong>:</p>
               <div class="tilt-stage mt-5" style="max-width:373px;"><button class="lightbox-trigger tilt-shot" data-lightbox-caption="Filler Words Dictionary Panel" data-lightbox-src="/assets/img/docs/05d_panel_fillers.webp?v=f56d0578" type="button"><img alt="Filler Words Dictionary Panel" height="993" loading="lazy" src="/assets/img/docs/05d_panel_fillers.webp?v=f56d0578" width="373"/></button></div>
               <ul>
@@ -529,8 +531,8 @@
               <h2>9. Waveform Timeline &amp; Video Preview</h2>
               <p>The bottom media dock gives you a 60-144 FPS NLE-style waveform timeline and a real-time video monitor so you can inspect every cut, word boundary, and pause before assembling or exporting.</p>
               <div class="tilt-stage mt-5"><button class="lightbox-trigger tilt-shot" data-lightbox-caption="Audio Preview Controls, Video Monitor, and Waveform Timeline" data-lightbox-src="/assets/img/docs/09_audio_video_dock.webp?v=f8f48e4d" type="button"><img alt="Audio Preview Controls, Video Monitor, and Waveform Timeline" height="404" loading="lazy" src="/assets/img/docs/09_audio_video_dock.webp?v=f8f48e4d" width="2560"/></button></div>
-              <h3>Top Transport &amp; Toolbar Controls</h3>
-              <h4>Left Group</h4>
+              <h3 id="waveform-preview-top-transport-toolbar-controls">Top Transport &amp; Toolbar Controls</h3>
+              <h4 id="waveform-preview-left-group">Left Group</h4>
               <ul>
               <li><strong>Timecode Pill (<code class="kbd">01:00:00:00</code>):</strong> Displays your current timeline timecode accurately synced to project frame rate.</li>
               <li><strong>Keep centered:</strong> Smooth Catch-Playhead auto-scrolls the transcript and timeline as playback advances. If you manually scroll or pan elsewhere to inspect a distant clip, auto-scroll pauses cleanly without fighting your cursor and resumes when playback catches up.</li>
@@ -539,19 +541,19 @@
               <li><strong>Word boundaries</strong> (middle icon): Shows or hides individual word cut lines and labels on the zoomed waveform.</li>
               <li><strong>Magnetic Snapping (<code class="kbd">N</code>)</strong> (magnet icon): Snaps dragged boundaries cleanly to nearby word and silence edges. Hold <span class="kbd">Alt</span> or <span class="kbd">Shift</span> while dragging to disable snapping temporarily.</li>
               </ul>
-              <h4>Center Group</h4>
+              <h4 id="waveform-preview-center-group">Center Group</h4>
               <ul>
               <li><strong>Play / Pause (<code class="kbd">Space</code>) &amp; Skip Backward / Forward (<code class="kbd">Left</code> / <code class="kbd">Right</code>):</strong> Control playback or jump in 2-second steps.</li>
               <li><strong>Seekbar &amp; Final Duration Clock:</strong> Scrub anywhere on the slim progress bar. The left clock shows current position (<code class="kbd">0:08</code>), and the right clock (<code class="kbd">1:38</code>) displays the <strong>final edited duration</strong> after cuts (hover it to see original duration and total seconds removed).</li>
               </ul>
-              <h4>Right Group</h4>
+              <h4 id="waveform-preview-right-group">Right Group</h4>
               <ul>
               <li><strong>Zoom Pill (<code class="kbd">-</code> / <code class="kbd">Fit</code> / <code class="kbd">+</code>):</strong> Zoom out (<span class="kbd">Ctrl</span>+<span class="kbd">-</span>), fit the full timeline (<span class="kbd">Shift</span>+<span class="kbd">Z</span>), or zoom in (<span class="kbd">Ctrl</span>+<span class="kbd">=</span> or <span class="kbd">Alt</span> + Mouse Wheel).</li>
               <li><strong>View Toggles Pill:</strong> Independently show or hide the <strong>Video Preview</strong> monitor and the <strong>Waveform Timeline</strong> ribbon.</li>
               <li><strong>Speed (<code class="kbd">0.5x</code> - <code class="kbd">3.0x</code>):</strong> Pitch-preserving playback speed (<code class="kbd">J</code> slows/reverses shuttle, <code class="kbd">K</code> resets/stops at <code class="kbd">1.0x</code>, <code class="kbd">L</code> speeds forward).</li>
               <li><strong>Volume Slider (<code class="kbd">0%</code> - <code class="kbd">150%</code>):</strong> Includes a center tick mark at <code class="kbd">100%</code> and real-time software gain boost up to <code class="kbd">150%</code> for quiet raw microphone recordings.</li>
               </ul>
-              <h3>Interactive Waveform Editing, Edges &amp; Padlocks</h3>
+              <h3 id="waveform-preview-interactive-waveform-editing-edges-padlocks">Interactive Waveform Editing, Edges &amp; Padlocks</h3>
               <div class="tilt-stage mt-5"><button class="lightbox-trigger tilt-shot" data-lightbox-caption="Zoomed Waveform Timeline with Word Boundaries and Cut Regions" data-lightbox-src="/assets/img/docs/08_waveform_timeline_edges.webp?v=62d0b124" type="button"><img alt="Zoomed Waveform Timeline with Word Boundaries and Cut Regions" height="306" loading="lazy" src="/assets/img/docs/08_waveform_timeline_edges.webp?v=62d0b124" width="2528"/></button></div>
               <ul>
               <li><strong>Playhead to Cursor (<code class="kbd">C</code>):</strong> Hold <span class="kbd">C</span> while moving your mouse over the waveform to scrub the playhead smoothly right under your cursor.</li>
@@ -563,7 +565,7 @@
               <li><em>On a word:</em> <strong>Show '...' in transcript</strong>, <strong>Lock boundary</strong> / <strong>Unlock boundary</strong>, <strong>Reset boundary to BadWords default</strong>, <strong>Add silence block here</strong>, <strong>Zoom to fit (<code class="kbd">Shift+Z</code>)</strong>.</li>
               <li><em>On a silence block:</em> <strong>Lock silence block</strong> / <strong>Unlock silence block</strong>, <strong>Keep this audio (don't cut silence)</strong> (or <strong>Don't mark this silence</strong>), <strong>Restore automatic silence</strong>, <strong>Reset to automatic silence</strong>, <strong>Remove manual silence block</strong>.</li>
               </ul>
-              <h3>Video Preview Monitor &amp; Proxy Thresholds</h3>
+              <h3 id="waveform-preview-video-preview-monitor-proxy-thresholds">Video Preview Monitor &amp; Proxy Thresholds</h3>
               <ul>
               <li><strong>Standalone File Mode:</strong> Plays your local video directly by default. When you load high-resolution footage (<code class="kbd">&gt;1080p</code>), a subtle bar appears at the bottom of the monitor offering <strong>Enable proxy (360p)</strong> (or <strong>Hide</strong>). You can also configure automatic local proxies permanently under <strong>Settings -&gt; General -&gt; Local Files Preview Proxy</strong>:</li>
               <li><strong>Render Local File Proxy</strong> <em>(OFF by default)</em></li>
@@ -576,9 +578,9 @@
             <section id="assembly-export" data-keywords="assemble export xml fcp7 fcpxml otio edl bws save autosave ogg wav mono stereo cut now auto-cut tracks">
               <h2>10. Assembly &amp; Multi-NLE Export</h2>
               <p>Once your transcript and silence cuts look right, use the <strong>Assembly</strong> panel, the <strong>Assemble / Export</strong> action button, and the top <strong>Project / Version</strong> menus to deliver your final timeline.</p>
-              <h3>Assembly Options Panel (Right Sidebar)</h3>
+              <h3 id="assembly-export-assembly-options-panel-right-sidebar">Assembly Options Panel (Right Sidebar)</h3>
               <div class="tilt-stage mt-5" style="max-width:373px;"><button class="lightbox-trigger tilt-shot" data-lightbox-caption="Assembly Options Sidebar Panel" data-lightbox-src="/assets/img/docs/05b_panel_assembly.webp?v=bc2493f5" type="button"><img alt="Assembly Options Sidebar Panel" height="993" loading="lazy" src="/assets/img/docs/05b_panel_assembly.webp?v=bc2493f5" width="373"/></button></div>
-              <h4>Global Display &amp; Inaudible Rules</h4>
+              <h4 id="assembly-export-global-display-inaudible-rules">Global Display &amp; Inaudible Rules</h4>
               <ul>
               <li><strong>Show inaudible fragments:</strong></li>
               <li><em>OFF:</em> Hides <code class="kbd">(...)</code> tokens in the editor so surrounding words and cuts absorb their duration smoothly.</li>
@@ -586,20 +588,20 @@
               <li><strong>Mark inaudible fragments:</strong> Tags <code class="kbd">(...)</code> regions with the <strong>Chocolate</strong> clip color when assembled in DaVinci Resolve.</li>
               <li><strong>Show detected typos:</strong> Toggles <strong>Green</strong> highlights produced by <a class="text-emerald font-semibold" href="#script-analysis">Script Comparison</a> without affecting manual markings.</li>
               </ul>
-              <h4>Per-Color Cut Rules (<code class="kbd">A</code>, Scissors &amp; Star <code class="kbd">★</code>)</h4>
+              <h4 id="assembly-export-per-color-cut-rules-a-scissors-star">Per-Color Cut Rules (<code class="kbd">A</code>, Scissors &amp; Star <code class="kbd">★</code>)</h4>
               <ul>
               <li><strong>Auto-Cut (<code class="kbd">A</code>):</strong> Click the circle <code class="kbd">A</code> button next to any color (Red, Blue, Green, or custom markers) to toggle automatic removal. When green/active, every segment painted with that color is <strong>ripple-deleted</strong> when you click <strong>Assemble</strong> or <strong>Export</strong>. (<strong>Red</strong> has Auto-Cut enabled by default on new projects.) When <code class="kbd">A</code> is OFF, marked segments stay on the timeline as color-coded DaVinci Resolve clips (<strong>Timeline Heatmap</strong>) for visual review.</li>
               <li><strong>Cut Now (Scissors, DaVinci Resolve mode):</strong> Available when connected to DaVinci Resolve. Immediately cuts all clips of that color from either the <strong>Current Timeline</strong> or a <strong>New Timeline</strong> (great if you first assembled with colors intact to verify them inside Resolve and now want to strip a color in one click).</li>
               <li><strong>Pin to Favorites (<code class="kbd">★</code>):</strong> Pins any toggle or color Auto-Cut row directly into the <strong>Workspace &amp; Markers</strong> tab under <strong>Pinned Favorites</strong>.</li>
               </ul>
-              <h3>Assembling in DaVinci Resolve</h3>
+              <h3 id="assembly-export-assembling-in-davinci-resolve">Assembling in DaVinci Resolve</h3>
               <p>Click the green <strong>Assemble</strong> button at the bottom of the <strong>Workspace &amp; Markers</strong> panel to create <code class="kbd">&lt;Timeline-Name&gt; BadWords Edit 1</code> non-destructively.</p>
               <p>Click the small arrow on the <strong>Assemble</strong> button to customize which tracks are copied into the new timeline:</p>
               <ul>
               <li><strong>Audio Tracks:</strong> <code class="kbd">All tracks</code> (default), <code class="kbd">Only transcription tracks</code>, or <code class="kbd">Custom selection</code>.</li>
               <li><strong>Video Tracks:</strong> <code class="kbd">All tracks</code> (default), <code class="kbd">No tracks</code> (audio-only), or <code class="kbd">Custom selection</code>.</li>
               </ul>
-              <h3>Standalone Multi-NLE Export (<code class="kbd">Export Timeline</code>)</h3>
+              <h3 id="assembly-export-standalone-multi-nle-export-export-timeline">Standalone Multi-NLE Export (<code class="kbd">Export Timeline</code>)</h3>
               <p>In Standalone File Mode, clicking <strong>Export</strong> opens the <strong>Export Timeline</strong> dialog:</p>
               <div class="tilt-stage mt-5" style="max-width:745px;"><button class="lightbox-trigger tilt-shot" data-lightbox-caption="Export Timeline Dialog with OGG to WAV Auto-Conversion" data-lightbox-src="/assets/img/docs/10_export_dialog_ogg.webp?v=e77c8f85" type="button"><img alt="Export Timeline Dialog with OGG to WAV Auto-Conversion" height="646" loading="lazy" src="/assets/img/docs/10_export_dialog_ogg.webp?v=e77c8f85" width="745"/></button></div>
               <ul>
@@ -613,7 +615,7 @@
               <li><strong>Convert unsupported audio to <code class="kbd">.wav</code> for NLE:</strong> Because DaVinci Resolve and Premiere Pro reject or mark <code class="kbd">.ogg</code>, <code class="kbd">.opus</code>, and <code class="kbd">.wma</code> sources as Offline, keeping this toggle ON automatically renders compatible 48 kHz 24-bit PCM <code class="kbd">.wav</code> copies next to your exported timeline and relinks every cut in the XML/OTIO file automatically.</li>
               <li><strong>Save location:</strong> Choose your output folder via <strong>Browse...</strong> (BadWords remembers your export format, resolution, toggles, and destination folder across sessions).</li>
               </ul>
-              <h3>Top Titlebar Menus, <code class="kbd">.bws</code> Projects &amp; AutoSave</h3>
+              <h3 id="assembly-export-top-titlebar-menus-bws-projects-autosave">Top Titlebar Menus, <code class="kbd">.bws</code> Projects &amp; AutoSave</h3>
               <div class="tilt-stage mt-5"><button class="lightbox-trigger tilt-shot" data-lightbox-caption="BadWords Top Titlebar Project, Transcript, and Version Menus" data-lightbox-src="/assets/img/docs/10b_titlebar_project.webp?v=53393588" type="button"><img alt="BadWords Top Titlebar Project, Transcript, and Version Menus" height="43" loading="lazy" src="/assets/img/docs/10b_titlebar_project.webp?v=53393588" width="2560"/></button></div>
               <ul>
               <li><strong>Project:</strong> <strong>Export Project</strong> saves a portable <code class="kbd">.bws</code> archive (transcript, timestamps, audio preview file, manual markers, Auto-Cut rules, script text, and silence overrides). <strong>Import Project</strong> restores any <code class="kbd">.bws</code> archive later.</li>
@@ -633,8 +635,8 @@
               <li><strong>Apply / Reset:</strong> Every row has an individual <code class="kbd">↺</code> reset button. Scaling and restart-sensitive options take effect cleanly when you click <strong>Apply</strong>.</li>
               </ul>
               <div class="tilt-stage mt-5"><button class="lightbox-trigger tilt-shot" data-lightbox-caption="Settings General Tab" data-lightbox-src="/assets/img/docs/11_settings_general_proxy.webp?v=6c50c688" type="button"><img alt="Settings General Tab" height="931" loading="lazy" src="/assets/img/docs/11_settings_general_proxy.webp?v=6c50c688" width="1357"/></button></div>
-              <h3>All 9 Settings Categories</h3>
-              <h4>1. General</h4>
+              <h3 id="settings-reference-all-9-settings-categories">All 9 Settings Categories</h3>
+              <h4 id="settings-reference-1-general">1. General</h4>
               <ul>
               <li><strong>Version &amp; Updates:</strong> Displays installed version, <strong>Check now</strong>, <strong>Update Now</strong> (when a release is available), <strong>Notify me about new versions</strong>, <strong>Notify me about beta versions</strong>, and <strong>Auto-update on startup</strong>.</li>
               <li><strong>Language:</strong> Switch UI across 11 languages (English, Polish, German, Spanish, French, Italian, Portuguese, Dutch, Russian, Ukrainian, and Chinese).</li>
@@ -645,37 +647,37 @@
               <li><strong>Application Folder &amp; Logs</strong> <em>(Advanced)</em>: View install folder, <strong>Copy Path</strong>, <strong>Open Folder</strong>, or <strong>Open Log File</strong>.</li>
               <li><strong>Import Settings / Export Settings:</strong> Back up or migrate your <code class="kbd">settings.json</code> configuration.</li>
               </ul>
-              <h4>2. Appearance</h4>
+              <h4 id="settings-reference-2-appearance">2. Appearance</h4>
               <ul>
               <li><strong>UI Scaling:</strong> Adjust scale from <code class="kbd">75%</code> to <code class="kbd">200%</code> or click <code class="kbd">↺</code> to follow your OS <code class="kbd">System</code> DPI automatically.</li>
               <li><strong>Always on top:</strong> Keeps BadWords floating above DaVinci Resolve and other windows <em>(note: on Linux Wayland, you may need to right-click the titlebar/taskbar and choose "Keep Above Others")</em>.</li>
               <li><strong>Transcript Typography:</strong> Choose any system <strong>Transcript font</strong>, <strong>Font size (pt)</strong> (<code class="kbd">8-48 pt</code>), <strong>Line spacing (px)</strong> (<code class="kbd">0-40 px</code>, Advanced) with a live preview box.</li>
               </ul>
-              <h4>3. Editor &amp; Canvas</h4>
+              <h4 id="settings-reference-3-editor-canvas">3. Editor &amp; Canvas</h4>
               <div class="tilt-stage mt-5"><button class="lightbox-trigger tilt-shot" data-lightbox-caption="Settings Editor and Canvas Tab" data-lightbox-src="/assets/img/docs/15_settings_editor.webp?v=d1a4e812" type="button"><img alt="Settings Editor and Canvas Tab" height="931" loading="lazy" src="/assets/img/docs/15_settings_editor.webp?v=d1a4e812" width="1357"/></button></div>
               <ul>
               <li><strong>Display Mode:</strong> Switch between <strong>Segmented blocks</strong> (dialogue chunks with timestamps) and <strong>Continuous Flow</strong> (single running paragraph).</li>
               <li><strong>Left Mouse Button (LMB):</strong> Choose <code class="kbd">Text Selection (Notepad)</code>, <code class="kbd">Marquee Box Selection</code>, <code class="kbd">Brush Painting</code>, or <code class="kbd">Disabled</code>.</li>
               <li><strong>Line Chunking &amp; Timestamps</strong> <em>(Advanced, applies to Segmented blocks)</em>: Configure <strong>Max chunk words</strong> (<code class="kbd">15</code>), <strong>Lookahead words</strong> (<code class="kbd">3</code>), <strong>Min chunk chars</strong> (<code class="kbd">7</code>), and <strong>Precise timestamps (ms)</strong> (<code class="kbd">[01:08.432]</code>). Note: changing chunking parameters applies on the next <strong>Analyze</strong>.</li>
               </ul>
-              <h4>4. DaVinci Resolve</h4>
+              <h4 id="settings-reference-4-davinci-resolve">4. DaVinci Resolve</h4>
               <ul>
               <li><strong>Timeline Assembly Method:</strong> <code class="kbd">XML</code> (FCP7 XML, default) vs <code class="kbd">DRT</code> (Studio / Free &lt;21.1 only).</li>
               <li><strong>Link matching Audio &amp; Video</strong> / <strong>Link all tracks in cut</strong> / <strong>Preserve original tracks order</strong> <em>(Advanced)</em>.</li>
               <li><strong>Sync DaVinci Timeline on Chapter Switch</strong> &amp; <strong>Render DaVinci Timeline Preview Proxy</strong> (resolution <code class="kbd">360p</code>-<code class="kbd">1080p</code> and codec).</li>
               </ul>
-              <h4>5. Shortcuts</h4>
+              <h4 id="settings-reference-5-shortcuts">5. Shortcuts</h4>
               <div class="tilt-stage mt-5"><button class="lightbox-trigger tilt-shot" data-lightbox-caption="Settings Shortcuts Tab" data-lightbox-src="/assets/img/docs/14_settings_shortcuts.webp?v=94036845" type="button"><img alt="Settings Shortcuts Tab" height="931" loading="lazy" src="/assets/img/docs/14_settings_shortcuts.webp?v=94036845" width="1357"/></button></div>
               <p>Customize marker keys, mouse <strong>Jump to word</strong> combo (<code class="kbd">CTRL</code>/<code class="kbd">ALT</code>/<code class="kbd">SHIFT</code> + <code class="kbd">Left</code>/<code class="kbd">Right Click</code>), playback, and timeline navigation keys. Duplicate bindings highlight automatically with a red border so conflicts are easy to spot.</p>
-              <h4>6. Custom Markers</h4>
+              <h4 id="settings-reference-6-custom-markers">6. Custom Markers</h4>
               <p>Create custom DaVinci clip-color categories (for example <em>B-Roll</em>, <em>Zoom</em>, <em>SFX</em>), drag rows to reorder them, assign shortcuts, and <strong>Export</strong> / <strong>Import</strong> marker presets as JSON.</p>
-              <h4>7. AI Engine <em>(Advanced parameters)</em></h4>
+              <h4 id="settings-reference-7-ai-engine-advanced-parameters">7. AI Engine <em>(Advanced parameters)</em></h4>
               <p>Choose <strong>Whisper Model</strong>, <strong>Device</strong> (<code class="kbd">Auto</code> / <code class="kbd">CPU</code> / <code class="kbd">GPU</code>), <strong>Compute type</strong> (<code class="kbd">Auto</code>, <code class="kbd">float16</code>, <code class="kbd">int8</code>, <code class="kbd">float32</code>, <code class="kbd">int8_float16</code>, <code class="kbd">int8_float32</code>), FFmpeg silence defaults, <strong>Initial prompt</strong>, <strong>VAD Filter</strong>, <strong>Condition on Previous Text</strong>, <strong>Beam Size</strong>, <strong>Temperature</strong>, <strong>Log-Prob Threshold</strong>, <strong>No-Speech Threshold</strong>, <strong>Patience</strong>, <strong>Compression Ratio</strong>, <strong>No-Repeat N-Gram Size</strong>, <strong>Length Penalty</strong>, and <strong>Repetition Penalty</strong>.</p>
-              <h4>8. Support &amp; Feedback</h4>
+              <h4 id="settings-reference-8-support-feedback">8. Support &amp; Feedback</h4>
               <p>Submit a <strong>Bug / Crash Report</strong>, <strong>Feature Suggestion</strong>, or <strong>Question / Feedback</strong> directly from inside the app. You can attach up to 5 screenshots (drag &amp; drop, browse, or paste via <span class="kbd">Ctrl</span>+<span class="kbd">V</span>), and BadWords automatically attaches scrubbed diagnostic logs (usernames, personal paths, and media filenames stripped).</p>
-              <h4>9. About &amp; Privacy</h4>
+              <h4 id="settings-reference-9-about-privacy">9. About &amp; Privacy</h4>
               <p>View version/license info, links to GitHub/email/Buy Me a Coffee, and manage two <strong>independent</strong> privacy toggles (isolated in <code class="kbd">user.json</code>): <strong>Enable Anonymous Telemetry</strong> (+ optional <strong>Share your general location</strong>) and <strong>Automatic Error &amp; Crash Reports</strong>.</p>
-              <h3>Default Keyboard &amp; Mouse Shortcuts</h3>
+              <h3 id="settings-reference-default-keyboard-mouse-shortcuts">Default Keyboard &amp; Mouse Shortcuts</h3>
               <div class="table-wrap mt-4"><table class="compare-table" style="min-width:460px;">
               <thead>
               <tr>
@@ -743,7 +745,7 @@
             <section id="troubleshooting" data-keywords="troubleshooting bug support reddit buy me a coffee contact email issues cuda cublas bridge crash vcpp ffmpeg wayland edl">
               <h2>12. Troubleshooting &amp; Support</h2>
               <p>Quick solutions for the most common setup, DaVinci Resolve, hardware, and playback issues in BadWords v4.2.x.</p>
-              <h3>DaVinci Resolve Connection &amp; Export Issues</h3>
+              <h3 id="troubleshooting-davinci-resolve-connection-export-issues">DaVinci Resolve Connection &amp; Export Issues</h3>
               <ul>
               <li><strong>DaVinci Resolve Free 21.1+ shows "DaVinci Resolve not connected":</strong>
                 Open your project in DaVinci Resolve first, then run <strong>Workspace -&gt; Scripts -&gt; BadWords Bridge</strong> once per Resolve session. Leave Resolve open and switch <strong>Source</strong> in BadWords to <strong>DaVinci Resolve</strong> (or click the <strong>Reconnect</strong> refresh arrow).</li>
@@ -754,7 +756,7 @@
               <li><strong>Audio-only <code class="kbd">.edl</code> rejected by DaVinci Resolve:</strong>
                 CMX 3600 EDL requires a video track in DaVinci Resolve. Use <strong>Final Cut Pro 7 XML (<code class="kbd">.xml</code>)</strong> or <strong>OpenTimelineIO (<code class="kbd">.otio</code>)</strong> for audio-only projects.</li>
               </ul>
-              <h3>Setup, AI Models &amp; Hardware Issues</h3>
+              <h3 id="troubleshooting-setup-ai-models-hardware-issues">Setup, AI Models &amp; Hardware Issues</h3>
               <ul>
               <li><strong>Model download fails or stalls:</strong>
                 Verify you are online, ensure firewall or antivirus software is not blocking BadWords or Hugging Face, and confirm at least ~5 GB of free disk space in your install folder. You can also re-run the BadWords Setup wizard and choose <strong>[2] Repair Installation</strong> (see <a class="text-emerald font-semibold" href="#installation">Installation &amp; Setup Options</a>).</li>
@@ -767,14 +769,14 @@
               <li><strong>"Not enough free RAM" warning (<code class="kbd">LowMemoryError</code>):</strong>
                 Close heavy background apps (browsers, unused timelines) or pick a lighter model such as <strong>Large v3 Turbo</strong>, <strong>Medium</strong>, or <strong>Small</strong> under <strong>Settings -&gt; AI Engine</strong>.</li>
               </ul>
-              <h3>Preview &amp; Window Behavior</h3>
+              <h3 id="troubleshooting-preview-window-behavior">Preview &amp; Window Behavior</h3>
               <ul>
               <li><strong>Stuttering 4K/8K preview in Standalone File Mode:</strong>
                 Open <strong>Settings -&gt; General -&gt; Local Files Preview Proxy</strong>, turn <strong>Render Local File Proxy</strong> ON, and keep <strong>Generate Proxy For</strong> at <code class="kbd">Above 1080p</code> (or lower it to <code class="kbd">Above 720p</code> / <code class="kbd">All videos</code> with <code class="kbd">360p</code> proxy resolution).</li>
               <li><strong>"Always on top" ignored on Linux Wayland:</strong>
                 Wayland compositors often block apps from forcing top-most status. Right-click the BadWords titlebar or taskbar button and enable <strong>Keep Above Others</strong>.</li>
               </ul>
-              <h3>Reporting a Bug &amp; Supporting BadWords</h3>
+              <h3 id="troubleshooting-reporting-a-bug-supporting-badwords">Reporting a Bug &amp; Supporting BadWords</h3>
               <div class="docs-callout"><strong>Direct Support &amp; Community:</strong>
               - <strong>In-app Bug Report:</strong> Open <strong>Settings -&gt; Support &amp; Feedback</strong> to send scrubbed diagnostic logs (personal paths, usernames, and filenames removed automatically) and up to 5 screenshots straight to me.
               - <strong>GitHub Issues:</strong> <a class="text-emerald font-semibold" href="https://github.com/veritus-git/BadWords/issues" rel="noopener noreferrer" target="_blank">github.com/veritus-git/BadWords/issues</a>
@@ -816,6 +818,8 @@
         <div>
           <h3 class="footer-heading">Community &amp; Contact</h3>
           <ul class="footer-links">
+            <li><a href="https://www.youtube.com/@badwordsapp" target="_blank" rel="noopener noreferrer">YouTube (@badwordsapp)</a></li>
+            <li><a href="https://www.tiktok.com/@badwords" target="_blank" rel="noopener noreferrer">TikTok (@badwords)</a></li>
             <li><a href="https://www.reddit.com/r/badwordsapp" target="_blank" rel="noopener noreferrer">Reddit (r/badwordsapp)</a></li>
             <li><a href="https://buymeacoffee.com/badwords" target="_blank" rel="noopener noreferrer">Support - Buy Me a Coffee</a></li>
             <li><a href="https://github.com/veritus-git/BadWords" target="_blank" rel="noopener noreferrer">GitHub &amp; Issues</a></li>
@@ -840,6 +844,6 @@
       <div class="lightbox-frame"><img id="lightboxImg" src="" alt="" /></div>
     </div>
   </div>
-  <script src="/assets/js/main.js?v=09c67fbece" defer></script>
+  <script src="/assets/js/main.js?v=20261209d" defer></script>
 </body>
 </html>

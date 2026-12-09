@@ -152,7 +152,7 @@ class TestDocsSyncBuilder(unittest.TestCase):
             self.assertIn('href="/download"', html1)
             self.assertIn('<div class="docs-callout">', html1)
             self.assertNotIn("[!NOTE]", html1)
-            self.assertIn('<h3>Subheading Here</h3>', html1)
+            self.assertIn('<h3 id="start-here-subheading-here">Subheading Here</h3>', html1)
             self.assertIn('<span class="badge-red">1 - Red</span>', html1)
             self.assertIn('<span class="kbd">Space</span>', html1)
             self.assertIn('<table class="compare-table"', html1)

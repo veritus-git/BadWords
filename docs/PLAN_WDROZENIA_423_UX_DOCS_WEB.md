@@ -50,7 +50,7 @@ Licensed under the MIT License. See LICENSE file in the project root for full li
 - [x] **Sesja 5 (`#026` część 2)** - Pełna angielska dokumentacja użytkownika v4.2.x (prosty start + opis każdego elementu aplikacji + 5 opcji instalatora z klawiszem `D`) + komplet świeżych grafik z `#021` + weryfikacja `badwords.dev/docs`
 - [x] **Sesja 6 (`#024` część 1)** - Stały, wielokrotnego użytku interaktywny dashboard przedwydaniowy na `localhost` (wszystkie kanały release notes z edycją, uwagi, suwak przed/po, link do podglądu strony, osobny przycisk szybkiego zatwierdzenia, nasłuchiwanie agenta w tle)
 - [x] **Sesja 7 (`#024` część 2a)** - Audyt 12 podstron `website/`, propozycja redesignu do akceptacji PO -> po zatwierdzeniu wdrożenie redesignu, sekcji nowości i świeżych grafik RAW -> WebP z `#021`
-- [ ] **Sesja 8 (`#024` część 2b)** - Rozbudowa automatu synchronizacji po wydaniu, pełna recenzja nowej strony i wydania `4.2.3` w nowym dashboardzie na `localhost` (suwak przed/po), poprawki i publikacja `4.2.3`
+- [x] **Sesja 8 (`#024` część 2b)** - Rozbudowa automatu synchronizacji po wydaniu, pełna recenzja nowej strony i wydania `4.2.3` w nowym dashboardzie na `localhost` (suwak przed/po), poprawki PO (`Core Modules`, heatmapa, alignment, regex fix) zaaplikowane i zatwierdzone lokalnie (`push` oraz tag/publikacja `4.2.3` celowo wstrzymane do wykonania przez PO po weryfikacji końcowej)
 
 ---
 

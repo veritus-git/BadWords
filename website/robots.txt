@@ -1,5 +1,6 @@
 User-agent: *
 Allow: /
 Disallow: /raw/
+Disallow: /dl/
 
 Sitemap: https://badwords.dev/sitemap.xml

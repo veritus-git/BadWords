@@ -3,9 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>DaVinci Resolve Free 21.1+ & Studio Guide - BadWords</title>
-  <meta name="description" content="Connect BadWords to DaVinci Resolve Free 21.1+/21.2+ via Lua Bridge or Studio (native &amp; Python Bridge fallback), including Mac App Store builds and linked FCP7 XML." />
-  <meta name="robots" content="index, follow, max-image-preview:large" />
+  <title>DaVinci Resolve Integration (Free &amp; Studio, v19-22+) - BadWords</title>
+  <meta name="description" content="Connect BadWords to any DaVinci Resolve edition and version (tested v19 through 22+, Free &amp; Studio, Free 21.1+ Lua Bridge, Mac App Store) with linked FCP7 XML and native .drt." />
+  <meta name="keywords" content="DaVinci Resolve rough cut plugin, DaVinci Resolve Free 21.1 Lua Bridge, DaVinci Resolve 19 20 21 22 AI editor, DaVinci Resolve silence remover, FCP7 XML Resolve" />
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
   <link rel="canonical" href="https://badwords.dev/davinci-resolve" />
 
   <meta property="og:type" content="website" />
@@ -28,7 +29,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/assets/css/styles.css?v=20261209a" />
+  <link rel="stylesheet" href="/assets/css/styles.css?v=20261209d" />
 
   <script type="application/ld+json">
   {
@@ -84,9 +85,9 @@
           <a href="/">Home</a><span>/</span><span>DaVinci Resolve</span>
         </nav>
         <p class="eyebrow">NLE Integration</p>
-        <h1 class="h1-page">Built for DaVinci Resolve Free 21.1+ and Studio</h1>
+        <h1 class="h1-page">Works with DaVinci Resolve Free &amp; Studio (All Versions)</h1>
         <p class="lead">
-          Seamless workflow across every DaVinci Resolve edition - including hardened Lua Bridge support for Free 21.1.2 / 21.2+, Mac App Store containers, Studio Python Bridge fallback, and linked A/V preservation via FCP7 XML.
+          Full support across DaVinci Resolve Free and Studio (tested from v19 through 22+, and older versions should work too) - including native embedded scripts on Free &lt; 21.1 and Studio, automatic Lua Bridge for Free 21.1+, Mac App Store containers, Python Bridge fallback, and linked A/V preservation via FCP7 XML.
         </p>
       </div>
     </section>
@@ -95,10 +96,10 @@
       <div class="container">
         <div class="grid grid-3">
           <div class="card card-lg card-accent">
-            <p class="eyebrow">Resolve Free 21.1+ / 22+</p>
-            <h2 class="h3-card mt-2">Bridge Mode (Lua)</h2>
+            <p class="eyebrow">Resolve Free (v19 - v21.0 &amp; v21.1+ / 22+)</p>
+            <h2 class="h3-card mt-2">Native Scripts &amp; Lua Bridge</h2>
             <p class="mt-3 text-sm text-muted">
-              Blackmagic disabled external Python scripting and <code class="kbd">.drt</code> exports in Free 21.1+ and tightened Lua sandboxing in 21.1.2/21.2. BadWords handles it automatically:
+              On Resolve Free <strong>v21.0 and older</strong> (tested from v19), launch BadWords right inside Resolve via <strong>Workspace -&gt; Scripts -&gt; BadWords</strong> or Bridge. In <strong>Free 21.1+</strong>, Blackmagic disabled external Python scripting and <code class="kbd">.drt</code> exports, so BadWords connects through its built-in Lua Bridge:
             </p>
             <ol class="mt-3 text-sm text-body" style="padding-left:1.15rem;">
               <li>Open your project in DaVinci Resolve.</li>
@@ -142,7 +143,7 @@
               <li><span class="bullet-dot"></span><span>Optional timeline video preview proxy (OFF by default to save resources) supports <code class="kbd">360p</code>-<code class="kbd">1080p</code> and 6 codecs under <strong>Settings -&gt; DaVinci Resolve</strong>.</span></li>
             </ul>
             <div class="mt-4 flex flex-wrap gap-2">
-              <button type="button" data-lightbox-src="/assets/img/settings-davinci.webp?v=20261209a" data-lightbox-caption="Settings - DaVinci Resolve Assembly, Linking &amp; Proxy Options" class="lightbox-trigger pill-link">Preview Resolve Settings</button>
+              <button type="button" data-lightbox-src="/assets/img/settings-davinci.webp?v=20261209b" data-lightbox-caption="Settings - DaVinci Resolve Assembly, Linking &amp; Proxy Options" class="lightbox-trigger pill-link">Preview Resolve Settings</button>
             </div>
           </div>
           <div class="col-span-7 tilt-stage">
@@ -155,8 +156,8 @@
 
         <div class="grid grid-12 mt-12" style="align-items:center;">
           <div class="col-span-7 tilt-stage">
-            <button type="button" data-lightbox-src="/assets/img/heatmap-preview.webp" data-lightbox-caption="DaVinci Resolve Timeline Heatmap with Linked A/V Clips and Color Markers" class="lightbox-trigger tilt-shot">
-              <img src="/assets/img/heatmap-preview.webp" alt="DaVinci Resolve timeline showing linked green and blue clips generated by BadWords" width="1918" height="1050" loading="eager" />
+            <button type="button" data-lightbox-src="/assets/img/heatmap-preview.webp?v=20261209d" data-lightbox-caption="DaVinci Resolve Timeline Heatmap with Linked A/V Clips and Color Markers" class="lightbox-trigger tilt-shot">
+              <img src="/assets/img/heatmap-preview.webp?v=20261209d" alt="DaVinci Resolve 21 timeline showing 40 colored linked clips matching BadWords Red, Blue, Green, and Silence regions" width="1919" height="1051" loading="eager" />
               <span class="shot-zoom-hint" aria-hidden="true">Click to enlarge</span>
             </button>
           </div>
@@ -215,6 +216,8 @@
         <div>
           <h3 class="footer-heading">Community &amp; Contact</h3>
           <ul class="footer-links">
+            <li><a href="https://www.youtube.com/@badwordsapp" target="_blank" rel="noopener noreferrer">YouTube (@badwordsapp)</a></li>
+            <li><a href="https://www.tiktok.com/@badwords" target="_blank" rel="noopener noreferrer">TikTok (@badwords)</a></li>
             <li><a href="https://www.reddit.com/r/badwordsapp" target="_blank" rel="noopener noreferrer">Reddit (r/badwordsapp)</a></li>
             <li><a href="https://buymeacoffee.com/badwords" target="_blank" rel="noopener noreferrer">Support - Buy Me a Coffee</a></li>
             <li><a href="https://github.com/veritus-git/BadWords" target="_blank" rel="noopener noreferrer">GitHub &amp; Issues</a></li>
@@ -239,6 +242,6 @@
       <div class="lightbox-frame"><img id="lightboxImg" src="" alt="" /></div>
     </div>
   </div>
-  <script src="/assets/js/main.js?v=20261209a" defer></script>
+  <script src="/assets/js/main.js?v=20261209d" defer></script>
 </body>
 </html>

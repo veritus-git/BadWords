@@ -1527,7 +1527,8 @@ def _capture_view(
     if view == "update_dialog":
         import config
 
-        cur_ver = config.VERSION
+        is_multi = bool(getattr(args, "multi_version", False))
+        cur_ver = "4.2.0" if is_multi else config.VERSION
         is_beta = bool(getattr(args, "beta", False))
         latest_ver = "4.3.0-beta.1" if is_beta else "4.2.3"
         md_notes = ""

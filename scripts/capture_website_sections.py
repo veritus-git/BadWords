@@ -402,7 +402,8 @@ def capture_url_regions(
                         f"const el = document.querySelector({json.dumps(selector)});"
                         "if (!el) return null;"
                         "const r = el.getBoundingClientRect();"
-                        "return {x: r.left + window.scrollX, y: r.top + window.scrollY, w: r.width, h: r.height};"
+                        "const docW = Math.max(document.documentElement.clientWidth, document.documentElement.scrollWidth || 0);"
+                        "return {x: r.left + window.scrollX, y: r.top + window.scrollY, w: r.width, h: r.height, docW: docW};"
                         "})()"
                     )
                     res = client.call(
@@ -414,7 +415,9 @@ def capture_url_regions(
                         raise RuntimeError(f"Selector {selector!r} not found or empty on {spec['url']}")
                     clip_x = max(0.0, float(val["x"]) - pad)
                     clip_y = max(0.0, float(val["y"]) - pad)
-                    clip_w = max(1.0, float(val["w"]) + 2 * pad)
+                    doc_w = max(float(width), float(val.get("docW") or width))
+                    raw_w = float(val["w"]) + (2 * pad if float(val["x"]) > 0 else pad)
+                    clip_w = max(1.0, min(doc_w - clip_x, raw_w))
                     clip_h = max(1.0, float(val["h"]) + 2 * pad)
                     shot_params["captureBeyondViewport"] = True
                     shot_params["clip"] = {

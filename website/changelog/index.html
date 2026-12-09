@@ -4,8 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>BadWords Changelog (v1.0.0 - v4.2.2) - Releases</title>
-  <meta name="description" content="Full BadWords release history from v1.0.0 to v4.2.2: standalone mode, live waveform cut skipping, Apple MLX, Resolve Bridge, and unified DPI scaling." />
-  <meta name="robots" content="index, follow" />
+  <meta name="description" content="Complete BadWords release history from v1.0.0 to v4.2.2 matching GitHub CHANGELOG.md: standalone mode, ASR v2, waveform editor, Resolve Lua Bridge, and DPI scaling." />
+  <meta name="keywords" content="BadWords changelog, BadWords releases, BadWords version history, DaVinci Resolve AI plugin updates" />
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
   <link rel="canonical" href="https://badwords.dev/changelog" />
 
   <meta property="og:type" content="website" />
@@ -20,7 +21,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/assets/css/styles.css?v=20261209a" />
+  <link rel="stylesheet" href="/assets/css/styles.css?v=20261209d" />
 
   <script type="application/ld+json">
   {
@@ -78,15 +79,8 @@
         <p class="eyebrow">Complete Release History (2026)</p>
         <h1 class="h1-page">BadWords Changelog</h1>
         <p class="lead">
-          Every major release from v1.0.0 to v4.2.2. All tags and binaries are archived on <a href="https://github.com/veritus-git/BadWords/releases" target="_blank" rel="noopener noreferrer" class="text-emerald">GitHub Releases</a>.
+          Complete release history matching <a href="https://github.com/veritus-git/BadWords/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer" class="text-emerald">CHANGELOG.md</a> from v1.0.0 to v4.2.2. All tags and binaries are archived on <a href="https://github.com/veritus-git/BadWords/releases" target="_blank" rel="noopener noreferrer" class="text-emerald">GitHub Releases</a>.
         </p>
-
-        <div class="mt-6 flex flex-wrap gap-2" role="group" aria-label="Filter releases by version">
-          <button type="button" data-changelog-filter="all" class="pill-link is-active">All Versions</button>
-          <button type="button" data-changelog-filter="4" class="pill-link">v4.x (Current)</button>
-          <button type="button" data-changelog-filter="3" class="pill-link">v3.x (PySide6 Era)</button>
-          <button type="button" data-changelog-filter="older" class="pill-link">v2.x &amp; v1.x (Legacy)</button>
-        </div>
       </div>
     </section>
 
@@ -95,176 +89,554 @@
         <div id="changelogList" class="mx-auto" style="max-width:56rem; display:flex; flex-direction:column; gap:1.35rem;">
         <article class="card card-lg card-accent" data-release-major="4" data-release-version="4.2.2">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h2 class="h3-card" style="font-size:1.35rem;">v4.2.2 - Video Preview, Proxy Thresholds &amp; Resolve Import Fix</h2>
+            <h2 class="h3-card" style="font-size:1.32rem;">v4.2.2</h2>
             <span class="mono-meta text-emerald">2026-12-07</span>
           </div>
+          <p class="eyebrow" style="margin-top:1rem;">Added</p>
           <ul class="bullet-list">
-            <li><span class="bullet-dot"></span><span><strong>Instant Video Preview Frame:</strong> Fixed black Video Preview screens after loading a video or finishing a proxy render (especially on Windows) so the frame at your current playhead appears immediately without clicking Play.</span></li>
-            <li><span class="bullet-dot"></span><span><strong>Configurable Local Proxy Threshold &amp; Faster Progress:</strong> Added a "Generate Proxy For" resolution threshold (All videos, Above 720p, Above 1080p, Above 1440p) under Settings -&gt; General across all 11 languages, paired with smoother real-time proxy progress updates and a redesigned loading/retry card.</span></li>
-            <li><span class="bullet-dot"></span><span><strong>DaVinci Resolve Python Bridge Import Fix:</strong> Fixed the fallback Python Bridge deleting newly imported .drt and .xml timelines and leaving an empty "BadWords" bin when Resolve uses a different Python version than BadWords.</span></li>
-            <li><span class="bullet-dot"></span><span><strong>Support &amp; Crash Relay Migration:</strong> Updated the automatic crash report and Settings support relay endpoint after an upstream domain change so reporting continues without interruption.</span></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Configurable Local File Proxy Threshold:</strong> Added a <strong>Generate Proxy For</strong> dropdown (<code class="kbd">file_mode_proxy_threshold</code>: <code class="kbd">All videos</code>, <code class="kbd">Above 720p (1080p+)</code>, <code class="kbd">Above 1080p (1440p / 4K+)</code> default, <code class="kbd">Above 1440p (4K+)</code>) inside <code class="kbd">Settings -&gt; General -&gt; Local Files Preview Proxy</code> across all 11 locales (735 keys) with smooth opacity dimming when disabled.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Changed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Faster Proxy Render Progress &amp; Redesigned Preview Card:</strong> Eliminated 8 KB stdio buffering delays in FFmpeg proxy rendering (<code class="kbd">bufsize=1</code> + <code class="kbd">readline()</code>), reduced Resolve proxy poll interval to <code class="kbd">0.25s</code> with deduplicated signal emission (zero extra UI/CPU load), and redesigned <code class="kbd">VideoLoadingWidget</code> into an elevated BadWords dark card with a tabular emerald <code class="kbd">%</code> badge, gradient progress bar, and refined <code class="kbd">Cancel</code> / <code class="kbd">Retry render</code> buttons.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Parallel Isolated Automated Test Runner (#016):</strong> Upgraded <code class="kbd">run_tests.py</code> to execute test modules in parallel isolated worker processes by default (<code class="kbd">--workers</code>, <code class="kbd">--serial</code>, <code class="kbd">--pattern</code>) and consolidated duplicate 11-locale/version static checks, cutting full suite time from ~9 minutes to ~23 seconds with zero cross-module Qt state leakage.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Fixed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Crash Report &amp; Support Relay Migration (#018):</strong> Updated the crash reporting and Settings support relay endpoint in <code class="kbd">src/config/app_constants.py</code> following an upstream VPS provider domain change so automatic crash reports and support pings keep working without interruption.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>DaVinci Resolve Python Bridge Timeline Import (#017, Issue #21):</strong> Fixed <code class="kbd">ResolvePythonBridge._do_import_timeline_file()</code> and <code class="kbd">_h_reapply_clip_colors()</code> (plus hardened <code class="kbd">BadWords Bridge.lua</code>) comparing <code class="kbd">PyRemoteObject</code> wrappers via <code class="kbd">t != imported</code>, which deleted newly imported <code class="kbd">.drt</code>/<code class="kbd">.xml</code> timelines and left an empty <code class="kbd">"BadWords"</code> bin. Duplicate cleanup now compares <code class="kbd">GetUniqueId()</code>, never deletes when only one matching timeline exists, and moves <code class="kbd">Type == "Timeline"</code> items into <code class="kbd">"BadWords"</code>.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Black Video Preview Before First Play (#019):</strong> Guarded playhead state during source swaps (<code class="kbd">_swapping_media_source</code>), silently primed <code class="kbd">QMediaPlayer</code> (<code class="kbd">setPosition</code> + <code class="kbd">pause()</code>) on <code class="kbd">LoadedMedia</code>/<code class="kbd">BufferedMedia</code> at the exact current playhead position after video load or proxy completion, and preserved the first video frame in <code class="kbd">_VideoCanvasWidget</code> during visibility transitions.</span></div></li>
           </ul>
         </article>
 
         <article class="card card-lg" data-release-major="4" data-release-version="4.2.1">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h2 class="h3-card" style="font-size:1.35rem;">v4.2.1 - Resolve 21.1.2/21.2 Bridge, Gap Sync &amp; Installer Polish</h2>
+            <h2 class="h3-card" style="font-size:1.32rem;">v4.2.1</h2>
             <span class="mono-meta text-emerald">2026-12-07</span>
           </div>
+          <p class="eyebrow" style="margin-top:1rem;">Added</p>
           <ul class="bullet-list">
-            <li><span class="bullet-dot"></span><span><strong>DaVinci Resolve 21.1.2 / 21.2 Bridge &amp; Custom Drives:</strong> Rebuilt the Lua Bridge for stricter Resolve sandboxing, added automatic Python Bridge fallback for mismatched Studio Python versions, and added automatic detection for custom Windows Resolve drives.</span></li>
-            <li><span class="bullet-dot"></span><span><strong>Multi-Clip Gap Sync &amp; Unified Proxy Progress:</strong> Preserved exact silent gaps between timeline clips during direct audio extraction, added unified 0-100% proxy progress with Cancel/Retry, and split Local Files vs DaVinci Resolve proxy settings.</span></li>
-            <li><span class="bullet-dot"></span><span><strong>Installer &amp; UI Polish:</strong> Added Simplified Chinese (11th installer language), clear two-step BadWords Bridge launch instructions, automatic terminal log window cleanup, smoother Windows resizing, and Red ("Remove") enabled by default for new projects.</span></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Unified Video Proxy Progress, Cancel/Retry &amp; Split File Mode Proxy (#002, #013):</strong> Unified monotonic <code class="kbd">0-100%</code> FFmpeg/Resolve proxy progress bar with <code class="kbd">"Initializing render..."</code>, clickable <code class="kbd">Cancel</code> and <code class="kbd">Retry render</code> (keeping Video Preview visible), reverted default proxy resolution to <code class="kbd">360p</code>, split settings between <strong>DaVinci Resolve</strong> and <strong>Local Files (&gt;1080p)</strong> (default OFF with a non-intrusive <code class="kbd">"Enable proxy (360p)"</code> + <code class="kbd">"Hide"</code> hint bar), throttled Resolve progress polling (<code class="kbd">0.70s</code>), and immediate session/MAS temp proxy cleanup with live sibling PID protection.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Installer Launch Guide, --terminal Lifecycle, 11th Language zh &amp; Interactive CLI Menu (HF-19, HF-20):</strong> Redesigned <code class="kbd">Screen::Complete</code> in the Rust installer (<code class="kbd">installer/src/main.rs</code>, <code class="kbd">installer/src/i18n.rs</code>, <code class="kbd">setupfiles/setup.py</code>) into styled numbered launch cards with clear 2-step <code class="kbd">BadWords Bridge</code> instructions across 11 languages (plus Simplified Chinese <code class="kbd">zh</code> with runtime CJK font fallback, fixed Portuguese skip button, native Linux/macOS error dialogs + panic hook, interactive <code class="kbd">[1-5, 0]</code> CLI menu), and ensured the live <code class="kbd">--terminal</code> log window closes automatically whenever the main installer exits or terminates (<code class="kbd">close_terminal</code> + cross-platform parent-PID watchdog in <code class="kbd">installer/src/os/mod.rs</code>).</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Changed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Windows Resize Smoothness, Dropdown Dimming &amp; Default Red Remove (#001, #008, #015, HF-12..17):</strong> Masked <code class="kbd">_WindowBorderOverlay</code> to 1px perimeter, cleared <code class="kbd">CS_HREDRAW|CS_VREDRAW</code>, removed fullscreen <code class="kbd">FillRect</code> erase, added smooth frame-by-frame <code class="kbd">CustomDropdown.set_opacity</code> + interpolated <code class="kbd">:disabled</code> QSS/paint transitions matching row labels, enabled Red (<code class="kbd">Violet</code>) <code class="kbd">Remove</code> by default for new projects with <code class="kbd">.bws</code> persistence and safe legacy empty default, preloaded <code class="kbd">SettingsDialog</code> cleanly, and enforced main-thread macOS runtime icon updates without overwriting Apple Developer ID signatures.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Diagnostics &amp; pip Hardening (HF-21, HF-22):</strong> Deduplicated <code class="kbd">onnxruntime</code> install in <code class="kbd">run_install</code> (<code class="kbd">skip_pip=true</code> in <code class="kbd">asr_sync.py</code>), isolated short <code class="kbd">TMP</code>/<code class="kbd">TEMP</code> + 1.5s Defender file-lock retry on <code class="kbd">pip</code>, switched <code class="kbd">updater.py</code> to <code class="kbd">[venv_py, "-m", "pip", ...]</code>, deduplicated <code class="kbd">PATH</code> entries in <code class="kbd">setup_cuda_dll_paths()</code>, and added <code class="kbd">load/infer/align</code> timing breakdown to <code class="kbd">[ASRv2] Finished</code>.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Fixed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>DaVinci Resolve 21.1.2 / 21.2 Bridge, Pure-Stdlib Python Bridge &amp; Studio Discovery (#025-#029, #009, #012, Issue #21):</strong> Fixed <code class="kbd">fusionscript</code> crash (<code class="kbd">#029</code>), custom-drive Studio detection &amp; connection recovery, rewrote <code class="kbd">BadWords Bridge.lua</code> around Resolve <code class="kbd">OpenFile</code>/<code class="kbd">ReadLine</code> IPC (<code class="kbd">has_line_endings</code> 65 KB safe join, <code class="kbd">consumed = true</code> break, <code class="kbd">0.60s</code> settle handshake), and added a pure-stdlib Python Bridge fallback (<code class="kbd">src/api/resolve_py_bridge.py</code> + <code class="kbd">setupfiles/resolve_wrapper_template.py</code>) so <code class="kbd">Workspace -&gt; Scripts -&gt; BadWords</code> keeps native in-process speed when host Python matches <code class="kbd">venv</code> Python (3.12), while automatically switching to an isolated external process + Python Bridge when Resolve uses a different host Python version (e.g. 3.15) or if in-process launch fails.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Direct Audio Gaps, CJK, Locale &amp; Model Download Progress (#022-#024, #030):</strong> Gap-aware direct multi-clip FFmpeg audio extraction eliminating timeline drift and Resolve render hangs, <code class="kbd">-nostdin</code>/<code class="kbd">DEVNULL</code> subprocess safety, FFmpeg self-healing diagnostics, CP1252/UTF-8 safety, and separated <code class="kbd">huggingface_hub 2.x</code>/<code class="kbd">hf_xet</code> transfer vs reconstruction progress bars (<code class="kbd">src/engine/hf_progress.py</code>) eliminating <code class="kbd">base</code> model download 50% stalls and sudden jumps to 99%.</span></div></li>
           </ul>
         </article>
 
         <article class="card card-lg" data-release-major="4" data-release-version="4.2.0">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h2 class="h3-card" style="font-size:1.35rem;">v4.2.0 - Release Update</h2>
+            <h2 class="h3-card" style="font-size:1.32rem;">v4.2.0</h2>
             <span class="mono-meta text-emerald">2026-12-02</span>
           </div>
+          <p class="eyebrow" style="margin-top:1rem;">Added</p>
           <ul class="bullet-list">
-            <li><span class="bullet-dot"></span><span>Major Release 4.2.0: Brand new ASR v2 speech &amp; word-alignment engine (faster-whisper + ONNX CTC word aligner + Silero VAD + custom script alignment), automatically matched to your hardware (NVIDIA CUDA, GPU Vulkan, CPU INT8, or Apple Silicon MLX).</span></li>
-            <li><span class="bullet-dot"></span><span>Rebuilt DaVinci Resolve style Timeline &amp; Editor: smooth interactive pan/zoom waveform, padlocks above waveform, draggable word boundaries &amp; silence cuts, Analyze (Compare) transcript color preservation with Compare Undo, and working Eraser on Standalone retakes.</span></li>
-            <li><span class="bullet-dot"></span><span>Synced Audio Playback &amp; Device Switching: playhead and transcript word highlighting stay tightly locked to actual audio output (including seek settling and buffering recovery), plus live headphone/speaker hotplug switching and Audio Output Device selection in Settings.</span></li>
-            <li><span class="bullet-dot"></span><span>Snappier UI &amp; Non-Blocking Analysis: instant Settings opening, non-blocking file drop duration probing, responsive Analysis launch and fast session switching without UI freezes.</span></li>
-            <li><span class="bullet-dot"></span><span>Standalone &amp; NLE Export Fixes: auto-conversion of .ogg and unsupported audio formats to .wav on export, independent single-channel mono tracks when exporting Stereo with Preserve original audio tracks, and hardened 360p Resolve proxy rendering.</span></li>
+            <li><span class="bullet-dot"></span><div><span><strong>ASR v2 Engine (src/engine/asr_v2.py, src/engine/transcription.py, src/engine/wcpp_backend.py):</strong> Hybrid ASR pipeline combining <code class="kbd">faster-whisper</code> / Vulkan <code class="kbd">whisper.cpp</code> / Apple Silicon <code class="kbd">mlx-whisper</code> with ONNX CTC forced word alignment (<code class="kbd">ctc_forced_aligner</code> / Polish MMS + Wav2Vec2 fallback), Silero VAD chunking, Hungarian script alignment, and live percentage (<code class="kbd">DL_PROGRESS:</code>) model download reporting across all 4 backends.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>4-Tier Hardware &amp; Installer Environment Sync (setupfiles/asr_sync.py, installer/src/engine.rs, setupfiles/setup.py, setupfiles/updater.py):</strong> Automatic environment classification (<code class="kbd">NvidiaCuda</code>, <code class="kbd">VulkanGpu</code>, <code class="kbd">StandardCpu</code>, <code class="kbd">AppleSilicon</code>), bundled <code class="kbd">ffprobe</code> companion binary, Mac App Store Resolve container script deployment, OS-specific fallback commands, and optional AI model pre-download during install/update without extra Repair prompts when upgrading <code class="kbd">4.1.2 -&gt; 4.2.0</code>.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Interactive Waveform Timeline, Right-Click Menus &amp; Playback UX (src/gui/components/waveform_timeline.py, src/gui/components/audio_preview.py, src/gui/components/transcription_canvas.py, src/gui/components/video_preview.py):</strong> Rebuilt 60-144 FPS timeline zoom/drag, waveform padlocks, draggable word boundaries &amp; silence cuts, hold-<code class="kbd">C</code> cursor scrubbing, 0-150% volume boost (fixed play-from-stopped silence on <code class="kbd">&gt;100%</code>), default <code class="kbd">Keep centered</code>, merged <code class="kbd">(...)</code> blocks, live Audio Output Device switching, and full right-click (RMB) context menus on transcript (<code class="kbd">Edit word</code>, <code class="kbd">Split word</code>, <code class="kbd">Transcribe (...)</code>, <code class="kbd">Jump to waveform</code>, <code class="kbd">Delete</code>) and timeline (<code class="kbd">Show in transcript</code>, <code class="kbd">Lock/Unlock boundary</code>, <code class="kbd">Reset boundary</code>, <code class="kbd">Lock/Keep/Restore/Add/Remove silence block</code>, <code class="kbd">Zoom to fit</code>).</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Opt-In Configurable DaVinci Resolve Proxy Preview (src/gui/dialogs/settings_dialog.py, src/gui/components/video_preview.py, src/api/resolve_handler.py, setupfiles/BadWords Bridge.lua):</strong> Disabled by default to save resources, with a Video Preview info banner and green direct link to <code class="kbd">Settings -&gt; DaVinci Resolve</code>, configurable resolution (<code class="kbd">360p</code>/<code class="kbd">480p</code>/<code class="kbd">720p</code> default/<code class="kbd">1080p</code>) and codec (<code class="kbd">Auto</code> default + H.264/H.265/DNxHR LB/ProRes Proxy/MJPEG/CineForm), and automatic <code class="kbd">Assemble</code> lock while Resolve renders proxy.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Changed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Playback Clock Synchronization (src/gui/components/audio_preview.py):</strong> Anchored playhead and transcript highlighting directly to real <code class="kbd">QMediaPlayer.position()</code> with adaptive PLL smoothing, warm <code class="kbd">Skip cuts</code> without pause, priming wait, seek-settling guard, buffering pause, and bounded VSync interpolation so visuals never outrun speaker audio.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>UI Responsiveness &amp; Main Thread Latency (src/gui/dialogs/settings_dialog.py, src/gui/main_window.py, src/gui/widgets/file_drop_zone.py, src/gui/components/titlebar.py, src/gui/utils.py, src/engine/preferences.py, src/engine/transcription.py):</strong> Incremental <code class="kbd">SettingsDialog</code> tab building, 0-ms static <code class="kbd">model_cache_folder()</code>, async AI backend banner probing, lazy audio-device scanning, cached app/titlebar icons, zero-<code class="kbd">deepcopy</code> <code class="kbd">txt()</code> lookups, async <code class="kbd">FileDropZone</code> duration probing, and non-blocking session worker retirement.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Fixed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>DaVinci Resolve Bridge &amp; XML Assembly (setupfiles/BadWords Bridge.lua, src/api/resolve_bridge.py, src/api/resolve_handler.py, src/engine/audio_engine.py, src/gui/main_window.py):</strong> Added hybrid instant file-response channel alongside <code class="kbd">Fusion.prefs</code> for Free <code class="kbd">&lt; 21.1</code> / <code class="kbd">21.1+</code> / MAS, pre-read <code class="kbd">Instance</code> guard eliminating stale-loop request stealing, safe <code class="kbd">retry_grace</code>, <code class="kbd">&lt;sequence&gt;&lt;name&gt;</code> patching + exploded-stereo guard + <code class="kbd">importSourceClips=True -&gt; False</code> XML import fallback, clean <code class="kbd">_on_assembly_error</code> panel/progress recovery, and closed <code class="kbd">#017</code> &amp; <code class="kbd">#018</code>.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Crash Reports #007-#018 &amp; Export Reliability (src/main.py, src/startup/self_heal.py, src/startup/native_dialogs.py, src/engine/audio_engine.py, src/assembler.py, src/gui/dialogs/export_dialog.py, setupfiles/):</strong> Reused <code class="kbd">QApplication.instance()</code> after early startup dialogs (<code class="kbd">#015</code>), forced <code class="kbd">encoding="utf-8", errors="replace"</code> across every <code class="kbd">text=True</code> subprocess call (<code class="kbd">#016</code>), restored macOS <code class="kbd">&lt; 14.4</code> <code class="kbd">PySide6&lt;6.10</code> compatibility (<code class="kbd">#014</code>), hardened Apple Silicon <code class="kbd">mlx-whisper</code> / CUDA fallback (<code class="kbd">#007</code>-<code class="kbd">#011</code>), fixed multi-stream <code class="kbd">.ogg</code>/<code class="kbd">.opus</code>/<code class="kbd">.wma</code> -&gt; <code class="kbd">.wav</code> track preservation, Mono 1ch vs Stereo 2ch FCP7 XML export, legacy <code class="kbd">.bws</code> healing, and <code class="kbd">ExportDialog</code> persistence.</span></div></li>
           </ul>
         </article>
-
-
-        <article class="card card-lg" data-release-major="4" data-release-version="4.2.0-beta">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <h2 class="h3-card" style="font-size:1.35rem;">v4.2.0-beta - Release Update</h2>
-            <span class="mono-meta text-emerald">2026-11-29</span>
-          </div>
-          <ul class="bullet-list">
-            <li><span class="bullet-dot"></span><span>BETA (not stable): 4.2.0 Beta brings a brand new transcription engine (ASR v2) and a rebuilt timeline editor, and it needs a one-time reinstall of components. Please read the known issues below before you update, and keep a backup of important projects.</span></li>
-            <li><span class="bullet-dot"></span><span>New: faster and more accurate transcription (CUDA, Vulkan, CPU and Apple MLX backends), a full DaVinci Resolve style waveform timeline with draggable word cuts, silence blocks and padlocks, live headphone/speaker switching plus an Audio Output Device setting, a lighter timeline grid, and a working Eraser for Standalone retakes.</span></li>
-            <li><span class="bullet-dot"></span><span>Known issue: exporting with 'Preserve original audio tracks' can produce two STEREO tracks in your NLE instead of two single-channel tracks (assembling inside DaVinci Resolve itself is not affected).</span></li>
-            <li><span class="bullet-dot"></span><span>Known issue: 360p video proxy rendering from DaVinci Resolve can still fail or render audio only on some systems.</span></li>
-            <li><span class="bullet-dot"></span><span>Known issue: the app can feel slower to start and less responsive than 4.1.x; a short piece at the very end of the timeline can be impossible to cut; Analyze (Standalone) works only once until you Undo; Analyze (Compare) can clear the transcript colors, leaving only auto fillers and inaudible fragments.</span></li>
-          </ul>
-        </article>
-
 
         <article class="card card-lg" data-release-major="4" data-release-version="4.1.2">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h2 class="h3-card" style="font-size:1.35rem;">v4.1.2 - macOS UX, Resolve Bridge &amp; Search</h2>
+            <h2 class="h3-card" style="font-size:1.32rem;">v4.1.2</h2>
             <span class="mono-meta text-emerald">2026-11-26</span>
           </div>
+          <p class="eyebrow" style="margin-top:1rem;">Fixed</p>
           <ul class="bullet-list">
-            <li><span class="bullet-dot"></span><span><strong>macOS Window &amp; Fullscreen Polish:</strong> First launch opens maximized to the desktop; closing Settings from Fullscreen Spaces leaves zero ghost frames or black screens; popups drag smoothly on Retina.</span></li>
-            <li><span class="bullet-dot"></span><span><strong>DaVinci Resolve Bridge &amp; .bws Import:</strong> Read-only Lua queries never switch active timelines; Native and Bridge timeline fingerprints match 1:1; <code class="kbd">.bws</code> files bundle FCPXML fallback for Resolve Free 21.1+.</span></li>
-            <li><span class="bullet-dot"></span><span><strong>Chunked Marks &amp; Faster Search:</strong> Manual color markings stay intact after live chunk streaming completes; precompiled <code class="kbd">Ctrl+F</code> and Settings search; fixed in-app Update button.</span></li>
+            <li><span class="bullet-dot"></span><div><span><strong>macOS Windows, Fullscreen, Settings &amp; Popups (<code class="kbd">main_window.py</code>, <code class="kbd">settings_dialog.py</code>, <code class="kbd">titlebar.py</code>, <code class="kbd">mixins.py</code>, <code class="kbd">telemetry_popup.py</code>, <code class="kbd">crash_report_dialog.py</code>, <code class="kbd">export_dialog.py</code>, <code class="kbd">osdoc.py</code>, <code class="kbd">settings_defaults.py</code>, <code class="kbd">welcome_view.py</code>)</strong>:</span>
+              <ul class="bullet-list" style="margin-top:0.45rem;">
+                <li><span class="bullet-dot-muted"></span><span>Defaulted first-launch macOS main window to native desktop maximize (<code class="kbd">mac_window_maximized=True</code> via <code class="kbd">showMaximized()</code>, without forcing a Fullscreen Space) while persisting Fullscreen Space, Maximized, and custom window geometry across restarts.</span></li>
+                <li><span class="bullet-dot-muted"></span><span>Fixed Settings closing on macOS (both bottom <code class="kbd">Close</code> button and native red <code class="kbd">X</code> from fullscreen, maximized, desktop, or Stage Manager) using native Cocoa <code class="kbd">[nsWindow close]</code> + clean dialog recreation, eliminating empty gray window ghosts and stranded black Fullscreen Spaces.</span></li>
+                <li><span class="bullet-dot-muted"></span><span>Prevented macOS Fullscreen Space exit / black flash when changing UI scale in Settings by deferring off-Space <code class="kbd">MainWindow</code> rebuilds until Settings closes, removing orphan <code class="kbd">setParent(None)</code> detaches on widgets containing <code class="kbd">QVideoWidget</code>, and skipping <code class="kbd">setMinimumSize()</code> mutations while fullscreen.</span></li>
+                <li><span class="bullet-dot-muted"></span><span>Switched popups and consent dialogs from <code class="kbd">Qt.WindowModal</code> (Cocoa Sheets) to <code class="kbd">Qt.ApplicationModal</code>, fixed Retina DPR vector icon centering in <code class="kbd">_FadeIconLabel</code>, fixed wrapped label card expansion, and replaced <code class="kbd">startSystemMove()</code> with clamped manual <code class="kbd">win.move()</code> for <code class="kbd">_is_popup</code> windows on macOS so dragging popups never stretches them or triggers Sequoia tiling.</span></li>
+                <li><span class="bullet-dot-muted"></span><span>Restored <code class="kbd">NSWindowCollectionBehaviorFullScreenPrimary</code> (<code class="kbd">1 &lt;&lt; 7</code>) when disabling Always on Top on macOS.</span></li>
+              </ul></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>DaVinci Resolve Bridge Stability &amp; <code class="kbd">.bws</code> Import (<code class="kbd">BadWords Bridge.lua</code>, <code class="kbd">resolve_bridge.py</code>, <code class="kbd">resolve_handler.py</code>, <code class="kbd">welcome_view.py</code>, <code class="kbd">main_window.py</code>, <code class="kbd">main.py</code>)</strong>:</span>
+              <ul class="bullet-list" style="margin-top:0.45rem;">
+                <li><span class="bullet-dot-muted"></span><span>Added read-only <code class="kbd">find_timeline_by_name()</code> in Lua so timeline/track/structure/export queries never switch <code class="kbd">SetCurrentTimeline()</code>, and sent <code class="kbd">bridge_ack(req.id)</code> immediately before executing handlers.</span></li>
+                <li><span class="bullet-dot-muted"></span><span>Normalized Bridge <code class="kbd">GetTimelineStructure</code> tracks to match Native SHA-256 fingerprints 1:1 (fixing false timeline-changed prompts on identical timelines), fixed <code class="kbd">has_complex_timeline_video</code> callable checks (<code class="kbd">'NoneType' object is not callable</code>), raised Bridge timeouts (<code class="kbd">0.75s</code> alive / <code class="kbd">6.0s</code> info &amp; tracks / <code class="kbd">15.0s</code> structure), debounced <code class="kbd">welcome_view</code> mailbox file watcher (<code class="kbd">1500ms</code> cooldown ignoring <code class="kbd">request.lua</code>), bundled FCPXML inside <code class="kbd">.bws</code> whenever Resolve is connected (preferring XML on import under Bridge/Free 21.1+), and deferred <code class="kbd">app.quit()</code> via <code class="kbd">QTimer.singleShot(0, app.quit)</code> to avoid macOS shutdown segfaults.</span></li>
+              </ul></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Chunked Transcription Manual Marks (transcription_canvas.py, main_window.py):</strong> Added <code class="kbd">merge_manual_marks_into_words()</code> and protected user-touched tail words from streaming rewinds so manual markings survive chunk finalization across editor, <code class="kbd">chapters[0]</code>, and waveform timeline.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Debounced Search Performance (settings_widgets.py, settings_dialog.py, search_overlay.py, buttons.py):</strong> Added folded-entry &amp; chevron pixmap caching + batched <code class="kbd">setUpdatesEnabled</code> in Settings search, precompiled regex + per-word cache + instant clear/Enter flush in transcript <code class="kbd">Ctrl+F</code>, and <code class="kbd">160ms</code> debouncing with Enter/Up/Down flush in <code class="kbd">SearchableDropdown</code>.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Updater, Crash Reports &amp; Open Bug Fixes (src/gui/__init__.py, main_window.py, setupfiles/updater.py, crash_report.py, update_dialog.py):</strong> Exported <code class="kbd">UpdateNotifyDialog</code> in <code class="kbd">gui.__init__._LAZY</code> (fixing Settings Update <code class="kbd">ImportError</code>, closed crash reports <code class="kbd">001</code> &amp; <code class="kbd">002</code>), imported missing <code class="kbd">QFont</code> in <code class="kbd">main_window.py</code> (closed <code class="kbd">003</code>), fixed <code class="kbd">updater.py</code> <code class="kbd">detect_installed_version()</code> ignoring dynamic <code class="kbd">_detect_version()</code> calls, scoped crash dedup fingerprints by <code class="kbd">app_version</code>, and wired opt-in auto-reports for updater and active Resolve Bridge technical failures.</span></div></li>
           </ul>
         </article>
 
-        <article class="card card-lg" data-release-major="4">
+        <article class="card card-lg" data-release-major="4" data-release-version="4.1.1">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h2 class="h3-card" style="font-size:1.25rem;">v4.1.1 - Windows 11 Hardening &amp; Transactional Updates</h2>
-            <span class="mono-meta">2026-11-25</span>
+            <h2 class="h3-card" style="font-size:1.32rem;">v4.1.1</h2>
+            <span class="mono-meta text-emerald">2026-11-25</span>
           </div>
+          <p class="eyebrow" style="margin-top:1rem;">Changed</p>
           <ul class="bullet-list">
-            <li><span class="bullet-dot"></span><span>Eliminated Win11 white taskbar preview rings/startup bars, added automatic <code class="kbd">BADWORDS_SAFE_BOOT=1</code> on GPU-less PCs, and deferred Resolve DLL loading until Resolve runs.</span></li>
-            <li><span class="bullet-dot"></span><span>Fixed Windows Whisper symlink failure (<code class="kbd">WinError 1314</code>), partial model cache validation, and transactional package replacement in the Rust installer.</span></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Windows 11 Taskbar Preview &amp; Window Surfaces (mixins.py, boot_splash.py, update_dialog.py):</strong> Replaced <code class="kbd">DWMWA_COLOR_NONE</code> (<code class="kbd">0xFFFFFFFE</code>) with exact dark <code class="kbd">DWMWA_BORDER_COLOR</code> (<code class="kbd">0x00101010</code> / <code class="kbd">0x002e2e2e</code>), stopped <code class="kbd">nativeEvent</code> from swallowing <code class="kbd">WM_NCPAINT</code> (<code class="kbd">0x0085</code>) and <code class="kbd">WM_NCACTIVATE</code> (<code class="kbd">0x0086</code>) so DWM composes the hidden 8px maximized non-client frame cleanly (<code class="kbd">DWMWA_EXTENDED_FRAME_BOUNDS</code> matching <code class="kbd">rcWork</code> instead of leaving an unpainted white ring), applied dark Win32 <code class="kbd">GCLP_HBRBACKGROUND</code> class brushes and opaque dark <code class="kbd">QPalette</code>/<code class="kbd">paintEvent</code> fills, and extended paint-synchronized DWM cloaking across every transition - eliminating the Dark Mode taskbar preview white outline, maximized startup bottom white bar, and white unmaximize/close outlines.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Localized Model Download Guidance (<code class="kbd">src/i18n/*.json</code>)</strong>: Updated <code class="kbd">msg_model_download_failed</code> across all 11 languages to remove macOS-only <code class="kbd">Little Snitch</code> references and point Windows/Linux/macOS users to internet, firewall/antivirus, folder write permissions, and disk space checks.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Fixed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Windows Startup Diagnostics &amp; GPU-less PC Resilience (launcher.c, main.py, osdoc.py, runtime_data.py, resolve_bridge.py, resolve_handler.py, audio_preview.py, video_preview.py):</strong> Fixed <code class="kbd">/SUBSYSTEM:WINDOWS</code> launcher log output via <code class="kbd">_wfsopen</code> + <code class="kbd">SetStdHandle</code>, added Win32 <code class="kbd">SetUnhandledExceptionFilter</code> + MSVC SEH wrapper and automatic one-time <code class="kbd">BADWORDS_SAFE_BOOT=1</code> software RHI/OpenGL relaunch, enabled <code class="kbd">faulthandler(..., all_threads=True)</code>, added full 64-bit ctypes <code class="kbd">argtypes</code>/<code class="kbd">restype</code> across all Win32 handles, deferred <code class="kbd">DaVinciResolveScript</code>/<code class="kbd">fusionscript.dll</code> loading until Resolve is actually running (after an isolated child probe), and guarded <code class="kbd">QMediaPlayer</code>/<code class="kbd">QVideoWidget</code> initialization cleanly.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Settings Maximize Reopen &amp; Always-On-Top Z-Order (settings_dialog.py, main_window.py, mixins.py, osdoc.py):</strong> Tracked maximized state on close so reopening restores genuine OS maximize (removing Win11 16px client shrink and Linux Wayland/X11 edge gaps and updating the top-right exit-maximize icon), fixed 64-bit <code class="kbd">SetWindowPos</code> + <code class="kbd">WS_EX_TOPMOST</code> verification, and stopped stale Qt flags from sticking Settings always-on-top when disabled.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Windows Whisper Model Symlink Error (WinError 1314) &amp; Worker Crash Reporting (transcription.py, audio_engine.py, analysis_worker.py):</strong> Forced <code class="kbd">huggingface_hub.file_download.are_symlinks_supported</code> to <code class="kbd">False</code> on Windows to avoid unprivileged symlink failures, validated <code class="kbd">model.bin</code>/<code class="kbd">config.json</code> in <code class="kbd">check_model_exists()</code> so partial downloads cannot falsely pass, and wired opt-in auto-crash-reporting for unexpected technical errors in <code class="kbd">AnalysisWorker</code>.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Transactional Installer Updates &amp; certifi (installer/src/engine.rs, setupfiles/setup.py):</strong> Moved obsolete code cleanup (<code class="kbd">clean_wipe_target_dir</code>) inside deployment helpers so existing files are wiped only after a valid package is downloaded and extracted, and explicitly installed/verified <code class="kbd">certifi</code> alongside <code class="kbd">faster-whisper</code>, <code class="kbd">av&lt;19</code>, and <code class="kbd">pypdf</code>.</span></div></li>
           </ul>
         </article>
 
-        <article class="card card-lg" data-release-major="4">
+        <article class="card card-lg" data-release-major="4" data-release-version="4.1.0">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h2 class="h3-card" style="font-size:1.25rem;">v4.1.0 - Unified Scaling, Zero-Sudo Setup &amp; 11 Languages</h2>
-            <span class="mono-meta">2026-11-25</span>
+            <h2 class="h3-card" style="font-size:1.32rem;">v4.1.0</h2>
+            <span class="mono-meta text-emerald">2026-11-25</span>
           </div>
+          <p class="eyebrow" style="margin-top:1rem;">Added</p>
           <ul class="bullet-list">
-            <li><span class="bullet-dot"></span><span>True Auto OS DPI scaling (<code class="kbd">75%-200%</code>) across Windows 11, Wayland/X11, and macOS Retina without double multiplication.</span></li>
-            <li><span class="bullet-dot"></span><span>Zero-sudo portable Python 3.12 on Linux/macOS, static-CRT Windows binaries (no missing <code class="kbd">VCRUNTIME140.dll</code>), redesigned 9-tab Settings, and 631 synced keys across all 11 languages.</span></li>
-            <li><span class="bullet-dot"></span><span>Added hard end-of-timeline playback stops, audio muxing into 360p Resolve video proxies, and whitelist safe updates.</span></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Startup Guard &amp; Consent-Based Self-Heal:</strong> Instant startup splash (<code class="kbd">BootSplash</code>), isolated Python 3.10-3.12 runtime guard, foreign <code class="kbd">sys.path</code> pruning, and consent-gated automatic dependency repair.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Automatic Crash Reporting:</strong> Independent opt-in/opt-out error reporting consent (<code class="kbd">TelemetryPopup</code> and <code class="kbd">CrashReportConsentDialog</code>) with automatic privacy scrubbing and rate-limited diagnostics.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Zero-Sudo Portable Python 3.12 (Linux/macOS):</strong> Automatic relocatable CPython 3.12 setup requiring no root password, plus Wayland clipboard fallback in the installer.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Redesigned 9-Tab Settings Window:</strong> Live debounced search across tabs, streamlined Custom Markers with optional shortcut binding, hardened Export/Import/Reset All Defaults, and an improved Support &amp; Feedback form with screenshot thumbnails and scrubbed log bundles.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Unified Cross-Platform UI Scaling (75%-200%):</strong> True Auto OS DPI detection without double-scaling across Windows 11, Linux (Wayland/X11), and macOS Retina, with Apply-triggered live UI rebuild.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Changed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Windows 11 &amp; Cross-OS Frameless Windows:</strong> Sharp 90-degree corners (<code class="kbd">DWMWCP_DONOTROUND</code>), exact half-screen Aero Snap restore, proportional cursor drag-rip from maximize, zero startup flashes, opaque solid borders without custom shadows, and cross-OS VSync refresh rate tracking.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>11-Language Parity &amp; Vector UI:</strong> Synced all 11 translations identically to 631 keys per language, replaced remaining emojis with crisp vector SVG icons, enforced global <code class="kbd">Fusion</code> dark palette immunity against OS Light themes, and rounded progress bar ends cleanly.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Static-CRT Windows Binaries &amp; Fast Setup:</strong> Eliminated <code class="kbd">VCRUNTIME140.dll</code> missing errors on clean Windows 11 PCs and replaced slow PowerShell spawns at 96% with pure Win32 COM shortcuts and native NTFS ADS unblocking.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Fixed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Playback End Boundary &amp; Resolve Proxy Audio:</strong> Stopped preview playback cleanly at trimmed DaVinci Resolve clip/timeline boundaries (including trailing <code class="kbd">skip_cuts</code> and <code class="kbd">skip_forward</code>), prevented raw untrimmed playback on head-trimmed clips, and muxed selected-track WAV audio into rendered 360p Resolve video proxies.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Safe In-Place Updates (Option 1 &amp; Auto-Updater):</strong> Replaced blacklist folder wipes with a strict BadWords code whitelist preserving user files, launchers, <code class="kbd">temp/</code>, <code class="kbd">models/</code>, <code class="kbd">saves/</code>, and <code class="kbd">venv/</code>; added real ABI import probes (<code class="kbd">PySide6.QtCore</code>, <code class="kbd">faster_whisper</code>, <code class="kbd">av&lt;19</code>, <code class="kbd">pypdf</code>), <code class="kbd">.version</code> stamping, <code class="kbd">4.x</code> Windows DLL-lock protection, bare + <code class="kbd">v</code>-prefixed release URLs, and clean Linux POSIX wrappers when no C compiler is present.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Standalone &amp; Hardware Resilience:</strong> Decoupled standalone mode cleanly when DaVinci Resolve is absent, fixed Kepler/legacy NVIDIA GPU detection (<code class="kbd">driver &lt; 525</code>), and handled missing <code class="kbd">cublas64_12.dll</code> / <code class="kbd">requests</code> / <code class="kbd">certifi</code> gracefully.</span></div></li>
           </ul>
         </article>
 
-        <article class="card card-lg" data-release-major="4">
+        <article class="card card-lg" data-release-major="4" data-release-version="4.0.1">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h2 class="h3-card" style="font-size:1.25rem;">v4.0.1 &amp; v4.0.0 - Standalone Workstation &amp; Live Waveform</h2>
-            <span class="mono-meta">2026-11-06 - 2026-11-11</span>
+            <h2 class="h3-card" style="font-size:1.32rem;">v4.0.1</h2>
+            <span class="mono-meta text-emerald">2026-11-11</span>
           </div>
+          <p class="eyebrow" style="margin-top:1rem;">Fixed</p>
           <ul class="bullet-list">
-            <li><span class="bullet-dot"></span><span>Full Standalone Mode (no Resolve required) with FCP7 XML, FCPXML, OTIO, and EDL export + 360p video proxies.</span></li>
-            <li><span class="bullet-dot"></span><span>Interactive waveform timeline with real-time cut skipping, instant live silence tuning, Apple Silicon MLX (~11x), marquee box selection, FCP7 XML default for Resolve Free 21.1+, and Rust GUI installer.</span></li>
+            <li><span class="bullet-dot"></span><div><span><strong>NTSC Timeline Sync:</strong> Fixed 23.976 fps timeline XML synchronization and sub-frame ripple cuts.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Text Selection &amp; Installer Polish:</strong> Set continuous Notepad-style text selection as default LMB, added hardware-tier disk space estimation, smart install path detection, keyboard auto-scroll, and legacy v3 cleanup.</span></div></li>
           </ul>
         </article>
 
-        <article class="card card-lg" data-release-major="3">
+        <article class="card card-lg" data-release-major="4" data-release-version="4.0.0">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h2 class="h3-card" style="font-size:1.2rem;">v3.2.4 &amp; v3.2.3 - Engine Precision &amp; WAV Assembly Hardening</h2>
-            <span class="mono-meta">2026-07-31</span>
+            <h2 class="h3-card" style="font-size:1.32rem;">v4.0.0</h2>
+            <span class="mono-meta text-emerald">2026-11-06</span>
           </div>
+          <p class="eyebrow" style="margin-top:1rem;">Added</p>
           <ul class="bullet-list">
-            <li><span class="bullet-dot"></span><span>Fixed speech boundary offset alignment, word selection drift during audio preview seeking, and safe PCM decoding in <code class="kbd">WavAssemblyThread</code>.</span></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Standalone Rough Cut Workstation:</strong> Complete independence from DaVinci Resolve - open video or audio files directly from disk with a multi-file queue and drop zone.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Multi-Format Timeline Export:</strong> Direct sequence export into Final Cut Pro 7 XML (<code class="kbd">.xml</code>), Final Cut Pro XML (<code class="kbd">.fcpxml</code>), OpenTimelineIO (<code class="kbd">.otio</code>), and CMX 3600 EDL (<code class="kbd">.edl</code>).</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Background Video Preview Proxies:</strong> Lightweight 360p video proxy generation in background for ultra-smooth scrub and playback of heavy 4K/8K media.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Marquee Box Selection:</strong> Desktop-style click-and-drag rectangular text selection in the transcript canvas to highlight and mark dialogue in bulk.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Dual Mouse Marking Modes:</strong> Toggle between Marquee Box Selection and Brush Painting, with freely configurable Left and Right mouse button bindings.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Live Cut Strikethrough Preview:</strong> Continuous visual strikethrough in transcript text showing exactly what will be removed upon assembly.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Advanced Silence Tuning:</strong> Dedicated Silence Detection panel with independent Cut vs. Mark toggles, decibel threshold (-60 dB to 0 dB), pauses to remove (%), min silence duration, min clip duration, and customizable keep-pause padding (default 0.10s) to prevent clipping syllables.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Sub-5ms In-RAM Silence Recalculation:</strong> Live recalculation of silence blocks directly from RAM waveform peaks, updating pause statistics and markers instantly without FFmpeg passes.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Interactive Timeline Waveform Preview:</strong> Bottom audio/video player with synchronized waveform rendering, progressive cut hatching, rounded clip notches, and playhead clamping.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Real-Time Cut Skipping:</strong> Dynamic audio skipping over cut/silence intervals during playback, enabling full acoustic preview of the rough cut before rendering.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Apple Silicon Metal Acceleration:</strong> Native GPU transcription via <code class="kbd">mlx-whisper</code> on Apple Silicon Macs (M1-M5), achieving up to ~11x faster transcription than CPU.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Chunked Live-Streaming Transcription:</strong> Real-time token streaming with TopStatusIsland indicator and LLM-style token reveal.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Dedicated Colors Sidebar Panel:</strong> Active color palette legend with marker counts and one-click bulk removal.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Modern Rust GUI Installer:</strong> Sleek egui-based installer with dual animated progress bars, live pip output streaming, system registry integration, and fallback terminal setup.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Native Standalone Launchers:</strong> Single-binary executables for Windows (<code class="kbd">BadWords.exe</code>), Linux (ELF), and macOS (Mach-O).</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Simplified Chinese (zh) UI Localization:</strong> Expanded multi-language support to 11 fully localized languages.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Changed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Default Timeline Assembly to FCP7 XML:</strong> Shifted default assembly pipeline from <code class="kbd">.drt</code> to FCP7 XML to permanently resolve DaVinci Resolve's clip unlinking bug and restore full compatibility with DaVinci Resolve Free 21.1+.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>DRT Assembly Preservation Option:</strong> Maintained native <code class="kbd">.drt</code> pipeline in Settings for DaVinci Resolve Studio (and Free &lt; 21.1) users who require 100% preservation of Color grades, Fusion node graphs, and Fairlight FX.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Modular Codebase Architecture:</strong> Complete architectural split into clean packages (<code class="kbd">gui/panels</code>, <code class="kbd">gui/views</code>, <code class="kbd">gui/dialogs</code>, <code class="kbd">gui/widgets</code>, <code class="kbd">handlers</code>, <code class="kbd">engine</code>, <code class="kbd">api</code>).</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Clustering &amp; Timestamp Heuristics:</strong> Refined Whisper clustering window to 22s and tuned inaudible token detection threshold to 0.67s.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Fixed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>PyAV 19 Breaking Change:</strong> Resolved fatal <code class="kbd">TypeError: open() got an unexpected keyword argument 'metadata_errors'</code> on fresh faster-whisper installs by injecting runtime compatibility shims and pinning <code class="kbd">av&lt;19</code>.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Broadcast Wave (BWF) Timecode:</strong> Conformed timecode offsets and sequence alignment across XML, EDL, and FCPXML exports.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Audio Routing &amp; Multi-Track:</strong> Fixed media offline issues for discrete audio channels, preserved multi-track audio assignments, and corrected stereo pan routing.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>UI Responsiveness:</strong> Implemented O(1) incremental layout streaming and dirty-rect painting to eliminate UI lag during multi-hour transcript handling.</span></div></li>
           </ul>
         </article>
 
-        <article class="card card-lg" data-release-major="3">
+        <article class="card card-lg" data-release-major="3" data-release-version="3.2.4">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h2 class="h3-card" style="font-size:1.2rem;">v3.2.2 - Pure Faster-Whisper Engine &amp; 1.7x CPU Speedup</h2>
-            <span class="mono-meta">2026-07-30</span>
+            <h2 class="h3-card" style="font-size:1.32rem;">v3.2.4</h2>
+            <span class="mono-meta text-emerald">2026-07-31</span>
           </div>
+          <p class="eyebrow" style="margin-top:1rem;">Fixed</p>
           <ul class="bullet-list">
-            <li><span class="bullet-dot"></span><span>Removed heavy <code class="kbd">stable-ts</code>/PyTorch dependency, relying directly on <code class="kbd">faster-whisper</code> for native word-level timestamps and lighter installs.</span></li>
-            <li><span class="bullet-dot"></span><span>Made Ultra Precise (chunking) default and enabled cutting any selected marker color dynamically.</span></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Version Metadata:</strong> Hotfixed application version metadata inconsistency in <code class="kbd">config.py</code>.</span></div></li>
           </ul>
         </article>
 
-        <article class="card card-lg" data-release-major="3">
+        <article class="card card-lg" data-release-major="3" data-release-version="3.2.3">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h2 class="h3-card" style="font-size:1.2rem;">v3.2.0 - Built-in Audio Preview, .bws Saves &amp; AutoSave</h2>
-            <span class="mono-meta">2026-07-27</span>
+            <h2 class="h3-card" style="font-size:1.32rem;">v3.2.3</h2>
+            <span class="mono-meta text-emerald">2026-07-31</span>
           </div>
+          <p class="eyebrow" style="margin-top:1rem;">Fixed</p>
           <ul class="bullet-list">
-            <li><span class="bullet-dot"></span><span>Integrated built-in audio preview player inside the transcript, introduced the <code class="kbd">.bws</code> project format with background AutoSave and crash recovery, and added the Track Selection drawer.</span></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Audio Cutting Engine:</strong> Corrected positive offset handling for temporal speech boundary alignment and resolved silence overlap slicing.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Audio Preview Word Synchronization:</strong> Fixed word selection drift and added forced word highlight retention during audio preview seeking.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>WAV Assembly Resilience:</strong> Clamped frame ranges in <code class="kbd">WavAssemblyThread</code> and introduced safe PCM decoding via FFmpeg to prevent <code class="kbd">wave.Error</code> crashes during assembly.</span></div></li>
           </ul>
         </article>
 
-        <article class="card card-lg" data-release-major="3">
+        <article class="card card-lg" data-release-major="3" data-release-version="3.2.2">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h2 class="h3-card" style="font-size:1.2rem;">v3.1.1 &amp; v3.1.0 - Standalone Analysis &amp; Side-by-Side Diff</h2>
-            <span class="mono-meta">2026-06-21 - 2026-06-24</span>
+            <h2 class="h3-card" style="font-size:1.32rem;">v3.2.2</h2>
+            <span class="mono-meta text-emerald">2026-07-30</span>
           </div>
+          <p class="eyebrow" style="margin-top:1rem;">Added</p>
           <ul class="bullet-list">
-            <li><span class="bullet-dot"></span><span>Introduced script-free Standalone Analysis to detect stutters/retakes automatically, Side-by-Side script comparison view, and Dynamic Programming diffing.</span></li>
-            <li><span class="bullet-dot"></span><span>Added Technical Hotwords scraping from scripts into Whisper prompts and fixed Apple M4 initialization.</span></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Advanced Color Assembly:</strong> Extended the Assembly page logic, enabling users to dynamically select and cut any specific marker color.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Changed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Engine Architecture:</strong> Removed the <code class="kbd">stable-ts</code> (and underlying PyTorch) dependency entirely. The engine now relies purely on <code class="kbd">faster-whisper</code> for native word-level timestamps, drastically reducing the installation footprint.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Cutting Precision:</strong> Purged outdated legacy hardcoded values and introduced a global temporal offset. While sub-50ms precision remains elusive, these optimizations push verbatim cutting accuracy to the absolute edge of what is currently possible with open-source models.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>CPU Performance:</strong> Optimized the chunking and decoding pipeline, pushing CPU transcription speeds to roughly 1.7x real-time on Large models (up from 1.0x).</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Default Precision:</strong> Set <code class="kbd">Ultra precise (chunking)</code> as the default processing mode to ensure maximum verbatim accuracy out of the box.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Installer Cleanup:</strong> Updated the installer and updater scripts to reflect the new lightweight dependency tree and purged legacy installation files.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Fixed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Temporal Drift:</strong> Fixed an issue causing audio preview drift and synchronization inaccuracies with the DaVinci Resolve "Jump to Word" feature.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>UI &amp; Models:</strong> Fixed an initialization bug with the <code class="kbd">Turbo Large</code> model, adjusted the smooth marquee hover animation logic, and squashed various minor GUI bugs.</span></div></li>
           </ul>
         </article>
 
-        <article class="card card-lg" data-release-major="3">
+        <article class="card card-lg" data-release-major="3" data-release-version="3.2.0">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h2 class="h3-card" style="font-size:1.2rem;">v3.0.0 - v3.0.5 - PySide6 GUI Rewrite</h2>
-            <span class="mono-meta">2026-05-03 - 2026-06-09</span>
+            <h2 class="h3-card" style="font-size:1.32rem;">v3.2.0</h2>
+            <span class="mono-meta text-emerald">2026-07-27</span>
           </div>
+          <p class="eyebrow" style="margin-top:1rem;">Added</p>
           <ul class="bullet-list">
-            <li><span class="bullet-dot"></span><span>Complete UI migration from tkinter to PySide6 with custom frameless titlebar, dockable panels, <code class="kbd">Ctrl+F</code> search widget, JSON settings, and 10 UI languages.</span></li>
-            <li><span class="bullet-dot"></span><span>Added Fast Silence ("Simple Silence") workspace, Windows 11/macOS setup refinements, and audio-only timeline assembly fixes.</span></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Audio Preview:</strong> Integrated a built-in audio player with volume and playback controls to preview specific words directly inside the transcript. Features strict source timeline validation.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Custom Project Format:</strong> Introduced the <code class="kbd">.bws</code> file extension for robust saving and exporting of BadWords projects.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>AutoSave System:</strong> Implemented a background AutoSave feature with crash recovery, prompting users to restore their exact session upon a fresh restart.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Track Selection Drawer:</strong> Added a responsive, self-expanding grid menu within a sliding drawer to select specific audio/video tracks for assembly.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Changed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Native Assembly (.drt):</strong> Replaced legacy FCP7 XML timeline assembly with direct manipulation of DaVinci Resolve <code class="kbd">.drt</code> files, ensuring compatibility with complex timelines, adjustment clips, and proxies.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Media Cleanup:</strong> Added a post-import cleanup mechanism to automatically remove duplicate media from the Media Pool after timeline creation.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Silence Detection Accuracy:</strong> Decoupled duration calculations from timeline metadata to direct WAV file analysis, fixing unmarked silence 'islands' across all framerates.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Fixed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>macOS OpenGL Rendering:</strong> Resolved severe transparency glitches and artifacts on macOS by switching the GUI rendering engine to OpenGL and locking UI scaling logic.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>UI Animation Optimization:</strong> Fixed laggy UI expansion by caching size hints, making drawer animations and window resizing buttery-smooth.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Missing Translations:</strong> Added all missing localization keys for the 9 supported languages.</span></div></li>
           </ul>
         </article>
 
-        <article class="card card-lg" data-release-major="2">
+        <article class="card card-lg" data-release-major="3" data-release-version="3.1.1">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h2 class="h3-card" style="font-size:1.2rem;">v2.0.0 - v2.0.3 - Windows Support &amp; Faster-Whisper Migration</h2>
-            <span class="mono-meta">2026-02-01 - 2026-02-28</span>
+            <h2 class="h3-card" style="font-size:1.32rem;">v3.1.1</h2>
+            <span class="mono-meta text-emerald">2026-06-24</span>
           </div>
+          <p class="eyebrow" style="margin-top:1rem;">Added</p>
           <ul class="bullet-list">
-            <li><span class="bullet-dot"></span><span>First Windows installer release alongside Linux/macOS, switching from <code class="kbd">openai-whisper</code> to <code class="kbd">faster-whisper</code> for dramatic RAM and speed improvements.</span></li>
-            <li><span class="bullet-dot"></span><span>Added compute type selection (float16/int8), Lazy-Assemble background generation, RTL language support, and percentage progress tracking.</span></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Technical Hotwords:</strong> Implemented an experimental feature to scrape technical terms from the original script and feed them into Whisper for more consistent technical transcription.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Broom Icon:</strong> Added a quick-clear button to wipe all color marks from the transcript.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Changed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Compare Algorithm (DP):</strong> Completely rewrote the "Compare to Script" engine using Dynamic Programming with advanced penalties and retake heuristics. This dramatically improves matching precision.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Algorithm Performance:</strong> Fixed UI freezing during analysis by moving the compare algorithm to an external subprocess.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Side-By-Side Polish:</strong> Enhanced the side-by-side view, correctly centering the focused word when using "Jump to Word".</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Contact Tab:</strong> Renamed the "Support" tab to "Contact" and changed the webhook to prevent spam.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Fixed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Mac M4 Initialization:</strong> Patched a critical issue with newer Apple Silicon CPUs (M4) getting stuck on initialization.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Project Serialization:</strong> Fixed exporting and importing projects so they only hold project data, preventing crashes related to layout/settings data.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Taskbar Icon:</strong> Fixed the issue where the app icon randomly vanished on Windows.</span></div></li>
           </ul>
         </article>
 
-        <article class="card card-lg" data-release-major="1">
+        <article class="card card-lg" data-release-major="3" data-release-version="3.1.0">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h2 class="h3-card" style="font-size:1.2rem;">v1.0.0 - v1.0.3 - Initial Open-Source Release</h2>
-            <span class="mono-meta">2026-01-05 - 2026-01-20</span>
+            <h2 class="h3-card" style="font-size:1.32rem;">v3.1.0</h2>
+            <span class="mono-meta text-emerald">2026-06-21</span>
+          </div>
+          <p class="eyebrow" style="margin-top:1rem;">Added</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Standalone Analysis:</strong> Added the ability to scan raw audio for stutters, false starts, and retakes without needing a base script.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Side-By-Side View (BETA):</strong> Introduced the first iteration of a split-screen view mode for comparing script and transcript, complete with a "Jump to Word" sync feature in DaVinci Resolve.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Advanced Settings:</strong> Unlocked the "Advanced View" to tweak AI thresholds, chunking settings, and file paths.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Auto Python Installation:</strong> Added automatic Python installation for all operating systems if missing.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Changed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Prompt Structure:</strong> Updated all Whisper prompts to use the "GOLDEN stutter structure" for better baseline transcription.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Fixed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>PySide6 Compatibility:</strong> Fixed compatibility issues with Python 3.9 and older versions.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>macOS Hardware Detection:</strong> Fixed the computing type selection on macOS based on available hardware.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Performance:</strong> Improved UI performance and reduced input delay.</span></div></li>
+          </ul>
+        </article>
+
+        <article class="card card-lg" data-release-major="3" data-release-version="3.0.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="h3-card" style="font-size:1.32rem;">v3.0.5</h2>
+            <span class="mono-meta text-emerald">2026-06-09</span>
+          </div>
+          <p class="eyebrow" style="margin-top:1rem;">Changed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Terminology:</strong> Renamed "Standalone Silence" to "Simple Silence" for clarity.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Localization:</strong> Refined interface language libraries for a more intuitive user experience.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Fixed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Window Management:</strong> Fixed numerous visual and drag behavior issues with the custom titlebar on Windows 11 and Linux X11 environments.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Python Detection:</strong> Implemented advanced local Python detection to prevent missing <code class="kbd">venv</code> dependency errors in embedded environments.</span></div></li>
+          </ul>
+        </article>
+
+        <article class="card card-lg" data-release-major="3" data-release-version="3.0.4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="h3-card" style="font-size:1.32rem;">v3.0.4</h2>
+            <span class="mono-meta text-emerald">2026-05-15</span>
+          </div>
+          <p class="eyebrow" style="margin-top:1rem;">Added</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Documentation:</strong> Added instructions to the README on properly utilizing the local installer for Windows.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Fixed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Windows Assembly:</strong> Deployed a critical hotfix for timeline assembly issues specific to Windows.</span></div></li>
+          </ul>
+        </article>
+
+        <article class="card card-lg" data-release-major="3" data-release-version="3.0.3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="h3-card" style="font-size:1.32rem;">v3.0.3</h2>
+            <span class="mono-meta text-emerald">2026-05-15</span>
+          </div>
+          <p class="eyebrow" style="margin-top:1rem;">Changed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Assembly Fallback:</strong> Enhanced the <code class="kbd">AppendToTimeline</code> fallback logic to handle edge-cases when the primary method fails.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Fixed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Audio-Only Timelines:</strong> Fixed an issue where timelines containing only audio clips would cause the assembly process to fail.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Windows 11 UI:</strong> Patched final display issues and visual glitches on Windows 11.</span></div></li>
+          </ul>
+        </article>
+
+        <article class="card card-lg" data-release-major="3" data-release-version="3.0.2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="h3-card" style="font-size:1.32rem;">v3.0.2</h2>
+            <span class="mono-meta text-emerald">2026-05-06</span>
+          </div>
+          <p class="eyebrow" style="margin-top:1rem;">Fixed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>macOS Setup:</strong> Resolved a setup issue on macOS exposed by Python 3.14.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Installation Issues:</strong> Fixed an issue causing errors when pasting installation commands in the terminal.</span></div></li>
+          </ul>
+        </article>
+
+        <article class="card card-lg" data-release-major="3" data-release-version="3.0.1">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="h3-card" style="font-size:1.32rem;">v3.0.1</h2>
+            <span class="mono-meta text-emerald">2026-05-05</span>
+          </div>
+          <p class="eyebrow" style="margin-top:1rem;">Added</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Support Links:</strong> Added direct links to the GitHub repository and Buy Me A Coffee page in the Telemetry settings tab.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Changed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>UI Tweaks:</strong> Small visual refinements across the application and updated tooltip texts for better clarity.</span></div></li>
+          </ul>
+        </article>
+
+        <article class="card card-lg" data-release-major="3" data-release-version="3.0.0">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="h3-card" style="font-size:1.32rem;">v3.0.0</h2>
+            <span class="mono-meta text-emerald">2026-05-03</span>
+          </div>
+          <p class="eyebrow" style="margin-top:1rem;">Added</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>New PySide6 GUI:</strong> Completely migrated the graphical interface from <code class="kbd">tkinter</code> to <code class="kbd">PySide6</code>, bringing a massive visual overhaul and modern architecture.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Search Widget:</strong> Added a "Find" widget (<code class="kbd">Ctrl+F</code> shortcut) for searching keywords within the transcript.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Multi-language UI:</strong> Added full internationalization (i18n) support with 10 built-in interface languages.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Settings System:</strong> Introduced a dedicated JSON-based settings window (<code class="kbd">settings.json</code>) separate from the legacy config, featuring tabs for General, Transcript, and AI Engine.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Drag &amp; Drop:</strong> Added drag and drop functionality to side panels</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Custom Titlebar:</strong> Implemented a cross-platform custom titlebar with system behavior for Windows and Linux.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Changed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Panel Architecture:</strong> Replaced fixed windows with dynamic, resizable panels that have edge holders to indicate resizability.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Silence Detection Workflow:</strong> Remade the fast silence page mechanism for better UX and stability.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Progress Tracking:</strong> Refined the transcription progress bar stages for a more intuitive user experience.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Fixed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Auto-Installer Python Detection:</strong> Improved the installer to automatically detect and handle missing Python environments (<code class="kbd">venv</code>) on Windows, macOS, and Linux.</span></div></li>
+          </ul>
+        </article>
+
+        <article class="card card-lg" data-release-major="2" data-release-version="2.0.3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="h3-card" style="font-size:1.32rem;">v2.0.3</h2>
+            <span class="mono-meta text-emerald">2026-02-28</span>
+          </div>
+          <p class="eyebrow" style="margin-top:1rem;">Added</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Transcription Progress:</strong> Replaced the infinite loading loop with a precise, visible percentage progress bar for transcription stage</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Privacy Controls:</strong> Added an option to send telemetry data without sharing geolocation (country/city) information.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Linux Installer:</strong> Added the ability to choose a custom installation path.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Uninstallation:</strong> Introduced proper, clean uninstallation routines for both Windows (scorched earth removal of all files and registry orphans) and Linux.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Changed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Installer Polish:</strong> Refined the overall behavior and flow of both Windows and Linux installers for a smoother setup.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Linux Updates:</strong> The update option on Linux now smartly skips asking for the hardware acceleration type if an existing environment is detected.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Windows Downloads:</strong> Optimized the dependency downloading process in the Windows installer.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Fixed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Linux Subprocesses:</strong> Fixed critical issues with subprocess execution, ensuring the Whisper runner works reliably.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Telemetry &amp; Pinging:</strong> Resolved issues with telemetry pings and implemented secure, hash-based UUID generation.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Windows Wrapper:</strong> Fixed the DaVinci Resolve wrapper script generation issues during the Windows installation.</span></div></li>
+          </ul>
+        </article>
+
+        <article class="card card-lg" data-release-major="2" data-release-version="2.0.2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="h3-card" style="font-size:1.32rem;">v2.0.2</h2>
+            <span class="mono-meta text-emerald">2026-02-25</span>
+          </div>
+          <p class="eyebrow" style="margin-top:1rem;">Added</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Compute Type Selection:</strong> Added automatic/manual selection for optimal compute types (float16, float32, int8) to improve performance on new GPUs and compatibility on older hardware.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Lazy-Assemble:</strong> Implemented a non-blocking assembly process so the application no longer appears frozen during timeline creation.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Windows Status Updates:</strong> Added a dedicated "checking/downloading" stage for better feedback during the initial setup on Windows.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Branding:</strong> Official project icon added for the taskbar and system interface.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Telemetry:</strong> Added optional, anonymous statistics ping in the installer (OS, version, and country only).</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Easter Egg:</strong> Secret code added. Try typing $RGB in the script window and click "Analyze".</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Changed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Precise Timestamps:</strong> Integrated <code class="kbd">stable-ts</code> for word-level precision, significantly reducing instances of words being cut in half.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Auto-Sourcing:</strong> Replaced the manual "Compound Clip Fix Mode" with an intelligent background "Auto-Sourcing" algorithm for smarter timeline assembly.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Installer Improvements:</strong> Updated installers to support "Update", "Clean Install", and "Full Wipe" modes.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Verbatim Optimization:</strong> Tweaked the transcription logic for better repetition detection.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Fixed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Whisper Hallucinations:</strong> Repetitive AI output (e.g., "mhm mhm...") is now detected and compressed in the GUI (e.g., [x100]).</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>UI Scaling:</strong> Fixed the "non-script-reviewer" window behavior and improved text display.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Windows UI:</strong> Fixed the issue where a white title bar would appear on Windows systems.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Logic Fixes:</strong> Corrected the behavior of "typos" and "inaudible" fragments when visibility is toggled off.</span></div></li>
+          </ul>
+        </article>
+
+        <article class="card card-lg" data-release-major="2" data-release-version="2.0.1">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="h3-card" style="font-size:1.32rem;">v2.0.1</h2>
+            <span class="mono-meta text-emerald">2026-02-10</span>
+          </div>
+          <p class="eyebrow" style="margin-top:1rem;">Added</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Multi-language Support:</strong> Added all supported Whisper languages, including RTL (Right-to-Left) support.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Editor Features:</strong> Added "Show detected typos", "Clear transcript", and "Import project" options.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>User Preferences:</strong> The app now saves user settings between sessions.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Changed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Silence Detection:</strong> Updated the silence detection algorithm for better accuracy.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Window Flexibility:</strong> Changed the fixed editor window resolution to be resizable.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Fixed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span>Fixed the yellow marking of missing parts in script comparison mode.</span></div></li>
+          </ul>
+        </article>
+
+        <article class="card card-lg" data-release-major="2" data-release-version="2.0.0">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="h3-card" style="font-size:1.32rem;">v2.0.0</h2>
+            <span class="mono-meta text-emerald">2026-02-01</span>
+          </div>
+          <p class="eyebrow" style="margin-top:1rem;">Added</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Windows Support:</strong> First official Windows Installer release.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Cross-Platform:</strong> Achieved full cross-platform compatibility.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Changed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Engine Rewrite:</strong> Migrated from <code class="kbd">openai-whisper</code> to <code class="kbd">faster-whisper</code> for faster transcription and lower RAM usage.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Architecture:</strong> App is now "compact," with all necessary files contained within a single directory.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Linux Update:</strong> Rewrote the Linux installer to support the new <code class="kbd">faster-whisper</code> engine.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Removed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span>Removed the manual option for downloading Whisper models on Linux (now automatic).</span></div></li>
+          </ul>
+        </article>
+
+        <article class="card card-lg" data-release-major="1" data-release-version="1.0.3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="h3-card" style="font-size:1.32rem;">v1.0.3</h2>
+            <span class="mono-meta text-emerald">2026-01-20</span>
+          </div>
+          <p class="eyebrow" style="margin-top:1rem;">Added</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span>Added Russian language support.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span>Added a "Marquee Progress Bar" for transcription activity.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Changed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Refactoring:</strong> Decoupled logical functions from <code class="kbd">gui.py</code> into <code class="kbd">algorithms.py</code> and <code class="kbd">engine.py</code>.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Terminology:</strong> Renamed "Generate" function to "Assemble".</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>UI Design:</strong> Implemented dynamic window heights for a cleaner look.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Installer Safety:</strong> Updated Linux installer to work without the <code class="kbd">--break-system-packages</code> flag.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Compound Clips:</strong> Completely remade the "Compound Clip Fix" option.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Fixed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span>Fixed timeline assembly crashes on audio-only timelines.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span>Corrected "Compare" option issues (reduced excessive blue/yellow marks).</span></div></li>
+            <li><span class="bullet-dot"></span><div><span>Fixed script importing from PDF and DOCX files.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span>Improved Whisper verbatim transcript precision.</span></div></li>
+          </ul>
+        </article>
+
+        <article class="card card-lg" data-release-major="1" data-release-version="1.0.0">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="h3-card" style="font-size:1.32rem;">v1.0.0 - v1.0.2</h2>
+            <span class="mono-meta text-emerald">2026-01-05</span>
           </div>
           <ul class="bullet-list">
-            <li><span class="bullet-dot"></span><span>First local proof-of-concept for DaVinci Resolve rough cutting with PDF/DOCX script import and modular <code class="kbd">algorithms.py</code> / <code class="kbd">engine.py</code> split.</span></li>
+            <li><span class="bullet-dot"></span><div><span>Early local development and proof-of-concept.</span></div></li>
           </ul>
         </article>
         </div>
@@ -300,6 +672,8 @@
         <div>
           <h3 class="footer-heading">Community &amp; Contact</h3>
           <ul class="footer-links">
+            <li><a href="https://www.youtube.com/@badwordsapp" target="_blank" rel="noopener noreferrer">YouTube (@badwordsapp)</a></li>
+            <li><a href="https://www.tiktok.com/@badwords" target="_blank" rel="noopener noreferrer">TikTok (@badwords)</a></li>
             <li><a href="https://www.reddit.com/r/badwordsapp" target="_blank" rel="noopener noreferrer">Reddit (r/badwordsapp)</a></li>
             <li><a href="https://buymeacoffee.com/badwords" target="_blank" rel="noopener noreferrer">Support - Buy Me a Coffee</a></li>
             <li><a href="https://github.com/veritus-git/BadWords" target="_blank" rel="noopener noreferrer">GitHub &amp; Issues</a></li>
@@ -314,6 +688,6 @@
       </div>
     </div>
   </footer>
-  <script src="/assets/js/main.js?v=20261209a" defer></script>
+  <script src="/assets/js/main.js?v=20261209d" defer></script>
 </body>
 </html>
