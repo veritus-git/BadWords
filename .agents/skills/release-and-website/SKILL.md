@@ -31,13 +31,25 @@ When preparing a release, verify every touchpoint stays synchronized:
 ## 3. Mandatory Pre-Release PO Approval Gate
 
 **NEVER** publish a tag, GitHub Release, or live website update without explicit PO approval:
-1. Prepare all candidate release texts (GitHub Release body, in-app `release_notes.json`, `CHANGELOG.md`, website summary/changelog) and updated website/UI screenshots **before** tagging.
-2. Launch the interactive pre-release review dashboard on `localhost` (implemented in `#024`), showing:
-   - full release notes for every channel with inline editing and review notes,
-   - before/after slider comparisons for modified website sections and graphics,
-   - direct `localhost` link to inspect the full website,
-   - dedicated fast-approve vs save-edits/request-changes actions.
-3. Wait in the background for the PO's signal from the dashboard. Apply any PO edits/notes before proceeding.
+1. Prepare all candidate release texts (GitHub Release body, in-app `release_notes.json`, `CHANGELOG.md`, website summary/changelog, optional `devlogs/*/post.md`) and updated website/UI screenshots **before** tagging.
+2. When modifying website sections/graphics, capture `before` and `after` section crops into `.dev_workspace/website_redesign_diff/` using `scripts/capture_website_sections.py` (uses local headless Chrome CDP or pairs existing PNGs):
+   ```bash
+   python3 scripts/capture_website_sections.py --phase before --out-dir .dev_workspace/website_redesign_diff
+   # ... apply website edits ...
+   python3 scripts/capture_website_sections.py --phase after --out-dir .dev_workspace/website_redesign_diff
+   ```
+3. Write the release review input JSON (e.g. `.dev_workspace/release_review_input.json` with `version`, `release_date`, `channels`, `sections`, optional `extra_cards`) and launch the reusable interactive dashboard:
+   ```bash
+   python3 -u scripts/release_dashboard.py \
+     --input .dev_workspace/release_review_input.json \
+     --output .dev_workspace/release_review_decision.json \
+     --port 8765
+   ```
+   (Omitting `--input` auto-populates baseline texts from `app_constants.py`, `release_notes.json`, `CHANGELOG.md`, `website/`, `devlogs/`, and `.dev_workspace/website_redesign_diff/`.)
+4. Give the PO the printed `http://127.0.0.1:<port>/` dashboard URL and `http://127.0.0.1:<port>/preview/` full-website preview URL, then wait in the background (`WaitMsBeforeAsync` + end turn if needed, or read the exit code):
+   - **Exit code `0` (`fast_approve`):** publish original texts as-is.
+   - **Exit code `0` (`save_edits_and_approve`):** read `.dev_workspace/release_review_decision.json` and apply `channels.<id>.final_content` to the target files before tagging/syncing.
+   - **Exit code `2` (`request_changes`):** DO NOT publish; apply the PO's `notes` / `edited_content` and `general_notes`, then re-run the dashboard for final approval.
 
 ## 4. Tagging & Automated Production Website Sync
 

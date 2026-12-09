@@ -1,0 +1,198 @@
+<!--
+Copyright (c) 2026 Szymon Wolarz
+Licensed under the MIT License. See LICENSE file in the project root for full license information.
+-->
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BadWords - Panel Przedwydaniowy</title>
+  <link rel="stylesheet" href="/dashboard-assets/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand-block">
+        <div class="brand-badge" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 7h10M4 12h16M4 17h7" />
+            <circle cx="17" cy="17" r="3" fill="currentColor" stroke="none" />
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title-row">
+            <h1 id="dashTitle">Panel przedwydaniowy BadWords</h1>
+            <span id="versionBadge" class="pill pill-emerald">v0.0.0</span>
+            <span id="dateBadge" class="pill pill-muted">YYYY-MM-DD</span>
+          </div>
+          <p id="dashSubtitle" class="brand-sub">Weryfikacja treści wydania i zmian strony WWW przed publikacją</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <a id="fullPreviewLink" href="/preview/" target="_blank" rel="noopener noreferrer" class="btn btn-preview">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M14 3h7v7m0-7L10 14" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+          </svg>
+          <span>Podgląd całej strony WWW</span>
+          <span id="previewUrlHint" class="mono-url">/preview/</span>
+        </a>
+      </div>
+    </div>
+
+    <div class="subbar">
+      <div class="container subbar-inner">
+        <nav class="jump-nav" aria-label="Sekcje panelu">
+          <a href="#channelsSection" class="jump-link">Kanały Release Notes (<span id="navChannelsCount">0</span>)</a>
+          <a href="#sectionsDiffSection" class="jump-link">Porównanie Przed / Po (<span id="navSectionsCount">0</span>)</a>
+          <a id="navExtraLink" href="#extraCardsSection" class="jump-link hidden">Dodatkowe (<span id="navExtraCount">0</span>)</a>
+          <a href="#decisionBar" class="jump-link">Decyzja</a>
+        </nav>
+
+        <div class="preview-quick-links" id="previewQuickLinks" aria-label="Podstrony podglądu">
+          <span class="quick-label">Podgląd:</span>
+          <a href="/preview/" target="_blank" rel="noopener noreferrer">Home</a>
+          <a href="/preview/features" target="_blank" rel="noopener noreferrer">Features</a>
+          <a href="/preview/compare" target="_blank" rel="noopener noreferrer">Compare</a>
+          <a href="/preview/davinci-resolve" target="_blank" rel="noopener noreferrer">Resolve</a>
+          <a href="/preview/docs" target="_blank" rel="noopener noreferrer">Docs</a>
+          <a href="/preview/changelog" target="_blank" rel="noopener noreferrer">Changelog</a>
+          <a href="/preview/download" target="_blank" rel="noopener noreferrer">Download</a>
+        </div>
+
+        <div class="live-stats" id="liveStats">
+          <span class="stat-chip"><strong id="statOk">0</strong> / <span id="statTotal">0</span> OK</span>
+          <span class="stat-chip stat-edited"><strong id="statEdited">0</strong> edytowanych</span>
+          <span class="stat-chip stat-notes"><strong id="statNotes">0</strong> uwag</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main id="mainContent" class="container main-wrap">
+    <section id="agentSummaryBox" class="agent-summary hidden">
+      <div class="agent-summary-label">Notatka od agenta</div>
+      <div id="agentSummaryText" class="agent-summary-text"></div>
+    </section>
+
+    <section id="channelsSection" class="dash-section">
+      <div class="section-head">
+        <div>
+          <h2>01. Release notes ze wszystkich kanałów</h2>
+          <p class="section-desc">
+            Możesz bezpośrednio edytować każdy tekst, obejrzeć podgląd formatowania Markdown, oznaczyć gotowość jako OK oraz dopisać uwagi dla agenta.
+          </p>
+        </div>
+        <div class="section-tools">
+          <button id="markAllChannelsOkBtn" type="button" class="btn btn-sm btn-ghost">Oznacz wszystkie kanały OK</button>
+        </div>
+      </div>
+
+      <div id="channelsContainer" class="stack-lg"></div>
+    </section>
+
+    <section id="sectionsDiffSection" class="dash-section">
+      <div class="section-head">
+        <div>
+          <h2>02. Porównanie zmian na stronie WWW (Przed / Po)</h2>
+          <p class="section-desc">
+            Przesuwaj suwak myszką, dotykiem lub strzałkami na klawiaturze (Shift + strzałka przyspiesza), aby porównać wycinki zmienionych sekcji i grafik.
+          </p>
+        </div>
+        <div class="section-tools">
+          <button id="markAllSectionsOkBtn" type="button" class="btn btn-sm btn-ghost">Oznacz wszystkie sekcje OK</button>
+        </div>
+      </div>
+
+      <div id="sectionsContainer" class="stack-lg"></div>
+    </section>
+
+    <section id="extraCardsSection" class="dash-section hidden">
+      <div class="section-head">
+        <div>
+          <h2>03. Dodatkowe elementy do weryfikacji</h2>
+          <p class="section-desc">Dodatkowe karty lub listy kontrolne przygotowane dla tego wydania.</p>
+        </div>
+      </div>
+
+      <div id="extraCardsContainer" class="stack-lg"></div>
+    </section>
+
+    <section id="decisionBar" class="decision-card">
+      <div class="decision-top">
+        <div>
+          <h2>Finalna decyzja przed publikacją</h2>
+          <p id="decisionHint" class="section-desc">
+            Agent czeka w tle na Twój sygnał. Wybierz jeden z trzech jednoznacznych przycisków poniżej.
+          </p>
+        </div>
+        <div id="decisionSummaryLine" class="decision-summary-line"></div>
+      </div>
+
+      <div class="field-group">
+        <label for="generalNotesInput" class="field-label">Ogólne uwagi dla agenta (opcjonalnie)</label>
+        <textarea id="generalNotesInput" class="notes-input" rows="2" placeholder="Dodatkowe instrukcje przed publikacją albo ogólne uwagi do poprawy..."></textarea>
+      </div>
+
+      <div class="decision-actions">
+        <button id="btnFastApprove" type="button" class="btn btn-decision btn-fast-approve">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+          </svg>
+          <span>Szybkie zatwierdzenie całości</span>
+        </button>
+
+        <button id="btnSaveEditsApprove" type="button" class="btn btn-decision btn-save-approve">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7l-4-4z" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M7 3v5h8V3M7 21v-7h10v7" />
+          </svg>
+          <span>Zapisz moje ręczne poprawki i zatwierdź</span>
+        </button>
+
+        <button id="btnRequestChanges" type="button" class="btn btn-decision btn-request-changes">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M18.5 2.5a2.121 2.121 0 1 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+          </svg>
+          <span>Wyślij uwagi do poprawy</span>
+        </button>
+      </div>
+
+      <div id="submitErrorBanner" class="error-banner hidden" role="alert"></div>
+    </section>
+  </main>
+
+  <section id="confirmModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+    <div class="modal-card">
+      <h3 id="confirmTitle">Wykryto ręczne edycje tekstów</h3>
+      <p id="confirmBody" class="section-desc">
+        Masz ręcznie zmienione teksty w panelu. Przycisk "Szybkie zatwierdzenie całości" publikuje oryginalne teksty bez Twoich ręcznych poprawek.
+      </p>
+      <div class="modal-actions">
+        <button id="modalUseSaveApprove" type="button" class="btn btn-decision btn-save-approve">
+          Użyj "Zapisz moje ręczne poprawki i zatwierdź"
+        </button>
+        <button id="modalForceFastApprove" type="button" class="btn btn-sm btn-ghost">
+          Publikuj oryginał bez poprawek
+        </button>
+        <button id="modalCancel" type="button" class="btn btn-sm btn-ghost">Wróć</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="doneScreen" class="done-wrap hidden">
+    <div class="done-card">
+      <div id="doneIcon" class="done-icon"></div>
+      <h2 id="doneHeading">Decyzja zapisana</h2>
+      <p id="doneLead" class="done-lead"></p>
+      <div id="doneMeta" class="done-meta"></div>
+      <p class="done-close-note">Możesz teraz zamknąć tę kartę i wrócić do terminala / agenta.</p>
+    </div>
+  </section>
+
+  <script src="/dashboard-assets/app.js"></script>
+</body>
+</html>
