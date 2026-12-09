@@ -3,6 +3,15 @@
 All notable changes to the **BadWords** project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [4.2.3] - 2026-12-09
+### Added
+- **Formatted Markdown Release Notes & `< vX.Y.Z >` History Switcher**: Rebuilt the update dialog to render structured Markdown release notes (headings, inline code pills, callouts, green links), fetch curated per-tag notes across skipped versions, and switch through missed updates with `< vX.Y.Z >`.
+- **Overhauled English User Guide & Redesigned Website**: Wrote a complete 12-chapter English User Guide synced automatically from `docs/guide/` to `badwords.dev/docs`, refreshed `README.md`, redesigned `badwords.dev` with a `#whats-new` Latest Release card, 4-stage animated workflow showcase, and 2K UI screenshots, and added a reusable localhost pre-release review dashboard.
+
+### Fixed
+- **Single-Video Proxy Auto-Start & Localized Cancel Button**: Dropping a single local video file in File Mode (or importing a `.bws` project) now probes its resolution and auto-starts FFmpeg proxy generation according to your threshold, and fixed the localized Video Preview `Cancel` button and proxy hint labels across all 11 languages.
+- **DaVinci Resolve Cancelled-Render Crash (`#031`)**: Fixed `PreferencesMixin.txt()` rejecting fallback error strings when DaVinci Resolve cancels or fails an audio render, displaying a clean localized message instead of crashing.
+
 ## [4.2.2] - 2026-12-07
 ### Added
 - **Configurable Local File Proxy Threshold**: Added a **Generate Proxy For** dropdown (`file_mode_proxy_threshold`: `All videos`, `Above 720p (1080p+)`, `Above 1080p (1440p / 4K+)` default, `Above 1440p (4K+)`) inside `Settings -> General -> Local Files Preview Proxy` across all 11 locales (735 keys) with smooth opacity dimming when disabled.

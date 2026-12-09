@@ -34,7 +34,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="preload" as="image" href="/assets/img/hero-workspace.webp?v=20261209b" fetchpriority="high" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/assets/css/styles.css?v=20261209f" />
+  <link rel="stylesheet" href="/assets/css/styles.css?v=20261209g" />
 
   <script type="application/ld+json">
   {
@@ -53,7 +53,7 @@
         "applicationCategory": "MultimediaApplication",
         "applicationSubCategory": "Video Editing",
         "operatingSystem": "Windows, macOS, Linux",
-        "softwareVersion": "4.2.2",
+        "softwareVersion": "4.2.3",
         "license": "https://opensource.org/licenses/MIT",
         "url": "https://badwords.dev/",
         "downloadUrl": "https://badwords.dev/download",
@@ -206,7 +206,7 @@
         <div class="hero-header">
           <a href="/changelog" class="hero-badge">
             <span class="hero-badge-dot" aria-hidden="true"></span>
-            <span data-bw-version="4.2.2" data-bw-tpl="v{ver} - MIT Open Source">v4.2.2 - MIT Open Source</span><span class="hide-xs"> - Windows, macOS &amp; Linux</span>
+            <span data-bw-version="4.2.3" data-bw-tpl="v{ver} - MIT Open Source">v4.2.3 - MIT Open Source</span><span class="hide-xs"> - Windows, macOS &amp; Linux</span>
           </a>
 
           <h1 class="h1-hero">
@@ -237,7 +237,7 @@
           <button
             type="button"
             data-lightbox-src="/assets/img/hero-workspace.webp?v=20261209b"
-            data-lightbox-caption="BadWords v4.2.2 - Script Comparison, Color-Coded Transcript &amp; Interactive Waveform Timeline"
+            data-lightbox-caption="BadWords v4.2.3 - Script Comparison, Color-Coded Transcript &amp; Interactive Waveform Timeline"
             aria-label="Open BadWords workspace screenshot fullscreen"
             class="lightbox-trigger tilt-shot"
           >
@@ -331,13 +331,13 @@
             <div class="release-intro">
               <div>
                 <p class="eyebrow">What's New</p>
-                <h2 class="h2-section" style="font-size:1.85rem;" data-bw-version="4.2.2" data-bw-tpl="Latest Release: v{ver}">Latest Release: v4.2.2</h2>
+                <h2 class="h2-section" style="font-size:1.85rem;" data-bw-version="4.2.3" data-bw-tpl="Latest Release: v{ver}">Latest Release: v4.2.3</h2>
                 <div class="release-meta-row mt-3">
-                  <span class="release-ver-tag" data-bw-version="4.2.2" data-bw-tpl="v{ver}">v4.2.2</span>
-                  <span class="mono-meta">Released <span data-bw-release-date>07.12.2026</span></span>
+                  <span class="release-ver-tag" data-bw-version="4.2.3" data-bw-tpl="v{ver}">v4.2.3</span>
+                  <span class="mono-meta">Released <span data-bw-release-date>09.12.2026</span></span>
                 </div>
                 <p class="sublead mt-4">
-                  <span data-bw-release-summary>Reporting Server Migration, DaVinci Resolve Python Bridge Import Fix, Instant Video Preview Frame Before Play, and Faster Proxy Progress, Cleaner UI &amp; Local Proxy Threshold.</span>
+                  <span data-bw-release-summary>Fixed an issue with automatic preview proxy generation for single local videos, formatted Markdown release notes with a version switcher, a DaVinci Resolve cancelled-render crash fix, and an updated English User Guide and website.</span>
                 </p>
               </div>
 
@@ -352,19 +352,19 @@
               <ul class="release-list" data-bw-release-list>
                 <li>
                   <span class="bullet-dot"></span>
-                  <span><strong>Reporting Server Migration:</strong> Updated the relay endpoint used for automatic crash reports and Settings support pings due to an upstream domain change from my VPS provider, keeping reporting working without interruption.</span>
+                  <span><strong>Single-Video Proxy Auto-Start:</strong> Dropping a single local video into File Mode now checks its resolution against your <code class="kbd">Generate Proxy For</code> setting and starts generating a smooth preview proxy automatically instead of getting stuck on "Initializing..." indefinitely.</span>
                 </li>
                 <li>
                   <span class="bullet-dot"></span>
-                  <span><strong>DaVinci Resolve Python Bridge Import Fix:</strong> Fixed the fallback Python Bridge (used when Resolve's system Python differs from BadWords's 3.12 environment, e.g. Python 3.15) removing freshly imported .drt and .xml timelines and leaving an empty 'BadWords' bin.</span>
+                  <span><strong>Localized Preview Controls:</strong> Fixed the Video Preview <code class="kbd">Cancel</code> button and local proxy hint bar so they translate cleanly across all 11 UI languages.</span>
                 </li>
                 <li>
                   <span class="bullet-dot"></span>
-                  <span><strong>Instant Video Preview Frame Before Play:</strong> Fixed the black Video Preview screen after loading a video or finishing a proxy render (especially on Windows) so the exact frame at your current playhead appears immediately without clicking Play.</span>
+                  <span><strong>Formatted Update Notes &amp; Version Switcher:</strong> The update dialog now renders crisp Markdown release notes and lets you browse skipped versions with the <code class="kbd">&lt; vX.Y.Z &gt;</code> switcher.</span>
                 </li>
                 <li>
                   <span class="bullet-dot"></span>
-                  <span><strong>Faster Proxy Progress, Cleaner UI &amp; Local Proxy Threshold:</strong> Made proxy render progress update smoothly and frequently without lag, redesigned the Video Preview loading/cancelled card, smoothed (i) info icon fade animations across Settings and Export, and added a 'Generate Proxy For' resolution threshold (All videos / Above 720p / Above 1080p / Above 1440p) for Local Files mode across all 11 languages.</span>
+                  <span><strong>DaVinci Resolve Render Crash Fix:</strong> Cancelled or failed DaVinci Resolve audio renders now display a clear error message instead of crashing silently.</span>
                 </li>
               </ul>
             </div>
@@ -896,7 +896,7 @@
             <li><a href="/download/windows">Windows Setup</a></li>
             <li><a href="/download/mac">macOS Setup</a></li>
             <li><a href="/download/linux">Linux Setup</a></li>
-            <li><a href="/docs">Documentation (v4.2.2)</a></li>
+            <li><a href="/docs">Documentation (v4.2.3)</a></li>
           </ul>
         </div>
         <div>
@@ -913,7 +913,7 @@
         </div>
       </div>
       <div class="footer-bottom">
-        <span>BadWords v4.2.2 - MIT Open Source (c) 2026 Szymon Wolarz</span>
+        <span>BadWords v4.2.3 - MIT Open Source (c) 2026 Szymon Wolarz</span>
         <span>Not affiliated with Blackmagic Design.</span>
       </div>
     </div>
@@ -929,6 +929,6 @@
     </div>
   </div>
 
-  <script src="/assets/js/main.js?v=20261209f" defer></script>
+  <script src="/assets/js/main.js?v=20261209g" defer></script>
 </body>
 </html>

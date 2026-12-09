@@ -16,7 +16,7 @@ Structured, AI-readable archive of completed multi-session implementation plans 
 | 2026-12-01..02 | ASR v2 & `4.2.0` Stabilization (`S0`-`S8`) | `4.2.0` | `docs/STABILIZATION_420_PLAN.md` |
 | 2026-12-02 | Pre-`4.2.0` Critical Hotfixes (`H1`-`H3` + Critical Cut) | `4.2.0` | `docs/PRE_RELEASE_420_HOTFIX_INTAKE.md`, `docs/PRE_RELEASE_420_HOTFIX_PLAN.md` |
 | 2026-12-06..07 | `4.2.1` Rollout (`E1`-`E5`), Backlog Closure & `4.2.2` Patch | `4.2.1`, `4.2.2` | `docs/BACKLOG_421.md`, `docs/RELEASE_421_PLAN.md` |
-| 2026-12-08..09 | Workflow Skills, `4.2.3` UX/Proxy Fixes, UI Generator, Docs & Website Redesign (Sessions 1-8) | `4.2.3` (staged locally) | `docs/PLAN_WDROZENIA_423_UX_DOCS_WEB.md` |
+| 2026-12-08..09 | Workflow Skills, `4.2.3` UX/Proxy Fixes, UI Generator, Docs & Website Redesign (Sessions 1-8) | `4.2.3` | `docs/PLAN_WDROZENIA_423_UX_DOCS_WEB.md` |
 
 ---
 
@@ -78,7 +78,7 @@ Structured, AI-readable archive of completed multi-session implementation plans 
 ## 2026-12-08..09 - Workflow Skills, `4.2.3` UX/Proxy Fixes, UI Generator, Docs & Website Redesign (Sessions 1-8)
 
 - **Retired File:** `docs/PLAN_WDROZENIA_423_UX_DOCS_WEB.md`
-- **Outcome:** All 8 sessions (`#027`, `#023`, `#022`, `#021`, `#026`, `#024`) plus Windows Resolve crash `#031` implemented, visually verified, and passing (`343/343` Python tests, `41/41` Cargo tests, 11 locales at `735` keys, 12 `website/` pages audited, zero open crash reports in `raport/open/`, all 6 notes closed as `"done"`). Held locally on `main` awaiting PO green light to bump/push/tag/publish `4.2.3` (PO-approved copy staged in `.dev_workspace/release_review_decision.json` and `devlogs/2026-12-09_v4-2-3-release/`).
+- **Outcome:** Shipped in `4.2.3` (`343/343` Python tests, `41/41` Cargo tests, 11 locales at `735` keys, 12 `website/` pages redesigned & synced including the 4-stage animated workflow showcase, zero open crash reports in `raport/open/`, all 6 notes `#021`/`#022`/`#023`/`#024`/`#026`/`#027` closed as `"done"`).
 - **Key PO Decisions Preserved:**
   - **Two-tier planning & rules (`#027`)**: Keep always-on `.agents/rules/*.md` `< 4,000` chars; move operational procedures into skills (`implementation-planning`, `ui-visual-qa`, `vm-verification`, `release-and-website`); archive temporary Polish plans into this file upon verification.
   - **Release notes style (`#022`)**: Keep `4.2.0`-`4.2.2` notes intact in their git tags (rendered cleanly by the new dark Markdown renderer); use concise human-friendly English Markdown from `4.2.3` onward.

@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BadWords Changelog (v1.0.0 - v4.2.2) - Releases</title>
-  <meta name="description" content="Complete BadWords release history from v1.0.0 to v4.2.2 matching GitHub CHANGELOG.md: standalone mode, ASR v2, waveform editor, Resolve Lua Bridge, and DPI scaling." />
+  <title>BadWords Changelog (v1.0.0 - v4.2.3) - Releases</title>
+  <meta name="description" content="Complete BadWords release history from v1.0.0 to v4.2.3 matching GitHub CHANGELOG.md: standalone mode, ASR v2, waveform editor, Resolve Lua Bridge, and DPI scaling." />
   <meta name="keywords" content="BadWords changelog, BadWords releases, BadWords version history, DaVinci Resolve AI plugin updates" />
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
   <link rel="canonical" href="https://badwords.dev/changelog" />
 
   <meta property="og:type" content="website" />
-  <meta property="og:title" content="Changelog (v1.0.0 - v4.2.2) - BadWords" />
+  <meta property="og:title" content="Changelog (v1.0.0 - v4.2.3) - BadWords" />
   <meta property="og:description" content="Full release timeline of BadWords across v4, v3, v2, and v1." />
   <meta property="og:url" content="https://badwords.dev/changelog" />
   <meta property="og:image" content="https://badwords.dev/assets/img/og-image.png?v=20261209a" />
@@ -21,7 +21,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/assets/css/styles.css?v=20261209f" />
+  <link rel="stylesheet" href="/assets/css/styles.css?v=20261209g" />
 
   <script type="application/ld+json">
   {
@@ -79,7 +79,7 @@
         <p class="eyebrow">Complete Release History (2026)</p>
         <h1 class="h1-page">BadWords Changelog</h1>
         <p class="lead">
-          Complete release history matching <a href="https://github.com/veritus-git/BadWords/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer" class="text-emerald">CHANGELOG.md</a> from v1.0.0 to v4.2.2. All tags and binaries are archived on <a href="https://github.com/veritus-git/BadWords/releases" target="_blank" rel="noopener noreferrer" class="text-emerald">GitHub Releases</a>.
+          Complete release history matching <a href="https://github.com/veritus-git/BadWords/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer" class="text-emerald">CHANGELOG.md</a> from v1.0.0 to v4.2.3. All tags and binaries are archived on <a href="https://github.com/veritus-git/BadWords/releases" target="_blank" rel="noopener noreferrer" class="text-emerald">GitHub Releases</a>.
         </p>
       </div>
     </section>
@@ -87,7 +87,24 @@
     <section class="section section-alt">
       <div class="container">
         <div id="changelogList" class="mx-auto" style="max-width:56rem; display:flex; flex-direction:column; gap:1.35rem;">
-        <article class="card card-lg card-accent" data-release-major="4" data-release-version="4.2.2">
+        <article class="card card-lg card-accent" data-release-major="4" data-release-version="4.2.3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="h3-card" style="font-size:1.32rem;">v4.2.3</h2>
+            <span class="mono-meta text-emerald">2026-12-09</span>
+          </div>
+          <p class="eyebrow" style="margin-top:1rem;">Added</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Formatted Markdown Release Notes &amp; &lt; vX.Y.Z &gt; History Switcher:</strong> Rebuilt the update dialog to render structured Markdown release notes (headings, inline code pills, callouts, green links), fetch curated per-tag notes across skipped versions, and switch through missed updates with <code class="kbd">&lt; vX.Y.Z &gt;</code>.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Overhauled English User Guide &amp; Redesigned Website:</strong> Wrote a complete 12-chapter English User Guide synced automatically from <code class="kbd">docs/guide/</code> to <code class="kbd">badwords.dev/docs</code>, refreshed <code class="kbd">README.md</code>, redesigned <code class="kbd">badwords.dev</code> with a <code class="kbd">#whats-new</code> Latest Release card, 4-stage animated workflow showcase, and 2K UI screenshots, and added a reusable localhost pre-release review dashboard.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Fixed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Single-Video Proxy Auto-Start &amp; Localized Cancel Button:</strong> Dropping a single local video file in File Mode (or importing a <code class="kbd">.bws</code> project) now probes its resolution and auto-starts FFmpeg proxy generation according to your threshold, and fixed the localized Video Preview <code class="kbd">Cancel</code> button and proxy hint labels across all 11 languages.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>DaVinci Resolve Cancelled-Render Crash (#031):</strong> Fixed <code class="kbd">PreferencesMixin.txt()</code> rejecting fallback error strings when DaVinci Resolve cancels or fails an audio render, displaying a clean localized message instead of crashing.</span></div></li>
+          </ul>
+        </article>
+
+        <article class="card card-lg" data-release-major="4" data-release-version="4.2.2">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h2 class="h3-card" style="font-size:1.32rem;">v4.2.2</h2>
             <span class="mono-meta text-emerald">2026-12-07</span>
@@ -666,7 +683,7 @@
             <li><a href="/download/windows">Windows Setup</a></li>
             <li><a href="/download/mac">macOS Setup</a></li>
             <li><a href="/download/linux">Linux Setup</a></li>
-            <li><a href="/docs">Documentation (v4.2.2)</a></li>
+            <li><a href="/docs">Documentation (v4.2.3)</a></li>
           </ul>
         </div>
         <div>
@@ -683,11 +700,11 @@
         </div>
       </div>
       <div class="footer-bottom">
-        <span>BadWords v4.2.2 - MIT Open Source (c) 2026 Szymon Wolarz</span>
+        <span>BadWords v4.2.3 - MIT Open Source (c) 2026 Szymon Wolarz</span>
         <span>Not affiliated with Blackmagic Design.</span>
       </div>
     </div>
   </footer>
-  <script src="/assets/js/main.js?v=20261209f" defer></script>
+  <script src="/assets/js/main.js?v=20261209g" defer></script>
 </body>
 </html>
