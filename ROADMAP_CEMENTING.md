@@ -21,7 +21,7 @@
 - [x] **Punkt 4** - Spójność języków, brak emoji i tekstów na sztywno, wygląd paska postępu i skalowanie interfejsu *(✅ ZAKOŃCZONO 2026-11-25 → `docs/CEMENTED.md` Sekcja 10)*
 - [x] **Punkt 5** - Wyciąganie dźwięku z wideo/osi, wyszukiwanie FFmpeg i osobny tor wykrywania ciszy P10/P85 *(✅ ZAKOŃCZONO 2026-12-17 -> `docs/CEMENTED.md` Sekcja 13)*
 - [x] **Punkt 6** - Wykrywanie sprzętu AI (CUDA / Vulkan / Apple Silicon MLX / CPU) i bezpieczny powrót na procesor *(✅ ZAKOŃCZONO 2026-12-17 -> `docs/CEMENTED.md` Sekcja 14)*
-- [ ] **Punkt 7** - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Pobieranie modeli AI, silnik ASR v2 (`whisper.cpp`/CUDA/MLX + ONNX) i strumieniowanie słów na żywo
+- [x] **Punkt 7** - Pobieranie modeli AI, silnik ASR v2 (`whisper.cpp`/CUDA/MLX + ONNX) i strumieniowanie słów na żywo *(✅ ZAKOŃCZONO 2026-12-17 -> `docs/CEMENTED.md` Sekcja 15)*
 - [ ] **Punkt 8** - `[WYMAGA ADAPTACJI]` Wykrywanie powtórek, słów-wypełniaczy, fragmentów niezrozumiałych i ochrona ręcznych oznaczeń/kłódek
 - [ ] **Punkt 9** - `[WYMAGA ADAPTACJI]` Wczytywanie scenariuszy (DOCX/PDF/TXT), porównanie ze scenariuszem i widok obok siebie (Side-by-Side) z ochroną edycji słów
 - [ ] **Punkt 10A** - `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (cz. 1): statystyki cięć, legenda kolorów, podgląd przekreśleń, eksport tekstu i spójność z nową osią NLE
@@ -46,7 +46,7 @@
 ## Przegląd etapów
 
 1. **Etap 1 (v4.1): Fundamenty, start aplikacji i spójność systemowa** - punkty 1-4 *(ukończono: 4/4 ✅)*
-2. **Etap 2 (v4.2): Dźwięk, transkrypcja AI i analiza tekstu** - punkty 5-9 *(ukończono: 2/5)*
+2. **Etap 2 (v4.2): Dźwięk, transkrypcja AI i analiza tekstu** - punkty 5-9 *(ukończono: 3/5)*
 3. **Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień** - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 0/9)*
 4. **Etap 4 (v4.4): DaVinci Resolve, montaż osi czasu, eksport i zapis projektów** - punkty 16-19 *(ukończono: 0/4)*
 5. **Etap 5 (v4.5): Instalator, aktualizacje, zgłaszanie błędów i sprzątanie** - punkty 20-22 *(ukończono: 0/3)*
@@ -309,15 +309,20 @@ Po mojej akceptacji i wdrożeniu: rozbuduj testy w tests/ (uruchom run_tests.py)
 
 ---
 
-### 7. `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Pobieranie modeli AI, silnik ASR v2 i strumieniowanie słów na żywo
+### 7. ✅ [ZAKOŃCZONO 2026-12-17] Pobieranie modeli AI, silnik ASR v2 i strumieniowanie słów na żywo
 
-- **Status po 4.2.0:** `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` - Stary silnik zastąpiono ASR v2 (`asr_v2.py`, `wcpp_backend.py`, `whisper-server`, Silero VAD v6, ONNX alignery), a w Sesjach `S1A`/`S1B`/`S6A` załatano `charmap`, `.lock`, `certifi`, deadlock `stdout`, ścieżki non-ASCII, zombie procesy i pre-download. Punkt 7 domyka czyste rozbicie `transcription.py` i zastąpienie sklejanych w locie skryptów tymczasowych (`fw_runner_*.py`, `fw_downloader.py`) stałymi, czystymi modułami dla wszystkich 4 backendów.
-- **Co obejmuje:** Pobieranie modeli Whisper (GGML / CTranslate2 / MLX) i ONNX alignerów z czytelnym postępem i obsługą błędów sieci/zapory (`#3`, `#7`), stałe moduły wykonawcze ASR v2 zamiast generowanych tekstowo plików tymczasowych, niezawodne anulowanie analizy oraz wydajne strumieniowanie słów na żywo do edytora i fali.
-- **Dlaczego to ważne:** Transkrypcja to najdłuższa czynność dla użytkownika - stałe moduły zamiast sklejanych skryptów radykalnie zmniejszają ryzyko błędów składniowych, literówek i wycieków procesów przy dalszym rozwoju AI.
-- **Powiązane otwarte zgłoszenie:** `raport/open/2026-12-16_033_1b57ba70_macos` (`#033`: macOS Apple Silicon MLX przerywa długie nagranie z ogólnym `Analysis pipeline failed to produce results` bez przekazania przyczyny błędu z procesu potomnego) - do zdiagnozowania, naprawienia i zamknięcia w ramach tego punktu.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Zastąpienie sklejanych skryptów stałymi modułami i rozdzielenie pobierania od uruchamiania otworzy czystą drogę do przyszłych funkcji (np. rozpoznawanie mówców / diarization lub nowsze modele).
+> **Status:** ✅ **ZAKOŃCZONO I ZACEMENTOWANO (2026-12-17)**
+> **Co zostało naprawione dla użytkownika:**
+> - Zastąpiono sklejane w locie skrypty tymczasowe (`fw_downloader.py`, `fw_runner_*.py`, 640-linijkowy generator) dwoma stałymi, czystymi modułami (`src/engine/model_downloader.py`, `src/engine/asr_v2_runner.py`) przyjmującymi bezpieczny plik konfiguracyjny UTF-8 JSON (pełne bezpieczeństwo dla ścieżek z polskimi znakami i wszystkich 6 wariantów backendów: `cuda_fw`, `cpu_fw`, `wcpp_vulkan`, `wcpp_cpu`, `mlx`, `mlx_cpu`), naprawiono wybór domyślnego promptu dla języków innych niż angielski oraz poprawiono skalę paska postępu dla modelu Vulkan FP16 (`3.095 GB`).
+> - Dodano przycisk **Anuluj** pod paskiem postępu na ekranie przetwarzania (dla Analizy i Szybkiej Ciszy, ukryty dla importu `.bws` i montażu w Resolve) oraz wektorowy przycisk **`X`** na górnej pigułce statusu podczas transkrypcji na żywo - anulowanie przerywa pobieranie Whispera, alignera ONNX i Silero VAD oraz zamyka całą grupę procesów potomnych (bez sierocych `whisper-server` na Windows/macOS/Linux) i czysto wraca na ekran powitalny.
+> - Zdiagnozowano i zamknięto otwarte zgłoszenie `raport/resolved/2026-12-16_033_1b57ba70_macos` (`#033` na macOS Apple Silicon MLX): wyeliminowano wyścig przy zamykaniu okna w trakcie długiej transkrypcji (`closeEvent` najpierw anuluje `AnalysisWorker`, a worker sprawdza także flagę anulowania w silniku) oraz przekazano rzeczywistą treść błędu `FW_ERROR:` z procesu potomnego w przetłumaczonym komunikacie zamiast surowego angielskiego komunikatu bez szczegółów.
+> - Rozbito komunikaty błędów pobierania na 3 zrozumiałe kategorie w 11 językach (774 klucze): brak miejsca na dysku, brak uprawnień/blokada antywirusa oraz problem sieci/zapory (odfiltrowane z fałszywych auto-raportów awarii), dodano czytelne okno **„Nie wykryto mowy”** dla nagrań w 100% bez głosu, naprawiono pozycjonowanie i przycinanie błędów na górnej pigułce statusu oraz włączono natychmiastowy start offline (`local_files_only=True`) dla już pobranych modeli Whispera + limity sieciowe `12s` (ONNX) / `10s` (Silero VAD).
+> - Zabezpieczono strumieniowanie słów na żywo: podczas napływania słów zablokowano edycję/dzielenie/usuwanie tekstu słów (z czytelną podpowiedzią w menu PPM) przy pełnym zachowaniu kolorowania (niezmiennik Sekcji 11) i skoku do fali, wyeliminowano zbędne przerysowywanie wykresu fali przy każdym fragmencie, naprawiono tytuł trybu Plików i zachowanie ręcznych zmian „Auto-wycinaj” oraz dodano czyszczenie częściowego strumienia po awaryjnym przejściu z GPU na CPU.
+> **Gdzie opisano szczegóły i testy:** `docs/CEMENTED.md` (Sekcja 12 i Sekcja 15), `docs/DEV_STATE.md`, testy regresyjne i uruchomienia na żywo w `tests/test_point7_models_asr_runner_streaming.py`.
 
-**Prompt do wklejenia:**
+<details>
+<summary>Archiwalny prompt zrealizowanego punktu 7 (punkt zamknięty - nie uruchamiaj ponownie)</summary>
+
 ```text
 Przeanalizuj punkt 7 planu cementowania (przekalibrowany po ASR v2 i stabilizacji S1A/S1B/S6A): Pobieranie modeli AI (Whisper + ONNX), zastąpienie sklejanych skryptów ASR v2 stałymi modułami oraz strumieniowanie słów na żywo do edytora i osi fali.
 
@@ -338,6 +343,8 @@ ZASADY PRACY:
 
 Po mojej akceptacji i wdrożeniu: napisz testy blokujące regresję (tests/ + run_tests.py), przetestuj na żywo uruchamianie potoku transkrypcji/anulowania i obsługę błędów sieci, wygeneruj i obejrzyj zrzuty ekranu okien pobierania/błędów, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 7 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 ```
+
+</details>
 
 ---
 

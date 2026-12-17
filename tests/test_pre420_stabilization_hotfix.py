@@ -289,7 +289,7 @@ class TestPre420StabilizationHotfix(unittest.TestCase):
             tm._terminate_subprocess = lambda _p: None
             tm.txt = lambda k, d="": d or k
 
-            captured_scripts = []
+            captured_cmds = []
 
             class _DummyProc:
                 returncode = 0
@@ -298,34 +298,43 @@ class TestPre420StabilizationHotfix(unittest.TestCase):
                     return 0
 
             def _capture_popen(cmd, **_kw):
-                captured_scripts.append(Path(cmd[1]).read_text(encoding="utf-8"))
+                captured_cmds.append(list(cmd))
                 return _DummyProc()
 
             with patch("engine.transcription.subprocess.Popen", side_effect=_capture_popen):
                 ok = tm.download_whisper_model_interactive("large-v3", backend="cuda_fw")
 
             self.assertTrue(ok)
-            self.assertEqual(len(captured_scripts), 1)
-            src = captured_scripts[0]
-            ast.parse(src)
-            self.assertIn("def set_postfix_str", src)
-            self.assertIn("def format_dict", src)
-            self.assertIn("st_blocks", src)
-            self.assertIn('bars_lock', src)
+            self.assertEqual(len(captured_cmds), 1)
+            dl_mod_path = Path(captured_cmds[0][2])
+            self.assertEqual(dl_mod_path.name, "model_downloader.py")
+            dl_src = dl_mod_path.read_text(encoding="utf-8")
+            ast.parse(dl_src)
+            self.assertIn("st_blocks", dl_src)
 
-            # Execute _BwSilentTqdm behavior directly from extracted class block
-            ns = {"time": time, "threading": threading}
-            block_start = src.index("_dl_state =")
-            block_end = src.index("def _byte_watcher_loop():")
-            class_code = src[block_start:block_end].replace('print(f"DL_PROGRESS: {p}", flush=True)', '_emitted.append(p)')
-            ns["_emitted"] = []
-            exec(class_code, ns)
-            cls = ns["_BwSilentTqdm"]
+            from engine.hf_progress import make_silent_tqdm_class
+            hf_prog_src = (dl_mod_path.parent / "hf_progress.py").read_text(encoding="utf-8")
+            self.assertIn("def set_postfix_str", hf_prog_src)
+            self.assertIn("def format_dict", hf_prog_src)
+
+            emitted = []
+            dl_state = {"last_pct": -1, "tqdm_active": False}
+            def _emit(p):
+                if p > dl_state["last_pct"]:
+                    dl_state["last_pct"] = p
+                    emitted.append(p)
+            cls = make_silent_tqdm_class(
+                dl_state,
+                _emit,
+                expected_bytes=3_090_000_000.0,
+                main_threshold=10_000_000.0,
+                min_byte_total=1024 * 1024.0,
+            )
             small_bar = cls(total=2_000_000, unit="B")
             small_bar.update(2_000_000)
             small_bar.set_postfix_str(str(small_bar.format_dict.get("rate")), refresh=False)
             # Small 2 MB bar against large-v3 (~3.09 GB) must NOT jump straight to 99%
-            self.assertTrue(all(p < 5 for p in ns["_emitted"]), f"Unexpected jump: {ns['_emitted']}")
+            self.assertTrue(all(p < 5 for p in emitted), f"Unexpected jump: {emitted}")
 
     def test_8_bridge_zombie_cleanup_and_proxy_transcription_guard(self):
         from osdoc import OSDoctor

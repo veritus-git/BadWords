@@ -103,7 +103,7 @@ class TestS1BPerfFallbackAndExtremes(unittest.TestCase):
             "is_apple_silicon": False, "is_rosetta": False, "chip_name": "Intel i5-6500",
         }), \
              patch.object(self.doc, "is_mac", False), \
-             patch("engine.asr_v2.build_asr_v2_runner_script", side_effect=_cap_script), \
+             patch("engine.asr_v2_runner.build_runner_config", side_effect=lambda **kw: (captured.update(kw), {"backend": kw.get("backend")})[1]), \
              patch("engine.transcription.subprocess.Popen") as mock_popen:
             proc = MagicMock()
             proc.stdout.readline.side_effect = ["Transcription Done.\n", ""]
@@ -155,29 +155,9 @@ class TestS1BPerfFallbackAndExtremes(unittest.TestCase):
         )
         self.assertFalse(srv_auto.no_language_probabilities)
 
-        runner_src = asr_v2.build_asr_v2_runner_script(
-            backend="wcpp_cpu",
-            safe_audio_path="/tmp/in.wav",
-            safe_json_path="/tmp/out.json",
-            safe_models_dir="/tmp/models",
-            safe_libs_dir="/tmp/libs",
-            safe_bin_dir="/tmp/bin",
-            src_dir="/tmp/src",
-            install_dir="/tmp/inst",
-            model_size="large-v3-turbo",
-            lang=None,
-            fw_device="cpu",
-            compute_type="int8",
-            initial_prompt_str="",
-            hotwords_str="",
-            optimal_cpu_threads=4,
-            model_cpu_threads=4,
-            worker_cnt=1,
-            is_mac=False,
-            cuda_preinit_code="",
-            av_compat_code="",
-            hf_win_snippet="",
-        )
+        from engine import asr_v2_runner
+        from pathlib import Path
+        runner_src = Path(asr_v2_runner.__file__).read_text(encoding="utf-8")
         self.assertIn("effective_lang", runner_src)
         self.assertIn("no_language_probabilities=bool(lang_arg)", runner_src)
 
@@ -239,14 +219,17 @@ class TestS1BPerfFallbackAndExtremes(unittest.TestCase):
                     self.assertEqual(self.engine.resolve_transcription_backend("Auto"), ("wcpp_cpu", "CPU"))
 
     def test_igpu_disables_async_align_pool_and_mid_inference_fallback_keeps_use_dtw(self):
+        from engine import asr_v2_runner
+        from pathlib import Path
+        runner_src = Path(asr_v2_runner.__file__).read_text(encoding="utf-8")
         # Integrated Vulkan GPU (is_dedicated_gpu=False) must NOT create ThreadPoolExecutor
-        igpu_script = asr_v2.build_asr_v2_runner_script(
+        igpu_cfg = asr_v2_runner.build_runner_config(
             backend="wcpp_vulkan",
-            safe_audio_path="/tmp/in.wav",
-            safe_json_path="/tmp/out.json",
-            safe_models_dir="/tmp/models",
-            safe_libs_dir="/tmp/libs",
-            safe_bin_dir="/tmp/bin",
+            audio_path="/tmp/in.wav",
+            json_path="/tmp/out.json",
+            models_dir="/tmp/models",
+            libs_dir="/tmp/libs",
+            bin_dir="/tmp/bin",
             src_dir="/tmp/src",
             install_dir="/tmp/inst",
             model_size="large-v3",
@@ -259,24 +242,21 @@ class TestS1BPerfFallbackAndExtremes(unittest.TestCase):
             model_cpu_threads=4,
             worker_cnt=1,
             is_mac=False,
-            cuda_preinit_code="",
-            av_compat_code="",
-            hf_win_snippet="",
             is_dedicated_gpu=False,
         )
-        self.assertIn("use_async_align = False", igpu_script)
+        self.assertFalse(igpu_cfg["use_async_align"])
         # Mid-inference Vulkan -> CPU fallback must forward use_dtw=use_dtw_flag
-        self.assertIn("use_dtw=use_dtw_flag", igpu_script)
-        self.assertNotIn("use_dtw=False", igpu_script)
+        self.assertIn("use_dtw=use_dtw_flag", runner_src)
+        self.assertNotIn("use_dtw=False", runner_src)
 
         # Dedicated GPU enables async ONNX pool
-        dgpu_script = asr_v2.build_asr_v2_runner_script(
+        dgpu_cfg = asr_v2_runner.build_runner_config(
             backend="wcpp_vulkan",
-            safe_audio_path="/tmp/in.wav",
-            safe_json_path="/tmp/out.json",
-            safe_models_dir="/tmp/models",
-            safe_libs_dir="/tmp/libs",
-            safe_bin_dir="/tmp/bin",
+            audio_path="/tmp/in.wav",
+            json_path="/tmp/out.json",
+            models_dir="/tmp/models",
+            libs_dir="/tmp/libs",
+            bin_dir="/tmp/bin",
             src_dir="/tmp/src",
             install_dir="/tmp/inst",
             model_size="large-v3",
@@ -289,12 +269,9 @@ class TestS1BPerfFallbackAndExtremes(unittest.TestCase):
             model_cpu_threads=4,
             worker_cnt=1,
             is_mac=False,
-            cuda_preinit_code="",
-            av_compat_code="",
-            hf_win_snippet="",
             is_dedicated_gpu=True,
         )
-        self.assertIn("use_async_align = True", dgpu_script)
+        self.assertTrue(dgpu_cfg["use_async_align"])
 
     def test_runner_retry_wcpp_vulkan_and_mlx_to_cpu_fallback(self):
         # S2B: prefers cpu_fw when faster-whisper is installed; falls back to wcpp_cpu when missing

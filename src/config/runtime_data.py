@@ -600,16 +600,18 @@ class SessionTempManager:
         return False
 
     def _is_transient_helper_for_current_pid(self, filename: str) -> bool:
-        """Identifies one-shot helper scripts and concat lists that can be deleted immediately on session close."""
+        """Identifies one-shot helper scripts, JSON runner configs, and concat lists removable on session close."""
         if filename == "fw_downloader.py":
             return True
-        if filename.startswith("bw_runner_") and filename.endswith(".py"):
+        if filename.startswith(("bw_runner_", "fw_runner_")) and filename.endswith(".py"):
             return True
         if filename.startswith("bw_drt_probe_") and filename.endswith(".drt"):
             return True
         pid_tag = f"_{self.pid}_"
         if pid_tag in filename and (
-            filename.startswith("concat_audio_")
+            filename.startswith("bw_dl_cfg_")
+            or filename.startswith("bw_asr_cfg_")
+            or filename.startswith("concat_audio_")
             or filename.startswith("concat_proxy_")
             or filename.startswith("tmp_part_")
             or filename.startswith("tmp_proxy_part_")

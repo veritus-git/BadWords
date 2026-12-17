@@ -470,6 +470,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         self._title_bar.transcriptCopyRequested.connect(self._on_copy_transcript_clipboard)
         self._root_layout.addWidget(self._title_bar)
         self.top_island = TopStatusIsland(parent_frame=self._root_frame, main_window=self)
+        self.top_island.cancel_requested.connect(self._on_cancel_analysis)
 
         # On macOS: hide custom CSD title bar - native title bar handles close/min/max/fullscreen.
         if _is_mac_root:
@@ -2605,6 +2606,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 self.lbl_processing_status.setText(import_txt)
             if hasattr(self, 'lbl_first_run_hint'):
                 self.lbl_first_run_hint.hide()
+            if hasattr(self, 'btn_cancel_analysis'):
+                self.btn_cancel_analysis.hide()
             if hasattr(self, 'bar_processing'):
                 self.bar_processing.set_value(-1)
             if hasattr(self, 'go_to_page'):
@@ -3671,6 +3674,9 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             self.bar_processing.set_value(-1)
         if hasattr(self, 'lbl_processing_status'):
             self.lbl_processing_status.setText(self.txt("txt_initializing_fast_silence"))
+        if hasattr(self, 'btn_cancel_analysis'):
+            self.btn_cancel_analysis.setText(self.txt("btn_cancel", "Cancel"))
+            self.btn_cancel_analysis.show()
         self.repaint()
 
         def _launch_fast_silence_async():
@@ -4045,6 +4051,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             self._refresh_cut_preview()
 
     def _save_auto_cut_prefs(self):
+        if getattr(self, '_is_live_transcribing', False):
+            self._user_modified_auto_cut_during_stream = True
         prefs = self.engine.load_preferences() or {}
         auto_cut = list(prefs.get('auto_cut_colors', []))
         if hasattr(self, 'color_cut_buttons'):
@@ -4625,6 +4633,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         self._panel_right.hide()
         self.go_to_page(1)
         self.lbl_processing_status.setText(self.txt("txt_initializing_assembly"))
+        if hasattr(self, 'btn_cancel_analysis'):
+            self.btn_cancel_analysis.hide()
         self.bar_processing.set_value(-1)   # infinite sweep animation
         QApplication.processEvents()
 
@@ -5111,6 +5121,9 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             self.bar_processing.set_value(-1)
         if hasattr(self, 'lbl_processing_status'):
             self.lbl_processing_status.setText(self.txt("status_whisper_init", "Initializing transcription..."))
+        if hasattr(self, 'btn_cancel_analysis'):
+            self.btn_cancel_analysis.setText(self.txt("btn_cancel", "Cancel"))
+            self.btn_cancel_analysis.show()
 
         # ── First-run hint: fast filesystem-only check (ZERO subprocess / CUDA probe on GUI thread!) ──
         _prefs_hint = self.engine.load_preferences() or {}
@@ -5824,24 +5837,89 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         if hasattr(self, 'text_script'):
             self.text_script.setReadOnly(locked)
 
+    def _stop_processing_hints(self):
+        """Stops Page 1 rotating hint timers and animations cleanly."""
+        if hasattr(self, '_hint_timer') and self._hint_timer is not None:
+            try:
+                self._hint_timer.stop()
+            except Exception:
+                pass
+            self._hint_timer = None
+        for _aref in ('_hint_anim_out', '_hint_anim_in'):
+            _a = getattr(self, _aref, None)
+            if _a is not None:
+                try:
+                    _a.stop()
+                except Exception:
+                    pass
+            setattr(self, _aref, None)
+        if hasattr(self, 'lbl_first_run_hint'):
+            self.lbl_first_run_hint.hide()
+            if hasattr(self, '_hint_opacity'):
+                self._hint_opacity.setOpacity(0.0)
+
+    def _on_cancel_analysis(self):
+        """
+        Point 7 (Decision 1A): Cleanly cancels active model download, audio extraction,
+        or live transcription from Page 1 Cancel button or TopStatusIsland stop icon
+        and returns cleanly to the Welcome screen.
+        """
+        if getattr(self, '_is_closing', False):
+            return
+        self._stop_processing_hints()
+
+        # INVARIANT (#033): Cancel AnalysisWorker BEFORE cancelling engine subprocesses
+        # so the worker thread never observes EOF before seeing _is_cancelled == True.
+        aw = getattr(self, '_analysis_worker', None)
+        if aw is not None:
+            self._retire_background_worker(aw)
+            self._analysis_worker = None
+        if hasattr(self, 'engine') and self.engine is not None:
+            cancel_eng = getattr(self.engine, 'request_cancel_analysis', None)
+            if callable(cancel_eng):
+                try:
+                    cancel_eng()
+                except Exception:
+                    pass
+
+        self._set_live_transcription_lock(False)
+        self._user_modified_auto_cut_during_stream = False
+
+        if hasattr(self, 'top_island') and self.top_island is not None:
+            self.top_island.slide_out()
+
+        wf_tl = getattr(self, 'waveform_timeline', None) or getattr(getattr(self, 'audio_preview', None), 'waveform_timeline', None)
+        slider = getattr(self, 'slider_seek', None) or getattr(getattr(self, 'audio_preview', None), 'slider_seek', None)
+        if wf_tl:
+            wf_tl.set_transcription_progress(None)
+        if slider:
+            slider.set_transcription_progress(None)
+
+        if hasattr(self, 'text_canvas') and self.text_canvas is not None:
+            try:
+                self.text_canvas.load_data([])
+            except Exception:
+                pass
+
+        self._reset_session_media_state(clear_clips_info=True, clear_bws_extras=True, clear_undo=True)
+        if hasattr(self, '_title_bar') and self._title_bar is not None and hasattr(self._title_bar, 'deactivate_transcription_mode'):
+            try:
+                self._title_bar.deactivate_transcription_mode()
+            except Exception:
+                pass
+
+        self.go_to_page(0)
+        if hasattr(self, '_pre_analysis_panels_state'):
+            l_vis, r_vis = self._pre_analysis_panels_state
+            if hasattr(self, '_panel_left') and l_vis:
+                self._panel_left.show()
+            if hasattr(self, '_panel_right') and r_vis:
+                self._panel_right.show()
+
     def _prepare_editor_for_live_transcription(self, pct=0):
         # Switch to Page 2 (Editor View) immediately when initialization completes!
         if self._stack.currentIndex() != 2:
-            # Stop hint rotation on Page 1
-            if hasattr(self, '_hint_timer') and self._hint_timer is not None:
-                try: self._hint_timer.stop()
-                except Exception: pass
-                self._hint_timer = None
-            for _aref in ('_hint_anim_out', '_hint_anim_in'):
-                _a = getattr(self, _aref, None)
-                if _a is not None:
-                    try: _a.stop()
-                    except Exception: pass
-                setattr(self, _aref, None)
-            if hasattr(self, 'lbl_first_run_hint'):
-                self.lbl_first_run_hint.hide()
-                if hasattr(self, '_hint_opacity'):
-                    self._hint_opacity.setOpacity(0.0)
+            self._stop_processing_hints()
 
             # Switch stack to index 2 (Editor page)
             self.go_to_page(2)
@@ -5856,18 +5934,31 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             if not (hasattr(self, '_panel_right') and self._panel_right.isVisible()):
                 self._toggle_activity("main_panel")
 
-            # Activate transcription mode on title bar
-            selected_tl = getattr(self, 'combo_tl_0', None)
-            selected_tl_name = selected_tl.text() if selected_tl else ""
-            selected_tracks_combo = getattr(self, 'combo_tr_0', None)
-            if not selected_tracks_combo:
-                tracks_str = self.txt("txt_all")
+            # Apply default Red auto-cut once at stream start; respect any user change during stream
+            self._user_modified_auto_cut_during_stream = False
+            default_auto_cut = list(getattr(config, 'DEFAULT_SETTINGS', {}).get('auto_cut_colors', ['Violet']))
+            self._apply_project_auto_cut_colors(default_auto_cut, refresh_preview=False)
+
+            # Activate transcription mode on title bar (File Mode vs DaVinci Resolve)
+            is_file_source = getattr(self, 'current_source_type', 'resolve') == 'file'
+            if is_file_source:
+                file_paths = getattr(self.drop_zone_0, 'get_files', lambda: [])() if hasattr(self, 'drop_zone_0') else []
+                selected_tl_name = os.path.basename(file_paths[0]) if file_paths else "File"
+                if len(file_paths) > 1:
+                    selected_tl_name = f"{selected_tl_name} (+{len(file_paths) - 1})"
+                tracks_str = self.txt("lbl_file_mode_source", "File Mode")
             else:
-                tracks = list(selected_tracks_combo.selected_items)
-                if not tracks or (len(tracks) == len(selected_tracks_combo.options_list)):
+                selected_tl = getattr(self, 'combo_tl_0', None)
+                selected_tl_name = selected_tl.text() if selected_tl else ""
+                selected_tracks_combo = getattr(self, 'combo_tr_0', None)
+                if not selected_tracks_combo:
                     tracks_str = self.txt("txt_all")
                 else:
-                    tracks_str = ", ".join(sorted(tracks))
+                    tracks = list(selected_tracks_combo.selected_items)
+                    if not tracks or (len(tracks) == len(selected_tracks_combo.options_list)):
+                        tracks_str = self.txt("txt_all")
+                    else:
+                        tracks_str = ", ".join(sorted(tracks))
             self._title_bar.activate_transcription_mode()
             self._title_bar.set_source_info(selected_tl_name, tracks_str)
 
@@ -5893,11 +5984,26 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
             # Launch Top Dynamic Island with initial status
             if hasattr(self, 'top_island'):
-                self.top_island.show_progress(self.txt("status_transcribing", "Transkrybowanie..."), percent=pct)
+                self.top_island.show_progress(self.txt("status_transcribing", "Transcribing..."), percent=pct)
 
     def _on_analysis_chunk_ready(self, chunk_info):
         if getattr(self, '_is_closing', False):
             return
+        if isinstance(chunk_info, dict) and chunk_info.get("reset_stream"):
+            # GPU -> CPU runtime retry restarted from chunk 0: reset live canvas & progress cleanly
+            if hasattr(self, 'text_canvas') and getattr(self.text_canvas, '_is_streaming', False):
+                self.text_canvas.prepare_for_streaming()
+            wf_tl = getattr(self, 'waveform_timeline', None) or getattr(getattr(self, 'audio_preview', None), 'waveform_timeline', None)
+            slider = getattr(self, 'slider_seek', None) or getattr(getattr(self, 'audio_preview', None), 'slider_seek', None)
+            if wf_tl:
+                wf_tl.set_words_data([], streaming_mode=True)
+                wf_tl.set_transcription_progress(0.0)
+            if slider:
+                slider.set_transcription_progress(0.0)
+            if hasattr(self, 'top_island'):
+                self.top_island.update_percent(-1)
+            return
+
         pct = chunk_info.get("percent", -1)
         words = chunk_info.get("words", [])
         chunk_audio = chunk_info.get("audio_path")
@@ -5917,7 +6023,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         if hasattr(self, 'text_canvas') and words:
             self.text_canvas.load_streamed_words(words)
 
-        # Update waveform timeline live as chunks arrive (cuts, silences & word boundaries appear immediately!)
+        # Update waveform timeline live as chunks arrive (skip redundant full peak pixmap rebuilds)
         wf_tl = getattr(self, 'waveform_timeline', None)
         if not wf_tl and hasattr(self, 'audio_preview') and hasattr(self.audio_preview, 'waveform_timeline'):
             wf_tl = self.audio_preview.waveform_timeline
@@ -5932,7 +6038,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 else words
             )
             if live_words:
-                wf_tl.set_words_data(live_words)
+                wf_tl.set_words_data(live_words, streaming_mode=True)
 
             end_s = float(chunk_info.get("end", 0.0))
             dur = getattr(wf_tl, '_duration', 0.0)
@@ -6034,11 +6140,28 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 self._hint_opacity.setOpacity(0.0)
 
         if not words_data:
+            self._set_live_transcription_lock(False)
+            wf_tl = getattr(self, 'waveform_timeline', None) or getattr(getattr(self, 'audio_preview', None), 'waveform_timeline', None)
+            slider = getattr(self, 'slider_seek', None) or getattr(getattr(self, 'audio_preview', None), 'slider_seek', None)
+            if wf_tl:
+                wf_tl.set_transcription_progress(None)
+            if slider:
+                slider.set_transcription_progress(None)
             if hasattr(self, 'top_island'):
-                self.top_island.set_error(self.txt("msg_analysis_failed"))
+                self.top_island.slide_out()
             if hasattr(self, 'btn_assemble'):
                 self.btn_assemble.set_assemble_enabled(True)
-            dlg = CustomMsgBox(self, self.txt("msg_analysis_failed"), self.txt("msg_the_transcription_process"), self.txt("btn_ok"))
+            # Point 7 (Decision 3A): Clear localized "No speech detected" dialog instead of
+            # contradictory "Analysis failed / Transcription process has finished".
+            dlg = CustomMsgBox(
+                self,
+                self.txt("msg_no_speech_detected_title", "No speech detected"),
+                self.txt(
+                    "msg_no_speech_detected_desc",
+                    "No spoken words were detected in this audio. Check that the selected audio track contains speech and is not muted, or use Fast Silence mode to cut pauses only.",
+                ),
+                self.txt("btn_ok", "OK"),
+            )
             dlg.exec()
             # Reset UI to Page 0 and restore previous panel state
             self.go_to_page(0)
@@ -6080,7 +6203,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             selected_tl_name = os.path.basename(file_paths[0]) if file_paths else "File"
             if len(file_paths) > 1:
                 selected_tl_name = f"{selected_tl_name} (+{len(file_paths)-1})"
-            tracks_str = "File Mode"
+            tracks_str = self.txt("lbl_file_mode_source", "File Mode")
         else:
             selected_tl = getattr(self, 'combo_tl_0', None)
             selected_tl_name = selected_tl.text() if selected_tl else ""
@@ -6171,9 +6294,12 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             from osdoc import log_error as _log_error
             _log_error(f"Could not persist transcription_source: {_e}")
 
-        # Decision 3A: New analysis / Fast Silence projects default to Red (Violet) Remove ON.
-        default_auto_cut = list(getattr(config, 'DEFAULT_SETTINGS', {}).get('auto_cut_colors', ['Violet']))
-        self._apply_project_auto_cut_colors(default_auto_cut, refresh_preview=False)
+        # Decision 3A (E3): New analysis / Fast Silence projects default to Red (Violet) Remove ON,
+        # while preserving any explicit auto-cut checkbox change made during live streaming.
+        if not getattr(self, '_user_modified_auto_cut_during_stream', False):
+            default_auto_cut = list(getattr(config, 'DEFAULT_SETTINGS', {}).get('auto_cut_colors', ['Violet']))
+            self._apply_project_auto_cut_colors(default_auto_cut, refresh_preview=False)
+        self._user_modified_auto_cut_during_stream = False
 
         self._populate_editor(words_data, segments_data)
         if not (words_data and isinstance(words_data[0], dict) and words_data[0].get("meta_audio_path")):
@@ -7158,7 +7284,18 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                     except Exception:
                         pass
 
-            # Cancel any active engine subprocesses and Resolve Bridge polls first
+            # INVARIANT (#033): Mark AnalysisWorker cancelled/interrupted BEFORE terminating
+            # engine subprocesses so AnalysisWorker never races on EOF and fires a false crash report.
+            _aw_close = getattr(self, '_analysis_worker', None)
+            if _aw_close is not None:
+                try:
+                    if hasattr(_aw_close, 'cancel'):
+                        _aw_close.cancel()
+                    _aw_close.requestInterruption()
+                except Exception:
+                    pass
+
+            # Cancel any active engine subprocesses and Resolve Bridge polls next
             if hasattr(self, 'engine') and self.engine is not None:
                 _cancel_eng = getattr(self.engine, 'request_cancel_analysis', None)
                 if callable(_cancel_eng):

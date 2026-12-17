@@ -35,6 +35,7 @@ description: Architecture zones, environment isolation, cemented index, coding r
 11. ASR v2 & word edits
 12. FFmpeg & silence P10/P85
 13. AI hardware & CPU fallback
+14. Model downloads & ASR runner
 
 ## 4. Coding & Verification Rules
 1. **No Monoliths**: Keep subpackages focused; do not bloat `main_window.py`.

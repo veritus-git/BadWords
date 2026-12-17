@@ -32,7 +32,12 @@ from osdoc import log_info, log_warn, log_error
 from config.runtime_data import discover_sibling_installed_dir
 from .preferences import PreferencesMixin
 from .audio_extraction import AudioExtractionMixin
-from .transcription import TranscriptionMixin, ModelDownloadError, LowMemoryError
+from .transcription import (
+    TranscriptionMixin,
+    ModelDownloadError,
+    LowMemoryError,
+    TranscriptionRuntimeError,
+)
 
 class PipelineUserError(RuntimeError):
     """Environmental or user-side pipeline failure (not a code crash)."""
@@ -1581,13 +1586,19 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     err_detail = str(getattr(self, "last_download_error", "") or "").strip()
                     err_kind = getattr(self, "last_download_error_kind", None) or "network"
                     log_error(f"Model download/verification failed (kind={err_kind}): {err_detail}")
-                    msg = self.txt("msg_model_download_failed", model=model, path=self.models_dir)
-                    if err_kind == "technical" and err_detail:
-                        msg = f"{msg}\n\n{err_detail}"
+                    if err_kind == "disk_space":
+                        msg = self.txt("msg_model_download_disk_space", model=model, path=self.models_dir)
+                    elif err_kind == "permission":
+                        msg = self.txt("msg_model_download_permission", model=model, path=self.models_dir)
+                    else:
+                        msg = self.txt("msg_model_download_failed", model=model, path=self.models_dir)
+                        if err_kind == "technical" and err_detail:
+                            msg = f"{msg}\n\n{err_detail}"
                     raise ModelDownloadError(
                         msg,
                         technical=(err_kind == "technical"),
                         detail=err_detail,
+                        kind=err_kind,
                     )
 
             if self._is_analysis_cancelled():
@@ -1596,28 +1607,31 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             from engine.asr_v2 import (
                 ensure_silero_vad_onnx,
                 is_aligner_cached,
-                ensure_onnx_aligner_model,
                 normalize_language_code,
             )
-            ensure_silero_vad_onnx(self.models_dir, download_if_missing=True)
+            ensure_silero_vad_onnx(
+                self.models_dir,
+                download_if_missing=True,
+                timeout_s=10.0,
+                is_cancelled_cb=self._is_analysis_cancelled,
+            )
+            if self._is_analysis_cancelled():
+                return None, None
             if lang and str(lang).lower() not in ("auto", "none", ""):
                 if not is_aligner_cached(lang, self.models_dir):
                     _align_label = self.txt("status_downloading_aligner")
                     update_status(_align_label)
                     update_progress(-1)
-
-                    def _on_align_progress(pct):
-                        val = max(0, min(100, int(pct)))
-                        update_progress(val)
-                        update_status(f"{_align_label} ({val}%)")
-
-                    al_dir = ensure_onnx_aligner_model(
+                    al_ok = self.download_onnx_aligner_interactive(
                         lang,
-                        self.models_dir,
-                        status_callback=lambda _repo: update_status(_align_label),
-                        progress_callback=_on_align_progress,
+                        progress_callback=update_progress,
+                        status_callback=update_status,
+                        status_text=_align_label,
+                        timeout_s=12.0,
                     )
-                    if not al_dir:
+                    if self._is_analysis_cancelled():
+                        return None, None
+                    if not al_ok or not is_aligner_cached(lang, self.models_dir):
                         log_warn(f"[ASRv2] ONNX aligner unavailable for lang={lang!r}; continuing with +133 ms Whisper fallback.")
             
             update_status(self.txt("status_whisper_init"))
@@ -1688,6 +1702,13 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 nonlocal pending_raw_tail, expected_stream_idx
                 if not callback_chunk:
                     return
+                if isinstance(chunk_data, dict) and chunk_data.get("reset_stream"):
+                    accumulated_chunks.clear()
+                    committed_words.clear()
+                    pending_raw_tail = []
+                    expected_stream_idx = 0
+                    callback_chunk({"reset_stream": True})
+                    return
                 c_idx = chunk_data.get("idx", 0)
                 tot = chunk_data.get("total", -1)
                 pct = chunk_data.get("percent", -1)
@@ -1748,12 +1769,23 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 backend_override=asr_backend,
                 hotwords_str=hotwords_str_native,
                 status_callback=update_status,
+                download_progress_callback=update_progress,
             )
             
             if self._is_analysis_cancelled():
                 return None, None
             if not json_path:
-                log_error("Whisper failed.")
+                last_tx_err = str(getattr(self, "last_transcription_error", "") or "").strip()
+                log_error(f"Whisper failed.{(' Detail: ' + last_tx_err) if last_tx_err else ''}")
+                if not getattr(self, "last_pipeline_error", None):
+                    if last_tx_err:
+                        err_msg = self.txt("msg_transcription_failed_detail", detail=last_tx_err)
+                    else:
+                        err_msg = self.txt("msg_analysis_failed")
+                    self.last_pipeline_error = (
+                        TranscriptionRuntimeError(err_msg, detail=last_tx_err, technical=True),
+                        "",
+                    )
                 return None, None
 
             # silence_ranges already computed above - reused here for data structure

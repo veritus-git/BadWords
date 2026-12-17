@@ -35,6 +35,15 @@ def is_technical_analysis_error(exc: Exception, msg: str = "") -> bool:
     non_bug_markers = (
         "no space left",
         "errno 28",
+        "winerror 112",
+        "not enough space on the disk",
+        "access is denied",
+        "winerror 5",
+        "winerror 32",
+        "permissionerror",
+        "errno 13",
+        "read-only file system",
+        "operation not permitted",
         "no such file",
         "does not exist",
         "not found",
@@ -106,8 +115,25 @@ class AnalysisWorker(QThread):
             except Exception:
                 pass
 
-    def run(self):
+    def _is_cancelled_anywhere(self) -> bool:
+        """
+        # INVARIANT (#033): Treat cancellation on EITHER the QThread worker OR the
+        AudioEngine as an intentional user abort so closeEvent / Cancel races can never
+        raise 'Analysis pipeline failed to produce results.' or emit bogus crash reports.
+        """
         if self._is_cancelled or self.isInterruptionRequested():
+            return True
+        eng_check = getattr(self.engine, "_is_analysis_cancelled", None)
+        if callable(eng_check):
+            try:
+                if eng_check() is True:
+                    return True
+            except Exception:
+                pass
+        return False
+
+    def run(self):
+        if self._is_cancelled_anywhere():
             return
         captured_tb = ""
         try:
@@ -139,15 +165,15 @@ class AnalysisWorker(QThread):
                         pass
 
             def _emit_status(msg):
-                if not self._is_cancelled and not self.isInterruptionRequested():
+                if not self._is_cancelled_anywhere():
                     self.status.emit(msg)
 
             def _emit_progress(val):
-                if not self._is_cancelled and not self.isInterruptionRequested():
+                if not self._is_cancelled_anywhere():
                     self.progress.emit(val)
 
             def _emit_chunk(data):
-                if not self._is_cancelled and not self.isInterruptionRequested():
+                if not self._is_cancelled_anywhere():
                     self.chunk_ready.emit(data)
 
             kwargs = {
@@ -161,17 +187,32 @@ class AnalysisWorker(QThread):
                 self.settings,
                 **kwargs
             )
-            if self._is_cancelled or self.isInterruptionRequested():
+            if self._is_cancelled_anywhere():
                 return
             if words_data is None and segments_data is None:
                 pipe_err = getattr(self.engine, "last_pipeline_error", None)
                 if isinstance(pipe_err, tuple) and len(pipe_err) == 2 and isinstance(pipe_err[0], Exception):
                     captured_tb = str(pipe_err[1] or "")
                     raise pipe_err[0]
+                last_tx = str(getattr(self.engine, "last_transcription_error", "") or "").strip()
+                txt_fn = getattr(self.engine, "txt", None)
+                if last_tx and callable(txt_fn):
+                    try:
+                        msg = txt_fn("msg_transcription_failed_detail", detail=last_tx)
+                    except Exception:
+                        msg = f"Transcription failed.\n\n{last_tx}"
+                    raise RuntimeError(msg)
+                if callable(txt_fn):
+                    try:
+                        raise RuntimeError(txt_fn("msg_analysis_failed"))
+                    except RuntimeError:
+                        raise
+                    except Exception:
+                        pass
                 raise RuntimeError("Analysis pipeline failed to produce results.")
             self.finished_ok.emit(words_data, segments_data)
         except Exception as e:
-            if self._is_cancelled or self.isInterruptionRequested():
+            if self._is_cancelled_anywhere():
                 return
             from osdoc import log_error
             tb_text = captured_tb or traceback.format_exc()

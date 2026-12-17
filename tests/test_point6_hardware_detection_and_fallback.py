@@ -201,14 +201,19 @@ class TestPoint6HardwareDetectionAndFallback(unittest.TestCase):
             with patch("subprocess.run", side_effect=AssertionError("Must NOT run ctranslate2 probe on MLX")):
                 self.assertTrue(self.engine.verify_hardware_compute("Auto", "float16"))
 
-        # Generated mlx_cpu runner script compiles cleanly and switches MLX to CPU device
-        mlx_cpu_script = asr_v2.build_asr_v2_runner_script(
+        # Permanent asr_v2_runner module compiles cleanly and switches MLX to CPU device for mlx_cpu
+        from engine import asr_v2_runner
+        from pathlib import Path
+        runner_src = Path(asr_v2_runner.__file__).read_text(encoding="utf-8")
+        ast.parse(runner_src)
+        self.assertIn("mx.set_default_device(mx.cpu)", runner_src)
+        mlx_cpu_cfg = asr_v2_runner.build_runner_config(
             backend="mlx_cpu",
-            safe_audio_path="/tmp/in.wav",
-            safe_json_path="/tmp/out.json",
-            safe_models_dir="/tmp/models",
-            safe_libs_dir="/tmp/libs",
-            safe_bin_dir="/tmp/bin",
+            audio_path="/tmp/in.wav",
+            json_path="/tmp/out.json",
+            models_dir="/tmp/models",
+            libs_dir="/tmp/libs",
+            bin_dir="/tmp/bin",
             src_dir="/tmp/src",
             install_dir="/tmp/inst",
             model_size="large-v3",
@@ -221,14 +226,11 @@ class TestPoint6HardwareDetectionAndFallback(unittest.TestCase):
             model_cpu_threads=4,
             worker_cnt=1,
             is_mac=True,
-            cuda_preinit_code="",
-            av_compat_code="",
-            hf_win_snippet="",
             mlx_repo="mlx-community/whisper-large-v3-mlx",
         )
-        ast.parse(mlx_cpu_script)
-        self.assertIn("mx.set_default_device(mx.cpu)", mlx_cpu_script)
-        self.assertIn("is_gpu_mode = False", mlx_cpu_script)
+        self.assertEqual(mlx_cpu_cfg["backend"], "mlx_cpu")
+        self.assertFalse(mlx_cpu_cfg["is_gpu_mode"])
+        self.assertFalse(mlx_cpu_cfg["use_async_align"])
 
         # Runtime MLX GPU crash falls back to mlx_cpu when faster_whisper and whisper-server are absent
         calls = []

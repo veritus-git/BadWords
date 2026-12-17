@@ -491,6 +491,10 @@ class TestE2TimelineGapsAndCrashes(unittest.TestCase):
 
         # 2. Whisper base MLX (e.g., 60 MB total < 148 MB) must reach 99% -> 100%, never stuck at 40%
         from engine.transcription import TranscriptionMixin
+        from engine.hf_progress import make_silent_tqdm_class
+        from engine.model_downloader import get_expected_model_bytes
+        import json as _json
+
         with tempfile.TemporaryDirectory() as tmp:
             fake_engine = object.__new__(TranscriptionMixin)
             fake_engine.models_dir = tmp
@@ -505,21 +509,21 @@ class TestE2TimelineGapsAndCrashes(unittest.TestCase):
             fake_engine._is_analysis_cancelled = lambda: False
             fake_engine.txt = lambda k, **kw: k
 
-            captured_script = {}
+            captured_cfg = {}
 
             class _FakeProc:
-                def __init__(self, script_path):
+                def __init__(self, cmd):
                     import io
-                    captured_script["path"] = script_path
-                    with open(script_path, "r", encoding="utf-8") as f:
-                        captured_script["code"] = f.read()
+                    captured_cfg["module"] = cmd[2]
+                    with open(cmd[3], "r", encoding="utf-8") as f:
+                        captured_cfg["cfg"] = _json.load(f)
                     self.stdout = io.StringIO("DL_PROGRESS: 50\nDL_PROGRESS: 99\nDL_PROGRESS: 100\n")
                     self.returncode = 0
 
                 def wait(self):
                     return 0
 
-            with patch("subprocess.Popen", side_effect=lambda cmd, **_kw: _FakeProc(cmd[1])):
+            with patch("subprocess.Popen", side_effect=lambda cmd, **_kw: _FakeProc(cmd)):
                 pct_seen = []
                 ok = fake_engine.download_whisper_model_interactive(
                     "base",
@@ -529,18 +533,24 @@ class TestE2TimelineGapsAndCrashes(unittest.TestCase):
                 )
             self.assertTrue(ok)
             self.assertEqual(pct_seen[-1], 100)
+            self.assertTrue(captured_cfg["module"].endswith("model_downloader.py"))
+            self.assertEqual(captured_cfg["cfg"]["expected_bytes"], get_expected_model_bytes("base", backend="mlx", use_mlx=True))
 
-            # Execute _BwSilentTqdm directly from generated script with 60 MB total
-            ns = {}
-            code_until_watcher = captured_script["code"].split("_watcher_t = ")[0]
-            exec(compile(code_until_watcher, "<dl_script>", "exec"), ns)
+            # Verify shared SilentTqdm with 60 MB total reaches 99% (never stuck at 40%)
             printed = []
-            ns["_emit_dl_pct"] = lambda p: (
-                printed.append(p)
-                if p > ns["_dl_state"]["last_pct"] and not ns["_dl_state"].__setitem__("last_pct", p)
-                else None
+            dl_state = {"last_pct": -1, "tqdm_active": False}
+            def _emit(p):
+                if p > dl_state["last_pct"]:
+                    dl_state["last_pct"] = p
+                    printed.append(p)
+            tqdm_cls = make_silent_tqdm_class(
+                dl_state,
+                _emit,
+                expected_bytes=float(captured_cfg["cfg"]["expected_bytes"]),
+                main_threshold=10_000_000.0,
+                min_byte_total=1024 * 1024.0,
             )
-            bar = ns["_BwSilentTqdm"](total=60_000_000, unit="B")
+            bar = tqdm_cls(total=60_000_000, unit="B")
             bar.update(30_000_000)
             bar.update(30_000_000)
             self.assertIn(99, printed, f"Whisper base must reach 99% instead of sticking at 40%: {printed}")

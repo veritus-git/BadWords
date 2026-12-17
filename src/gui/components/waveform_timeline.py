@@ -584,10 +584,17 @@ class WaveformTimelineWidget(QWidget):
         self._worker.error.connect(self._on_peaks_error)
         self._worker.start()
 
-    def set_words_data(self, words_data: Optional[List[Dict[str, Any]]]) -> None:
+    def set_words_data(
+        self,
+        words_data: Optional[List[Dict[str, Any]]],
+        *,
+        streaming_mode: bool = False,
+    ) -> None:
         """
         Passes transcript words to calculate visual cut ranges (Solid vs Hatched)
         and refreshes cached alignment offset so paintEvent never reads disk.
+        When `streaming_mode=True` and waveform peaks are already cached, skips full
+        waveform-peak pixmap rebuilds so 300-600 streaming chunks stay lightweight.
         """
         if words_data is not self._words_data:
             self.clear_pending_locks()
@@ -623,7 +630,8 @@ class WaveformTimelineWidget(QWidget):
             except Exception:
                 self._cached_default_offset = 0.0
         self._recalculate_cut_ranges()
-        self._needs_pixmap_rebuild = True
+        if not (streaming_mode and self._peaks is not None and self._wf_unit_pixmap is not None):
+            self._needs_pixmap_rebuild = True
         self.update()
 
     def set_show_word_bounds(self, enabled: bool) -> None:

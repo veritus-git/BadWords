@@ -40,7 +40,6 @@ from engine.asr_v2 import (
     _refine_pause_border_edges_waveform,
     adaptive_vad_rms_threshold,
     apply_whisper_bias_compensation,
-    build_asr_v2_runner_script,
     compute_speech_rms_p85,
     dedup_phantom_echo_words,
     detect_hallucination_loop_spans,
@@ -52,6 +51,7 @@ from engine.asr_v2 import (
     sanitize_hallucinations_safe,
     Wav2Vec2OnnxAligner,
 )
+from engine.asr_v2_runner import build_runner_config
 from engine.wcpp_backend import parse_wcpp_verbose_words, WhisperCppServer
 
 
@@ -239,13 +239,22 @@ class TestAsrV2Pipeline(unittest.TestCase):
         self.assertNotIn("-dtw", cmd)
 
     def test_mlx_and_vulkan_runner_scripts_and_backend_routing(self):
-        mlx_script = build_asr_v2_runner_script(
+        from pathlib import Path
+        runner_src = Path(SRC_DIR, "engine", "asr_v2_runner.py").read_text(encoding="utf-8")
+        compile(runner_src, "asr_v2_runner.py", "exec")
+        self.assertIn("temperature=0.0", runner_src)
+        self.assertIn("logprob_threshold=-0.85", runner_src)
+        self.assertIn("combined_prompt", runner_src)
+        self.assertIn("use_gpu=False", runner_src)
+        self.assertIn("wcpp_cpu", runner_src)
+
+        mlx_cfg = build_runner_config(
             backend="mlx",
-            safe_audio_path="/tmp/in.wav",
-            safe_json_path="/tmp/out.json",
-            safe_models_dir="/tmp/models",
-            safe_libs_dir="/tmp/libs",
-            safe_bin_dir="/tmp/bin",
+            audio_path="/tmp/in.wav",
+            json_path="/tmp/out.json",
+            models_dir="/tmp/models",
+            libs_dir="/tmp/libs",
+            bin_dir="/tmp/bin",
             src_dir="/tmp/src",
             install_dir="/tmp/inst",
             model_size="large-v3",
@@ -258,23 +267,19 @@ class TestAsrV2Pipeline(unittest.TestCase):
             model_cpu_threads=4,
             worker_cnt=1,
             is_mac=True,
-            cuda_preinit_code="",
-            av_compat_code="",
-            hf_win_snippet="",
             mlx_repo="mlx-community/whisper-large-v3-mlx",
         )
-        compile(mlx_script, "mlx_runner.py", "exec")
-        self.assertIn("temperature=0.0", mlx_script)
-        self.assertIn("logprob_threshold=-0.85", mlx_script)
-        self.assertIn("combined_prompt", mlx_script)
+        self.assertEqual(mlx_cfg["backend"], "mlx")
+        self.assertTrue(mlx_cfg["is_gpu_mode"])
+        self.assertTrue(mlx_cfg["use_async_align"])
 
-        vk_script = build_asr_v2_runner_script(
+        vk_cfg = build_runner_config(
             backend="wcpp_vulkan",
-            safe_audio_path="/tmp/in.wav",
-            safe_json_path="/tmp/out.json",
-            safe_models_dir="/tmp/models",
-            safe_libs_dir="/tmp/libs",
-            safe_bin_dir="/tmp/bin",
+            audio_path="/tmp/in.wav",
+            json_path="/tmp/out.json",
+            models_dir="/tmp/models",
+            libs_dir="/tmp/libs",
+            bin_dir="/tmp/bin",
             src_dir="/tmp/src",
             install_dir="/tmp/inst",
             model_size="large-v3",
@@ -287,13 +292,9 @@ class TestAsrV2Pipeline(unittest.TestCase):
             model_cpu_threads=4,
             worker_cnt=1,
             is_mac=False,
-            cuda_preinit_code="",
-            av_compat_code="",
-            hf_win_snippet="",
         )
-        compile(vk_script, "vulkan_runner.py", "exec")
-        self.assertIn("use_gpu=False", vk_script)
-        self.assertIn("wcpp_cpu", vk_script)
+        self.assertEqual(vk_cfg["backend"], "wcpp_vulkan")
+        self.assertTrue(vk_cfg["is_gpu_mode"])
 
         # Routing checks
         with patch("engine.wcpp_backend.find_whisper_server_binary", return_value="/bin/whisper-server"):
@@ -349,10 +350,32 @@ class TestAsrV2Pipeline(unittest.TestCase):
 
     def test_generated_runner_scripts_have_no_undefined_symbols(self):
         import ast, builtins, symtable
-        from engine.asr_v2 import build_asr_v2_runner_script
+        from pathlib import Path
 
-        for bk in ("cuda_fw", "cpu_fw", "wcpp_vulkan", "wcpp_cpu", "mlx"):
-            code = build_asr_v2_runner_script(
+        runner_path = Path(SRC_DIR) / "engine" / "asr_v2_runner.py"
+        code = runner_path.read_text(encoding="utf-8")
+        ast.parse(code)
+        st = symtable.symtable(code, str(runner_path), "exec")
+        mod_syms = {
+            s.get_name()
+            for s in st.get_symbols()
+            if s.is_assigned() or s.is_imported() or s.is_namespace()
+        } | set(dir(builtins))
+        undefined = []
+
+        def _walk(tbl, scope="<module>"):
+            for sym in tbl.get_symbols():
+                if sym.is_referenced() and not (sym.is_local() or sym.is_parameter() or sym.is_imported() or sym.is_free()):
+                    if sym.get_name() not in mod_syms:
+                        undefined.append((scope, sym.get_name()))
+            for ch in tbl.get_children():
+                _walk(ch, ch.get_name())
+
+        _walk(st)
+        self.assertEqual(undefined, [], f"Undefined runner symbols in asr_v2_runner.py: {undefined}")
+
+        for bk in ("cuda_fw", "cpu_fw", "wcpp_vulkan", "wcpp_cpu", "mlx", "mlx_cpu"):
+            cfg = build_runner_config(
                 backend=bk,
                 model_size="large-v3",
                 fw_device="cuda" if bk == "cuda_fw" else "cpu",
@@ -360,41 +383,20 @@ class TestAsrV2Pipeline(unittest.TestCase):
                 lang="en",
                 initial_prompt_str="Umm, uh...",
                 hotwords_str="",
-                safe_audio_path="/tmp/test.wav",
-                safe_json_path="/tmp/test.json",
-                safe_models_dir="/tmp/models",
-                safe_bin_dir="/tmp/bin",
-                safe_libs_dir="/tmp/libs",
+                audio_path="/tmp/test.wav",
+                json_path="/tmp/test.json",
+                models_dir="/tmp/models",
+                bin_dir="/tmp/bin",
+                libs_dir="/tmp/libs",
                 src_dir="/tmp/src",
                 ffmpeg_cmd="ffmpeg",
                 optimal_cpu_threads=4,
                 model_cpu_threads=4,
                 worker_cnt=1,
-                is_mac=(bk == "mlx"),
-                cuda_preinit_code="",
-                av_compat_code="",
-                hf_win_snippet="",
+                is_mac=(bk in ("mlx", "mlx_cpu")),
                 install_dir="/tmp/BadWords",
             )
-            ast.parse(code)
-            st = symtable.symtable(code, "<runner>", "exec")
-            mod_syms = {
-                s.get_name()
-                for s in st.get_symbols()
-                if s.is_assigned() or s.is_imported() or s.is_namespace()
-            } | set(dir(builtins))
-            undefined = []
-
-            def _walk(tbl, scope="<module>"):
-                for sym in tbl.get_symbols():
-                    if sym.is_referenced() and not (sym.is_local() or sym.is_parameter() or sym.is_imported()):
-                        if sym.get_name() not in mod_syms:
-                            undefined.append((scope, sym.get_name()))
-                for ch in tbl.get_children():
-                    _walk(ch, ch.get_name())
-
-            _walk(st)
-            self.assertEqual(undefined, [], f"Undefined runner symbols in {bk}: {undefined}")
+            self.assertEqual(cfg["backend"], bk)
 
 
 if __name__ == "__main__":

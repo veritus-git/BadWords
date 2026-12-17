@@ -134,7 +134,7 @@ class TestPre421POPolish(unittest.TestCase):
             tm._terminate_subprocess = lambda _p: None
             tm.txt = lambda k, d="": d or k
 
-            captured_scripts = []
+            captured_cmds = []
 
             class _FakeProc:
                 returncode = 0
@@ -142,16 +142,24 @@ class TestPre421POPolish(unittest.TestCase):
                 def wait(self):
                     return 0
 
-            with patch("engine.transcription.subprocess.Popen", side_effect=lambda cmd, **_kw: (captured_scripts.append(Path(cmd[1]).read_text(encoding="utf-8")), _FakeProc())[1]):
+            with patch("engine.transcription.subprocess.Popen", side_effect=lambda cmd, **_kw: (captured_cmds.append(list(cmd)), _FakeProc())[1]):
                 self.assertTrue(tm.download_whisper_model_interactive("base", backend="cuda_fw"))
 
-            src = captured_scripts[0]
-            ns = {"time": time, "threading": threading}
-            block = src[src.index("_dl_state ="):src.index("def _byte_watcher_loop():")]
+            self.assertEqual(Path(captured_cmds[0][2]).name, "model_downloader.py")
+            from engine.hf_progress import make_silent_tqdm_class
             emitted = []
-            ns["_emitted"] = emitted
-            exec(block.replace('print(f"DL_PROGRESS: {p}", flush=True)', "_emitted.append(p)"), ns)
-            tqdm_cls = ns["_BwSilentTqdm"]
+            dl_state = {"last_pct": -1, "tqdm_active": False}
+            def _emit(p):
+                if p > dl_state["last_pct"]:
+                    dl_state["last_pct"] = p
+                    emitted.append(p)
+            tqdm_cls = make_silent_tqdm_class(
+                dl_state,
+                _emit,
+                expected_bytes=148_000_000.0,
+                main_threshold=10_000_000.0,
+                min_byte_total=1024 * 1024.0,
+            )
 
             # Simulate HF 2.6.0 snapshot_download creating BOTH bars with identical total = 148 MB
             tx_bar = tqdm_cls(desc="Downloading bytes", total=0, unit="B", bar_format="{desc}: {bar}| {n_fmt:>5}B{postfix:>12}")

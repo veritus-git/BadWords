@@ -13,7 +13,7 @@ Processing progress screen with status updates, liquid progress bar, and first-r
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QSizePolicy, QGraphicsOpacityEffect
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QGraphicsOpacityEffect
 )
 import config
 from gui.widgets.progress_bar import LiquidProgressBar
@@ -51,7 +51,43 @@ def build_processing_view(win) -> QWidget:
     bar_row.addStretch(1)
     layout.addLayout(bar_row)
 
-    layout.addSpacing(config.S(20))
+    layout.addSpacing(config.S(16))
+    win.btn_cancel_analysis = QPushButton(win.txt("btn_cancel", "Cancel"), page)
+    win.btn_cancel_analysis.setObjectName("btn_cancel_analysis")
+    win.btn_cancel_analysis.setCursor(Qt.PointingHandCursor)
+    win.btn_cancel_analysis.setFocusPolicy(Qt.NoFocus)
+    win.btn_cancel_analysis.setMinimumHeight(config.S(30))
+    win.btn_cancel_analysis.setStyleSheet(f"""
+        QPushButton#btn_cancel_analysis {{
+            background-color: #202020;
+            color: #b5b5b5;
+            border: 1px solid #353535;
+            border-radius: {config.S(6)}px;
+            padding: {config.S(5)}px {config.S(18)}px;
+            font-size: {config.FS_PX(11)}px;
+            font-family: '{config.UI_FONT_NAME}';
+        }}
+        QPushButton#btn_cancel_analysis:hover {{
+            background-color: #2b2020;
+            color: #f0f0f0;
+            border-color: #7c3838;
+        }}
+        QPushButton#btn_cancel_analysis:pressed {{
+            background-color: #362222;
+            color: #ffffff;
+            border-color: #a84444;
+        }}
+    """)
+    if hasattr(win, "_on_cancel_analysis"):
+        win.btn_cancel_analysis.clicked.connect(win._on_cancel_analysis)
+    cancel_row = QHBoxLayout()
+    cancel_row.setContentsMargins(0, 0, 0, 0)
+    cancel_row.addStretch(1)
+    cancel_row.addWidget(win.btn_cancel_analysis)
+    cancel_row.addStretch(1)
+    layout.addLayout(cancel_row)
+
+    layout.addSpacing(config.S(16))
     win.lbl_first_run_hint = QLabel("", page)
     win.lbl_first_run_hint.setAlignment(Qt.AlignCenter)
     win.lbl_first_run_hint.setWordWrap(True)

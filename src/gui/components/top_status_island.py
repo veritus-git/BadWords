@@ -17,7 +17,7 @@ import re
 from PySide6.QtWidgets import QWidget
 from PySide6.QtCore import (
     Qt, QRectF, QPointF, QTimer, QVariantAnimation, QEasingCurve,
-    Property, QEvent
+    Property, QEvent, Signal
 )
 from PySide6.QtGui import (
     QPainter, QColor, QFont, QPen, QBrush, QPainterPath, QFontMetrics
@@ -30,8 +30,11 @@ class TopStatusIsland(QWidget):
     """
     A dynamic island widget attached to the bottom edge of the title bar.
     Shaped 1:1 like AudioToggleTab with smooth bezier shoulders, centered horizontally,
-    with automatic width adjustment, animated slide-in/out, and minimalist vector rendering.
+    with automatic width adjustment, animated slide-in/out, minimalist vector rendering,
+    and an integrated vector stop (X) button while transcription is running.
     """
+
+    cancel_requested = Signal()
 
     def __init__(self, parent_frame, main_window):
         super().__init__(parent_frame)
@@ -40,6 +43,7 @@ class TopStatusIsland(QWidget):
 
         self.setObjectName("TopStatusIsland")
         self.setAttribute(Qt.WA_TransparentForMouseEvents, False)
+        self.setMouseTracking(True)
         self.setFocusPolicy(Qt.NoFocus)
         self.setStyleSheet("background: transparent; border: none;")
 
@@ -47,6 +51,8 @@ class TopStatusIsland(QWidget):
         self._state = "idle"  # "idle", "working", "completed", "error"
         self._title_text = ""
         self._percent_text = ""
+        self._stop_rect = QRectF()
+        self._stop_hovered = False
         
         # Dimensions matching AudioToggleTab proportions
         self._c1 = float(config.S(12.0))
@@ -134,7 +140,7 @@ class TopStatusIsland(QWidget):
             return
         pw = float(self.parent_frame.width())
         x = (pw - self._current_width) / 2.0
-        if self._state in ("working", "completed") and self._pos_anim.state() != QVariantAnimation.Running:
+        if self._state in ("working", "completed", "error") and self._pos_anim.state() != QVariantAnimation.Running:
             self._pos_y = self._get_titlebar_bottom_y()
         self.move(int(x), int(self._pos_y))
 
@@ -144,17 +150,76 @@ class TopStatusIsland(QWidget):
         return super().eventFilter(watched, event)
 
     def _calculate_target_width(self) -> float:
-        """Calculates optimal tab width based on text and shoulder curves (no dot)."""
+        """Calculates optimal tab width based on text, optional stop button, and shoulder curves."""
         icon_w = float(config.S(14.0))
         icon_gap = float(config.S(8.0))
         title_w = self._fm_lbl.horizontalAdvance(self._title_text) if self._title_text else 0
         pct_w = (float(config.S(8.0)) + self._fm_bold.horizontalAdvance(self._percent_text)) if self._percent_text else 0
+        stop_w = (float(config.S(8.0)) + float(config.S(16.0))) if self._state == "working" else 0.0
         pad_x = float(config.S(18.0))
 
-        content_w = icon_w + icon_gap + title_w + pct_w + pad_x
-        # Total width = content + both curved shoulders (2 * c3)
+        content_w = icon_w + icon_gap + title_w + pct_w + stop_w + pad_x
         total_w = content_w + (self._c3 * 2.0)
-        return max(float(config.S(160)), total_w)
+        max_w = float(config.S(460))
+        if self.parent_frame and self.parent_frame.width() > 0:
+            max_w = min(max_w, max(float(config.S(220)), float(self.parent_frame.width()) - float(config.S(80))))
+        return max(float(config.S(160)), min(max_w, total_w))
+
+    def _hide_stop_tooltip(self) -> None:
+        try:
+            from gui.widgets.tooltips import shared_tooltip
+            shared_tooltip.hide_tooltip()
+        except Exception:
+            pass
+
+    def mouseMoveEvent(self, event):
+        if self._state == "working" and not self._stop_rect.isNull():
+            pos = event.position() if hasattr(event, "position") else QPointF(event.pos())
+            hit = self._stop_rect.adjusted(-3.0, -3.0, 3.0, 3.0).contains(pos)
+            if hit != self._stop_hovered:
+                self._stop_hovered = hit
+                self.setCursor(Qt.PointingHandCursor if hit else Qt.ArrowCursor)
+                if hit:
+                    try:
+                        from gui.widgets.tooltips import shared_tooltip
+                        tip = (
+                            self.main_window.txt("tt_stop_transcription", "Cancel transcription")
+                            if hasattr(self.main_window, "txt")
+                            else "Cancel transcription"
+                        )
+                        shared_tooltip.show_tooltip(self, tip)
+                    except Exception:
+                        pass
+                else:
+                    self._hide_stop_tooltip()
+                self.update()
+        else:
+            if self._stop_hovered:
+                self._stop_hovered = False
+                self.setCursor(Qt.ArrowCursor)
+                self._hide_stop_tooltip()
+                self.update()
+        super().mouseMoveEvent(event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton and self._state == "working" and not self._stop_rect.isNull():
+            pos = event.position() if hasattr(event, "position") else QPointF(event.pos())
+            if self._stop_rect.adjusted(-3.0, -3.0, 3.0, 3.0).contains(pos):
+                self._stop_hovered = False
+                self.setCursor(Qt.ArrowCursor)
+                self._hide_stop_tooltip()
+                self.cancel_requested.emit()
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def leaveEvent(self, event):
+        if self._stop_hovered:
+            self._stop_hovered = False
+            self.setCursor(Qt.ArrowCursor)
+            self._hide_stop_tooltip()
+            self.update()
+        super().leaveEvent(event)
 
     def _animate_to_target_width(self):
         new_target = self._calculate_target_width()
@@ -243,17 +308,35 @@ class TopStatusIsland(QWidget):
         self._dismiss_timer.start(2500)
 
     def set_error(self, err_msg: str):
-        """Switch to error state with warning icon."""
+        """Switch to error state with localized warning prefix and bounded single-line text."""
         self._state = "error"
+        self._stop_hovered = False
+        self._stop_rect = QRectF()
+        self._hide_stop_tooltip()
+        self.setCursor(Qt.ArrowCursor)
         if self._spinner_timer.isActive():
             self._spinner_timer.stop()
 
-        self._title_text = f"Error: {err_msg}"
+        err_prefix = (
+            self.main_window.txt("lbl_top_island_error", "Error")
+            if hasattr(self.main_window, "txt")
+            else "Error"
+        )
+        one_line = " ".join(str(err_msg or "").splitlines()).strip()
+        if one_line:
+            raw_title = f"{err_prefix}: {one_line}"
+        else:
+            raw_title = err_prefix
+        max_text_w = int(config.S(320))
+        self._title_text = self._fm_lbl.elidedText(raw_title, Qt.ElideRight, max_text_w)
         self._percent_text = ""
         new_w = max(float(config.S(215)), self._calculate_target_width())
         self._target_width = new_w
         self._current_width = new_w
         self.setFixedWidth(int(self._current_width))
+        if self._pos_anim.state() == QVariantAnimation.Running:
+            self._pos_anim.stop()
+        self._pos_y = self._get_titlebar_bottom_y()
         self._reposition()
         self.update()
         self._dismiss_timer.start(4000)
@@ -263,11 +346,16 @@ class TopStatusIsland(QWidget):
         if self._pos_y < target_y:
             self.hide()
             self._state = "idle"
+            self._stop_hovered = False
+            self._stop_rect = QRectF()
+            self._hide_stop_tooltip()
             if self._spinner_timer.isActive():
                 self._spinner_timer.stop()
 
     def slide_out(self):
         """Smoothly slide the island back up behind the title bar."""
+        self._stop_hovered = False
+        self._hide_stop_tooltip()
         self._ensure_z_order()
         target_y = self._get_titlebar_bottom_y() - self._island_height
         if self._pos_anim.state() == QVariantAnimation.Running:
@@ -330,12 +418,20 @@ class TopStatusIsland(QWidget):
 
         icon_w = float(config.S(14.0))
         icon_gap = float(config.S(8.0))
-        title_w = fm_lbl.horizontalAdvance(self._title_text) if self._title_text else 0
         pct_w = (float(config.S(8.0)) + fm_bold.horizontalAdvance(self._percent_text)) if self._percent_text else 0
-        total_content_w = icon_w + icon_gap + title_w + pct_w
+        stop_gap = float(config.S(8.0)) if self._state == "working" else 0.0
+        stop_sz = float(config.S(15.0)) if self._state == "working" else 0.0
 
-        # Center inside flat bottom area [c3, w - c3]
-        flat_w = w - 2.0 * c3
+        # Center inside flat bottom area [c3, w - c3] and elide title if window is narrow
+        flat_w = max(10.0, w - 2.0 * c3)
+        avail_title_w = max(20.0, flat_w - (icon_w + icon_gap + pct_w + stop_gap + stop_sz + float(config.S(6.0))))
+        display_title = (
+            fm_lbl.elidedText(self._title_text, Qt.ElideRight, int(avail_title_w))
+            if self._title_text
+            else ""
+        )
+        title_w = fm_lbl.horizontalAdvance(display_title) if display_title else 0
+        total_content_w = icon_w + icon_gap + title_w + pct_w + stop_gap + stop_sz
         start_x = c3 + max(0.0, (flat_w - total_content_w) / 2.0)
 
         # 3. Vector Status Indicator (Zero emojis)
@@ -370,20 +466,38 @@ class TopStatusIsland(QWidget):
             p.drawLine(QPointF(icon_cx, icon_cy - icon_r + 2.5), QPointF(icon_cx, icon_cy + 0.5))
             p.drawPoint(QPointF(icon_cx, icon_cy + icon_r - 2.0))
 
-        # 4. Text layout (minimalist: text + green % only, NO bullet dot)
+        # 4. Text layout (minimalist: text + green % + optional vector stop X)
         cur_x = start_x + icon_w + icon_gap
         text_y = (h + fm_lbl.ascent() - fm_lbl.descent()) / 2.0
 
-        # Title (e.g. Transkrybowanie...)
-        if self._title_text:
+        if display_title:
             p.setFont(f_lbl)
             p.setPen(QColor("#a2a2a8"))
-            p.drawText(QPointF(cur_x, text_y), self._title_text)
+            p.drawText(QPointF(cur_x, text_y), display_title)
             cur_x += title_w
 
-        # Percent badge (e.g. 25% directly, NO bullet dot)
         if self._percent_text:
             cur_x += float(config.S(8))
             p.setFont(f_bold)
             p.setPen(QColor("#23a559"))
             p.drawText(QPointF(cur_x, text_y), self._percent_text)
+            cur_x += fm_bold.horizontalAdvance(self._percent_text)
+
+        if self._state == "working":
+            cur_x += stop_gap
+            stop_y = (h - stop_sz) / 2.0
+            self._stop_rect = QRectF(cur_x, stop_y, stop_sz, stop_sz)
+            if self._stop_hovered:
+                p.setPen(Qt.NoPen)
+                p.setBrush(QBrush(QColor("#3a2222")))
+                p.drawEllipse(self._stop_rect)
+            x_col = QColor("#e05c5c") if self._stop_hovered else QColor("#6e6e75")
+            x_pen = QPen(x_col, max(1.1, float(config.S(1.3))), Qt.SolidLine, Qt.RoundCap)
+            p.setPen(x_pen)
+            cx_s = self._stop_rect.center().x()
+            cy_s = self._stop_rect.center().y()
+            d_s = float(config.S(3.2))
+            p.drawLine(QPointF(cx_s - d_s, cy_s - d_s), QPointF(cx_s + d_s, cy_s + d_s))
+            p.drawLine(QPointF(cx_s + d_s, cy_s - d_s), QPointF(cx_s - d_s, cy_s + d_s))
+        else:
+            self._stop_rect = QRectF()

@@ -323,8 +323,8 @@ def ensure_wcpp_model_file(model_name: str, primary_models_dir: str) -> Optional
             "base": 85_000_000, "base.en": 85_000_000,
             "small": 265_000_000, "small.en": 265_000_000,
             "medium": 825_000_000, "medium.en": 825_000_000,
-            "large-v1": 1_660_000_000, "large-v2": 1_660_000_000,
-            "large-v3": 1_660_000_000, "large": 1_660_000_000,
+            "large-v1": 3_095_000_000, "large-v2": 3_095_000_000,
+            "large-v3": 3_095_000_000, "large": 3_095_000_000,
             "large-v3-turbo": 875_000_000, "turbo": 875_000_000,
             "distil-large-v3": 850_000_000, "distil-large-v2": 850_000_000,
             "distil-medium.en": 450_000_000, "distil-small.en": 200_000_000,
@@ -1299,16 +1299,15 @@ def probe_whisper_server_flags(server_bin: str, timeout_s: float = 5.0) -> froze
             cur = env.get("LD_LIBRARY_PATH", "")
             env["LD_LIBRARY_PATH"] = bin_dir + (":" + cur if cur else "")
 
-        sp_kwargs: Dict[str, Any] = {}
+        sp_kwargs: Dict[str, Any] = {"stdin": subprocess.DEVNULL}
         if os.name == "nt" or platform.system() == "Windows":
             si = subprocess.STARTUPINFO()
             si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 1)
             si.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
-            sp_kwargs = {
+            sp_kwargs.update({
                 "startupinfo": si,
                 "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
-                "stdin": subprocess.DEVNULL,
-            }
+            })
         try:
             res = subprocess.run(
                 [safe_server_bin, "--help"],
@@ -1457,16 +1456,15 @@ class WhisperCppServer:
             dtw_tag = WCPP_DTW_NAMES.get(self.model_name, "large.v3")
             cmd.extend(["-dtw", dtw_tag])
 
-        sp_kwargs: Dict[str, Any] = {}
+        sp_kwargs: Dict[str, Any] = {"stdin": subprocess.DEVNULL}
         if os.name == "nt" or platform.system() == "Windows":
             si = subprocess.STARTUPINFO()
             si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 1)
             si.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
-            sp_kwargs = {
+            sp_kwargs.update({
                 "startupinfo": si,
                 "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
-                "stdin": subprocess.DEVNULL,
-            }
+            })
 
         t0 = time.perf_counter()
         self.proc = subprocess.Popen(

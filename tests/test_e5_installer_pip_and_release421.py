@@ -109,10 +109,10 @@ class TestStageE5InstallerPipLogsAndRelease421(unittest.TestCase):
             normed = [os.path.normcase(os.path.normpath(p)) for p in parts]
             self.assertEqual(len(normed), len(set(normed)), f"Duplicate PATH entries found: {parts}")
 
-        asr_src = self._read_text("src/engine/asr_v2.py")
-        self.assertIn("load={{t_load_s:.1f}}s", asr_src)
-        self.assertIn("infer={{timing_acc['infer']:.1f}}s", asr_src)
-        self.assertIn("align={{timing_acc['align']:.1f}}s", asr_src)
+        asr_src = self._read_text("src/engine/asr_v2_runner.py")
+        self.assertIn("load={t_load_s:.1f}s", asr_src)
+        self.assertIn("infer={timing_acc['infer']:.1f}s", asr_src)
+        self.assertIn("align={timing_acc['align']:.1f}s", asr_src)
 
     def test_05_release_version_consistency_static_crt_and_clean_ps1(self):
         from config import app_constants

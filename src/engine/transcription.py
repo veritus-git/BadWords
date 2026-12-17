@@ -23,6 +23,7 @@ import re
 import traceback
 import platform
 import random
+import signal
 import difflib  # Essential for on-the-fly fuzzy matching
 
 import config
@@ -34,17 +35,27 @@ class ModelDownloadError(RuntimeError):
     """Raised when a Whisper model is missing locally and cannot be downloaded.
     Carries a user-facing message, so the pipeline lets it through to the GUI."""
 
-    def __init__(self, message: str, technical: bool = False, detail: str = ""):
+    def __init__(self, message: str, technical: bool = False, detail: str = "", kind: str = "network"):
         super().__init__(message)
         self.technical = bool(technical)
         self.detail = str(detail or "")
+        self.kind = str(kind or "network")
 
 
 class LowMemoryError(ModelDownloadError):
     """Raised before loading a large Whisper model when free RAM is critically low."""
 
     def __init__(self, message: str):
-        super().__init__(message, technical=False)
+        super().__init__(message, technical=False, kind="memory")
+
+
+class TranscriptionRuntimeError(RuntimeError):
+    """Raised when ASR v2 runner fails and fallback cannot recover; carries localized user text + technical detail."""
+
+    def __init__(self, message: str, detail: str = "", technical: bool = True):
+        super().__init__(message)
+        self.detail = str(detail or "")
+        self.technical = bool(technical)
 
 
 def get_min_free_ram_gb_for_model(model_name: str, backend: str) -> float:
@@ -566,6 +577,15 @@ class TranscriptionMixin:
             except Exception:
                 pass
 
+    def _get_isolated_popen_kwargs(self) -> dict:
+        """Returns OS subprocess kwargs with POSIX session isolation for clean process-group teardown."""
+        kwargs = dict(self.os_doc.get_subprocess_kwargs() or {})
+        if os.name != "nt" and "start_new_session" not in kwargs:
+            # INVARIANT: On Linux/macOS, isolate child runners in their own process group so
+            # cancellation/close can terminate both Python runner and any child whisper-server cleanly.
+            kwargs["start_new_session"] = True
+        return kwargs
+
     def _terminate_subprocess(self, proc, close_stdout: bool = True):
         if proc is None:
             return
@@ -573,11 +593,28 @@ class TranscriptionMixin:
             # Terminate/kill the child BEFORE closing stdout so any thread blocked in
             # proc.stdout.readline() gets EOF cleanly instead of deadlocking on TextIOWrapper lock.
             if proc.poll() is None:
-                proc.terminate()
+                pid = getattr(proc, "pid", None)
+                killed_pg = False
+                if os.name != "nt" and isinstance(pid, int) and pid > 0 and hasattr(os, "killpg"):
+                    try:
+                        pgid = os.getpgid(pid)
+                        if pgid == pid:
+                            os.killpg(pgid, signal.SIGTERM)
+                            killed_pg = True
+                    except Exception:
+                        killed_pg = False
+                if not killed_pg:
+                    proc.terminate()
                 try:
                     proc.wait(timeout=3)
                 except Exception:
-                    proc.kill()
+                    if killed_pg and isinstance(pid, int) and pid > 0:
+                        try:
+                            os.killpg(pid, signal.SIGKILL)
+                        except Exception:
+                            proc.kill()
+                    else:
+                        proc.kill()
                     try:
                         proc.wait(timeout=2)
                     except Exception:
@@ -600,6 +637,130 @@ class TranscriptionMixin:
         for p in procs:
             self._terminate_subprocess(p, close_stdout=False)
 
+    def _run_model_downloader_subprocess(
+        self,
+        dl_cfg: dict,
+        *,
+        progress_callback=None,
+        status_callback=None,
+        status_text: str = "",
+        log_tag: str = "FW-DL",
+    ) -> bool:
+        """
+        Executes the permanent `src/engine/model_downloader.py` module in an isolated,
+        instantly cancellable subprocess configured via a temporary UTF-8 JSON file.
+        """
+        if self._is_analysis_cancelled():
+            self.last_download_error = "Cancelled"
+            self.last_download_error_kind = "cancelled"
+            return False
+
+        self.last_download_error = ""
+        self.last_download_error_kind = None
+
+        temp_dir = self.os_doc.get_temp_folder()
+        os.makedirs(temp_dir, exist_ok=True)
+        cfg_name = f"bw_dl_cfg_{os.getpid()}_{int(time.time() * 1000)}_{random.randint(1000, 9999)}.json"
+        cfg_path = os.path.join(temp_dir, cfg_name)
+        with open(cfg_path, "w", encoding="utf-8") as f:
+            json.dump(dl_cfg, f, ensure_ascii=False)
+
+        dl_module_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "model_downloader.py"))
+        python_exec = self._get_python_executable()
+        safe_python_exec = self.os_doc.get_short_path(python_exec)
+        safe_dl_module = self.os_doc.get_short_path(dl_module_path)
+        safe_cfg_path = self.os_doc.get_short_path(cfg_path)
+        safe_models_dir = str(dl_cfg.get("models_dir") or "")
+
+        cmd = [safe_python_exec, "-u", safe_dl_module, safe_cfg_path]
+        env = os.environ.copy()
+        if safe_models_dir:
+            env["HF_HOME"] = safe_models_dir
+            env["XDG_CACHE_HOME"] = safe_models_dir
+        env["PYTHONUNBUFFERED"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONUTF8"] = "1"
+        env["KMP_DUPLICATE_LIB_OK"] = "TRUE"
+        env["OMP_WAIT_POLICY"] = "PASSIVE"
+        env["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
+        env["TQDM_DISABLE"] = "1"
+        env["BADWORDS_PARENT_PID"] = str(os.getpid())
+
+        process = None
+        try:
+            process = subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+                env=env,
+                **self._get_isolated_popen_kwargs(),
+            )
+            self._register_subprocess(process)
+
+            dl_status_msg = status_text or self._tx_txt("status_downloading_model", "Downloading model...")
+            if status_callback:
+                status_callback(dl_status_msg)
+            if progress_callback:
+                progress_callback(-1)
+
+            captured_lines = []
+            if process.stdout is not None:
+                for line in iter(process.stdout.readline, ""):
+                    if self._is_analysis_cancelled():
+                        break
+                    line_s = line.strip()
+                    if not line_s:
+                        continue
+                    if line_s.startswith("DL_STATUS:"):
+                        continue
+                    prog_match = re.match(r"^DL_PROGRESS:\s*(\d+)$", line_s)
+                    if prog_match:
+                        pct_val = max(0, min(100, int(prog_match.group(1))))
+                        if progress_callback:
+                            progress_callback(pct_val)
+                        if status_callback:
+                            status_callback(f"{dl_status_msg} ({pct_val}%)")
+                        continue
+                    log_info(f"[{log_tag}] {line_s}")
+                    captured_lines.append(line_s)
+                    if status_callback and ("downloading" in line_s.lower() or "dl-start" in line_s.lower()):
+                        status_callback(dl_status_msg)
+
+            if self._is_analysis_cancelled():
+                self._terminate_subprocess(process)
+                self.last_download_error = "Cancelled"
+                self.last_download_error_kind = "cancelled"
+                return False
+
+            process.wait()
+            if process.returncode == 0:
+                return True
+
+            detail, kind = self._classify_download_failure(captured_lines, process.returncode)
+            self.last_download_error = detail
+            self.last_download_error_kind = kind
+            log_error(f"Model download failed (return code {process.returncode}, kind={kind}): {detail}")
+            return False
+        except Exception as e:
+            self._terminate_subprocess(process)
+            self.last_download_error = str(e)
+            self.last_download_error_kind = "technical"
+            log_error(f"Download execution failed: {e}")
+            return False
+        finally:
+            self._terminate_subprocess(process)
+            for p in (cfg_path, safe_cfg_path):
+                if p and os.path.exists(p):
+                    try:
+                        os.remove(p)
+                    except Exception as e:
+                        log_error(f"_run_model_downloader_subprocess: config cleanup failed: {e}")
+
     def download_whisper_model_interactive(
         self,
         model_name,
@@ -619,420 +780,109 @@ class TranscriptionMixin:
         log_info(f"Starting interactive download for {label} model: {model_name}")
         if model_name == "large":
             model_name = "large-v3"
+
+        from engine.model_downloader import get_expected_model_bytes
+
         safe_models_dir = self.os_doc.get_short_path(self.models_dir)
         safe_libs_dir = self.os_doc.get_short_path(self.libs_dir)
         safe_src_dir = self.os_doc.get_short_path(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-        if is_wcpp:
-            expected_bytes_map = {
-                "tiny": 45_000_000, "tiny.en": 45_000_000,
-                "base": 85_000_000, "base.en": 85_000_000,
-                "small": 265_000_000, "small.en": 265_000_000,
-                "medium": 825_000_000, "medium.en": 825_000_000,
-                "large-v1": 1_660_000_000, "large-v2": 1_660_000_000,
-                "large-v3": 1_660_000_000, "large": 1_660_000_000,
-                "large-v3-turbo": 875_000_000, "turbo": 875_000_000,
-                "distil-large-v3": 850_000_000, "distil-large-v2": 850_000_000,
-                "distil-medium.en": 450_000_000, "distil-small.en": 200_000_000,
-            }
-        elif use_mlx:
-            expected_bytes_map = {
-                "tiny": 45_000_000, "tiny.en": 45_000_000,
-                "base": 80_000_000, "base.en": 80_000_000,
-                "small": 260_000_000, "small.en": 260_000_000,
-                "medium": 800_000_000, "medium.en": 800_000_000,
-                "large-v1": 1_650_000_000, "large-v2": 1_650_000_000,
-                "large-v3": 1_750_000_000, "large": 1_750_000_000,
-                "large-v3-turbo": 900_000_000, "turbo": 900_000_000,
-                "distil-large-v3": 850_000_000, "distil-large-v2": 850_000_000,
-                "distil-medium.en": 450_000_000, "distil-small.en": 200_000_000,
-            }
-        else:
-            expected_bytes_map = {
-                "tiny": 78_000_000, "tiny.en": 78_000_000,
-                "base": 148_000_000, "base.en": 148_000_000,
-                "small": 490_000_000, "small.en": 490_000_000,
-                "medium": 1_540_000_000, "medium.en": 1_540_000_000,
-                "large-v1": 3_090_000_000, "large-v2": 3_090_000_000,
-                "large-v3": 3_090_000_000, "large": 3_090_000_000,
-                "large-v3-turbo": 1_620_000_000, "turbo": 1_620_000_000,
-                "distil-large-v3": 1_510_000_000, "distil-large-v2": 1_510_000_000,
-                "distil-medium.en": 790_000_000, "distil-small.en": 335_000_000,
-            }
-        expected_dl_bytes = expected_bytes_map.get(model_name, 1_500_000_000)
         watch_subdir = self.model_cache_folder(model_name, use_mlx=use_mlx, backend=backend)
+        expected_dl_bytes = get_expected_model_bytes(model_name, backend=backend or "cpu_fw", use_mlx=use_mlx)
 
-        if is_wcpp:
-            dl_code = (
-                f'from engine.wcpp_backend import ensure_wcpp_model_file\n'
-                f'    print("Downloading ggml {model_name}...", flush=True)\n'
-                f'    res_path = ensure_wcpp_model_file({model_name!r}, {safe_models_dir!r})\n'
-                f'    if not res_path:\n'
-                f'        raise RuntimeError("Failed to download GGML model file")'
-            )
-        elif use_mlx:
-            mlx_repo = MLX_MODEL_REPOS.get(model_name, MLX_MODEL_REPOS["large-v3"])
-            dl_code = (
-                f'from huggingface_hub import snapshot_download\n'
-                f'    print("Downloading {mlx_repo}...", flush=True)\n'
-                f'    snapshot_download({mlx_repo!r}, cache_dir={safe_models_dir!r}, tqdm_class=_BwSilentTqdm)'
-            )
-        else:
-            dl_code = (
-                f'from huggingface_hub import snapshot_download\n'
-                f'    _fw_repo = {self._FASTER_WHISPER_MODEL_REPOS.get(model_name, f"Systran/faster-whisper-{model_name}")!r}\n'
-                f'    print("Downloading {model_name}...", flush=True)\n'
-                f'    try:\n'
-                f'        snapshot_download(_fw_repo, cache_dir={safe_models_dir!r}, allow_patterns=["config.json", "preprocessor_config.json", "model.bin", "tokenizer.json", "vocabulary.*"], tqdm_class=_BwSilentTqdm)\n'
-                f'    except Exception:\n'
-                f'        from faster_whisper import download_model\n'
-                f'        download_model("{model_name}", cache_dir={safe_models_dir!r})'
-            )
+        dl_cfg = {
+            "kind": "whisper",
+            "model_name": model_name,
+            "backend": backend or ("mlx" if use_mlx else "cpu_fw"),
+            "use_mlx": use_mlx,
+            "models_dir": safe_models_dir,
+            "libs_dir": safe_libs_dir,
+            "src_dir": safe_src_dir,
+            "watch_subdir": watch_subdir,
+            "expected_bytes": expected_dl_bytes,
+            "mlx_repo": MLX_MODEL_REPOS.get(model_name, MLX_MODEL_REPOS["large-v3"]),
+            "fw_repo": self._FASTER_WHISPER_MODEL_REPOS.get(model_name, f"Systran/faster-whisper-{model_name}"),
+        }
+        ok = self._run_model_downloader_subprocess(
+            dl_cfg,
+            progress_callback=progress_callback,
+            status_callback=status_callback,
+            status_text=status_text or self._tx_txt("status_downloading_model", "Downloading model..."),
+            log_tag="FW-DL",
+        )
+        if ok:
+            log_info(f"Model {model_name} ready.")
+        return ok
 
-        script_content = f"""# -*- coding: utf-8 -*-
-import sys
-import os
-import time
-import threading
-import traceback
-
-if sys.platform == 'win32':
-    try:
-        if sys.stdout and hasattr(sys.stdout, 'reconfigure'):
-            sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-        if sys.stderr and hasattr(sys.stderr, 'reconfigure'):
-            sys.stderr.reconfigure(encoding='utf-8', errors='replace')
-    except Exception:
-        pass
-    try:
-        import ctypes
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("veritus.badwords.editor.v4")
-    except Exception:
-        pass
-
-os.environ["PYTHONUNBUFFERED"] = "1"
-os.environ["PYTHONIOENCODING"] = "utf-8"
-os.environ["PYTHONUTF8"] = "1"
-os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
-# Keep native tty/unicode tqdm rendering disabled; use pure-ASCII DL_PROGRESS lines instead
-os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
-os.environ["TQDM_DISABLE"] = "1"
-
-# SUPPRESS HF WARNINGS
-os.environ["HF_HUB_DISABLE_IMPLICIT_TOKEN"] = "1"
-os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"  # Fix for Windows Non-Admin/Non-DevMode
-
-# FORCE CACHE DIR (Inside python script)
-os.environ["HF_HOME"] = {repr(safe_models_dir)}
-os.environ["XDG_CACHE_HOME"] = {repr(safe_models_dir)}
-os.environ["OMP_NUM_THREADS"] = "2"
-os.environ["OMP_WAIT_POLICY"] = "PASSIVE"
-os.environ["OPENBLAS_NUM_THREADS"] = "2"
-os.environ["MKL_NUM_THREADS"] = "2"
-os.environ["NUMEXPR_NUM_THREADS"] = "2"
-os.environ["VECLIB_MAXIMUM_THREADS"] = "2"
-libs_dir = {repr(safe_libs_dir)}
-if os.path.exists(libs_dir) and libs_dir not in sys.path:
-    sys.path.insert(0, libs_dir)
-src_dir = {repr(safe_src_dir)}
-if os.path.exists(src_dir) and src_dir not in sys.path:
-    sys.path.insert(0, src_dir)
-
-{_HF_WIN_NO_SYMLINK_SNIPPET}
-
-_dl_state = {{"last_pct": -1, "tqdm_active": False, "stop": False, "bars": {{}}, "file_bars": {{}}, "transfer_bars": {{}}, "bars_lock": threading.Lock()}}
-
-def _emit_dl_pct(pct: int):
-    p = max(0, min(100, int(pct)))
-    if p > _dl_state["last_pct"]:
-        _dl_state["last_pct"] = p
-        print(f"DL_PROGRESS: {{p}}", flush=True)
-
-def _is_transfer_bar(kwargs):
-    name = str(kwargs.get("name") or "").lower()
-    if "transfer" in name:
-        return True
-    desc = str(kwargs.get("desc") or "").lower()
-    if "downloading bytes" in desc:
-        return True
-    bar_fmt = str(kwargs.get("bar_format") or "")
-    return ("{{n_fmt" in bar_fmt) and ("{{total_fmt" not in bar_fmt)
-
-def _compute_dual_bar_pct():
-    f_bars = _dl_state["file_bars"]
-    t_bars = _dl_state["transfer_bars"]
-    f_n = sum(v[0] for v in f_bars.values())
-    f_tot = sum(v[1] for v in f_bars.values())
-    tx_n = sum(v[0] for v in t_bars.values())
-    tx_tot = sum(v[1] for v in t_bars.values())
-    exp = float({expected_dl_bytes})
-    if f_tot > 0:
-        has_main = any(v[1] >= 10_000_000 for v in f_bars.values())
-        if has_main or (exp > 0 and f_tot >= exp * 0.25):
-            denom = f_tot
-        else:
-            denom = max(f_tot, exp)
-    else:
-        denom = max(tx_tot, exp)
-    if denom <= 0:
-        return 0
-    file_pct = min(100.0, (f_n * 100.0) / denom) if f_bars else 0.0
-    if t_bars and tx_n > 0:
-        tx_pct = min(100.0, (tx_n * 100.0) / denom)
-        eff_pct = max(file_pct, min(95.0, tx_pct * 0.95))
-    else:
-        eff_pct = file_pct
-    return max(0, min(99, int(eff_pct)))
-
-class _BwSilentTqdm:
-    \"\"\"Pure-ASCII silent tqdm replacement emitting clean DL_PROGRESS lines without raw TTY glyphs.\"\"\"
-    def __init__(self, *args, **kwargs):
-        self._iterable = args[0] if args else kwargs.get("iterable")
-        self.total = float(kwargs.get("total") or 0)
-        self.n = float(kwargs.get("initial") or 0)
-        self._is_transfer = _is_transfer_bar(kwargs)
-        self._is_bytes = bool(kwargs.get("unit") in ("B", "iB", "bytes")) or (self.total > 1024 * 1024) or self._is_transfer
-        self.disable = False
-        self._start_t = time.time()
-        if self._is_bytes and self.total > 0:
-            self._record(emit=False)
-    def _record(self, emit=False):
-        if not self._is_bytes or (self.total <= 0 and float({expected_dl_bytes}) <= 0):
-            return
-        capped_n = min(self.n, self.total) if self.total > 0 else self.n
-        with _dl_state["bars_lock"]:
-            bucket = _dl_state["transfer_bars"] if self._is_transfer else _dl_state["file_bars"]
-            bucket[id(self)] = (max(0.0, capped_n), max(0.0, self.total))
-            _dl_state["bars"] = _dl_state["file_bars"]
-            pct = _compute_dual_bar_pct()
-        if emit and self.n > 0:
-            _emit_dl_pct(pct)
-    @property
-    def format_dict(self):
-        elapsed = max(0.001, time.time() - self._start_t)
-        return {{
-            "n": self.n,
-            "total": self.total,
-            "elapsed": elapsed,
-            "rate": (self.n / elapsed) if self.n > 0 else None,
-            "unit": "B" if self._is_bytes else "it",
-        }}
-    def update(self, n=1):
-        self.n += float(n or 0)
-        if not self._is_bytes and self.total > 1024 * 1024:
-            self._is_bytes = True
-        if self._is_bytes and (self.total > 0 or float({expected_dl_bytes}) > 0):
-            _dl_state["tqdm_active"] = True
-            self._record(emit=True)
-    def _maybe_mark_transfer(self, desc):
-        if desc and "downloading bytes" in str(desc).lower() and not self._is_transfer:
-            with _dl_state["bars_lock"]:
-                old = _dl_state["file_bars"].pop(id(self), None)
-                self._is_transfer = True
-                self._is_bytes = True
-                if old is not None:
-                    _dl_state["transfer_bars"][id(self)] = old
-    def set_description(self, desc=None, *args, **kwargs): self._maybe_mark_transfer(desc)
-    def set_description_str(self, desc=None, *args, **kwargs): self._maybe_mark_transfer(desc)
-    def set_postfix(self, *args, **kwargs): pass
-    def set_postfix_str(self, *args, **kwargs): pass
-    def refresh(self, *args, **kwargs):
-        if not self._is_bytes and self.total > 1024 * 1024:
-            self._is_bytes = True
-        if self.total > 0 and self._is_bytes:
-            self._record(emit=False)
-    def reset(self, total=None):
-        self.n = 0.0
-        self._start_t = time.time()
-        if total is not None:
-            self.total = float(total or 0)
-        if self.total > 0 and self._is_bytes:
-            self._record(emit=False)
-    def clear(self, *args, **kwargs): pass
-    def display(self, *args, **kwargs): pass
-    def write(self, *args, **kwargs): pass
-    def close(self): pass
-    def __iter__(self):
-        if self._iterable is not None:
-            for item in self._iterable:
-                yield item
-                self.update(1)
-    def __enter__(self): return self
-    def __exit__(self, *args): self.close()
-    def __getattr__(self, _name):
-        return lambda *a, **kw: None
-    @classmethod
-    def get_lock(cls):
-        if not hasattr(cls, "_lock"):
-            cls._lock = threading.RLock()
-        return cls._lock
-    @classmethod
-    def set_lock(cls, lock):
-        cls._lock = lock
-
-def _byte_watcher_loop():
-    watch_root = os.path.join({repr(safe_models_dir)}, {repr(watch_subdir)})
-    shared_blobs = os.path.join({repr(safe_models_dir)}, "blobs")
-    expected = float({expected_dl_bytes})
-    if expected <= 0:
-        return
-    base_sz = None
-    while not _dl_state["stop"]:
-        time.sleep(0.5)
-        if _dl_state["stop"] or _dl_state["tqdm_active"]:
-            continue
-        try:
-            total_sz = 0
-            for scan_dir in (watch_root, shared_blobs):
-                if not os.path.isdir(scan_dir):
-                    continue
-                for root_d, dirs, files in os.walk(scan_dir):
-                    dirs[:] = [d for d in dirs if d != "xet"]
-                    for fn in files:
-                        if fn.endswith((".lock", ".json", ".txt")):
-                            continue
-                        fp = os.path.join(root_d, fn)
-                        try:
-                            if os.path.islink(fp):
-                                continue
-                            st = os.stat(fp)
-                            blocks = getattr(st, "st_blocks", None)
-                            if blocks is not None:
-                                sz = min(st.st_size, int(blocks) * 512)
-                            else:
-                                sz = st.st_size if st.st_size < expected * 0.98 else 0
-                            total_sz += sz
-                        except Exception:
-                            pass
-            if base_sz is None:
-                base_sz = total_sz
-            delta_sz = max(0, total_sz - base_sz)
-            if delta_sz > 0:
-                _emit_dl_pct(min(99, int((delta_sz * 100.0) / expected)))
-        except Exception:
-            pass
-
-_watcher_t = threading.Thread(target=_byte_watcher_loop, daemon=True)
-_watcher_t.start()
-
-try:
-    print("DL-START: Target dir " + {repr(safe_models_dir)}, flush=True)
-    {dl_code}
-    _dl_state["stop"] = True
-    _emit_dl_pct(100)
-    print("Download Complete.", flush=True)
-except Exception as e:
-    _dl_state["stop"] = True
-    print(f"Error: {{e}}", flush=True)
-    traceback.print_exc()
-    sys.exit(1)
-"""
-        self.last_download_error = ""
-        self.last_download_error_kind = None
-        runner_path = os.path.join(self.os_doc.get_temp_folder(), "fw_downloader.py")
-        with open(runner_path, "w", encoding="utf-8") as f:
-            f.write(script_content)
-
-        python_exec = self._get_python_executable()
-        safe_python_exec = self.os_doc.get_short_path(python_exec)
-        safe_runner_path = self.os_doc.get_short_path(runner_path)
-        cmd = [safe_python_exec, safe_runner_path]
-        env = os.environ.copy()
-        env["HF_HOME"] = safe_models_dir
-        env["PYTHONUNBUFFERED"] = "1"
-        env["PYTHONIOENCODING"] = "utf-8"
-        env["PYTHONUTF8"] = "1"
-        env["KMP_DUPLICATE_LIB_OK"] = "TRUE"
-        env["OMP_WAIT_POLICY"] = "PASSIVE"
-        env["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
-        env["TQDM_DISABLE"] = "1"
-        env["BADWORDS_PARENT_PID"] = str(os.getpid())
-
-        process = None
-        try:
-            process = subprocess.Popen(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                bufsize=1,
-                env=env,
-                **self.os_doc.get_subprocess_kwargs()
-            )
-            self._register_subprocess(process)
-
-            dl_status_msg = status_text or self.txt("status_downloading_model")
-            if status_callback:
-                status_callback(dl_status_msg)
-            if progress_callback:
-                progress_callback(-1)
-
-            captured_lines = []
-            if process.stdout is not None:
-                for line in iter(process.stdout.readline, ""):
-                    if self._is_analysis_cancelled():
-                        break
-                    line_s = line.strip()
-                    if not line_s:
-                        continue
-                    prog_match = re.match(r"^DL_PROGRESS:\s*(\d+)$", line_s)
-                    if prog_match:
-                        pct_val = max(0, min(100, int(prog_match.group(1))))
-                        if progress_callback:
-                            progress_callback(pct_val)
-                        if status_callback:
-                            status_callback(f"{dl_status_msg} ({pct_val}%)")
-                        continue
-                    log_info(f"[FW-DL] {line_s}")
-                    captured_lines.append(line_s)
-                    if status_callback and ("downloading" in line_s.lower() or "dl-start" in line_s.lower()):
-                        status_callback(dl_status_msg)
-
-            if self._is_analysis_cancelled():
-                self._terminate_subprocess(process)
-                self.last_download_error = "Cancelled"
-                self.last_download_error_kind = "cancelled"
-                return False
-
-            process.wait()
-            if process.returncode == 0:
-                log_info(f"Model {model_name} ready.")
-                return True
-            else:
-                detail, kind = self._classify_download_failure(captured_lines, process.returncode)
-                self.last_download_error = detail
-                self.last_download_error_kind = kind
-                log_error(f"Model download failed (return code {process.returncode}, kind={kind}): {detail}")
-                return False
-        except Exception as e:
-            self._terminate_subprocess(process)
-            self.last_download_error = str(e)
-            self.last_download_error_kind = "technical"
-            log_error(f"Download execution failed: {e}")
+    def download_onnx_aligner_interactive(
+        self,
+        lang,
+        progress_callback=None,
+        status_callback=None,
+        status_text=None,
+        timeout_s: float = 12.0,
+    ) -> bool:
+        """
+        Downloads the ONNX CTC aligner model via the cancellable `model_downloader.py`
+        subprocess so Cancel or window close aborts a 320 MB download immediately.
+        """
+        if self._is_analysis_cancelled():
             return False
-        finally:
-            self._terminate_subprocess(process)
-            if os.path.exists(runner_path):
-                try:
-                    os.remove(runner_path)
-                except Exception as e:
-                    log_error(f"download_whisper_model_interactive: cleanup failed: {e}")
+        safe_models_dir = self.os_doc.get_short_path(self.models_dir)
+        safe_libs_dir = self.os_doc.get_short_path(self.libs_dir)
+        safe_src_dir = self.os_doc.get_short_path(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+        dl_cfg = {
+            "kind": "aligner",
+            "lang": lang,
+            "models_dir": safe_models_dir,
+            "libs_dir": safe_libs_dir,
+            "src_dir": safe_src_dir,
+            "timeout_s": float(timeout_s or 12.0),
+        }
+        return self._run_model_downloader_subprocess(
+            dl_cfg,
+            progress_callback=progress_callback,
+            status_callback=status_callback,
+            status_text=status_text or self._tx_txt("status_downloading_aligner", "Downloading word alignment model..."),
+            log_tag="ONNX-DL",
+        )
 
     @staticmethod
     def _classify_download_failure(captured_lines, return_code: int):
-        """Distinguishes offline/firewall errors from local OS/permission/code bugs."""
+        """Distinguishes disk-space, folder permission, offline/firewall, and technical failures (Decision 4A)."""
         err_lines = [l for l in captured_lines if l.startswith("Error:") or "Error" in l or "Exception" in l]
         detail = err_lines[-1] if err_lines else (captured_lines[-1] if captured_lines else f"Exit code {return_code}")
         full_lower = "\n".join(captured_lines).lower()
+
+        disk_markers = (
+            "no space left",
+            "errno 28",
+            "winerror 112",
+            "not enough space on the disk",
+            "disk full",
+        )
+        if any(m in full_lower for m in disk_markers):
+            return detail, "disk_space"
+
+        perm_markers = (
+            "access is denied",
+            "winerror 5",
+            "winerror 32",
+            "permissionerror",
+            "errno 13",
+            "read-only file system",
+            "operation not permitted",
+        )
+        if any(m in full_lower for m in perm_markers):
+            return detail, "permission"
+
         tech_markers = (
             "winerror 1314", "symlink", "privilege", "modulenotfounderror",
             "importerror", "syntaxerror", "typeerror", "attributeerror",
-            "memoryerror", "no space left", "errno 28", "access is denied",
-            "winerror 5", "permissionerror",
+            "memoryerror",
         )
         if any(m in full_lower for m in tech_markers):
             return detail, "technical"
+
         net_markers = (
             "connectionerror", "connecttimeout", "readtimeout", "timed out",
             "name resolution", "getaddrinfo", "nodename nor servname",
@@ -1220,19 +1070,27 @@ elif sys.platform.startswith("linux"):
     def run_whisper(self, audio_path, model, lang, verbatim, device_mode, compute_type,
                     filler_words_list=None, initial_prompt=None, progress_callback=None,
                     islands=None, chunk_callback=None, backend_override=None,
-                    hotwords_str="", exp_engine_id=None, status_callback=None):
+                    hotwords_str="", exp_engine_id=None, status_callback=None,
+                    download_progress_callback=None):
         """
-        Unified ASR v2 runner dispatcher supporting:
+        Unified ASR v2 runner dispatcher invoking the permanent `src/engine/asr_v2_runner.py`
+        module across all production backends:
           - cuda_fw:     NVIDIA GPU (faster-whisper CUDA + CPU ONNX aligner)
           - wcpp_vulkan: Modern discrete AMD/Intel GPU >= 6 GB VRAM (whisper.cpp FP16/q8_0 + CPU ONNX aligner)
           - cpu_fw:      Primary CPU engine (faster-whisper CPU int8 + CPU ONNX aligner)
           - wcpp_cpu:    Emergency CPU fallback (whisper.cpp CPU -ng + CPU ONNX aligner)
-          - mlx:         Apple Silicon (mlx-whisper + CPU ONNX aligner)
+          - mlx:         Apple Silicon GPU (mlx-whisper + CPU ONNX aligner)
+          - mlx_cpu:     Apple Silicon CPU fallback (mlx.core.cpu + CPU ONNX aligner)
         """
+        self.last_transcription_error = ""
         unique_name = os.path.splitext(os.path.basename(audio_path))[0]
         output_dir = self.os_doc.get_temp_folder()
+        os.makedirs(output_dir, exist_ok=True)
         json_output_path = os.path.join(output_dir, unique_name + ".json")
-        runner_script_path = os.path.join(output_dir, f"fw_runner_{unique_name}.py")
+        cfg_file_path = os.path.join(
+            output_dir,
+            f"bw_asr_cfg_{os.getpid()}_{int(time.time() * 1000)}_{random.randint(1000, 9999)}.json",
+        )
 
         if model == "large":
             model = "large-v3"
@@ -1306,9 +1164,9 @@ elif sys.platform.startswith("linux"):
                     backend_override=fb_bk,
                     hotwords_str=hotwords_str,
                     status_callback=status_callback,
+                    download_progress_callback=download_progress_callback,
                 )
 
-        prefs = self.os_doc.get_all_prefs()
         initial_prompt_str = ""
         if verbatim:
             base_prompt = initial_prompt if initial_prompt else config.DEFAULT_WHISPER_PROMPT
@@ -1362,7 +1220,7 @@ elif sys.platform.startswith("linux"):
                     new_ld_paths = ":".join(nvidia_libs_paths)
                     env["LD_LIBRARY_PATH"] = f"{new_ld_paths}:{current_ld}" if current_ld else new_ld_paths
 
-        from engine.asr_v2 import build_asr_v2_runner_script
+        from engine.asr_v2_runner import build_runner_config
         from engine.wcpp_backend import is_vulkan_igpu
 
         is_dedicated_gpu = None
@@ -1384,14 +1242,25 @@ elif sys.platform.startswith("linux"):
         )
         raw_install_dir = getattr(self.os_doc, "install_dir", "") or ""
         install_dir = self.os_doc.get_short_path(raw_install_dir) if raw_install_dir else ""
-        log_info(f"[ASRv2] Launching backend={backend} (model={model}, device={fw_device}, compute={compute_type}).")
-        script_content = build_asr_v2_runner_script(
+        is_cached_locally = False
+        try:
+            is_cached_locally = bool(
+                self.check_model_exists(model, use_mlx=(backend in ("mlx", "mlx_cpu")), backend=backend)
+            )
+        except Exception:
+            is_cached_locally = False
+
+        log_info(
+            f"[ASRv2] Launching backend={backend} (model={model}, device={fw_device}, "
+            f"compute={compute_type}, local_only={is_cached_locally})."
+        )
+        runner_cfg = build_runner_config(
             backend=backend,
-            safe_audio_path=safe_audio_path,
-            safe_json_path=safe_json_path,
-            safe_models_dir=safe_models_dir,
-            safe_libs_dir=safe_libs_dir,
-            safe_bin_dir=safe_bin_dir,
+            audio_path=safe_audio_path,
+            json_path=safe_json_path,
+            models_dir=safe_models_dir,
+            libs_dir=safe_libs_dir,
+            bin_dir=safe_bin_dir,
             src_dir=safe_src_dir,
             install_dir=install_dir,
             model_size=model,
@@ -1404,26 +1273,31 @@ elif sys.platform.startswith("linux"):
             model_cpu_threads=model_cpu_threads,
             worker_cnt=worker_cnt,
             is_mac=bool(getattr(self.os_doc, "is_mac", False)),
-            cuda_preinit_code=self._get_cuda_preinit_code(fw_device),
-            av_compat_code=self._get_av_compat_code(),
-            hf_win_snippet=_HF_WIN_NO_SYMLINK_SNIPPET,
             ffmpeg_cmd=ffmpeg_cmd,
             mlx_repo=MLX_MODEL_REPOS.get(model, MLX_MODEL_REPOS["large-v3"]),
             is_dedicated_gpu=is_dedicated_gpu,
+            local_files_only=is_cached_locally,
         )
-        with open(runner_script_path, "w", encoding="utf-8") as f:
-            f.write(script_content)
+        with open(cfg_file_path, "w", encoding="utf-8") as f:
+            json.dump(runner_cfg, f, ensure_ascii=False)
 
+        runner_module_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "asr_v2_runner.py"))
         python_exec = self._get_python_executable()
         safe_python_exec = self.os_doc.get_short_path(python_exec)
-        safe_runner_path = self.os_doc.get_short_path(runner_script_path)
-        cmd = [safe_python_exec, "-u", safe_runner_path]
+        safe_runner_module = self.os_doc.get_short_path(runner_module_path)
+        safe_cfg_path = self.os_doc.get_short_path(cfg_file_path)
+        cmd = [safe_python_exec, "-u", safe_runner_module, safe_cfg_path]
         env["PYTHONUNBUFFERED"] = "1"
         env["BADWORDS_PARENT_PID"] = str(os.getpid())
 
-        log_info(f"Running Whisper Runner (ASR v2, backend={backend}). Script: {runner_script_path}")
+        log_info(f"Running Whisper Runner (ASR v2, backend={backend}). Module: {runner_module_path}")
 
-        def _retry_on_cpu_fallback(reason_msg: str):
+        def _retry_on_cpu_fallback(reason_msg: str, captured_err: str = ""):
+            if captured_err:
+                self.last_transcription_error = captured_err
+            elif reason_msg and not self.last_transcription_error:
+                self.last_transcription_error = reason_msg
+
             if self._is_analysis_cancelled():
                 return None
             if backend not in ("cuda_fw", "wcpp_vulkan", "mlx"):
@@ -1445,8 +1319,9 @@ elif sys.platform.startswith("linux"):
                         f"for CPU fallback '{model}' on backend={target_bk}."
                     )
                     raise LowMemoryError(
-                        self.txt(
+                        self._tx_txt(
                             "msg_low_ram_for_model",
+                            "Not enough free RAM ({avail_gb} GB available) to load Whisper model '{model}' safely.",
                             model=model,
                             avail_gb=f"{avail_ram_gb:.1f}",
                             min_gb=f"{min_gb:.1f}",
@@ -1455,15 +1330,15 @@ elif sys.platform.startswith("linux"):
 
             fb_override = None
             if backend == "cuda_fw":
-                # cuda_fw already uses the exact same faster-whisper package and cached model
                 _check_ram_or_raise("cpu_fw")
                 fb_override = "cpu_fw"
             elif has_fw:
-                # S2B (Doprecyzowanie 2b - Option 1): prefer cpu_fw (int8) with RAM guard & lazy download.
-                # LowMemoryError on cpu_fw MUST NOT fall back to the heavier wcpp_cpu FP16.
                 _check_ram_or_raise("cpu_fw")
                 if not self.check_model_exists(model, use_mlx=False, backend="cpu_fw"):
-                    fb_status = self.txt("status_downloading_cpu_fallback_model")
+                    fb_status = self._tx_txt(
+                        "status_downloading_cpu_fallback_model",
+                        "Downloading fallback CPU model...",
+                    )
                     if status_callback:
                         try:
                             status_callback(fb_status)
@@ -1471,7 +1346,7 @@ elif sys.platform.startswith("linux"):
                             pass
                     dl_ok = self.download_whisper_model_interactive(
                         model,
-                        progress_callback=progress_callback,
+                        progress_callback=download_progress_callback or progress_callback,
                         status_callback=status_callback,
                         use_mlx=False,
                         backend="cpu_fw",
@@ -1482,7 +1357,6 @@ elif sys.platform.startswith("linux"):
                     if dl_ok:
                         fb_override = "cpu_fw"
                     else:
-                        # Offline / download error: fall back to wcpp_cpu ONLY if GGML model + binary + >=3.5 GB RAM ready
                         min_wcpp_gb = get_min_free_ram_gb_for_model(model, "wcpp_cpu")
                         wcpp_ram_ok = (avail_ram_gb is None) or (min_wcpp_gb <= 0.0) or (avail_ram_gb >= min_wcpp_gb)
                         if (
@@ -1496,6 +1370,9 @@ elif sys.platform.startswith("linux"):
                             )
                             fb_override = "wcpp_cpu"
                         else:
+                            dl_detail = str(getattr(self, "last_download_error", "") or "").strip()
+                            if dl_detail:
+                                self.last_transcription_error = f"{reason_msg} (CPU fallback model download failed: {dl_detail})"
                             log_error("[GPU Fallback] cpu_fw fallback model download failed and wcpp_cpu is unavailable.")
                             return None
                 else:
@@ -1504,7 +1381,6 @@ elif sys.platform.startswith("linux"):
                 _check_ram_or_raise("wcpp_cpu")
                 fb_override = "wcpp_cpu"
             elif backend == "mlx" and self.mlx_available():
-                # Decision 4A: Apple Silicon installs only MLX; fall back to MLX CPU using cached weights
                 _check_ram_or_raise("mlx_cpu")
                 fb_override = "mlx_cpu"
             else:
@@ -1513,6 +1389,12 @@ elif sys.platform.startswith("linux"):
 
             log_warn(f"[GPU Fallback] {reason_msg} Retrying transcription automatically on CPU ({fb_override})...")
             self._last_runtime_fallback_reason = str(reason_msg or "gpu_runtime_error")
+            if chunk_callback:
+                try:
+                    # INVARIANT: Reset live-streaming accumulator & UI canvas before CPU retry restarts from chunk 0.
+                    chunk_callback({"reset_stream": True})
+                except Exception:
+                    pass
             if status_callback:
                 try:
                     status_callback(
@@ -1538,15 +1420,19 @@ elif sys.platform.startswith("linux"):
                 backend_override=fb_override,
                 hotwords_str=hotwords_str,
                 status_callback=status_callback,
+                download_progress_callback=download_progress_callback,
             )
 
         process = None
+        captured_fw_errors = []
+        captured_runner_tail = []
         try:
             if self._is_analysis_cancelled():
                 return None
             whisper_start = time.time()
             process = subprocess.Popen(
                 cmd,
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -1555,19 +1441,19 @@ elif sys.platform.startswith("linux"):
                 bufsize=1,
                 universal_newlines=True,
                 env=env,
-                **self.os_doc.get_subprocess_kwargs()
+                **self._get_isolated_popen_kwargs(),
             )
             self._register_subprocess(process)
 
             segments_count = 0
             cur_dl_kind = "model"
-            # Lines that are filtered from [RUNNER] log but still parsed for progress signals
             spam_markers = [
                 "Transcribe:", "Adjustment:", "Segment processed:",
                 "CHUNK_PROGRESS:", "CHUNK_STREAM:", "[Chunked]",
                 "[ASRv2] Chunk ", "Transcribing with faster-whisper",
                 "Detected language:", "Detected Language:", "DL_PROGRESS:", "DL_STATUS:",
             ]
+            dl_prog_cb = download_progress_callback or progress_callback
             if process.stdout is not None:
                 for line in iter(process.stdout.readline, ''):
                     if self._is_analysis_cancelled():
@@ -1587,17 +1473,17 @@ elif sys.platform.startswith("linux"):
                         if st_match:
                             cur_dl_kind = st_match.group(1).strip().lower()
                             if status_callback and cur_dl_kind == "aligner":
-                                status_callback(self.txt('status_downloading_aligner'))
+                                status_callback(self._tx_txt('status_downloading_aligner', 'Downloading word alignment model...'))
                         dl_match = re.search(r'DL_PROGRESS:\s*(\d+)', line)
                         if dl_match:
                             dl_pct = max(0, min(100, int(dl_match.group(1))))
-                            if progress_callback:
-                                progress_callback(dl_pct)
+                            if dl_prog_cb:
+                                dl_prog_cb(dl_pct if dl_pct > 0 else -1)
                             if status_callback:
                                 base_lbl = (
-                                    self.txt('status_downloading_aligner')
+                                    self._tx_txt('status_downloading_aligner', 'Downloading word alignment model...')
                                     if cur_dl_kind == "aligner"
-                                    else self.txt('status_downloading_model')
+                                    else self._tx_txt('status_downloading_model', 'Downloading model...')
                                 )
                                 status_callback(f"{base_lbl} ({dl_pct}%)")
                         chunk_match = re.search(r'CHUNK_PROGRESS:\s*(\d+)', line)
@@ -1609,6 +1495,11 @@ elif sys.platform.startswith("linux"):
                         line_stripped = line.strip()
                         if line_stripped:
                             log_info(f"[RUNNER] {line_stripped}")
+                            captured_runner_tail.append(line_stripped)
+                            if len(captured_runner_tail) > 25:
+                                captured_runner_tail.pop(0)
+                            if line_stripped.startswith("FW_ERROR:"):
+                                captured_fw_errors.append(line_stripped[len("FW_ERROR:"):].strip())
 
             if self._is_analysis_cancelled():
                 self._terminate_subprocess(process)
@@ -1620,26 +1511,39 @@ elif sys.platform.startswith("linux"):
             w_secs = whisper_sec % 60
             log_info(f"[RUNNER] Transcription complete in {w_mins}:{w_secs:02d} min. Total chunks/segments processed: {segments_count}")
 
+            err_summary = (
+                captured_fw_errors[-1]
+                if captured_fw_errors
+                else (captured_runner_tail[-1] if captured_runner_tail else "")
+            )
+
             if process.returncode != 0:
                 log_error(f"Subprocess Failed. Return Code: {process.returncode}")
-                return _retry_on_cpu_fallback(f"{backend} runner failed (exit code {process.returncode}).")
+                reason = f"{backend} runner failed (exit code {process.returncode})"
+                if err_summary:
+                    reason = f"{reason}: {err_summary}"
+                return _retry_on_cpu_fallback(reason, captured_err=reason)
 
             json_target = safe_json_path if os.path.exists(safe_json_path) else json_output_path
             if os.path.exists(json_target):
                 return json_target
             log_error("JSON output missing after execution.")
-            return _retry_on_cpu_fallback(f"{backend} runner finished without JSON output.")
+            reason = f"{backend} runner finished without JSON output"
+            if err_summary:
+                reason = f"{reason}: {err_summary}"
+            return _retry_on_cpu_fallback(reason, captured_err=reason)
 
         except (LowMemoryError, ModelDownloadError):
             raise
         except Exception as e:
             log_error(f"Exception in run_whisper: {e}")
-            return _retry_on_cpu_fallback(f"Exception during {backend} execution ({e}).")
+            return _retry_on_cpu_fallback(f"Exception during {backend} execution ({e}).", captured_err=str(e))
         finally:
             self._terminate_subprocess(process)
-            for p in (runner_script_path, safe_runner_path):
+            for p in (cfg_file_path, safe_cfg_path):
                 if p and os.path.exists(p):
-                    try: os.remove(p)
+                    try:
+                        os.remove(p)
                     except Exception as e:
-                        log_error(f"run_whisper: runner script cleanup failed: {e}")
+                        log_error(f"run_whisper: runner config cleanup failed: {e}")
 

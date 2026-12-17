@@ -105,10 +105,10 @@ _STOPWORDS_CAP = {
 
 
 def get_clean_verbatim_prompt(lang: Optional[str], user_custom_prompt: str, fallback_fn: Callable) -> str:
-    """Returns per-language verbatim prompt (honors user custom prompt first)."""
-    if user_custom_prompt and user_custom_prompt.strip():
-        return user_custom_prompt.strip()
-    return fallback_fn(lang, "")
+    """Returns per-language verbatim prompt (honors custom user prompt while ignoring built-in defaults)."""
+    # INVARIANT: Delegate to fallback_fn(lang, user_custom_prompt) so built-in default prompts
+    # persisted by SettingsDialog (e.g. English) never override per-language prompts when switching languages.
+    return fallback_fn(lang, user_custom_prompt or "")
 
 
 def extract_hotwords_v2(text: str, max_chars: int = 480) -> str:
@@ -625,27 +625,29 @@ def decode_audio_16k(audio_path: str, ffmpeg_cmd: Optional[str] = None) -> np.nd
 
     # 2. FFmpeg high-quality resampled pipe (zero disk I/O, zero PyAV needed)
     exe = ffmpeg_cmd or "ffmpeg"
+    ffmpeg_err_tail = ""
     try:
-        sp_kwargs: Dict[str, Any] = {}
+        sp_kwargs: Dict[str, Any] = {"stdin": subprocess.DEVNULL}
         if os.name == "nt":
             si = subprocess.STARTUPINFO()
             si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 1)
             si.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
-            sp_kwargs = {
+            sp_kwargs.update({
                 "startupinfo": si,
                 "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
-                "stdin": subprocess.DEVNULL,
-            }
+            })
         res = subprocess.run(
             [exe, "-nostdin", "-threads", "0", "-i", audio_path, "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "pipe:1"],
             stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
             **sp_kwargs,
         )
         if res.returncode == 0 and res.stdout:
             return np.frombuffer(res.stdout, dtype=np.float32).copy()
-    except Exception:
-        pass
+        if res.stderr:
+            ffmpeg_err_tail = res.stderr.decode("utf-8", errors="replace").strip()[-300:]
+    except Exception as exc:
+        ffmpeg_err_tail = str(exc)
 
     # 3. Pure-Python wave resampling fallback (e.g. 48kHz -> 16kHz PCM WAV)
     try:
@@ -674,8 +676,9 @@ def decode_audio_16k(audio_path: str, ffmpeg_cmd: Optional[str] = None) -> np.nd
     try:
         from faster_whisper.audio import decode_audio
     except ImportError as exc:
+        detail = f" ({ffmpeg_err_tail})" if ffmpeg_err_tail else ""
         raise RuntimeError(
-            f"Unable to decode audio '{audio_path}': FFmpeg failed or is unavailable and faster-whisper is not installed."
+            f"Unable to decode audio '{audio_path}': FFmpeg failed or is unavailable{detail} and faster-whisper is not installed."
         ) from exc
     return decode_audio(audio_path, sampling_rate=16000)
 
@@ -839,12 +842,19 @@ def find_silero_vad_onnx(primary_models_dir: str = "") -> Optional[str]:
     return None
 
 
-def ensure_silero_vad_onnx(primary_models_dir: str, download_if_missing: bool = True) -> Optional[str]:
+def ensure_silero_vad_onnx(
+    primary_models_dir: str,
+    download_if_missing: bool = True,
+    timeout_s: float = 10.0,
+    is_cancelled_cb: Optional[Callable[[], bool]] = None,
+) -> Optional[str]:
     """Locates or atomically downloads silero_vad_v6.onnx (~1.25 MB, MIT)."""
     existing = find_silero_vad_onnx(primary_models_dir)
     if existing:
         return existing
     if not download_if_missing or not primary_models_dir:
+        return None
+    if is_cancelled_cb and is_cancelled_cb():
         return None
 
     align_dir = get_aligner_cache_dir(primary_models_dir)
@@ -859,14 +869,18 @@ def ensure_silero_vad_onnx(primary_models_dir: str, download_if_missing: bool = 
         ctx = ssl.create_default_context()
 
     for url in SILERO_VAD_URLS:
+        if is_cancelled_cb and is_cancelled_cb():
+            return None
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "BadWords-ASR-v2"})
             chunks = []
-            with urllib.request.urlopen(req, timeout=20, context=ctx) as resp:
+            with urllib.request.urlopen(req, timeout=timeout_s, context=ctx) as resp:
                 total_b = int(resp.headers.get("Content-Length") or 0)
                 got_b = 0
                 last_p = -1
                 while True:
+                    if is_cancelled_cb and is_cancelled_cb():
+                        return None
                     blk = resp.read(1024 * 128)
                     if not blk:
                         break
@@ -1205,15 +1219,20 @@ def ensure_onnx_aligner_model(
     primary_models_dir: str,
     status_callback: Optional[Callable[[str], None]] = None,
     progress_callback: Optional[Callable[[int], None]] = None,
+    timeout_s: float = 12.0,
+    is_cancelled_cb: Optional[Callable[[], bool]] = None,
 ) -> Optional[str]:
     """
     Ensures the hybrid ONNX aligner model for `lang` is cached locally in models/aligners/.
     Downloads cleanly from HuggingFace with snapshot_download + byte-watcher fallback;
-    emits DL_PROGRESS lines and invokes progress_callback(0..100). Returns None if offline.
+    emits DL_PROGRESS lines and invokes progress_callback(0..100). Returns None if offline
+    or cancelled (fast timeout_s prevents multi-minute hangs behind blackhole firewalls).
     """
     existing = find_onnx_aligner_dir(lang, primary_models_dir)
     if existing:
         return existing
+    if is_cancelled_cb and is_cancelled_cb():
+        return None
 
     spec = resolve_aligner_spec(lang)
     target_dir = os.path.join(get_aligner_cache_dir(primary_models_dir), spec["dir_name"])
@@ -1240,8 +1259,13 @@ def ensure_onnx_aligner_model(
 
     prev_hf_pb = os.environ.get("HF_HUB_DISABLE_PROGRESS_BARS")
     prev_tqdm = os.environ.get("TQDM_DISABLE")
+    prev_etag_to = os.environ.get("HF_HUB_ETAG_TIMEOUT")
+    prev_dl_to = os.environ.get("HF_HUB_DOWNLOAD_TIMEOUT")
+    eff_timeout = max(3.0, float(timeout_s or 12.0))
     os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "0"
     os.environ["TQDM_DISABLE"] = "1"
+    os.environ["HF_HUB_ETAG_TIMEOUT"] = str(int(eff_timeout))
+    os.environ["HF_HUB_DOWNLOAD_TIMEOUT"] = str(int(eff_timeout))
 
     approx_bytes = float(spec.get("approx_bytes") or 96_000_000)
     dl_state: Dict[str, Any] = {
@@ -1297,99 +1321,108 @@ def ensure_onnx_aligner_model(
                 pass
 
     downloaded_ok = False
-    watcher = threading.Thread(target=_aligner_byte_watcher, daemon=True)
-    watcher.start()
     try:
-        from engine.hf_progress import make_silent_tqdm_class
-
-        _OnnxSilentTqdm = make_silent_tqdm_class(
-            dl_state,
-            _emit_pct,
-            expected_bytes=approx_bytes,
-            main_threshold=10_000_000.0,
-            min_byte_total=512 * 1024.0,
-        )
-
-        from huggingface_hub import snapshot_download
-        patterns = list(spec["required_files"])
+        watcher = threading.Thread(target=_aligner_byte_watcher, daemon=True)
+        watcher.start()
         try:
-            snapshot_download(
-                repo_id=spec["repo_id"],
-                allow_patterns=patterns,
-                local_dir=target_dir,
-                tqdm_class=_OnnxSilentTqdm,
-            )
-        except TypeError:
-            snapshot_download(
-                repo_id=spec["repo_id"],
-                allow_patterns=patterns,
-                local_dir=target_dir,
-            )
-        dl_state["stop"] = True
-        _emit_pct(100)
-        downloaded_ok = True
-    except Exception:
-        dl_state["stop"] = True
-        downloaded_ok = False
-    finally:
-        dl_state["stop"] = True
-        print("DL_STATUS: model", flush=True)
-        if prev_hf_pb is None:
-            os.environ.pop("HF_HUB_DISABLE_PROGRESS_BARS", None)
-        else:
-            os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = prev_hf_pb
-        if prev_tqdm is None:
-            os.environ.pop("TQDM_DISABLE", None)
-        else:
-            os.environ["TQDM_DISABLE"] = prev_tqdm
+            from engine.hf_progress import make_silent_tqdm_class
 
-    if not downloaded_ok:
-        # Pure-stdlib HTTPS fallback (with certifi SSL context and guaranteed .part cleanup)
-        try:
-            import certifi
-            ctx = ssl.create_default_context(cafile=certifi.where())
-        except Exception:
-            ctx = ssl.create_default_context()
+            _OnnxSilentTqdm = make_silent_tqdm_class(
+                dl_state,
+                _emit_pct,
+                expected_bytes=approx_bytes,
+                main_threshold=10_000_000.0,
+                min_byte_total=512 * 1024.0,
+            )
 
-        for rel in spec["required_files"]:
-            dest_fp = os.path.join(target_dir, rel.replace("/", os.sep))
-            os.makedirs(os.path.dirname(dest_fp), exist_ok=True)
-            if os.path.isfile(dest_fp) and os.path.getsize(dest_fp) > 0:
-                continue
-            tmp_fp = dest_fp + ".part"
-            url = f"https://huggingface.co/{spec['repo_id']}/resolve/main/{rel}"
-            replaced = False
+            from huggingface_hub import snapshot_download
+            patterns = list(spec["required_files"])
             try:
-                req = urllib.request.Request(url, headers={"User-Agent": "BadWords/4.2"})
-                with urllib.request.urlopen(req, timeout=60, context=ctx) as resp:
-                    total_b = int(resp.headers.get("Content-Length") or 0)
-                    got_b = 0
-                    last_p = -1
-                    with open(tmp_fp, "wb") as out_f:
-                        while True:
-                            blk = resp.read(1024 * 512)
-                            if not blk:
-                                break
-                            out_f.write(blk)
-                            got_b += len(blk)
-                            if total_b > 0 and rel.endswith(".onnx"):
-                                p = min(99, int((got_b * 100) / total_b))
-                                if p >= last_p + 2:
-                                    last_p = p
-                                    print(f"DL_PROGRESS: {p}", flush=True)
-                os.replace(tmp_fp, dest_fp)
-                replaced = True
-                if rel.endswith(".onnx"):
-                    print("DL_PROGRESS: 100", flush=True)
-            except BaseException:
-                return None
-            finally:
-                if not replaced:
-                    try:
-                        if os.path.exists(tmp_fp):
-                            os.remove(tmp_fp)
-                    except Exception:
-                        pass
+                snapshot_download(
+                    repo_id=spec["repo_id"],
+                    allow_patterns=patterns,
+                    local_dir=target_dir,
+                    tqdm_class=_OnnxSilentTqdm,
+                )
+            except TypeError:
+                snapshot_download(
+                    repo_id=spec["repo_id"],
+                    allow_patterns=patterns,
+                    local_dir=target_dir,
+                )
+            dl_state["stop"] = True
+            _emit_pct(100)
+            downloaded_ok = True
+        except Exception:
+            dl_state["stop"] = True
+            downloaded_ok = False
+        finally:
+            dl_state["stop"] = True
+
+        if not downloaded_ok and not (is_cancelled_cb and is_cancelled_cb()):
+            # Pure-stdlib HTTPS fallback (certifi SSL context, bounded timeout, guaranteed .part cleanup)
+            try:
+                import certifi
+                ctx = ssl.create_default_context(cafile=certifi.where())
+            except Exception:
+                ctx = ssl.create_default_context()
+
+            for rel in spec["required_files"]:
+                if is_cancelled_cb and is_cancelled_cb():
+                    return None
+                dest_fp = os.path.join(target_dir, rel.replace("/", os.sep))
+                os.makedirs(os.path.dirname(dest_fp), exist_ok=True)
+                if os.path.isfile(dest_fp) and os.path.getsize(dest_fp) > 0:
+                    continue
+                tmp_fp = dest_fp + ".part"
+                url = f"https://huggingface.co/{spec['repo_id']}/resolve/main/{rel}"
+                replaced = False
+                try:
+                    req = urllib.request.Request(url, headers={"User-Agent": "BadWords/4.2"})
+                    with urllib.request.urlopen(req, timeout=eff_timeout, context=ctx) as resp:
+                        total_b = int(resp.headers.get("Content-Length") or 0)
+                        got_b = 0
+                        last_p = -1
+                        with open(tmp_fp, "wb") as out_f:
+                            while True:
+                                if is_cancelled_cb and is_cancelled_cb():
+                                    return None
+                                blk = resp.read(1024 * 512)
+                                if not blk:
+                                    break
+                                out_f.write(blk)
+                                got_b += len(blk)
+                                if total_b > 0 and rel.endswith(".onnx"):
+                                    p = min(99, int((got_b * 100) / total_b))
+                                    if p >= last_p + 2:
+                                        last_p = p
+                                        _emit_pct(p)
+                    os.replace(tmp_fp, dest_fp)
+                    replaced = True
+                    if rel.endswith(".onnx"):
+                        _emit_pct(100)
+                except BaseException:
+                    return None
+                finally:
+                    if not replaced:
+                        try:
+                            if os.path.exists(tmp_fp):
+                                os.remove(tmp_fp)
+                        except Exception:
+                            pass
+    finally:
+        # INVARIANT: Reset DL_STATUS back to 'model' ONLY after both HF and HTTPS fallback finish.
+        print("DL_STATUS: model", flush=True)
+        for env_k, prev_v in (
+            ("HF_HUB_DISABLE_PROGRESS_BARS", prev_hf_pb),
+            ("TQDM_DISABLE", prev_tqdm),
+            ("HF_HUB_ETAG_TIMEOUT", prev_etag_to),
+            ("HF_HUB_DOWNLOAD_TIMEOUT", prev_dl_to),
+        ):
+            if prev_v is None:
+                os.environ.pop(env_k, None)
+            else:
+                os.environ[env_k] = prev_v
 
     return target_dir if is_aligner_cached(lang, primary_models_dir) else None
 
@@ -2401,649 +2434,8 @@ class Wav2Vec2OnnxAligner:
 
 
 # =============================================================================
-# 7. UNIFIED 4-BACKEND SUBPROCESS RUNNER SCRIPT GENERATOR
+# 7. PERMANENT ASR v2 RUNNER ENTRYPOINT RE-EXPORT
 # =============================================================================
-
-def build_asr_v2_runner_script(
-    *,
-    backend: str,
-    safe_audio_path: str,
-    safe_json_path: str,
-    safe_models_dir: str,
-    safe_libs_dir: str,
-    safe_bin_dir: str,
-    src_dir: str,
-    install_dir: str,
-    model_size: str,
-    lang: Optional[str],
-    fw_device: str,
-    compute_type: str,
-    initial_prompt_str: str,
-    hotwords_str: str,
-    optimal_cpu_threads: int,
-    model_cpu_threads: int,
-    worker_cnt: int,
-    is_mac: bool,
-    cuda_preinit_code: str,
-    av_compat_code: str,
-    hf_win_snippet: str,
-    ffmpeg_cmd: str = "ffmpeg",
-    mlx_repo: str = "",
-    is_dedicated_gpu: Optional[bool] = None,
-) -> str:
-    """
-    Generates the unified ASR v2 subprocess runner across all 4 production backends:
-      - `cuda_fw`:     NVIDIA GPU via faster-whisper CUDA + async CPU ONNX aligner
-      - `cpu_fw`:      CPU fallback via faster-whisper CPU + synchronous CPU ONNX aligner
-      - `wcpp_vulkan`: AMD/Intel GPU via whisper-server Vulkan + async CPU ONNX aligner only on dedicated GPU
-      - `wcpp_cpu`:    CPU-only via whisper-server -ng + synchronous CPU ONNX aligner
-      - `mlx`:         Apple Silicon M1-M5 via mlx-whisper + async CPU ONNX aligner
-    """
-    is_gpu_backend = backend in ("cuda_fw", "wcpp_vulkan", "mlx")
-    if is_dedicated_gpu is None:
-        if backend in ("cuda_fw", "mlx"):
-            use_async_align = True
-        elif backend == "wcpp_vulkan":
-            try:
-                from engine.wcpp_backend import is_vulkan_igpu
-                use_async_align = not is_vulkan_igpu()
-            except Exception:
-                use_async_align = False
-        else:
-            use_async_align = False
-    else:
-        use_async_align = bool(is_dedicated_gpu) and is_gpu_backend
-
-    return f"""# -*- coding: utf-8 -*-
-import sys, os, json, time, signal, atexit, threading
-from concurrent.futures import ThreadPoolExecutor
-import numpy as np
-
-if sys.platform == 'win32':
-    try:
-        if sys.stdout and hasattr(sys.stdout, 'reconfigure'):
-            sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-        if sys.stderr and hasattr(sys.stderr, 'reconfigure'):
-            sys.stderr.reconfigure(encoding='utf-8', errors='replace')
-    except Exception:
-        pass
-
-os.environ["PATH"] = {repr(safe_bin_dir)} + os.pathsep + os.environ.get("PATH", "")
-os.environ["PYTHONIOENCODING"] = "utf-8"
-os.environ["PYTHONUTF8"] = "1"
-os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
-os.environ["OMP_WAIT_POLICY"] = "PASSIVE"
-os.environ["HF_HUB_DISABLE_IMPLICIT_TOKEN"] = "1"
-os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
-os.environ["HF_HOME"] = {repr(safe_models_dir)}
-os.environ["OMP_NUM_THREADS"] = {repr(str(optimal_cpu_threads))}
-os.environ["MKL_NUM_THREADS"] = {repr(str(optimal_cpu_threads))}
-os.environ["OPENBLAS_NUM_THREADS"] = {repr(str(optimal_cpu_threads))}
-os.environ["NUMEXPR_NUM_THREADS"] = {repr(str(optimal_cpu_threads))}
-{f'os.environ["VECLIB_MAXIMUM_THREADS"] = {repr(str(optimal_cpu_threads))}' if is_mac else ""}
-
-libs_dir = {repr(safe_libs_dir)}
-if libs_dir and os.path.exists(libs_dir) and libs_dir not in sys.path:
-    sys.path.insert(0, libs_dir)
-src_dir = {repr(src_dir)}
-if src_dir and os.path.exists(src_dir) and src_dir not in sys.path:
-    sys.path.insert(0, src_dir)
-
-{cuda_preinit_code}
-{av_compat_code}
-{hf_win_snippet}
-
-try:
-    from engine.asr_v2 import (
-        decode_audio_16k,
-        build_silero_vad_chunks,
-        compute_speech_rms_p85,
-        Wav2Vec2OnnxAligner,
-        ensure_onnx_aligner_model,
-        apply_whisper_bias_compensation,
-        find_uncovered_vad_gaps,
-        detect_hallucination_loop_spans,
-        filter_phantom_and_unintelligible_segment,
-        dedup_phantom_echo_words,
-        normalize_language_code,
-    )
-
-    backend = {repr(backend)}
-    model_size = {repr(model_size)}
-    target_device = {repr(fw_device)}
-    target_compute = {repr(compute_type)}
-    _raw_lang = {repr(lang) if lang and str(lang).lower() not in ('auto', 'none') else 'None'}
-    lang_arg = normalize_language_code(_raw_lang) if _raw_lang else None
-    initial_prompt_str = {repr(initial_prompt_str)}
-    hotwords_str = {repr(hotwords_str)}
-    models_dir = {repr(safe_models_dir)}
-    install_dir = {repr(install_dir)}
-    bin_dir = {repr(safe_bin_dir)}
-    ffmpeg_cmd = {repr(ffmpeg_cmd)}
-    mlx_repo = {repr(mlx_repo)}
-    is_gpu_mode = {repr(is_gpu_backend)}
-    use_async_align = {repr(use_async_align)}
-
-    t_start_all = time.perf_counter()
-    print(f"[ASRv2] Decoding raw 16kHz audio...", flush=True)
-    audio_array = decode_audio_16k({repr(safe_audio_path)}, ffmpeg_cmd=ffmpeg_cmd)
-    total_dur = max(0.1, len(audio_array) / 16000.0)
-    speech_p85_db = compute_speech_rms_p85(audio_array, sr=16000)
-    chunks, vad_intervals = build_silero_vad_chunks(
-        audio_array, sr=16000, min_dur=8.0, max_dur=22.0, models_dir=models_dir
-    )
-    total_chunks = len(chunks)
-    print(f"[ASRv2] Built {{total_chunks}} Silero VAD chunk(s), {{len(vad_intervals)}} island(s) (speech_p85={{speech_p85_db:.1f}} dB).", flush=True)
-
-    # Preload ONNX aligner once into CPU RAM if language is already known
-    preloaded_aligner = None
-    if lang_arg:
-        ensure_onnx_aligner_model(lang_arg, models_dir)
-        preloaded_aligner = Wav2Vec2OnnxAligner(lang=lang_arg, models_dir=models_dir, preroll_s=0.025)
-        print(f"[ASRv2] Preloaded ONNX aligner (lang={{lang_arg}}, available={{preloaded_aligner.available}}).", flush=True)
-
-    # Load selected transcription backend
-    fw_model = None
-    mlx_model_path = None
-    wcpp_model_path = None
-    wcpp_bin = None
-    srv_state = {{
-        "srv": None,
-        "backend": backend,
-        "is_gpu": is_gpu_mode,
-        "use_async_align": use_async_align,
-    }}
-
-    def _stop_active_server():
-        _s = srv_state.get("srv")
-        if _s is not None:
-            srv_state["srv"] = None
-            try:
-                _s.stop()
-            except Exception:
-                pass
-
-    atexit.register(_stop_active_server)
-
-    def _on_term_signal(_signum, _frame):
-        _stop_active_server()
-        raise SystemExit(1)
-
-    for _sig_name in ("SIGTERM", "SIGINT"):
-        _sig_val = getattr(signal, _sig_name, None)
-        if _sig_val is not None:
-            try:
-                signal.signal(_sig_val, _on_term_signal)
-            except Exception:
-                pass
-
-    def _start_parent_watchdog():
-        ppid_raw = os.environ.get("BADWORDS_PARENT_PID", "").strip()
-        if not ppid_raw.isdigit():
-            return
-        ppid = int(ppid_raw)
-        if ppid <= 1:
-            return
-
-        def _watch(parent_pid):
-            if os.name == "nt":
-                try:
-                    import ctypes
-                    from ctypes import wintypes
-                    k32 = ctypes.windll.kernel32
-                    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-                    k32.OpenProcess.restype = wintypes.HANDLE
-                    k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-                    k32.WaitForSingleObject.restype = wintypes.DWORD
-                    k32.CloseHandle.argtypes = [wintypes.HANDLE]
-                    k32.CloseHandle.restype = wintypes.BOOL
-                    h_parent = k32.OpenProcess(0x00100000, False, parent_pid)
-                    if h_parent:
-                        try:
-                            # Wait infinitely for parent process termination
-                            rc_w = k32.WaitForSingleObject(h_parent, 0xFFFFFFFF)
-                            if rc_w == 0:
-                                _stop_active_server()
-                                os._exit(1)
-                        finally:
-                            k32.CloseHandle(h_parent)
-                        return
-                except Exception:
-                    pass
-            while True:
-                time.sleep(1.0)
-                if os.name != "nt":
-                    if os.getppid() != parent_pid:
-                        _stop_active_server()
-                        os._exit(1)
-
-        t = threading.Thread(target=_watch, args=(ppid,), name="bw-parent-watchdog", daemon=True)
-        t.start()
-
-    _start_parent_watchdog()
-
-    t_load_start = time.perf_counter()
-    if backend in ("cuda_fw", "cpu_fw"):
-        from faster_whisper import WhisperModel
-        print(f"[ASRv2] Loading Faster-Whisper {{model_size}} on {{target_device}} ({{target_compute}})...", flush=True)
-        fw_model = WhisperModel(
-            model_size,
-            device=target_device,
-            compute_type=target_compute,
-            cpu_threads={model_cpu_threads},
-            num_workers={worker_cnt},
-            download_root=models_dir,
-        )
-    elif backend in ("mlx", "mlx_cpu"):
-        from huggingface_hub import snapshot_download
-        import mlx_whisper
-        if backend == "mlx_cpu":
-            import mlx.core as mx
-            mx.set_default_device(mx.cpu)
-            print(f"[ASRv2] Loading Apple Silicon MLX model {{mlx_repo}} on CPU...", flush=True)
-        else:
-            print(f"[ASRv2] Loading Apple Silicon MLX model {{mlx_repo}}...", flush=True)
-        mlx_model_path = snapshot_download(mlx_repo, cache_dir=models_dir)
-    elif backend in ("wcpp_vulkan", "wcpp_cpu"):
-        from engine.wcpp_backend import (
-            find_whisper_server_binary,
-            ensure_wcpp_model_file,
-            WhisperCppServer,
-        )
-        wcpp_bin = find_whisper_server_binary(install_dir=install_dir, bin_dir=bin_dir)
-        if not wcpp_bin:
-            raise RuntimeError("whisper-server binary not found in bin/whisper_cpp")
-        wcpp_model_path = ensure_wcpp_model_file(model_size, models_dir)
-        if not wcpp_model_path:
-            raise RuntimeError(f"whisper.cpp model file missing for {{model_size}}")
-        use_vk = (backend == "wcpp_vulkan")
-        use_dtw_flag = (preloaded_aligner is not None and not preloaded_aligner.available)
-        wcpp_srv = WhisperCppServer(
-            server_bin=wcpp_bin,
-            model_path=wcpp_model_path,
-            model_name=model_size,
-            use_gpu=use_vk,
-            threads={model_cpu_threads},
-            use_dtw=use_dtw_flag,
-            lang=lang_arg,
-            no_language_probabilities=bool(lang_arg),
-        )
-        try:
-            load_dt = wcpp_srv.start()
-            srv_state["srv"] = wcpp_srv
-            print(f"[ASRv2] whisper-server ({{'Vulkan' if use_vk else 'CPU'}}) ready in {{load_dt:.2f}}s.", flush=True)
-        except Exception as vk_err:
-            if use_vk:
-                wcpp_srv.stop()
-                import importlib.util as _ilu
-                if _ilu.find_spec("faster_whisper") is not None:
-                    print(f"[ASRv2] Vulkan whisper-server failed ({{vk_err}}); handing off to parent cpu_fw fallback...", flush=True)
-                    raise
-                print(f"[ASRv2] Vulkan whisper-server failed ({{vk_err}}); falling back to whisper.cpp CPU (-ng)...", flush=True)
-                wcpp_srv = WhisperCppServer(
-                    server_bin=wcpp_bin,
-                    model_path=wcpp_model_path,
-                    model_name=model_size,
-                    use_gpu=False,
-                    threads={model_cpu_threads},
-                    use_dtw=use_dtw_flag,
-                    lang=lang_arg,
-                    no_language_probabilities=bool(lang_arg),
-                )
-                wcpp_srv.start()
-                srv_state["srv"] = wcpp_srv
-                srv_state["backend"] = "wcpp_cpu"
-                srv_state["is_gpu"] = False
-                srv_state["use_async_align"] = False
-            else:
-                raise
-
-    t_load_s = max(0.0, time.perf_counter() - t_load_start)
-    timing_acc = {{"infer": 0.0, "align": 0.0}}
-
-    def _run_slice_raw(s_t, e_t, keep_s, keep_e, is_last, cur_lang, prompt_s, hot_s):
-        s_idx = max(0, int(round(s_t * 16000)))
-        e_idx = min(len(audio_array), int(round(e_t * 16000)))
-        chunk_audio = audio_array[s_idx:e_idx]
-        if len(chunk_audio) < 400:
-            return [], cur_lang
-
-        cur_backend = srv_state["backend"]
-        if cur_backend in ("cuda_fw", "cpu_fw"):
-            tx_kwargs = dict(
-                beam_size=1,
-                patience=1.0,
-                language=cur_lang,
-                initial_prompt=prompt_s or None,
-                condition_on_previous_text=False,
-                vad_filter=False,
-                temperature=0.0,
-                no_speech_threshold=0.70,
-                log_prob_threshold=-0.85,
-                compression_ratio_threshold=2.6,
-                no_repeat_ngram_size=0,
-                word_timestamps=True,
-            )
-            if hot_s:
-                tx_kwargs["hotwords"] = hot_s
-            segs_gen, info = fw_model.transcribe(chunk_audio, **tx_kwargs)
-            det_l = getattr(info, "language", None) or cur_lang
-            det_l = normalize_language_code(det_l) or det_l
-            words_out = []
-            for seg in segs_gen:
-                if not seg.words:
-                    continue
-                seg_kept = []
-                for w in seg.words:
-                    ws = float(w.start) + s_t
-                    we = max(ws + 0.04, float(w.end) + s_t)
-                    mid = 0.5 * (ws + we)
-                    if (keep_s <= mid < keep_e) or (is_last and mid >= keep_s):
-                        seg_kept.append({{
-                            "word": w.word,
-                            "start": round(ws, 4),
-                            "end": round(we, 4),
-                            "probability": float(getattr(w, "probability", 1.0)),
-                        }})
-                seg_kept = filter_phantom_and_unintelligible_segment(seg_kept)
-                if seg_kept:
-                    words_out.extend(seg_kept)
-            return words_out, det_l
-
-        if cur_backend in ("mlx", "mlx_cpu"):
-            import mlx_whisper
-            combined_prompt = f"{{hot_s}}... {{prompt_s}}" if (hot_s and prompt_s) else (hot_s or prompt_s or None)
-            res = mlx_whisper.transcribe(
-                chunk_audio,
-                path_or_hf_repo=mlx_model_path,
-                language=cur_lang,
-                initial_prompt=combined_prompt,
-                condition_on_previous_text=False,
-                temperature=0.0,
-                no_speech_threshold=0.70,
-                logprob_threshold=-0.85,
-                compression_ratio_threshold=2.6,
-                word_timestamps=True,
-                verbose=None,
-            )
-            det_l = res.get("language") or cur_lang
-            det_l = normalize_language_code(det_l) or det_l
-            words_out = []
-            for seg in res.get("segments", []):
-                raw_w = seg.get("words") or []
-                seg_kept = []
-                for w in raw_w:
-                    ws = float(w.get("start", 0.0)) + s_t
-                    we = max(ws + 0.04, float(w.get("end", ws)) + s_t)
-                    mid = 0.5 * (ws + we)
-                    if (keep_s <= mid < keep_e) or (is_last and mid >= keep_s):
-                        seg_kept.append({{
-                            "word": w.get("word", ""),
-                            "start": round(ws, 4),
-                            "end": round(we, 4),
-                            "probability": float(w.get("probability", 1.0)),
-                        }})
-                seg_kept = filter_phantom_and_unintelligible_segment(seg_kept)
-                if seg_kept:
-                    words_out.extend(seg_kept)
-            return words_out, det_l
-
-        # whisper.cpp (Vulkan or CPU -ng)
-        combined_prompt = f"{{hot_s}}... {{prompt_s}}" if (hot_s and prompt_s) else (hot_s or prompt_s or "")
-        try:
-            raw_words, det_l = srv_state["srv"].transcribe_chunk(
-                chunk_audio, offset_s=s_t, lang=cur_lang, prompt_str=combined_prompt,
-                filter_fn=filter_phantom_and_unintelligible_segment,
-            )
-        except Exception as srv_err:
-            if cur_backend == "wcpp_vulkan":
-                print(f"[ASRv2] whisper-server Vulkan inference failed ({{srv_err}}); retrying on CPU (-ng)...", flush=True)
-                from engine.wcpp_backend import WhisperCppServer
-                srv_state["srv"].stop()
-                wcpp_cpu_srv = WhisperCppServer(
-                    server_bin=wcpp_bin,
-                    model_path=wcpp_model_path,
-                    model_name=model_size,
-                    use_gpu=False,
-                    threads={model_cpu_threads},
-                    use_dtw=use_dtw_flag,
-                    lang=lang_arg,
-                    no_language_probabilities=bool(lang_arg),
-                )
-                wcpp_cpu_srv.start()
-                srv_state["srv"] = wcpp_cpu_srv
-                srv_state["backend"] = "wcpp_cpu"
-                srv_state["is_gpu"] = False
-                srv_state["use_async_align"] = False
-                raw_words, det_l = wcpp_cpu_srv.transcribe_chunk(
-                    chunk_audio, offset_s=s_t, lang=cur_lang, prompt_str=combined_prompt,
-                    filter_fn=filter_phantom_and_unintelligible_segment,
-                )
-            else:
-                raise
-        kept = []
-        for w in raw_words:
-            mid = 0.5 * (w["start"] + w["end"])
-            if (keep_s <= mid < keep_e) or (is_last and mid >= keep_s):
-                kept.append(w)
-        det_l = normalize_language_code(det_l) or det_l
-        return kept, det_l
-
-    def _run_slice(s_t, e_t, keep_s, keep_e, is_last, cur_lang, prompt_s, hot_s):
-        _t0 = time.perf_counter()
-        try:
-            return _run_slice_raw(s_t, e_t, keep_s, keep_e, is_last, cur_lang, prompt_s, hot_s)
-        finally:
-            timing_acc["infer"] += max(0.0, time.perf_counter() - _t0)
-
-    detected_lang = lang_arg or "en"
-    align_state = {{
-        "aligner": preloaded_aligner,
-        "used_onnx": bool(preloaded_aligner and preloaded_aligner.available),
-        "last_word_end": 0.0,
-        "all_words": [],
-        "stream_seq": 0,
-    }}
-
-    def _align_and_emit_chunk(chunk_words, det_lang_for_chunk, keep_e_for_pct):
-        if not chunk_words:
-            return
-        words_proc = sorted(chunk_words, key=lambda x: (x["start"], x["end"]))
-        if align_state["aligner"] is None:
-            ensure_onnx_aligner_model(det_lang_for_chunk, models_dir)
-            align_state["aligner"] = Wav2Vec2OnnxAligner(
-                lang=det_lang_for_chunk, models_dir=models_dir, preroll_s=0.025
-            )
-        _t_al0 = time.perf_counter()
-        words_proc, used_onnx = align_state["aligner"].align_words(words_proc, audio_array, sr=16000)
-        timing_acc["align"] += max(0.0, time.perf_counter() - _t_al0)
-        if used_onnx:
-            align_state["used_onnx"] = True
-        else:
-            words_proc = apply_whisper_bias_compensation(words_proc, total_dur=total_dur)
-
-        words_proc = dedup_phantom_echo_words(words_proc)
-
-        prev_end = align_state["last_word_end"]
-        for w in words_proc:
-            if w["start"] < prev_end:
-                w["start"] = round(prev_end, 4)
-            if w["end"] <= w["start"]:
-                w["end"] = round(w["start"] + 0.03, 4)
-            prev_end = w["end"]
-
-        if words_proc:
-            align_state["last_word_end"] = prev_end
-            align_state["all_words"].extend(words_proc)
-
-            pct = min(98, int((min(total_dur, keep_e_for_pct) / total_dur) * 98))
-            print(f"CHUNK_PROGRESS: {{pct}}", flush=True)
-            seg_obj = {{
-                "start": words_proc[0]["start"],
-                "end": words_proc[-1]["end"],
-                "text": "".join(x["word"] for x in words_proc),
-                "words": words_proc,
-            }}
-            chunk_payload = {{
-                "idx": align_state["stream_seq"],
-                "total": total_chunks,
-                "start": seg_obj["start"],
-                "end": seg_obj["end"],
-                "segments": [seg_obj],
-                "percent": pct,
-            }}
-            align_state["stream_seq"] += 1
-            print(f"CHUNK_STREAM: {{json.dumps(chunk_payload)}}", flush=True)
-
-    recovered_gaps_total = 0
-    effective_lang = lang_arg
-    try:
-        align_pool = ThreadPoolExecutor(max_workers=1) if srv_state["use_async_align"] else None
-        pending_futures = []
-        try:
-            for c_idx, (pad_s, pad_e, keep_s, keep_e) in enumerate(chunks):
-                is_last = (c_idx == total_chunks - 1)
-                print(f"[ASRv2] Chunk {{c_idx+1}}/{{total_chunks}}: {{pad_s:.2f}}s-{{pad_e:.2f}}s", flush=True)
-
-                chunk_words, det_l = _run_slice(
-                    pad_s, pad_e, keep_s, keep_e, is_last,
-                    effective_lang, initial_prompt_str, hotwords_str
-                )
-                if effective_lang is None and det_l and (chunk_words or c_idx == 0):
-                    norm_det = normalize_language_code(det_l) or det_l
-                    detected_lang = norm_det
-                    if chunk_words:
-                        effective_lang = norm_det
-                    # In Auto mode, ensure aligner is resolved on first speech chunk
-                    if align_state["aligner"] is None:
-                        ensure_onnx_aligner_model(detected_lang, models_dir)
-                        align_state["aligner"] = Wav2Vec2OnnxAligner(
-                            lang=detected_lang, models_dir=models_dir, preroll_s=0.025
-                        )
-                        align_state["used_onnx"] = bool(align_state["aligner"].available)
-
-                # 1. LoopGuard BEFORE alignment
-                pre_loop_spans = detect_hallucination_loop_spans(chunk_words)
-                if pre_loop_spans:
-                    loop_time_ranges = []
-                    bad_idxs = set()
-                    for la, lb in pre_loop_spans:
-                        for k in range(la, lb):
-                            bad_idxs.add(k)
-                        loop_time_ranges.append((
-                            float(chunk_words[la]["start"]),
-                            float(chunk_words[lb - 1]["end"]),
-                        ))
-                    chunk_words = [w for idx_w, w in enumerate(chunk_words) if idx_w not in bad_idxs]
-
-                    for ls, le in loop_time_ranges:
-                        if (le - ls) >= 1.2:
-                            rec_pad_s = max(keep_s, ls - 0.25)
-                            rec_pad_e = min(keep_e, le + 0.25)
-                            rec_w, _ = _run_slice(
-                                rec_pad_s, rec_pad_e, ls - 0.10, le + 0.10, False,
-                                detected_lang, "", ""
-                            )
-                            if rec_w and not detect_hallucination_loop_spans(rec_w):
-                                chunk_words.extend(rec_w)
-                                chunk_words.sort(key=lambda x: (x["start"], x["end"]))
-                                recovered_gaps_total += 1
-
-                # 2. Adaptive VAD Coverage Guard
-                uncovered_gaps, _ = find_uncovered_vad_gaps(
-                    chunk_words, vad_intervals, keep_s, keep_e, audio_array,
-                    sr=16000, min_gap_s=2.0, speech_p85_db=speech_p85_db
-                )
-                if uncovered_gaps:
-                    chunk_vad_dur = sum(max(0.0, min(keep_e, ve) - max(keep_s, vs)) for vs, ve in vad_intervals)
-                    uncov_dur = sum(ge - gs for gs, ge in uncovered_gaps)
-                    if chunk_vad_dur >= 4.0 and uncov_dur >= 0.70 * chunk_vad_dur:
-                        chunk_words = []
-                        uncovered_gaps, _ = find_uncovered_vad_gaps(
-                            [], vad_intervals, keep_s, keep_e, audio_array,
-                            sr=16000, min_gap_s=2.0, speech_p85_db=speech_p85_db
-                        )
-
-                    for gs, ge in uncovered_gaps:
-                        rec_pad_s = max(keep_s, gs - 0.15)
-                        rec_pad_e = min(keep_e, ge + 0.15)
-                        rec_words, _ = _run_slice(
-                            rec_pad_s, rec_pad_e, gs - 0.05, ge + 0.05, False,
-                            detected_lang, initial_prompt_str, hotwords_str
-                        )
-                        rec_loops = detect_hallucination_loop_spans(rec_words)
-                        rec_cov = sum(max(0.0, float(w["end"]) - float(w["start"])) for w in rec_words) if not rec_loops else 0.0
-                        if not rec_words or rec_loops or rec_cov < 0.25 * (ge - gs):
-                            rec_words_fb, _ = _run_slice(
-                                rec_pad_s, rec_pad_e, gs - 0.05, ge + 0.05, False,
-                                detected_lang, "", ""
-                            )
-                            if rec_words_fb and not detect_hallucination_loop_spans(rec_words_fb):
-                                rec_words = rec_words_fb
-                            else:
-                                rec_words = []
-                        if rec_words:
-                            chunk_words = [
-                                w for w in chunk_words
-                                if not (gs <= 0.5 * (float(w["start"]) + float(w["end"])) <= ge)
-                            ]
-                            chunk_words.extend(rec_words)
-                            recovered_gaps_total += 1
-
-                if align_pool is not None and srv_state["use_async_align"]:
-                    pending_futures.append(
-                        align_pool.submit(_align_and_emit_chunk, chunk_words, detected_lang, keep_e)
-                    )
-                else:
-                    # Synchronous alignment on CPU backends avoids thread/L3 contention
-                    _align_and_emit_chunk(chunk_words, detected_lang, keep_e)
-
-            for fut in pending_futures:
-                fut.result()
-        finally:
-            if align_pool is not None:
-                align_pool.shutdown(wait=True)
-    finally:
-        if srv_state["srv"] is not None:
-            srv_state["srv"].stop()
-
-    all_words = align_state["all_words"]
-    if align_state["used_onnx"]:
-        al_spec = "mms_fa_onnx_int8" if (align_state["aligner"] and align_state["aligner"].is_mms_fa) else "wav2vec2_onnx_int8"
-    else:
-        al_spec = "whisper_fallback_133ms"
-
-    output_segments = []
-    if all_words:
-        output_segments.append({{
-            "start": all_words[0]["start"],
-            "end": all_words[-1]["end"],
-            "text": "".join(x["word"] for x in all_words),
-            "words": all_words,
-        }})
-
-    final_data = {{
-        "segments": output_segments,
-        "language": detected_lang,
-        "asr_version": 2,
-        "asr_backend": srv_state["backend"],
-        "asr_align_method": al_spec,
-        "asr_vad_recovered_gaps": recovered_gaps_total,
-    }}
-    with open({repr(safe_json_path)}, "w", encoding="utf-8") as f:
-        json.dump(final_data, f)
-    print(
-        f"[ASRv2] Finished ({{srv_state['backend']}}, {{al_spec}}, recovered={{recovered_gaps_total}}) "
-        f"in {{time.perf_counter()-t_start_all:.2f}}s "
-        f"(load={{t_load_s:.1f}}s, infer={{timing_acc['infer']:.1f}}s, align={{timing_acc['align']:.1f}}s).",
-        flush=True,
-    )
-    print("CHUNK_PROGRESS: 100", flush=True)
-    print("Transcription Done.", flush=True)
-
-except Exception as e:
-    print(f"FW_ERROR: {{e}}", flush=True)
-    import traceback
-    traceback.print_exc()
-    sys.exit(1)
-"""
+# Legacy dynamically-glued runner script strings were replaced in Point 7 by
+# the permanent, syntax-checked module `src/engine/asr_v2_runner.py`.
+from engine.asr_v2_runner import build_runner_config  # noqa: E402, F401

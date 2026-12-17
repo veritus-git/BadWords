@@ -1642,7 +1642,20 @@ class TranscriptionCanvas(QWidget):
         self.update()
         return True
 
+    def _is_word_edit_locked_streaming(self) -> bool:
+        """
+        # INVARIANT (Point 7 Decision 2A): Lock inline word text editing, splitting, and
+        deletion during live streaming so user text edits cannot be lost on finalization,
+        while keeping color marking and playback seeking 100% functional.
+        """
+        return bool(
+            getattr(self, "_is_streaming", False)
+            or getattr(self.main_window, "_is_live_transcribing", False)
+        )
+
     def delete_word_from_transcript(self, word_obj) -> bool:
+        if self._is_word_edit_locked_streaming():
+            return False
         """
         Physically removes a token (or contiguous (...) run) from the transcript (3B).
         Stitches timestamps by extending the previous word's end to the removed token's end,
@@ -1796,6 +1809,8 @@ class TranscriptionCanvas(QWidget):
                 self.main_window._update_shortcut_enabled_states()
 
     def open_inline_word_editor(self, word_obj, split_mode: bool = False):
+        if self._is_word_edit_locked_streaming():
+            return
         """Opens a dark inline editor scaled to BOTH UI scale and transcript text size, blocking click-through."""
         if not word_obj or word_obj.get('type') == 'silence':
             return None
@@ -2205,6 +2220,10 @@ class TranscriptionCanvas(QWidget):
                 background-color: #263c32;
                 color: #ffffff;
             }}
+            QMenu::item:disabled {{
+                color: #6a6a6a;
+                background-color: transparent;
+            }}
             QMenu::separator {{
                 height: 1px;
                 background: #2c2c2c;
@@ -2215,6 +2234,7 @@ class TranscriptionCanvas(QWidget):
         mw = self.main_window
         txt_fn = getattr(mw, 'txt', lambda _k, d='': d)
         is_inaud = bool(word_obj.get('is_inaudible') or word_obj.get('type') == 'inaudible')
+        edit_locked = self._is_word_edit_locked_streaming()
 
         edit_label = (
             txt_fn("ctx_expand_inaudible", "Transcribe (...)")
@@ -2223,11 +2243,20 @@ class TranscriptionCanvas(QWidget):
         )
         act_edit = menu.addAction(edit_label)
         act_edit.setData("edit")
+        act_edit.setEnabled(not edit_locked)
         act_edit.triggered.connect(lambda _=False, w=word_obj: self.open_inline_word_editor(w, split_mode=False))
 
         act_split = menu.addAction(txt_fn("ctx_split_word", "Split word (add space)"))
         act_split.setData("split")
+        act_split.setEnabled(not edit_locked)
         act_split.triggered.connect(lambda _=False, w=word_obj: self.open_inline_word_editor(w, split_mode=True))
+
+        if edit_locked:
+            act_hint = menu.addAction(
+                txt_fn("tt_edit_word_locked_streaming", "Word text editing unlocks after transcription finishes")
+            )
+            act_hint.setData("streaming_hint")
+            act_hint.setEnabled(False)
 
         menu.addSeparator()
 
@@ -2239,6 +2268,7 @@ class TranscriptionCanvas(QWidget):
 
         act_del = menu.addAction(txt_fn("ctx_delete_word", "Delete from transcript"))
         act_del.setData("delete")
+        act_del.setEnabled(not edit_locked)
         act_del.triggered.connect(lambda _=False, w=word_obj: self.delete_word_from_transcript(w))
 
         return menu

@@ -59,13 +59,14 @@ class TestS1AAsrStability(unittest.TestCase):
             def _fake_runner_builder(cmd, **kwargs):
                 self.assertEqual(kwargs.get("encoding"), "utf-8")
                 self.assertEqual(kwargs.get("errors"), "replace")
-                script_path = cmd[1]
-                with open(script_path, "r", encoding="utf-8") as sf:
+                module_path = cmd[2]
+                with open(module_path, "r", encoding="utf-8") as sf:
                     src = sf.read()
                 self.assertNotIn("FakeTTY", src)
                 self.assertIn('HF_HUB_DISABLE_PROGRESS_BARS"] = "1"', src)
-                # Replace script with a real python test script emitting 0x88 UTF-8 bytes
-                with open(script_path, "w", encoding="utf-8") as sf:
+                # Run a real python test script emitting 0x88 UTF-8 bytes via the same Popen kwargs
+                test_py = os.path.join(tmpdir, "fake_dl_0x88.py")
+                with open(test_py, "w", encoding="utf-8") as sf:
                     sf.write(
                         "import sys, time\n"
                         "sys.stdout.buffer.write(b'DL-START: \\xe2\\x96\\x88\\xe2\\x96\\x88\\n')\n"
@@ -74,7 +75,7 @@ class TestS1AAsrStability(unittest.TestCase):
                         "print('DL_PROGRESS: 100', flush=True)\n"
                         "print('Download Complete.', flush=True)\n"
                     )
-                return real_popen(cmd, **kwargs)
+                return real_popen([cmd[0], "-u", test_py], **kwargs)
 
             real_popen = subprocess.Popen
             with patch("engine.transcription.subprocess.Popen", side_effect=_fake_runner_builder):
@@ -87,20 +88,20 @@ class TestS1AAsrStability(unittest.TestCase):
             self.assertIn(40, progress_vals)
             self.assertIn(100, progress_vals)
 
-            # Now test cancellation kills child subprocess cleanly and removes runner without orphan lock
+            # Now test cancellation kills child subprocess cleanly and removes config without orphan lock
             started_evt = threading.Event()
             spawned_procs = []
 
             def _blocking_runner(cmd, **kwargs):
-                script_path = cmd[1]
-                with open(script_path, "w", encoding="utf-8") as sf:
+                test_py = os.path.join(tmpdir, "fake_dl_blocking.py")
+                with open(test_py, "w", encoding="utf-8") as sf:
                     sf.write(
                         "import time, sys\n"
                         f"f = open({lock_file!r}, 'w')\n"
                         "print('DL-START: waiting', flush=True)\n"
                         "time.sleep(30)\n"
                     )
-                p = real_popen(cmd, **kwargs)
+                p = real_popen([cmd[0], "-u", test_py], **kwargs)
                 spawned_procs.append(p)
                 started_evt.set()
                 return p
@@ -125,13 +126,13 @@ class TestS1AAsrStability(unittest.TestCase):
 
     def test_run_whisper_uses_self_ffmpeg_cmd(self):
         self.engine.ffmpeg_cmd = "/custom/bin/my_ffmpeg_binary"
-        captured_scripts = []
+        captured_ffmpegs = []
 
-        def _capture_script(**kwargs):
-            captured_scripts.append(kwargs.get("ffmpeg_cmd"))
-            return "print('ok')"
+        def _capture_cfg(**kwargs):
+            captured_ffmpegs.append(kwargs.get("ffmpeg_cmd"))
+            return {"backend": kwargs.get("backend", "wcpp_cpu")}
 
-        with patch("engine.asr_v2.build_asr_v2_runner_script", side_effect=_capture_script), \
+        with patch("engine.asr_v2_runner.build_runner_config", side_effect=_capture_cfg), \
              patch("engine.transcription.subprocess.Popen") as mock_popen:
             proc = MagicMock()
             proc.stdout = iter(["Transcription Done.\n"])
@@ -142,7 +143,7 @@ class TestS1AAsrStability(unittest.TestCase):
                 "/tmp/nonexistent_test_audio.wav", "tiny", "en", True, "CPU", "int8",
                 backend_override="wcpp_cpu",
             )
-        self.assertEqual(captured_scripts, ["/custom/bin/my_ffmpeg_binary"])
+        self.assertEqual(captured_ffmpegs, ["/custom/bin/my_ffmpeg_binary"])
 
     def test_wcpp_server_drains_large_stdout_without_deadlock_and_uses_nonascii_cwd(self):
         with tempfile.TemporaryDirectory() as base_dir:
