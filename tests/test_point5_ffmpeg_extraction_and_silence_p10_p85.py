@@ -281,6 +281,31 @@ class TestPoint5FFmpegAndSilence(unittest.TestCase):
         for r in sil_with_vad:
             self.assertFalse(r["s"] < 1.3 and r["e"] > 1.7, f"VAD failed to protect quiet speech: {r}")
 
+        # (e) Isolated 1-frame (20 ms) low-level lip-smack click inside dead air must NOT split a pause,
+        #     and a real 0.30s pause between two VAD-active words must NOT be erased by VAD edge over-dilation.
+        rms_click = np.full(100, -18.0, dtype=np.float32)  # 2.0s speech
+        rms_click[25:48] = -62.5                            # 0.46s dead-air pause [0.50..0.96]
+        rms_click[36] = -45.5                               # single 20 ms lip-smack click at 0.72s
+        vad_click = np.full(63, 0.90, dtype=np.float32)
+        vad_click[16:30] = 0.04                             # silence in VAD [0.51..0.96]
+        prof_click = SilenceProfile(
+            audio_path="click.wav", file_size=100, file_mtime=0.0,
+            duration_s=2.0, hop_s=0.020, rms_db=rms_click,
+            noise_floor_db=-62.5, speech_p85_db=-18.0, auto_threshold_db=-52.5,
+            vad_probs=vad_click, vad_hop_s=0.032,
+        )
+        sil_click = detect_silence_from_profile(prof_click, threshold_db=None, min_dur=0.20, use_vad_guard=True)
+        self.assertEqual(len(sil_click), 1, f"Single 20ms click or VAD over-dilation broke dead-air pause: {sil_click}")
+        self.assertGreaterEqual(sil_click[0]["e"] - sil_click[0]["s"], 0.35)
+
+        # (f) Regression guard: silence_detector must import the real `probe_onnxruntime_health` helper from asr_v2
+        from engine import asr_v2 as _asr_v2
+        self.assertTrue(callable(getattr(_asr_v2, "probe_onnxruntime_health", None)))
+        with open(os.path.join(SRC_DIR, "engine", "silence_detector.py"), encoding="utf-8") as _f:
+            sd_src = _f.read()
+        self.assertNotIn("is_onnxruntime_usable", sd_src)
+        self.assertIn("probe_onnxruntime_health", sd_src)
+
     # 4. Live FFmpeg test: multi-stream MKV (Track 1 = 440Hz, Track 2 = 1200Hz), Unicode/spaces/apostrophe paths,
     #    video-only silent file error (Decision 4A), and mixed queue silent B-roll padding!
     def test_04_live_ffmpeg_multistream_unicode_paths_and_silent_clips(self):

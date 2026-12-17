@@ -34,7 +34,10 @@ DEFAULT_HOP_S = 0.020
 DEFAULT_HIGHPASS_HZ = 80.0
 DEFAULT_HYSTERESIS_DB = 3.5
 DEFAULT_VAD_SPEECH_PROB = 0.45
-DEFAULT_VAD_EDGE_GUARD_S = 0.060
+# Silero VAD's 32 ms LSTM state already carries natural word-edge hangover, and
+# postprocess_silence_ranges(pad_s) + tune_silence_ranges(silence_keep) pad both sides.
+# Extra morphological dilation here would triple-pad short 0.30-0.45s real pauses.
+DEFAULT_VAD_EDGE_GUARD_S = 0.000
 # Stream in 60-second chunks (960,000 float32 samples = ~3.8 MB) so 5h+ files stay tiny in RAM.
 _STREAM_CHUNK_SECONDS = 60
 
@@ -205,9 +208,9 @@ def _load_silero_vad_probs_streaming(
     if not models_dir or not chunks_16k:
         return None
     try:
-        from engine.asr_v2 import SileroVadOnnx, ensure_silero_vad_onnx, is_onnxruntime_usable
+        from engine.asr_v2 import SileroVadOnnx, ensure_silero_vad_onnx, probe_onnxruntime_health
 
-        ok_ort, _ = is_onnxruntime_usable()
+        ok_ort, _ = probe_onnxruntime_health()
         if not ok_ort:
             return None
         vad_path = ensure_silero_vad_onnx(models_dir, download_if_missing=False)
@@ -443,9 +446,9 @@ def compute_silence_profile(
     vad_outputs: List[np.ndarray] = []
     if use_vad and models_dir:
         try:
-            from engine.asr_v2 import SileroVadOnnx, ensure_silero_vad_onnx, is_onnxruntime_usable
+            from engine.asr_v2 import SileroVadOnnx, ensure_silero_vad_onnx, probe_onnxruntime_health
 
-            ok_ort, _ = is_onnxruntime_usable()
+            ok_ort, _ = probe_onnxruntime_health()
             if ok_ort:
                 vad_path = ensure_silero_vad_onnx(models_dir, download_if_missing=False)
                 if vad_path and os.path.isfile(vad_path):
@@ -668,6 +671,13 @@ def detect_silence_from_profile(
     # Fast state-machine hysteresis scan
     below_enter = rms < enter_sil_db
     above_exit = rms > exit_sil_db
+    # Ignore isolated 1-frame (20 ms) low-level mouth clicks/pops inside silence,
+    # while immediately exiting silence on any loud onset (> exit + 12 dB) or >= 2 frames (40 ms).
+    above_strong = rms > (exit_sil_db + 12.0)
+    next_above_exit = np.zeros(n, dtype=np.bool_)
+    if n > 1:
+        next_above_exit[:-1] = above_exit[1:]
+    valid_exit = above_exit & (above_strong | next_above_exit)
 
     # Initialize state at frame 0 using nominal threshold
     in_silence = bool(rms[0] < thr)
@@ -676,10 +686,9 @@ def detect_silence_from_profile(
 
     sil_mask = np.zeros(n, dtype=np.bool_)
     if vad_protected is None:
-        # Vectorizable fallback check: if no ambiguous frames exist, direct mask
         for i in range(n):
             if in_silence:
-                if above_exit[i]:
+                if valid_exit[i]:
                     in_silence = False
                 else:
                     sil_mask[i] = True
@@ -693,7 +702,7 @@ def detect_silence_from_profile(
                 in_silence = False
                 continue
             if in_silence:
-                if above_exit[i]:
+                if valid_exit[i]:
                     in_silence = False
                 else:
                     sil_mask[i] = True
