@@ -51,31 +51,31 @@ def build_processing_view(win) -> QWidget:
     bar_row.addStretch(1)
     layout.addLayout(bar_row)
 
-    layout.addSpacing(config.S(16))
+    layout.addSpacing(config.S(14))
     win.btn_cancel_analysis = QPushButton(win.txt("btn_cancel", "Cancel"), page)
     win.btn_cancel_analysis.setObjectName("btn_cancel_analysis")
     win.btn_cancel_analysis.setCursor(Qt.PointingHandCursor)
     win.btn_cancel_analysis.setFocusPolicy(Qt.NoFocus)
-    win.btn_cancel_analysis.setMinimumHeight(config.S(30))
     win.btn_cancel_analysis.setStyleSheet(f"""
         QPushButton#btn_cancel_analysis {{
-            background-color: #202020;
-            color: #b5b5b5;
-            border: 1px solid #353535;
-            border-radius: {config.S(6)}px;
-            padding: {config.S(5)}px {config.S(18)}px;
-            font-size: {config.FS_PX(11)}px;
+            background-color: rgba(255, 255, 255, 0.03);
+            color: #7e7e7e;
+            border: 1px solid #2b2b2b;
+            border-radius: {config.S(5)}px;
+            padding: {config.S(3)}px {config.S(13)}px;
+            font-size: {config.FS_PX(9.5)}px;
+            font-weight: 500;
             font-family: '{config.UI_FONT_NAME}';
         }}
         QPushButton#btn_cancel_analysis:hover {{
-            background-color: #2b2020;
-            color: #f0f0f0;
-            border-color: #7c3838;
+            background-color: rgba(190, 68, 68, 0.14);
+            color: #e8e8e8;
+            border-color: rgba(190, 75, 75, 0.45);
         }}
         QPushButton#btn_cancel_analysis:pressed {{
-            background-color: #362222;
+            background-color: rgba(190, 68, 68, 0.24);
             color: #ffffff;
-            border-color: #a84444;
+            border-color: rgba(215, 85, 85, 0.65);
         }}
     """)
     if hasattr(win, "_on_cancel_analysis"):

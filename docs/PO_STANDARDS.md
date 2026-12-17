@@ -49,6 +49,7 @@ On-demand detailed verification standards and Product Owner engineering preferen
 - **2K Public Mockups & Missing-Frame Video Preview Rule (2026-12-08):**
   - Public/GitHub/Docs/Reddit screenshots (`scripts/capture_ui.py`) MUST be captured in **2K (`1440p`, `2560x1440`) with proportionally scaled UI (`133%` so button/font sizes match `1080p` proportions at 2K sharpness)**; smaller resolutions (`1080p` / `720p`) are strictly for internal agent working checks in `tests/artifacts/`.
   - Whenever `.dev_workspace/mockup_assets/` has no `demo_frame.*` image, hide `VideoPreviewWidget` completely in `--video-state auto` instead of rendering a synthetic video frame.
+- **Subtle Secondary Actions on Progress Screens (2026-12-17):** Keep Cancel/abort controls on minimal progress screens compact and visually subordinate to the status text and progress bar (soft ghost background, hairline border, muted label slightly dimmer than status text, unmistakable color/border lift on hover) so they stay clearly interactive without stealing focus.
 
 ## 3. Crash Report Folder Workflow (`raport/`)
 - **Procedure now lives in `.agents/skills/crash-reports/SKILL.md`** (rules below kept as the PO-level contract).
