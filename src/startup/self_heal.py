@@ -256,13 +256,13 @@ def check_windows_vcpp_status(system32_dir=None, version_reader=None):
 
 
 def check_ffmpeg_health(src_dir, which_fn=None, runner=None):
-    """Check on Linux/macOS whether bundled bin/ffmpeg fails -version with no system fallback."""
-    if sys.platform == "win32" or os.name == "nt":
-        return {"ok": True, "portable_broken": False, "portable_path": "", "reason": ""}
+    """Check whether bundled bin/ffmpeg(.exe) fails -version with no working system/Homebrew fallback."""
+    is_win = (sys.platform == "win32" or os.name == "nt")
+    exe_name = "ffmpeg.exe" if is_win else "ffmpeg"
 
     abs_src = os.path.abspath(src_dir)
     base_dir = os.path.dirname(abs_src) if os.path.isdir(os.path.join(os.path.dirname(abs_src), "bin")) else abs_src
-    portable_ffmpeg = os.path.join(base_dir, "bin", "ffmpeg")
+    portable_ffmpeg = os.path.join(base_dir, "bin", exe_name)
     if not os.path.isfile(portable_ffmpeg):
         return {"ok": True, "portable_broken": False, "portable_path": portable_ffmpeg, "reason": ""}
 
@@ -271,14 +271,25 @@ def check_ffmpeg_health(src_dir, which_fn=None, runner=None):
 
     def _probe(path):
         try:
+            sp_kw = {}
+            if is_win and hasattr(subprocess, "STARTUPINFO"):
+                si = subprocess.STARTUPINFO()
+                si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 1)
+                si.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
+                sp_kw = {
+                    "startupinfo": si,
+                    "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+                }
             r = run_fn(
                 [path, "-version"],
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
                 timeout=5,
+                **sp_kw,
             )
             if int(getattr(r, "returncode", 1)) == 0:
                 return True, ""
@@ -288,7 +299,7 @@ def check_ffmpeg_health(src_dir, which_fn=None, runner=None):
         except Exception as exc:
             return False, "{0}: {1}".format(type(exc).__name__, exc)
 
-    if not os.access(portable_ffmpeg, os.X_OK):
+    if not is_win and not os.access(portable_ffmpeg, os.X_OK):
         try:
             os.chmod(portable_ffmpeg, 0o755)
         except Exception:
@@ -298,8 +309,17 @@ def check_ffmpeg_health(src_dir, which_fn=None, runner=None):
     if ok_port:
         return {"ok": True, "portable_broken": False, "portable_path": portable_ffmpeg, "reason": ""}
 
-    for cand in (os.path.expanduser("~/.local/bin/ffmpeg"), find_which("ffmpeg")):
-        if cand and os.path.isfile(cand):
+    fallback_cands = []
+    if not is_win:
+        fallback_cands.append(os.path.expanduser("~/.local/bin/ffmpeg"))
+        if sys.platform == "darwin":
+            fallback_cands.extend(["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/opt/local/bin/ffmpeg"])
+    which_ff = find_which("ffmpeg")
+    if which_ff:
+        fallback_cands.append(which_ff)
+
+    for cand in fallback_cands:
+        if cand and os.path.isfile(cand) and os.path.abspath(cand) != os.path.abspath(portable_ffmpeg):
             ok_alt, _ = _probe(cand)
             if ok_alt:
                 return {"ok": True, "portable_broken": False, "portable_path": portable_ffmpeg, "reason": ""}

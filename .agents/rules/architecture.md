@@ -33,6 +33,7 @@ description: Architecture zones, environment isolation, cemented index, coding r
 9. i18n, vector UI & theme
 10. macOS UX, Bridge & search
 11. ASR v2 & word edits (BETA)
+12. FFmpeg & silence P10/P85
 
 ## 4. Coding & Verification Rules
 1. **No Monoliths**: Keep subpackages focused; do not bloat `main_window.py`.

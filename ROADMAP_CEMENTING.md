@@ -19,7 +19,7 @@
 - [x] **Punkt 2** - Rozdzielenie trybu roboczego (DEV) od wersji dla użytkownika oraz porządek w plikach danych *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 8)*
 - [x] **Punkt 3** - Okno bez ramki, własny pasek tytułu, tryb „Zawsze na wierzchu” i płynność animacji między systemami *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 4)*
 - [x] **Punkt 4** - Spójność języków, brak emoji i tekstów na sztywno, wygląd paska postępu i skalowanie interfejsu *(✅ ZAKOŃCZONO 2026-11-25 → `docs/CEMENTED.md` Sekcja 10)*
-- [ ] **Punkt 5** - `[WYMAGA ADAPTACJI]` Wyciąganie dźwięku z wideo/osi i osobny tor wykrywania ciszy P10/P85 (bez ingerencji w ASR v2 i odsłuch)
+- [x] **Punkt 5** - Wyciąganie dźwięku z wideo/osi, wyszukiwanie FFmpeg i osobny tor wykrywania ciszy P10/P85 *(✅ ZAKOŃCZONO 2026-12-17 -> `docs/CEMENTED.md` Sekcja 13)*
 - [ ] **Punkt 6** - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Wykrywanie sprzętu AI (CUDA / Vulkan / Apple Silicon MLX / CPU) i bezpieczny powrót na procesor
 - [ ] **Punkt 7** - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Pobieranie modeli AI, silnik ASR v2 (`whisper.cpp`/CUDA/MLX + ONNX) i strumieniowanie słów na żywo
 - [ ] **Punkt 8** - `[WYMAGA ADAPTACJI]` Wykrywanie powtórek, słów-wypełniaczy, fragmentów niezrozumiałych i ochrona ręcznych oznaczeń/kłódek
@@ -46,7 +46,7 @@
 ## Przegląd etapów
 
 1. **Etap 1 (v4.1): Fundamenty, start aplikacji i spójność systemowa** - punkty 1-4 *(ukończono: 4/4 ✅)*
-2. **Etap 2 (v4.2): Dźwięk, transkrypcja AI i analiza tekstu** - punkty 5-9 *(ukończono: 0/5)*
+2. **Etap 2 (v4.2): Dźwięk, transkrypcja AI i analiza tekstu** - punkty 5-9 *(ukończono: 1/5)*
 3. **Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień** - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 0/9)*
 4. **Etap 4 (v4.4): DaVinci Resolve, montaż osi czasu, eksport i zapis projektów** - punkty 16-19 *(ukończono: 0/4)*
 5. **Etap 5 (v4.5): Instalator, aktualizacje, zgłaszanie błędów i sprzątanie** - punkty 20-22 *(ukończono: 0/3)*
@@ -233,18 +233,19 @@ Po mojej akceptacji i wdrożeniu: uruchom testy regresyjne i wizualne (tests/ + 
 
 ---
 
-### 5. `[WYMAGA ADAPTACJI]` Wyciąganie dźwięku z wideo/osi i osobny tor wykrywania ciszy P10/P85
+### 5. ✅ [ZAKOŃCZONO 2026-12-17] Wyciąganie dźwięku z wideo/osi, wyszukiwanie FFmpeg i osobny tor wykrywania ciszy P10/P85
 
-- **Status po 4.2.0:** `[WYMAGA ADAPTACJI]` - ASR v2 nie używa już „wysp dźwięku” FFmpeg dla transkrypcji (ma własny Silero VAD v6). Ten punkt skupia się na FFmpeg, wyciąganiu audio i osobnym torze wykrywania ciszy pod cięcia oraz Szybką Ciszę, bez ingerencji w surowe audio dla ASR v2 i odsłuch oraz z poszanowaniem `meta_audio_duration` i reguły sąsiedztwa ciszy wdrożonych w Sesji S4 (`docs/STABILIZATION_420_PLAN.md`).
-- **Co obejmuje:** Wyszukiwanie narzędzia FFmpeg na komputerze użytkownika, wyciąganie ścieżki dźwiękowej z plików wideo lub audio, obsługę wielostrumieniowych plików i osobny tor detekcji ciszy P10/P85.
-- **Zaplanowane ulepszenie detekcji ciszy (tylko na potrzeby wykrywania pauz, bez ingerencji w odsłuch i ASR v2):** W ramach tego punktu należy zaprojektować i przetestować na realnych nagraniach (cichy mikrofon XLR, głośny mikrofon USB, szumiący pokój, nagrania z buczeniem) osobny tor analizy wyłącznie pod wykrywanie ciszy, bez naiwnego podbijania głośności (które podnosi szum tła powyżej `-42 dB` i zamienia pauzy w `(...)` inaudible):
-  1. **Pomiar tła pokoju (`P10` RMS) i aktywnej mowy (`P85` RMS)** po delikatnym filtrze `highpass=80 Hz` (usuwanie niskiego buczenia biurka/klimatyzacji) zamiast ślepej normalizacji LUFS/loudnorm.
-  2. **Automatyczna kalibracja progu ciszy / opcja "Auto-próg" (względem szumu tła i SNR nagrania)** - dzięki temu cichy mikrofon i głośny mikrofon dostają precyzyjny próg bez psucia poziomu dB i bez podbijania szumu w pauzach.
-  3. **Histereza (dwa progi otwarcia/zamknięcia bramki) + opcjonalna weryfikacja Silero VAD** - chroni ciche końcówki spółgłosek (`s`, `f`, `t`) przed ucinaniem oraz eliminuje fałszywe przecięcia na cichych oddechach.
-- **Dlaczego to ważne:** Z logów wynikał problem z brakiem wykrywania FFmpeg na macOS. Dodatkowo od jakości wyciągniętego dźwięku i wykrywania pauz zależy precyzja cięcia ciszy i Szybkiej Ciszy przy długich lub wielokanałowych plikach.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Logika wyciągania dźwięku jest podzielona między dwa pliki silnika (jeden robi podstawową obróbkę, drugi składa wiele plików i bada ich parametry). Zebranie reguł pracy z mediami i FFmpeg w jedno czytelne miejsce ułatwi w przyszłości obsługę np. wielu ścieżek lektorów naraz.
+> **Status:** ✅ **ZAKOŃCZONO I ZACEMENTOWANO (2026-12-17)**
+> **Co zostało naprawione dla użytkownika:**
+> - Naprawiono wyszukiwanie FFmpeg/FFprobe na wszystkich 3 systemach: test uruchomienia `-version` działa teraz także na Windowsie (wyłapuje uszkodzone/zablokowane pliki), na macOS dodano skanowanie ścieżek Homebrew/MacPorts niewidocznych przy uruchamianiu z ikony, instalator macOS przestał kopiować kruche binarki Homebrew (używa zweryfikowanego pliku statycznego albo linku symbolicznego), a przy braku FFmpeg program pokazuje instrukcję dopasowaną do systemu (Windows/macOS/Linux).
+> - Wdrożono dedykowany, osobny tor wykrywania ciszy `P10/P85` (`src/engine/silence_detector.py`): strumieniowany filtr `highpass 80 Hz` (4. rzędu, wycinający buczenie 50/60 Hz) + automatyczna kalibracja progu **Auto-próg** (domyślnie włączona w panelu Ciszy, Szybkiej Ciszy i Ustawieniach) + histereza 3,5 dB chroniąca ciche spółgłoski + domyślna, bezpieczna offline ochrona cichej mowy przez lokalny Silero VAD. Usunięto zapisywanie tymczasowej kopii `_norm.wav` na dysk i ujednolicono silnik między analizą, Szybką Ciszą i suwakiem w edytorze (błyskawiczne przeliczanie z pamięci bez ingerencji w surowy dźwięk dla ASR v2 i odsłuchu).
+> - Dodano wybór ścieżki audio dla plików wielościeżkowych (np. OBS: gra + mikrofon) bezpośrednio na karcie pliku i w kolejce plików (`A1`/`A2`/`Mix`), czytelny komunikat przy pliku całkowicie bez dźwięku oraz automatyczne wstawianie równej ciszy dla niemych przebitek B-roll w kolejce wieloplikowej.
+> - Dodano płynny postęp wyciągania dźwięku (`-progress pipe:1`), natychmiastowe przerywanie FFmpeg po kliknięciu Anuluj, bezpieczne escapowanie ścieżek ze spacjami/polskimi znakami/apostrofami oraz uszczelniono szybki skrót Direct Audio w DaVinci Resolve (w tym mostek Lua dla Free 21.1+: kontrola prędkości klipu, efektów audio, wyciszenia i bezpieczny powrót na render Resolve przy plikach wielościeżkowych).
+> **Gdzie opisano szczegóły i testy:** `docs/CEMENTED.md` (Sekcja 13), `docs/DEV_STATE.md`, testy regresyjne i na żywo z FFmpeg w `tests/test_point5_ffmpeg_extraction_and_silence_p10_p85.py`.
 
-**Prompt do wklejenia:**
+<details>
+<summary>Archiwalny prompt zrealizowanego punktu 5 (punkt zamknięty - nie uruchamiaj ponownie)</summary>
+
 ```text
 Przeanalizuj punkt 5 planu cementowania (przekalibrowany po ASR v2 i stabilizacji 4.2.0): Wyszukiwanie FFmpeg, wyciąganie dźwięku z klipów oraz osobny tor wykrywania ciszy P10/P85 (bez ingerencji w ASR v2 i odsłuch).
 
@@ -265,6 +266,8 @@ ZASADY PRACY:
 
 Po mojej akceptacji i wdrożeniu: napisz testy blokujące regresję (tests/ + run_tests.py) oraz przetestuj na żywo prawdziwy przebieg FFmpeg na próbce audio/wideo (nie tylko testy na makietach), wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 5 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 ```
+
+</details>
 
 ---
 
@@ -303,6 +306,7 @@ Po mojej akceptacji i wdrożeniu: rozbuduj testy w tests/ (uruchom run_tests.py)
 - **Status po 4.2.0:** `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` - Stary silnik zastąpiono ASR v2 (`asr_v2.py`, `wcpp_backend.py`, `whisper-server`, Silero VAD v6, ONNX alignery), a w Sesjach `S1A`/`S1B`/`S6A` załatano `charmap`, `.lock`, `certifi`, deadlock `stdout`, ścieżki non-ASCII, zombie procesy i pre-download. Punkt 7 domyka czyste rozbicie `transcription.py` i zastąpienie sklejanych w locie skryptów tymczasowych (`fw_runner_*.py`, `fw_downloader.py`) stałymi, czystymi modułami dla wszystkich 4 backendów.
 - **Co obejmuje:** Pobieranie modeli Whisper (GGML / CTranslate2 / MLX) i ONNX alignerów z czytelnym postępem i obsługą błędów sieci/zapory (`#3`, `#7`), stałe moduły wykonawcze ASR v2 zamiast generowanych tekstowo plików tymczasowych, niezawodne anulowanie analizy oraz wydajne strumieniowanie słów na żywo do edytora i fali.
 - **Dlaczego to ważne:** Transkrypcja to najdłuższa czynność dla użytkownika - stałe moduły zamiast sklejanych skryptów radykalnie zmniejszają ryzyko błędów składniowych, literówek i wycieków procesów przy dalszym rozwoju AI.
+- **Powiązane otwarte zgłoszenie:** `raport/open/2026-12-16_033_1b57ba70_macos` (`#033`: macOS Apple Silicon MLX przerywa długie nagranie z ogólnym `Analysis pipeline failed to produce results` bez przekazania przyczyny błędu z procesu potomnego) - do zdiagnozowania, naprawienia i zamknięcia w ramach tego punktu.
 - **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Zastąpienie sklejanych skryptów stałymi modułami i rozdzielenie pobierania od uruchamiania otworzy czystą drogę do przyszłych funkcji (np. rozpoznawanie mówców / diarization lub nowsze modele).
 
 **Prompt do wklejenia:**
@@ -844,6 +848,7 @@ Po mojej akceptacji i wdrożeniu: sprawdź budowanie i testy instalatora (`cargo
 - **Status po 4.2.0:** `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` - Cały blok obsługi wersji **Beta / Pre-release** (punkty a-e: opt-in w Ustawieniach, osobne okno bety, etykiety w instalatorze Rust/CLI, sortowanie wersji, blokada prerelease w GitHub Actions i `sync-website.yml`) oraz migracja ASR v2/pre-download w `updater.py` zostały wdrożone w Sesjach `S6A`/`S6B`. Punkt 21 domyka scalenie 5 rozproszonych ścieżek aktualizacji w aplikacji w jeden wspólny mechanizm, usunięcie martwych skryptów (`updaters/`, `setupfiles/legacy/`, `setupfiles/update-*.{bat,sh}`) oraz całkowite wyeliminowanie ryzyka podmiany plików w locie na działającym Windows.
 - **Co obejmuje:** Ujednolicenie sprawdzania nowych wersji i aktualizowania BadWords (ciche aktualizacje w tle, okno powiadomienia, przycisk w Ustawieniach, migracja 3.x -> 4.x) oraz posprzątanie powielonych historycznych skryptów aktualizujących.
 - **Dlaczego to ważne:** Jedna wspólna ścieżka aktualizacji eliminuje ryzyko, że aktualizacja z Ustawień zadziała inaczej niż okienko przy starcie lub przerwie podmianę plików przy zamknięciu okna.
+- **Powiązane otwarte zgłoszenie:** `raport/open/2026-12-12_032_b3beaac8_win11` (`#032`: Windows 11 `update_dialog.py:788` `RuntimeError: Signal source has been deleted` w wątku tła po zamknięciu okna aktualizacji) - do naprawienia i zamknięcia w ramach tego punktu.
 - **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Sprowadzenie pobierania i odpalania aktualizacji do jednego modułu oraz usunięcie `updaters/` i `setupfiles/legacy/`.
 
 **Prompt do wklejenia:**

@@ -58,8 +58,10 @@ DEFAULT_SETTINGS = {
     "pad":                  0.0,
     "show_word_bounds":     True,
     # ── Silence detection ───────────────────────────────────────────────────
-    "silence_min_dur":      0.2,    # Minimum silence duration (seconds) for FFmpeg silencedetect
-    "silence_threshold_db": -42.0,  # Silence threshold in dB (both standalone and post-transcript)
+    "silence_auto_threshold": True, # P10/P85 auto-calibrated silence threshold (Decision 1A)
+    "silence_vad_guard":      True, # Optional local Silero VAD quiet-speech protection (Decision 2A)
+    "silence_min_dur":      0.2,    # Minimum silence duration (seconds) for silence detection
+    "silence_threshold_db": -42.0,  # Manual silence threshold in dB (when Auto-threshold is OFF)
     "ui_spin_thresh":       -42.0,
     "ui_spin_pad":          0.1,
     "fs_cut_mode":          True,

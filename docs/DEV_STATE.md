@@ -1,7 +1,7 @@
 # BadWords Development State & Task Tracking
 
-> **Status**: `4.2.3` shipped on GitHub (tag `4.2.3` + GitHub Release + full 12-page redesigned `badwords.dev` + 12-chapter English User Guide); `raport/open/` empty (`#031` resolved); notes `#021`/`#022`/`#023`/`#024`/`#026`/`#027` closed
-> **Last Updated**: 2026-12-09
+> **Status**: `4.2.3` shipped + **Point 5 CEMENTED** (FFmpeg discovery, multi-stream/silent extraction & P10/P85 silence detector); `raport/open/` has `#032` (tracked -> Point 21) & `#033` (tracked -> Point 7)
+> **Last Updated**: 2026-12-17
 > **Active Environment**: Development Workspace (`.dev_workspace/`)
 > **History**: full milestone record (items 1-22), old detailed Sec. 0 bullets and the full per-module test matrix are archived in [`docs/archive/DEV_STATE_HISTORY_v4_1.md`](archive/DEV_STATE_HISTORY_v4_1.md).
 
@@ -12,7 +12,7 @@
 - **Release Track**: `4.2.0` stabilization (`S0` -> `S8`) + `H1`/`H2`/`H3` + pre-`4.2.0` critical stabilization & post-test hotfixes **COMPLETED** (ready to tag `v4.2.0`). All crash reports (`#007`-`#020`) closed in `raport/resolved/` (`raport/open/` empty). Remaining non-blocking polish (`HF-12`, `HF-13` remainder, `HF-14`, `HF-16`, `HF-17`, `HF-19` remainder, `HF-20`, `HF-21`, `HF-22`) is cleanly documented in `docs/BACKLOG_421.md`.
 - **Post-Test Hotfixes (2026-12-02 follow-up)**: Fixed `#019` (zombie `fuscript` `BadWords Bridge.lua` cleanup + Fusion disconnect exit `dead_fu_checks` + never deleting `request.lua` unless `bridge_ack` succeeded), `#020` (`_BwSilentTqdm`/`_WcppSilentTqdm`/`_OnnxSilentTqdm` full `hf_xet` API compatibility including `set_postfix_str`/`format_dict` + multi-bar/POSIX `st_blocks` byte counting so downloads never jump straight to `99%`), and blocked `ResolveTimelineProxyWorker` from launching mid-transcription when Settings closes + added Deliver `OpenPage` settle & render diagnostics.
 - **Stabilization Position**: **`S8` DONE 2026-12-02**. Fixed `#015` (macOS `QApplication` singleton reuse), `#016` (`utf-8`/`errors='replace'` + AST guard on 100% of `text=True` subprocesses across `src/` and `setupfiles/`), audio playback clock desync (`AudioPreviewWidget._get_audio_t()` anchored to `QMediaPlayer.position()`), and Settings/Analyze/DropZone GUI freezes (Settings open ~924 ms -> ~83.6 ms host / ~90.1 ms Fedora VM). Closed all 10 crash reports (`#007`-`#016`) in `raport/resolved/` (`raport/open/` empty). Bumped version to `4.2.0`.
-- **Cementing Roadmap (`ROADMAP_CEMENTING.md`)**: Stage 1 (v4.1) COMPLETED 4/4 + Independent Sec. 12 (`4.2.0` ASR v2 & NLE Timeline) **CEMENTED**. Next pending: **Point 5** (FFmpeg discovery, audio extraction, loudness normalization, silence detection & speech islands); updater replacement tracked in **Point 21**.
+- **Cementing Roadmap (`ROADMAP_CEMENTING.md`)**: Stage 1 (v4.1) COMPLETED 4/4 + Independent Sec. 12 (`4.2.0` ASR v2 & NLE Timeline) **CEMENTED** + Stage 2 **Point 5 CEMENTED** (`docs/CEMENTED.md` Sec. 13). Next pending: **Point 6** (unified AI hardware detection & CPU fallback); updater replacement + `#032` tracked in **Point 21**; `#033` MLX error propagation tracked in **Point 7**.
 - **Independent Productionized Work (`main`, 2026-11-29, `docs/CEMENTED.md` Sec. 12 - now BETA until `S8`)**:
   - ASR v2 (`src/engine/asr_v2.py`, `src/engine/wcpp_backend.py`): backends `cuda_fw` / `wcpp_vulkan` / `wcpp_cpu` / `mlx` (+ `cpu_fw` if preinstalled), Silero VAD v6, hybrid ONNX CTC alignment, `VADGuard`, `Internal-Silence Guard`, `LoopGuard`, `meta_asr_version=2`; installer/updater/self-heal wired for Vulkan whisper.cpp.
   - Interactive waveform word boundaries, locks, inline word editing, DaVinci-style NLE timeline/dock, cut-edge & silence block editing (1A/2A), Catch-Playhead `Keep centered`.
@@ -38,7 +38,7 @@
 
 ## 3. Automated Test Suite (`python3 run_tests.py`)
 
-**343 Python tests** across 45 modules (`unittest`, parallel isolated runner with `stdin=DEVNULL`) + **41 Cargo tests** (`installer/`). Last verified (Final Verification, 2026-12-09): full suite **343/343** PASS, **41/41 Cargo PASS**, `compileall` PASS, offscreen `gui` import PASS, 11 locales at **735 keys**. Per-module detail: archive Sec. 3.
+**349 Python tests** across 46 modules (`unittest`, parallel isolated runner with `stdin=DEVNULL`) + **41 Cargo tests** (`installer/`). Last verified (Point 5 Cementing, 2026-12-17): full suite **349/349** PASS, **41/41 Cargo PASS**, `compileall` PASS, offscreen `gui` import PASS, 11 locales at **748 keys**. Per-module detail: archive Sec. 3.
 
 | Area | Test Modules | Status |
 | :--- | :--- | :--- |
@@ -97,15 +97,17 @@ Items 1-22 (repo cleanup -> `4.1.0` / `4.1.1` / `4.1.2` releases, Points 1-4 cem
 - `2026-12-09` **Final Verification & Archiving (Sessions 1-8)**: Completed full end-to-end audit across all 8 sessions (`#027`, `#023`, `#022`, `#021`, `#026`, `#024` + `#031`), tests, 11-lang i18n, 12 `website/` pages, `README.md`/`docs/guide/` links, rules `< 4,000` chars, `BadWords FILES` parity, and PNG visual inspection; auto-fixed stray em-dash in `CHANGELOG.md:98` and made `scripts/build_website_docs.py --check` strictly read-only (`dry_run=True` + regression test in `tests/test_docs_sync_builder.py`); archived completed plan into `docs/archive/IMPLEMENTATIONS.md` and removed temporary `docs/PLAN_WDROZENIA_423_UX_DOCS_WEB.md`; held local commits on `main` awaiting PO green light to publish `4.2.3`.
 - `2026-12-09` **Homepage 4-Stage Animated Workflow Showcase & `4.2.3` Release**: Merged static `#workflow` and `#features` (`Core Modules` simulator) on `website/index.html` into a smooth auto-looping 4-stage animated pipeline (`01 Import -> 02 Analyze -> 03 Edit -> 04 Export`, 180-line fine studio waveform / 90-line mobile, magnetic ripple-cut collapse `18:40 -> 11:05`, `Pause`/`Play`, zero layout shift `544px`); bumped version to `4.2.3` (`app_constants.py`, `Cargo.toml`, `Cargo.lock`, `release_notes.json` Markdown + backward-compatible `changes`, `CHANGELOG.md`), synced all 12 `website/` pages + `docs/index.html` (`?v=20261209g`) and `/mnt/dump/BadWords FILES/`, pushed `main` + tag `4.2.3` to all remotes, and published GitHub Release `4.2.3` (`devlogs/2026-12-09_v4-2-3-release/post.md` ready for Reddit).
 
+- `2026-12-17` **Point 5 Cementing (FFmpeg Discovery, Multi-Stream/Silent Extraction & P10/P85 Silence Track - `docs/CEMENTED.md` Sec. 13)**: Hardened cross-platform FFmpeg/FFprobe discovery (`osdoc.py`, `self_heal.py`: `-version` test on ALL OSes incl. Windows, macOS Homebrew/MacPorts dirs `/opt/homebrew/bin` & `/usr/local/bin` & `/opt/local/bin`, OS-specific `err_ffmpeg_missing_{win,mac,linux}`, installer `engine.rs`/`setup.py` macOS static-or-symlink policy); built dedicated read-only `src/engine/silence_detector.py` (bounded 60s streaming, cascaded 4th-order `80 Hz` highpass + pure-NumPy fallback, P10/P85 auto-threshold with P05 fast-speaker guard, `3.5 dB` hysteresis, optional offline-safe Silero VAD quiet-speech guard, in-memory `SilenceProfile` cache for instant editor slider updates, signed/scientific FFmpeg stderr parser, zero `_norm.wav` disk copy, zero interference with raw ASR v2/playback WAV); wired multi-stream audio selector (`FileDropZone` + `extract_and_concat_source_audio` `-map 0:a:{idx}`/`amix`), silent-clip error (`err_no_audio_track`) + mixed-queue `anullsrc` B-roll silence padding, live `-progress pipe:1` + instant Cancel, cross-platform forward-slash concat escaping, and Resolve Direct Audio parity (`BadWords Bridge.lua`, `resolve_py_bridge.py`, `resolve_handler.py`: `GetClipEnabled`/`GetIsTrackEnabled`/`Clip Speed`/`Audio FX`, exact NTSC FPS, multi-stream -> Resolve Render fallback); added `Auto-threshold` toggle (default ON) in Silence Panel, Welcome Fast Silence, and Settings -> AI Engine Advanced (+ `Silero VAD` guard toggle), 11 locales at **748 keys**; logged `#032` -> Point 21 & `#033` -> Point 7 in `ROADMAP_CEMENTING.md`. Verified in `tests/test_point5_ffmpeg_extraction_and_silence_p10_p85.py` (6/6 incl. live FFmpeg), **349/349** Python PASS, **41/41** Cargo PASS, `compileall`, GUI import, and 7 inspected PNGs (`tests/artifacts/p5_*.png` + `devlogs/2026-12-17_point5-ffmpeg-silence-p10-p85/screenshot_1.png`).
+
 ---
 
 ## 5. Next Steps for Incoming Reviewer / Developer
 
-1. **Current Shipped Version**: `4.2.3` (all 8 sessions from retired `docs/PLAN_WDROZENIA_423_UX_DOCS_WEB.md` archived in `docs/archive/IMPLEMENTATIONS.md`).
+1. **Current Shipped Version**: `4.2.3` (Point 5 cemented ahead of next release).
 2. **KVM VMs**: Both `badwords-linux-kde` and `badwords-win11` are `shut off` and ready for future release checks.
-3. **Next Cementing Roadmap Target**: **Point 5** (FFmpeg discovery, audio extraction, loudness normalization, silence detection & speech islands); updater replacement tracked in **Point 21**.
+3. **Next Cementing Roadmap Target**: **Point 6** (unified AI hardware detection & safe CPU fallback); `#033` tracked in **Point 7**, updater replacement + `#032` tracked in **Point 21**.
 4. **Baseline Verification Commands**:
-   - `python3 -u run_tests.py` (343 tests)
+   - `python3 -u run_tests.py` (349 tests)
    - `python3 -m compileall src`
    - `_BW_AUTO_HEAL_ATTEMPTED=1 PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -c "import gui; print('GUI OK')"`
    - `cd installer && cargo check && cargo test` (41 tests)

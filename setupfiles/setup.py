@@ -3243,34 +3243,41 @@ def option_install_update(force_main=False, preset_path=None, title="── Stan
                     else:
                         log_warn("FFmpeg download failed. App may not work without it.")
                 elif "mac" in PLAT or "darwin" in PLAT:
-                    brew_paths = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"]
+                    # INVARIANT (Decision 5A): Prefer static binary on macOS; symlink Homebrew instead of copying dynamic binary.
+                    brew_paths = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/opt/local/bin/ffmpeg"]
+
+                    def _verify_mac_ff(bin_p):
+                        try:
+                            r = subprocess.run([bin_p, "-version"], stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+                            return r.returncode == 0
+                        except Exception:
+                            return False
+
+                    def _link_mac_brew(bp):
+                        if not os.path.isfile(bp) or not _verify_mac_ff(bp):
+                            return False
+                        try:
+                            if os.path.lexists(ffmpeg_bin):
+                                os.remove(ffmpeg_bin)
+                            os.symlink(bp, ffmpeg_bin)
+                            bp_probe = os.path.join(os.path.dirname(bp), "ffprobe")
+                            ffprobe_bin = os.path.join(bin_dir, "ffprobe")
+                            if os.path.isfile(bp_probe):
+                                if os.path.lexists(ffprobe_bin):
+                                    os.remove(ffprobe_bin)
+                                os.symlink(bp_probe, ffprobe_bin)
+                            return True
+                        except Exception:
+                            return False
+
                     found_brew = False
                     for bp in brew_paths:
-                        if os.path.isfile(bp):
-                            try:
-                                shutil.copy2(bp, ffmpeg_bin)
-                                os.chmod(ffmpeg_bin, 0o755)
-                                log_ok(f"Copied Homebrew FFmpeg ({bp}) into bin/ directory.")
-                                found_brew = True
-                                break
-                            except Exception:
-                                pass
-                    if not found_brew:
-                        sp_ff = Spinner("Installing FFmpeg via Homebrew").start()
-                        if shutil.which("brew"):
-                            r = subprocess.run(["brew", "install", "ffmpeg"], capture_output=True)
-                            sp_ff.done(ok=(r.returncode == 0))
-                            for bp in brew_paths:
-                                if os.path.isfile(bp):
-                                    shutil.copy2(bp, ffmpeg_bin)
-                                    os.chmod(ffmpeg_bin, 0o755)
-                                    log_ok("Copied Homebrew FFmpeg into bin/ directory.")
-                                    break
-                        else:
-                            sp_ff.done(ok=False)
-                            log_warn("Homebrew not found. Attempting static portable FFmpeg download...")
+                        if _link_mac_brew(bp):
+                            log_ok(f"Linked Homebrew FFmpeg ({bp}) into bin/ directory.")
+                            found_brew = True
+                            break
 
-                    if not os.path.isfile(ffmpeg_bin):
+                    if not found_brew:
                         import gzip
                         is_arm = (platform.machine().lower() in ("arm64", "aarch64"))
                         arch_name = "arm64" if is_arm else "x64"
@@ -3283,8 +3290,15 @@ def option_install_update(force_main=False, preset_path=None, title="── Stan
                                 with gzip.open(ff_gz, 'rb') as f_in, open(ffmpeg_bin, 'wb') as f_out:
                                     shutil.copyfileobj(f_in, f_out)
                                 os.chmod(ffmpeg_bin, 0o755)
-                                sp_dl.done(ok=True)
-                                log_ok(f"Static FFmpeg ({arch_name}) installed into bin/ directory.")
+                                subprocess.run(["xattr", "-d", "com.apple.quarantine", ffmpeg_bin], capture_output=True)
+                                if _verify_mac_ff(ffmpeg_bin):
+                                    sp_dl.done(ok=True)
+                                    log_ok(f"Static FFmpeg ({arch_name}) installed into bin/ directory.")
+                                else:
+                                    try: os.remove(ffmpeg_bin)
+                                    except Exception: pass
+                                    sp_dl.done(ok=False)
+                                    log_warn("Downloaded static FFmpeg failed verification on macOS.")
                             except Exception as ex:
                                 sp_dl.done(ok=False)
                                 log_warn(f"Failed to extract static FFmpeg: {ex}")
@@ -3294,6 +3308,15 @@ def option_install_update(force_main=False, preset_path=None, title="── Stan
                         else:
                             sp_dl.done(ok=False)
                             log_warn("Failed to download static FFmpeg for macOS.")
+
+                    if not os.path.exists(ffmpeg_bin) and shutil.which("brew"):
+                        sp_ff = Spinner("Installing FFmpeg via Homebrew").start()
+                        r = subprocess.run(["brew", "install", "ffmpeg"], capture_output=True)
+                        sp_ff.done(ok=(r.returncode == 0))
+                        for bp in brew_paths:
+                            if _link_mac_brew(bp):
+                                log_ok(f"Linked Homebrew FFmpeg ({bp}) into bin/ directory.")
+                                break
                 else:
                     # Linux: try BtbN GitHub release first, fallback to johnvansickle
                     linux_urls = [

@@ -801,33 +801,88 @@ handlers.GetDirectAudioInfo = function(req)
     pcall(function() tl_fps = tonumber(tl:GetSetting("timelineFrameRate")) or 0 end)
 
     local clips = {}
+    local requires_render = false
+    local render_reason = ""
     for _, tr_idx in ipairs(track_indices) do
-        local items = tl:GetItemListInTrack("audio", tr_idx)
-        if items then
-            for _, item in ipairs(items) do
-                local clip_name = item:GetName() or ""
-                local start_f = item:GetStart()
-                local dur_f = item:GetDuration()
-                local end_f = (start_f and dur_f) and (start_f + dur_f) or (item:GetEnd() or 0)
-                local rel_start_f = math.max(0, (tonumber(start_f) or 0) - tl_start_f)
-                local left_offset = 0
-                pcall(function() left_offset = item:GetLeftOffset() or 0 end)
-                local file_path = ""
-                local mp_item = item:GetMediaPoolItem()
-                if mp_item then
-                    file_path = mp_item:GetClipProperty("File Path") or ""
+        local track_enabled = true
+        pcall(function()
+            if tl.GetIsTrackEnabled then
+                local te = tl:GetIsTrackEnabled("audio", tr_idx)
+                if te == false then track_enabled = false end
+            end
+        end)
+        if not track_enabled then
+            -- Skip muted/disabled audio tracks (if user selected them specifically, Resolve render handles state)
+            if req and req.track_indices and #req.track_indices > 0 then
+                requires_render = true
+                render_reason = "track_disabled"
+            end
+        else
+            local items = tl:GetItemListInTrack("audio", tr_idx)
+            if items then
+                for _, item in ipairs(items) do
+                    local clip_enabled = true
+                    pcall(function()
+                        if item.GetClipEnabled then
+                            local ce = item:GetClipEnabled()
+                            if ce == false then clip_enabled = false end
+                        end
+                    end)
+                    if not clip_enabled then
+                        requires_render = true
+                        render_reason = "clip_disabled"
+                    end
+
+                    local clip_speed = 100.0
+                    pcall(function()
+                        local sp = item:GetProperty("Clip Speed")
+                        if sp ~= nil and tostring(sp) ~= "" then
+                            local num = tonumber((tostring(sp):gsub("%%", "")))
+                            if num then clip_speed = num end
+                        end
+                    end)
+                    if math.abs(clip_speed - 100.0) > 0.5 then
+                        requires_render = true
+                        render_reason = "clip_speed"
+                    end
+
+                    local audio_fx = ""
+                    pcall(function()
+                        local fx = item:GetProperty("Audio FX")
+                        if fx ~= nil then audio_fx = tostring(fx) end
+                    end)
+                    if audio_fx ~= "" and audio_fx ~= "0" and audio_fx ~= "None" and audio_fx ~= "false" and audio_fx ~= "nil" then
+                        requires_render = true
+                        render_reason = "audio_fx"
+                    end
+
+                    local clip_name = item:GetName() or ""
+                    local start_f = item:GetStart()
+                    local dur_f = item:GetDuration()
+                    local end_f = (start_f and dur_f) and (start_f + dur_f) or (item:GetEnd() or 0)
+                    local rel_start_f = math.max(0, (tonumber(start_f) or 0) - tl_start_f)
+                    local left_offset = 0
+                    pcall(function() left_offset = item:GetLeftOffset() or 0 end)
+                    local file_path = ""
+                    local mp_item = item:GetMediaPoolItem()
+                    if mp_item then
+                        file_path = mp_item:GetClipProperty("File Path") or ""
+                    end
+                    clips[#clips + 1] = {
+                        track_index = tr_idx,
+                        track_type = "audio",
+                        name = clip_name,
+                        start_frame = start_f,
+                        rel_start_frame = rel_start_f,
+                        end_frame = end_f,
+                        duration = dur_f,
+                        left_offset = left_offset,
+                        file_path = file_path,
+                        clip_enabled = clip_enabled,
+                        clip_speed = clip_speed,
+                        audio_fx = audio_fx
+                    }
                 end
-                clips[#clips + 1] = {
-                    track_index = tr_idx,
-                    track_type = "audio",
-                    name = clip_name,
-                    start_frame = start_f,
-                    rel_start_frame = rel_start_f,
-                    end_frame = end_f,
-                    duration = dur_f,
-                    left_offset = left_offset,
-                    file_path = file_path
-                }
             end
         end
     end
@@ -860,7 +915,15 @@ handlers.GetDirectAudioInfo = function(req)
         end
     end
 
-    return { ok = true, clips = clips, start_frame = tl_start_f, tl_start_frame = tl_start_f, fps = tl_fps }
+    return {
+        ok = true,
+        clips = clips,
+        start_frame = tl_start_f,
+        tl_start_frame = tl_start_f,
+        fps = tl_fps,
+        requires_render = requires_render,
+        render_reason = render_reason
+    }
 end
 
 local _active_audio_jobs = {}

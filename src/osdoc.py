@@ -212,6 +212,25 @@ def load_preferences() -> dict:
         return {}
 
 
+def _get_extra_unix_bin_dirs(os_type: str = None) -> list:
+    """Standard user/package-manager binary directories not always present in GUI PATH (e.g. macOS Finder/Dock)."""
+    sys_name = os_type or platform.system()
+    if sys_name == "Darwin":
+        return [
+            os.path.expanduser("~/.local/bin"),
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "/opt/local/bin",
+        ]
+    if sys_name == "Linux":
+        return [
+            os.path.expanduser("~/.local/bin"),
+            "/usr/local/bin",
+            "/usr/bin",
+        ]
+    return []
+
+
 def get_ffmpeg_cmd():
     """Module-level helper returning the resolved FFmpeg binary path, or None."""
     if _ACTIVE_OS_DOC is not None and hasattr(_ACTIVE_OS_DOC, "get_ffmpeg_cmd"):
@@ -219,6 +238,7 @@ def get_ffmpeg_cmd():
             cmd = _ACTIVE_OS_DOC.get_ffmpeg_cmd()
             if isinstance(cmd, str) and cmd:
                 return cmd
+            return None
         except Exception:
             pass
     exe_ext = ".exe" if os.name == "nt" else ""
@@ -226,6 +246,10 @@ def get_ffmpeg_cmd():
     local_bin = os.path.join(inst_dir, "bin", f"ffmpeg{exe_ext}")
     if os.path.isfile(local_bin):
         return local_bin
+    for d in _get_extra_unix_bin_dirs():
+        cand = os.path.join(d, f"ffmpeg{exe_ext}")
+        if os.path.isfile(cand):
+            return cand
     return shutil.which("ffmpeg")
 
 
@@ -249,6 +273,10 @@ def get_ffprobe_cmd():
         sib = os.path.join(os.path.dirname(ff_cmd), f"ffprobe{exe_ext}")
         if os.path.isfile(sib):
             return sib
+    for d in _get_extra_unix_bin_dirs():
+        cand = os.path.join(d, f"ffprobe{exe_ext}")
+        if os.path.isfile(cand):
+            return cand
     return shutil.which("ffprobe")
 
 
@@ -1730,8 +1758,9 @@ class OSDoctor:
     def get_ffmpeg_cmd(self):
         """
         Returns FFmpeg command (cached per session once verified).
-        PRIORITY: Local 'bin' folder > System PATH.
-        Now with explicit logging of source.
+        PRIORITY: Local 'bin' folder > macOS/Linux standard dirs (Homebrew/MacPorts/~/.local/bin) > System PATH.
+        # INVARIANT: Always verifies executability via `-version` on ALL platforms (Windows, macOS, Linux)
+        # so broken/AV-blocked/stale-dylib binaries fall back cleanly instead of crashing mid-analysis.
         """
         cached = getattr(self, "_cached_ffmpeg_cmd", None)
         if cached:
@@ -1739,49 +1768,49 @@ class OSDoctor:
                 return cached
             self._cached_ffmpeg_cmd = None
 
+        exe_ext = ".exe" if self.is_win else ""
+
         # 1. Check Portable Bin Folder (Created by Installer)
-        portable_ffmpeg = os.path.join(self.bin_dir, "ffmpeg")
-        if self.is_win: portable_ffmpeg += ".exe"
-        
+        portable_ffmpeg = os.path.join(self.bin_dir, f"ffmpeg{exe_ext}")
         if os.path.exists(portable_ffmpeg):
             # Verify execution permission on Linux and macOS
             if (self.is_linux or self.is_mac) and not os.access(portable_ffmpeg, os.X_OK):
-                try: os.chmod(portable_ffmpeg, 0o755)
+                try:
+                    os.chmod(portable_ffmpeg, 0o755)
                 except Exception as e:
                     log_error(f"get_ffmpeg_cmd: chmod failed on {portable_ffmpeg}: {e}")
-            if self.is_win:
-                log_info(f"[FFMPEG] Using Portable Binary: {portable_ffmpeg}")
-                self._cached_ffmpeg_cmd = portable_ffmpeg
-                return portable_ffmpeg
             if self._test_executable(portable_ffmpeg):
                 log_info(f"[FFMPEG] Using Portable Binary: {portable_ffmpeg}")
                 self._cached_ffmpeg_cmd = portable_ffmpeg
                 return portable_ffmpeg
             else:
                 log_error(f"[FFMPEG] Portable Binary {portable_ffmpeg} is corrupted or incompatible. Falling back...")
-        
-        # 2. Check Local User Bin (Legacy)
+
+        # 2. Check Standard Unix / macOS GUI-invisible dirs (~/.local/bin, Homebrew, MacPorts)
         if self.is_linux or self.is_mac:
-            local_bin = os.path.expanduser("~/.local/bin/ffmpeg")
-            if os.path.exists(local_bin) and self._test_executable(local_bin): 
-                log_info(f"[FFMPEG] Using Legacy Local Binary: {local_bin}")
-                self._cached_ffmpeg_cmd = local_bin
-                return local_bin
-            
+            _os_t = getattr(self, "os_type", None) or ("Darwin" if self.is_mac else "Linux")
+            for d in _get_extra_unix_bin_dirs(_os_t):
+                cand = os.path.join(d, "ffmpeg")
+                if os.path.exists(cand) and os.path.abspath(cand) != os.path.abspath(portable_ffmpeg):
+                    if self._test_executable(cand):
+                        log_info(f"[FFMPEG] Using Standard Dir Binary: {cand}")
+                        self._cached_ffmpeg_cmd = cand
+                        return cand
+
         # 3. System PATH fallback
         sys_ffmpeg = shutil.which("ffmpeg")
         if sys_ffmpeg and self._test_executable(sys_ffmpeg):
             log_info(f"[FFMPEG] Using System Binary: {sys_ffmpeg}")
             self._cached_ffmpeg_cmd = sys_ffmpeg
             return sys_ffmpeg
-        
+
         log_error("[FFMPEG] Critical: FFmpeg not found anywhere.")
         return None
 
     def get_ffprobe_cmd(self):
         """
         Returns FFprobe command (cached per session once verified).
-        PRIORITY: Local 'bin' folder (or sibling of active ffmpeg) > ~/.local/bin > System PATH.
+        PRIORITY: Local 'bin' folder (or sibling of active ffmpeg) > standard Unix/macOS dirs > System PATH.
         Returns None if ffprobe is not present so callers can fall back to `ffmpeg -i`.
         """
         cached = getattr(self, "_cached_ffprobe_cmd", None)
@@ -1798,7 +1827,11 @@ class OSDoctor:
             if sib not in candidates:
                 candidates.append(sib)
         if self.is_linux or self.is_mac:
-            candidates.append(os.path.expanduser("~/.local/bin/ffprobe"))
+            _os_t = getattr(self, "os_type", None) or ("Darwin" if self.is_mac else "Linux")
+            for d in _get_extra_unix_bin_dirs(_os_t):
+                cand = os.path.join(d, "ffprobe")
+                if cand not in candidates:
+                    candidates.append(cand)
 
         for cand in candidates:
             if os.path.exists(cand):
@@ -1807,7 +1840,7 @@ class OSDoctor:
                         os.chmod(cand, 0o755)
                     except Exception as e:
                         log_error(f"get_ffprobe_cmd: chmod failed on {cand}: {e}")
-                if self.is_win or self._test_executable(cand):
+                if self._test_executable(cand):
                     log_info(f"[FFPROBE] Using Binary: {cand}")
                     self._cached_ffprobe_cmd = cand
                     return cand
@@ -1819,6 +1852,14 @@ class OSDoctor:
             return sys_ffprobe
 
         return None
+
+    def get_ffmpeg_missing_i18n_key(self) -> str:
+        """Returns the OS-specific i18n error key for missing/broken FFmpeg (Decision 5A)."""
+        if self.is_win:
+            return "err_ffmpeg_missing_win"
+        if self.is_mac:
+            return "err_ffmpeg_missing_mac"
+        return "err_ffmpeg_missing_linux"
 
     def get_subprocess_kwargs(self) -> dict:
         """

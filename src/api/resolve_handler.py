@@ -2478,10 +2478,80 @@ class ResolveHandler:
             log_error(f"get_selected_tracks_end_seconds error: {e}")
             return None
 
+    @staticmethod
+    def _exact_resolve_fps(f_rate: float) -> float:
+        """Converts nominal NTSC rates to exact fractional frame rates (24000/1001, 30000/1001, etc.)."""
+        try:
+            fr = float(f_rate or 24.0)
+        except (TypeError, ValueError):
+            return 24.0
+        if abs(fr - 23.976) < 0.01:
+            return 24000.0 / 1001.0
+        if abs(fr - 29.97) < 0.01:
+            return 30000.0 / 1001.0
+        if abs(fr - 47.952) < 0.01:
+            return 48000.0 / 1001.0
+        if abs(fr - 59.94) < 0.01:
+            return 60000.0 / 1001.0
+        return fr if fr > 0.0 else 24.0
+
+    def _count_source_audio_streams(self, file_path: str) -> int:
+        """
+        Fast cached check returning the number of embedded audio streams in `file_path`
+        (Decision 6A: multi-stream OBS files fall back to Resolve render so track selection is 100% exact).
+        """
+        if not file_path or not os.path.isfile(file_path):
+            return 0
+        cache = getattr(self, "_source_audio_stream_count_cache", None)
+        if cache is None:
+            cache = {}
+            self._source_audio_stream_count_cache = cache
+        try:
+            st = os.stat(file_path)
+            ck = (os.path.abspath(file_path), int(st.st_size), float(st.st_mtime))
+        except OSError:
+            return 0
+        if ck in cache:
+            return cache[ck]
+
+        count = 1
+        try:
+            from osdoc import get_ffprobe_cmd, get_ffmpeg_cmd, get_subprocess_kwargs
+            sp_kw = self.os_doc.get_subprocess_kwargs() if getattr(self, "os_doc", None) and hasattr(self.os_doc, "get_subprocess_kwargs") else get_subprocess_kwargs()
+            ffprobe_bin = self.os_doc.get_ffprobe_cmd() if getattr(self, "os_doc", None) and hasattr(self.os_doc, "get_ffprobe_cmd") else get_ffprobe_cmd()
+            if ffprobe_bin:
+                res = subprocess.run(
+                    [ffprobe_bin, "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", file_path],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                    text=True, encoding="utf-8", errors="replace", timeout=8, **sp_kw,
+                )
+                if res.returncode == 0:
+                    lines = [ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()]
+                    count = len(lines)
+                    cache[ck] = count
+                    return count
+            ffmpeg_bin = self.os_doc.get_ffmpeg_cmd() if getattr(self, "os_doc", None) and hasattr(self.os_doc, "get_ffmpeg_cmd") else get_ffmpeg_cmd()
+            if ffmpeg_bin:
+                import assembler as _asm
+                res_ff = subprocess.run(
+                    [ffmpeg_bin, "-nostdin", "-i", file_path],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    text=True, encoding="utf-8", errors="replace", timeout=8, **sp_kw,
+                )
+                parsed = _asm.parse_ffmpeg_probe_stderr(res_ff.stderr or "")
+                count = len(parsed.get("audio_streams") or [])
+        except Exception:
+            count = 1
+        cache[ck] = count
+        return count
+
     def get_direct_audio_info(self, timeline_name, track_indices=None):
         """
         Uses Resolve's scripting API to inspect the audio clips on the given timeline
         WITHOUT requiring an XML export.
+        # INVARIANT (Decision 6A): Both Bridge (Free 21.1+) and Native paths reject direct extraction
+        # and fall back to Resolve render if any clip has speed != 100%, Audio FX, disabled clip/track,
+        # or if the source container holds >=2 audio streams (e.g. OBS Game + Mic recordings).
         """
         if self.backend == 'bridge':
             try:
@@ -2490,6 +2560,12 @@ class ResolveHandler:
                     "track_indices": track_indices
                 }, timeout_secs=10.0)
                 if res and res.get("ok"):
+                    if res.get("requires_render"):
+                        log_info(
+                            f"get_direct_audio_info (bridge): requires_render=True "
+                            f"(reason={res.get('render_reason') or 'unknown'}) - falling back to render."
+                        )
+                        return None
                     raw_clips = res.get("clips", [])
                     if not raw_clips:
                         return None
@@ -2500,13 +2576,37 @@ class ResolveHandler:
                         audio_clips = [c for c in raw_clips if c.get("file_path")]
                     if not audio_clips:
                         return None
+                    # Guard clip_enabled / clip_speed / audio_fx even if older Bridge omitted requires_render
+                    for c in audio_clips:
+                        if c.get("clip_enabled") is False:
+                            log_info("get_direct_audio_info (bridge): disabled clip detected - falling back to render.")
+                            return None
+                        try:
+                            spd = float(c.get("clip_speed", 100.0) or 100.0)
+                            if abs(spd - 100.0) > 0.5:
+                                log_info(f"get_direct_audio_info (bridge): clip speed {spd}% - falling back to render.")
+                                return None
+                        except (TypeError, ValueError):
+                            pass
+                        fx_str = str(c.get("audio_fx") or "").strip()
+                        if fx_str not in ("", "0", "None", "false", "nil"):
+                            log_info(f"get_direct_audio_info (bridge): Audio FX '{fx_str}' - falling back to render.")
+                            return None
+
                     source_paths = set(c.get("file_path", "") for c in audio_clips if c.get("file_path"))
                     if len(source_paths) != 1:
                         return None
                     source_file = next(iter(source_paths))
                     if not os.path.isfile(source_file):
                         return None
-                    fps = float(res.get("fps") or self.fps or 24.0)
+                    # Decision 6A: Multi-stream source container (e.g. OBS Game + Mic) -> let Resolve render exact track
+                    if self._count_source_audio_streams(source_file) >= 2:
+                        log_info(
+                            f"get_direct_audio_info (bridge): multi-stream source file '{os.path.basename(source_file)}' "
+                            f"(>=2 audio streams) - falling back to Resolve render for exact track selection."
+                        )
+                        return None
+                    fps = self._exact_resolve_fps(float(res.get("fps") or self.fps or 24.0))
                     tl_start_frame = int(
                         res.get("tl_start_frame")
                         if res.get("tl_start_frame") is not None
@@ -2578,6 +2678,7 @@ class ResolveHandler:
                 fps = float(target_tl.GetSetting("timelineFrameRate")) or fps
             except Exception:
                 pass
+            fps = self._exact_resolve_fps(fps)
 
             a_track_count = target_tl.GetTrackCount("audio")
             if a_track_count == 0:
@@ -2597,45 +2698,62 @@ class ResolveHandler:
             collected_clips = []  # {src_in_f, src_out_f, tl_start_f, file_path}
 
             for ai in check_tracks:
+                try:
+                    if hasattr(target_tl, "GetIsTrackEnabled") and target_tl.GetIsTrackEnabled("audio", ai) is False:
+                        if track_indices:
+                            log_info(f"get_direct_audio_info: selected track A{ai} is disabled - render required.")
+                            return None
+                        continue
+                except Exception:
+                    pass
+
                 raw_items = target_tl.GetItemListInTrack("audio", ai)
                 if not raw_items:
                     continue
 
                 for item in raw_items:
                     try:
+                        # -- Clip enabled check --
+                        try:
+                            if hasattr(item, "GetClipEnabled") and item.GetClipEnabled() is False:
+                                log_info(f"get_direct_audio_info: clip on A{ai} is disabled - render required.")
+                                return None
+                        except Exception:
+                            pass
+
                         # -- Speed check --
                         # GetProperty returns a string; '100.00' means normal speed.
                         try:
                             speed_str = item.GetProperty("Clip Speed") or ""
                             speed_val = float(speed_str.replace("%", "").strip() or "100")
                             if abs(speed_val - 100.0) > 0.5:
-                                log_info(f"get_direct_audio_info: clip on A{ai} has speed {speed_val}% — render required.")
+                                log_info(f"get_direct_audio_info: clip on A{ai} has speed {speed_val}% - render required.")
                                 return None
                         except (ValueError, AttributeError):
-                            pass  # property unavailable — assume normal speed
+                            pass  # property unavailable - assume normal speed
 
                         # -- Audio FX check --
                         try:
                             fx = item.GetProperty("Audio FX") or ""
                             if str(fx).strip() not in ("", "0", "None", "false"):
-                                log_info(f"get_direct_audio_info: clip on A{ai} has Audio FX '{fx}' — render required.")
+                                log_info(f"get_direct_audio_info: clip on A{ai} has Audio FX '{fx}' - render required.")
                                 return None
                         except Exception:
-                            pass  # property unavailable — assume no FX
+                            pass  # property unavailable - assume no FX
 
                         # -- Media pool item / file path --
                         pool_item = item.GetMediaPoolItem()
                         if not pool_item:
-                            log_info(f"get_direct_audio_info: clip on A{ai} has no pool item — render required.")
+                            log_info(f"get_direct_audio_info: clip on A{ai} has no pool item - render required.")
                             return None
 
                         fp = pool_item.GetClipProperty("File Path") or ""
                         if not fp:
-                            log_info(f"get_direct_audio_info: clip on A{ai} has no file path — render required.")
+                            log_info(f"get_direct_audio_info: clip on A{ai} has no file path - render required.")
                             return None
 
                         if not os.path.exists(fp):
-                            log_info(f"get_direct_audio_info: source not on disk: '{fp}' — render required.")
+                            log_info(f"get_direct_audio_info: source not on disk: '{fp}' - render required.")
                             return None
 
                         source_paths.add(fp)
@@ -2669,6 +2787,14 @@ class ResolveHandler:
                 return None
 
             source_file = next(iter(source_paths))
+
+            # Decision 6A: Multi-stream source container (e.g. OBS Game + Mic) -> let Resolve render exact track
+            if self._count_source_audio_streams(source_file) >= 2:
+                log_info(
+                    f"get_direct_audio_info: multi-stream source file '{os.path.basename(source_file)}' "
+                    f"(>=2 audio streams) - render required for exact track selection."
+                )
+                return None
 
             # Sort by timeline position
             collected_clips.sort(key=lambda c: c["tl_start_f"])

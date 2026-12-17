@@ -733,5 +733,18 @@
   "opt_file_proxy_thresh_all": "Wszystkie wideo",
   "opt_file_proxy_thresh_720p": "Powyżej 720p (1080p+)",
   "opt_file_proxy_thresh_1080p": "Powyżej 1080p (1440p / 4K+)",
-  "opt_file_proxy_thresh_1440p": "Powyżej 1440p (4K+)"
+  "opt_file_proxy_thresh_1440p": "Powyżej 1440p (4K+)",
+  "lbl_auto_silence_threshold": "Auto-próg",
+  "tt_auto_silence_threshold": "Automatycznie dobiera próg ciszy dla każdego nagrania na podstawie poziomu tła pokoju (P10) i aktywnej mowy (P85) po filtrze 80 Hz, z histerezą chroniącą ciche końcówki spółgłosek.",
+  "lbl_silence_vad_guard": "Ochrona cichej mowy (Silero VAD)",
+  "tt_silence_vad_guard": "Używa lokalnego modelu Silero VAD (gdy jest dostępny na dysku), aby nie wycinać cichych słów i szeptu jako ciszy.",
+  "lbl_audio_track_select": "Ścieżka audio:",
+  "lbl_audio_track_item": "Ścieżka {idx} ({info})",
+  "lbl_audio_track_all_mixed": "Wszystkie ścieżki (miks)",
+  "lbl_no_audio_track_badge": "Brak dźwięku",
+  "tt_no_audio_track_queue": "Ten plik nie ma ścieżki dźwiękowej. W kolejce z innymi plikami zostanie uzupełniony równą ciszą, aby zachować synchronizację osi czasu.",
+  "err_no_audio_track": "Wybrany plik nie zawiera ścieżki dźwiękowej.",
+  "err_ffmpeg_missing_win": "Nie udało się uruchomić lub znaleźć narzędzia FFmpeg na tym komputerze z Windows. Uruchom ponownie instalator BadWords i wybierz opcję Napraw, aby odtworzyć plik bin/ffmpeg.exe.",
+  "err_ffmpeg_missing_mac": "Nie udało się uruchomić lub znaleźć narzędzia FFmpeg na tym Macu. Uruchom ponownie instalator BadWords (Napraw) albo zainstaluj FFmpeg przez Homebrew (brew install ffmpeg).",
+  "err_ffmpeg_missing_linux": "Nie udało się uruchomić lub znaleźć narzędzia FFmpeg w tym systemie Linux. Zainstaluj FFmpeg przez menedżer pakietów (np. sudo apt install ffmpeg / sudo pacman -S ffmpeg) lub uruchom ponownie instalator BadWords."
 }

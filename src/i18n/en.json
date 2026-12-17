@@ -733,5 +733,18 @@
   "opt_file_proxy_thresh_all": "All videos",
   "opt_file_proxy_thresh_720p": "Above 720p (1080p+)",
   "opt_file_proxy_thresh_1080p": "Above 1080p (1440p / 4K+)",
-  "opt_file_proxy_thresh_1440p": "Above 1440p (4K+)"
+  "opt_file_proxy_thresh_1440p": "Above 1440p (4K+)",
+  "lbl_auto_silence_threshold": "Auto-threshold",
+  "tt_auto_silence_threshold": "Automatically calibrates the silence threshold from each recording's room noise floor (P10) and active speech level (P85) after an 80 Hz high-pass filter, with hysteresis to protect soft consonant endings.",
+  "lbl_silence_vad_guard": "Protect quiet speech (Silero VAD)",
+  "tt_silence_vad_guard": "Uses the local Silero VAD model (when available) to prevent soft whispers or quiet syllables from being cut as silence.",
+  "lbl_audio_track_select": "Audio track:",
+  "lbl_audio_track_item": "Track {idx} ({info})",
+  "lbl_audio_track_all_mixed": "All tracks (mixed)",
+  "lbl_no_audio_track_badge": "No audio",
+  "tt_no_audio_track_queue": "This file has no audio track. In a multi-file queue it will be padded with matching silence to preserve timeline sync.",
+  "err_no_audio_track": "The selected file does not contain an audio track.",
+  "err_ffmpeg_missing_win": "FFmpeg could not be started or was not found on this Windows PC. Please run the BadWords Setup Installer and choose Repair to restore bin/ffmpeg.exe.",
+  "err_ffmpeg_missing_mac": "FFmpeg could not be started or was not found on this Mac. Please run the BadWords Setup Installer (Repair) or install FFmpeg via Homebrew (brew install ffmpeg).",
+  "err_ffmpeg_missing_linux": "FFmpeg could not be started or was not found on this Linux system. Please install FFmpeg via your package manager (for example: sudo apt install ffmpeg / sudo pacman -S ffmpeg) or re-run the BadWords Setup Installer."
 }

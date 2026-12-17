@@ -169,9 +169,10 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             import assembler as _asm
             ffmpeg_bin = self._get_ffmpeg_cmd()
             res = subprocess.run(
-                [ffmpeg_bin, "-i", file_path],
+                [ffmpeg_bin, "-nostdin", "-i", file_path],
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                text=True, encoding='utf-8', errors='replace', timeout=4, **sp_kwargs
+                text=True, encoding='utf-8', errors='replace', timeout=10, **sp_kwargs
             )
             parsed = _asm.parse_ffmpeg_probe_stderr(res.stderr or "")
             if parsed.get("has_video") and parsed.get("fps", 0.0) > 0:
@@ -183,7 +184,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
     def probe_media_files(self, file_paths: list) -> list:
         """
         Inspects each media file in the queue to build the sequential clips mapping table:
-        duration, timeline offset, frame rate, resolution, stream types, audio channels.
+        duration, timeline offset, frame rate, resolution, stream types, audio channels, and audio stream tags.
         Uses ffprobe JSON when available and falls back to `ffmpeg -i` stderr parsing.
         """
         import assembler as _asm
@@ -201,7 +202,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             fps = 24.0
             width = 1920
             height = 1080
-            audio_channels = 2
+            audio_channels = 0
             audio_streams = []
             probed_ok = False
 
@@ -209,10 +210,10 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 try:
                     cmd = [
                         ffprobe_bin, "-v", "error",
-                        "-show_entries", "format=duration:format_tags=time_reference,timecode:stream=index,codec_type,codec_name,width,height,r_frame_rate,channels,channel_layout,sample_rate:stream_tags=timecode",
+                        "-show_entries", "format=duration:format_tags=time_reference,timecode:stream=index,codec_type,codec_name,width,height,r_frame_rate,channels,channel_layout,sample_rate:stream_tags=timecode,title,language",
                         "-of", "json", fp
                     ]
-                    res = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding='utf-8', errors='replace', timeout=5, **sp_kwargs)
+                    res = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding='utf-8', errors='replace', timeout=15, **sp_kwargs)
                     if res.returncode == 0 and res.stdout.strip():
                         p_data = json.loads(res.stdout.strip())
                         fmt = p_data.get("format", {})
@@ -238,6 +239,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                                         s_sr = int(s["sample_rate"])
                                     except Exception:
                                         pass
+                                s_tags = s.get("tags") or {}
                                 audio_streams.append({
                                     "stream_index": len(audio_streams),
                                     "ffprobe_index": s.get("index"),
@@ -245,6 +247,8 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                                     "sample_rate": s_sr,
                                     "channel_layout": s.get("channel_layout") or "",
                                     "codec_name": s.get("codec_name") or "",
+                                    "title": str(s_tags.get("title") or "").strip(),
+                                    "language": str(s_tags.get("language") or "").strip(),
                                 })
                         if audio_streams:
                             audio_channels = sum(st["channels"] for st in audio_streams)
@@ -259,7 +263,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                         [ffmpeg_bin, "-nostdin", "-i", fp],
                         stdin=subprocess.DEVNULL,
                         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                        text=True, encoding='utf-8', errors='replace', timeout=5, **sp_kwargs
+                        text=True, encoding='utf-8', errors='replace', timeout=15, **sp_kwargs
                     )
                     parsed = _asm.parse_ffmpeg_probe_stderr(res.stderr or "")
                     if parsed.get("duration", 0.0) > 0.0:
@@ -272,6 +276,8 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     if parsed.get("audio_streams"):
                         audio_streams = list(parsed["audio_streams"])
                         audio_channels = max(1, int(parsed.get("audio_channels", 2)))
+                    if dur > 0.0 or has_video or audio_streams:
+                        probed_ok = True
                 except Exception:
                     pass
 
@@ -293,20 +299,25 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                                     "sample_rate": fr,
                                     "channel_layout": "mono" if ch == 1 else ("stereo" if ch == 2 else f"{ch}ch"),
                                     "codec_name": "pcm_s16le",
+                                    "title": "",
+                                    "language": "",
                                 }]
+                            probed_ok = True
                 except Exception:
                     pass
 
+            has_audio = bool(audio_streams) if probed_ok else True
             clips_info.append({
                 "index": idx,
                 "path": os.path.abspath(fp),
                 "duration": dur,
                 "offset": accum_offset,
                 "has_video": has_video,
+                "has_audio": has_audio,
                 "fps": fps,
                 "width": width,
                 "height": height,
-                "audio_channels": audio_channels,
+                "audio_channels": audio_channels if audio_streams else (0 if probed_ok else 2),
                 "audio_streams": audio_streams,
             })
             accum_offset += dur
@@ -425,63 +436,185 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
 
         return clips
 
-    def extract_and_concat_source_audio(self, clips_info: list, output_wav: str, callback_status=None) -> bool:
+    @staticmethod
+    def _escape_ffmpeg_concat_path(path: str) -> str:
+        """Cross-platform FFmpeg concat demuxer path escaping (safe for Windows backslashes, spaces, Unicode, and apostrophes)."""
+        # Forward slashes work reliably in FFmpeg concat lists on Windows, macOS, and Linux.
+        fwd = os.path.abspath(path).replace("\\", "/")
+        return fwd.replace("'", "'\\''")
+
+    def _build_clip_audio_extract_cmd(self, clip: dict, out_wav: str, stream_spec=0) -> list:
+        """
+        Builds FFmpeg command to extract 48 kHz mono 16-bit PCM WAV from a single clip.
+        Supports:
+          - silent clip (`has_audio is False`): synthesizes exact-duration digital silence (Decision 4A)
+          - single stream index (`0`, `1`, ...): `-map 0:a:{idx}` (Decision 3A)
+          - `"all"` on multi-stream files: `amix` across all audio streams
+        """
+        streams = clip.get("audio_streams") or []
+        has_audio = clip.get("has_audio", True)
+        if has_audio is False or (isinstance(streams, list) and len(streams) == 0 and clip.get("has_video") and clip.get("audio_channels", 1) == 0):
+            dur_s = max(0.1, float(clip.get("duration") or 0.1))
+            return [
+                self.ffmpeg_cmd, "-y", "-nostdin",
+                "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono",
+                "-t", f"{dur_s:.6f}",
+                "-ar", "48000", "-ac", "1",
+                "-c:a", "pcm_s16le",
+                out_wav,
+            ]
+
+        n_streams = len(streams)
+        if str(stream_spec).strip().lower() == "all" and n_streams >= 2:
+            inputs_lbl = "".join(f"[0:a:{i}]" for i in range(n_streams))
+            fc = f"{inputs_lbl}amix=inputs={n_streams}:duration=longest:normalize=0[aout]"
+            return [
+                self.ffmpeg_cmd, "-y", "-nostdin",
+                "-threads", "0",
+                "-i", clip["path"],
+                "-vn",
+                "-filter_complex", fc,
+                "-map", "[aout]",
+                "-ar", "48000", "-ac", "1",
+                "-c:a", "pcm_s16le",
+                out_wav,
+            ]
+
+        try:
+            s_idx = int(stream_spec)
+        except (TypeError, ValueError):
+            s_idx = 0
+        if n_streams > 0:
+            s_idx = max(0, min(s_idx, n_streams - 1))
+        else:
+            s_idx = max(0, s_idx)
+
+        return [
+            self.ffmpeg_cmd, "-y", "-nostdin",
+            "-threads", "0",
+            "-i", clip["path"],
+            "-vn", "-map", f"0:a:{s_idx}",
+            "-ar", "48000", "-ac", "1",
+            "-c:a", "pcm_s16le",
+            out_wav,
+        ]
+
+    def extract_and_concat_source_audio(
+        self,
+        clips_info: list,
+        output_wav: str,
+        callback_status=None,
+        progress_callback=None,
+        audio_stream_selection: dict = None,
+    ) -> bool:
         """
         Extracts high-fidelity 48kHz 16-bit mono WAV and concatenates all clips seamlessly
-        into a single unified audio file for Whisper & silence detection.
+        into a single unified audio file for ASR v2, playback preview, and P10/P85 silence detection.
+        - Decision 3A: Honors per-file `audio_stream_selection` (`0`, `1`, ..., or `"all"`).
+        - Decision 4A: Fails cleanly with `err_no_audio_track` when ALL clips lack audio;
+          synthesizes exact-duration silence for silent B-roll clips in a mixed multi-clip queue.
+        - Emits live monotonic progress via `-progress pipe:1` and aborts immediately on cancel.
         """
         if not clips_info:
             return False
+
+        # Decision 4A: check if every single clip in the queue is confirmed audio-less
+        any_has_audio = any(c.get("has_audio", True) for c in clips_info)
+        if not any_has_audio:
+            err_msg = self.txt(
+                "err_no_audio_track",
+                "The selected file does not contain an audio track.",
+            )
+            self.last_pipeline_error = (PipelineUserError(err_msg), "")
+            log_error("[AudioExtract] All selected media files have no audio stream.")
+            return False
+
+        sel_map = audio_stream_selection if isinstance(audio_stream_selection, dict) else {}
+
+        def _sel_for_clip(clip_dict):
+            p = clip_dict.get("path") or ""
+            if p in sel_map:
+                return sel_map[p]
+            abs_p = os.path.abspath(p) if p else ""
+            if abs_p in sel_map:
+                return sel_map[abs_p]
+            return 0
+
         sp_kwargs = self.os_doc.get_subprocess_kwargs() if hasattr(self.os_doc, 'get_subprocess_kwargs') else {}
+        is_cancel = getattr(self, "_is_analysis_cancelled", None)
 
         if len(clips_info) == 1:
-            cmd = [
-                self.ffmpeg_cmd, "-y", "-nostdin",
-                "-threads", "0",
-                "-i", clips_info[0]["path"],
-                "-vn", "-map", "0:a:0?",
-                "-ar", "48000", "-ac", "1",
-                "-c:a", "pcm_s16le",
-                output_wav
-            ]
-            # INVARIANT: Always decode FFmpeg stderr as UTF-8 with replacement (#016 Windows cp1252 crash).
-            try:
-                res = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', **sp_kwargs)
-            except OSError as e:
-                log_error(f"extract_and_concat_source_audio: cannot execute '{self.ffmpeg_cmd}': {e}")
-                return False
-            if res.returncode != 0:
-                log_error(f"extract_and_concat_source_audio: FFmpeg rc={res.returncode}: {(res.stderr or '')[-300:]}")
+            clip0 = clips_info[0]
+            dur0 = max(0.1, float(clip0.get("duration") or 0.0))
+            cmd = self._build_clip_audio_extract_cmd(clip0, output_wav, stream_spec=_sel_for_clip(clip0))
+            ok_ff, err_tail = self._run_ffmpeg_with_progress(
+                cmd,
+                expected_dur_s=dur0,
+                progress_callback=progress_callback,
+                is_cancelled_cb=is_cancel,
+                pct_start=12.0,
+                pct_end=40.0,
+            )
+            if not ok_ff:
+                if err_tail == "cancelled":
+                    try:
+                        if os.path.exists(output_wav):
+                            os.remove(output_wav)
+                    except Exception:
+                        pass
+                    return False
+                if "matches no streams" in err_tail.lower() or "does not contain any stream" in err_tail.lower():
+                    err_msg = self.txt(
+                        "err_no_audio_track",
+                        "The selected file does not contain an audio track.",
+                    )
+                    self.last_pipeline_error = (PipelineUserError(err_msg), "")
+                log_error(f"extract_and_concat_source_audio: FFmpeg failed: {err_tail[-300:]}")
                 return False
             return os.path.isfile(output_wav) and os.path.getsize(output_wav) > 0
 
         temp_dir = os.path.dirname(output_wav)
         part_wavs = []
         concat_txt = os.path.join(temp_dir, f"concat_audio_{os.getpid()}_{int(time.time())}.txt")
+        clip_durs = [max(0.1, float(c.get("duration") or 0.1)) for c in clips_info]
+        total_dur_s = max(0.1, sum(clip_durs))
+        done_dur_s = 0.0
         try:
             for idx, clip in enumerate(clips_info):
+                if callable(is_cancel) and is_cancel():
+                    return False
                 if callback_status:
                     callback_status(self.txt("status_extracting_audio", idx=idx+1, total=len(clips_info)))
+                if clip.get("has_audio", True) is False:
+                    log_info(
+                        f"[AudioExtract] Clip {idx+1}/{len(clips_info)} ('{os.path.basename(clip.get('path', ''))}') "
+                        f"has no audio stream; inserting {clip_durs[idx]:.2f}s digital silence to preserve queue sync."
+                    )
                 part_path = os.path.join(temp_dir, f"tmp_part_{idx}_{os.getpid()}_{int(time.time())}.wav")
-                cmd = [
-                    self.ffmpeg_cmd, "-y", "-nostdin",
-                    "-threads", "0",
-                    "-i", clip["path"],
-                    "-vn", "-map", "0:a:0?",
-                    "-ar", "48000", "-ac", "1",
-                    "-c:a", "pcm_s16le",
-                    part_path
-                ]
-                # INVARIANT: Always decode FFmpeg stderr as UTF-8 with replacement (#016 Windows cp1252 crash).
-                res = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', **sp_kwargs)
-                if res.returncode != 0 or not os.path.isfile(part_path) or os.path.getsize(part_path) == 0:
-                    log_error(f"Failed to extract audio part for {clip['path']}")
+                cmd = self._build_clip_audio_extract_cmd(clip, part_path, stream_spec=_sel_for_clip(clip))
+                p_start = 12.0 + (done_dur_s / total_dur_s) * 24.0
+                p_end = 12.0 + ((done_dur_s + clip_durs[idx]) / total_dur_s) * 24.0
+                ok_part, err_tail = self._run_ffmpeg_with_progress(
+                    cmd,
+                    expected_dur_s=clip_durs[idx],
+                    progress_callback=progress_callback,
+                    is_cancelled_cb=is_cancel,
+                    pct_start=p_start,
+                    pct_end=p_end,
+                )
+                if not ok_part or not os.path.isfile(part_path) or os.path.getsize(part_path) == 0:
+                    if err_tail != "cancelled":
+                        log_error(f"Failed to extract audio part for {clip['path']}: {err_tail[-300:]}")
                     return False
                 part_wavs.append(part_path)
+                done_dur_s += clip_durs[idx]
+
+            if callable(is_cancel) and is_cancel():
+                return False
 
             with open(concat_txt, "w", encoding="utf-8") as f:
                 for pw in part_wavs:
-                    safe_p = pw.replace("'", "'\\''")
+                    safe_p = self._escape_ffmpeg_concat_path(pw)
                     f.write(f"file '{safe_p}'\n")
 
             if callback_status:
@@ -494,7 +627,13 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 "-c", "copy",
                 output_wav
             ]
+            # INVARIANT: Always decode FFmpeg stderr as UTF-8 with replacement (#016 Windows cp1252 crash).
             res_c = subprocess.run(cmd_c, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', **sp_kwargs)
+            if progress_callback and res_c.returncode == 0:
+                try:
+                    progress_callback(40)
+                except Exception:
+                    pass
             return res_c.returncode == 0 and os.path.isfile(output_wav) and os.path.getsize(output_wav) > 0
         finally:
             for pw in part_wavs:
@@ -767,7 +906,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
 
             with open(concat_txt, "w", encoding="utf-8") as f:
                 for pp in part_proxies:
-                    safe_p = pp.replace("'", "'\\''")
+                    safe_p = self._escape_ffmpeg_concat_path(pp)
                     f.write(f"file '{safe_p}'\n")
 
             _emit_pct(99)
@@ -913,32 +1052,42 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
     # 3. MAIN ANALYSIS PIPELINE
     # ==========================================
 
+    def _get_ffmpeg_missing_error_text(self) -> str:
+        """Returns OS-specific localized missing-FFmpeg user guidance (Decision 5A)."""
+        key = "err_ffmpeg_missing"
+        if hasattr(self.os_doc, "get_ffmpeg_missing_i18n_key"):
+            try:
+                key = self.os_doc.get_ffmpeg_missing_i18n_key()
+            except Exception:
+                key = "err_ffmpeg_missing"
+        fallback = self.txt(
+            "err_ffmpeg_missing",
+            "FFmpeg could not be started or was not found on this system. "
+            "Please install FFmpeg (e.g. via your system package manager on Linux) "
+            "or re-run the BadWords Setup Installer to repair bin/ffmpeg.",
+        )
+        return self.txt(key, fallback)
+
     def run_fast_silence_pipeline(self, settings, callback_status=None, callback_progress=None, callback_chunk=None, **kwargs):
         """
-        Fast Silence Cut: render audio, run FFmpeg silencedetect, build a minimal
-        words_data list of 'silence' segments — no Whisper involved.
-
-        PARITY FIX: Audio pipeline now mirrors run_analysis_pipeline exactly:
-          1. Slow motion pass (atempo=0.90) — stretches silence windows,
-             giving FFmpeg the same precision as the transcription path.
-          2. normalize_audio() — identical filter chain.
-          3. detect_silence(min_dur=0.2) — same threshold as transcription path,
-             eliminates false positives from sub-100ms micro-pauses.
-
-             is always in real (source) time for calculate_timeline_structure.
+        Fast Silence Cut: extract/render audio and run the dedicated P10/P85 silence track
+        (highpass 80 Hz -> 20 ms RMS -> P10/P85 auto-threshold + hysteresis + optional Silero VAD)
+        without modifying the raw WAV used for playback.
         """
         def update_status(msg):
             if callback_status: callback_status(msg)
         def update_progress(val):
             if callback_progress: callback_progress(val)
 
-        wav_path      = None
-
-        normalized_wav = None
+        wav_path = None
 
         try:
-            threshold_db = settings.get('threshold_db', -42.0)
-            padding_s    = settings.get('padding_s', 0.05)
+            saved_prefs = self.os_doc.get_all_prefs() or {}
+            threshold_db = float(settings.get('threshold_db', saved_prefs.get('silence_threshold_db', -42.0)))
+            padding_s    = float(settings.get('padding_s', saved_prefs.get('ui_spin_pad', 0.05)))
+            auto_thresh  = bool(settings.get('silence_auto_threshold', saved_prefs.get('silence_auto_threshold', True)))
+            use_vad      = bool(settings.get('silence_vad_guard', saved_prefs.get('silence_vad_guard', True)))
+            audio_stream_selection = settings.get('audio_stream_selection')
 
             unique_id = f"BW_FSC_{os.getpid()}_{int(time.time())}_{random.randint(1000, 9999)}"
             update_status(self.txt("status_render"))
@@ -958,12 +1107,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             wav_path = None
 
             if not self._resolve_working_ffmpeg():
-                err_msg = self.txt(
-                    "err_ffmpeg_missing",
-                    "FFmpeg could not be started or was not found on this system. "
-                    "Please install FFmpeg (e.g. via your system package manager on Linux) "
-                    "or re-run the BadWords Setup Installer to repair bin/ffmpeg.",
-                )
+                err_msg = self._get_ffmpeg_missing_error_text()
                 self.last_pipeline_error = (PipelineUserError(err_msg), "")
                 log_error(f"[FastSilence] {err_msg}")
                 return None, None
@@ -982,20 +1126,34 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
 
                 self.current_clips_info = clips_info
                 update_status(self.txt("status_extracting_source"))
-                update_progress(20)
+                update_progress(12)
                 wav_path = os.path.join(temp_dir, f"{unique_id}_source.wav")
-                ok_audio = self.extract_and_concat_source_audio(clips_info, wav_path, callback_status=update_status)
-                if not ok_audio or not os.path.exists(wav_path) or os.path.getsize(wav_path) == 0:
-                    err_msg = self.txt(
-                        "err_audio_extract_failed",
-                        "Failed to extract audio from the selected media file(s). "
-                        "Please verify the file is not corrupted and FFmpeg is working properly.",
+                try:
+                    ok_audio = self.extract_and_concat_source_audio(
+                        clips_info,
+                        wav_path,
+                        callback_status=update_status,
+                        progress_callback=update_progress,
+                        audio_stream_selection=audio_stream_selection,
                     )
-                    self.last_pipeline_error = (PipelineUserError(err_msg), "")
+                except TypeError:
+                    ok_audio = self.extract_and_concat_source_audio(
+                        clips_info,
+                        wav_path,
+                        callback_status=update_status,
+                    )
+                if not ok_audio or not os.path.exists(wav_path) or os.path.getsize(wav_path) == 0:
+                    if not self._is_analysis_cancelled() and not getattr(self, "last_pipeline_error", None):
+                        err_msg = self.txt(
+                            "err_audio_extract_failed",
+                            "Failed to extract audio from the selected media file(s). "
+                            "Please verify the file is not corrupted and FFmpeg is working properly.",
+                        )
+                        self.last_pipeline_error = (PipelineUserError(err_msg), "")
                     log_error("[FastSilence] FFmpeg audio extraction/concat failed.")
                     return None, None
             else:
-                # ── 1. Try Direct Audio first (skip Resolve render when possible) ───
+                # 1. Try Direct Audio first (skip Resolve render when possible)
                 tl_name_for_direct = settings.get('timeline_name') or (
                     self.resolve_handler.timeline.GetName() if self.resolve_handler.timeline else getattr(self.resolve_handler, 'bridge_timeline_name', '')
                 )
@@ -1010,11 +1168,11 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                         log_info(f"[DirectAudio] Inspection error (harmless, using render): {_di_err}")
 
                 if direct_info:
-                    # Build unique output path for the direct-extracted WAV
                     _direct_wav = os.path.join(temp_dir, f"{unique_id}_direct.wav")
                     ok_direct = self._extract_audio_direct(
                         direct_info, _direct_wav,
                         callback_status=update_status,
+                        progress_callback=update_progress,
                     )
                     if ok_direct:
                         wav_path = _direct_wav
@@ -1023,8 +1181,8 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     else:
                         log_info("[DirectAudio] Direct extraction failed, falling back to Resolve render.")
 
-                # ── 2. Fall back to Resolve render only if Direct Audio was not possible ───
-                if not wav_path:
+                # 2. Fall back to Resolve render only if Direct Audio was not possible
+                if not wav_path and not self._is_analysis_cancelled():
                     end_frame_override = None
                     if track_indices_for_render and tl_name_for_direct:
                         end_seconds = self.resolve_handler.get_selected_tracks_end_seconds(
@@ -1063,62 +1221,35 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             if hasattr(self.os_doc, "register_active_temp_path"):
                 self.os_doc.register_active_temp_path(wav_path)
 
-            update_progress(25)
+            # Compute audio duration from the physical WAV file
+            duration_s = self._get_audio_duration(wav_path)
 
-            # STEP 1: Normalize — prepare audio for silence detection
-            normalized_wav = self.normalize_audio(wav_path)
-            target_wav = normalized_wav
-            if hasattr(self.os_doc, "register_active_temp_path"):
-                self.os_doc.register_active_temp_path(target_wav)
-
-            update_progress(55)
+            update_progress(45)
             update_status(self.txt("status_silence"))
 
-            # STEP 3: Detect silence using user-configured thresholds.
-            # Both min_dur and threshold_db are now read from settings, so the user
-            # can tune them from the GUI without touching engine code.
-            min_silence_dur = settings.get('silence_min_dur', 0.2)
-            raw_silences = self.detect_silence(target_wav, threshold_db, min_silence_dur)
+            # Dedicated P10/P85 silence track (zero disk copy, zero interference with playback WAV)
+            min_silence_dur = float(settings.get('silence_min_dur', 0.2))
+            raw_silences, sil_meta = self.detect_silence_v2(
+                wav_path,
+                threshold_db=threshold_db,
+                min_dur=min_silence_dur,
+                auto_threshold=auto_thresh,
+                use_vad_guard=use_vad,
+                total_duration_hint=duration_s,
+                progress_callback=lambda p: update_progress(45 + int(p * 0.40)),
+            )
             if self._is_analysis_cancelled():
                 return None, None
 
-            update_progress(75)
+            update_progress(88)
             update_status(self.txt("status_process"))
 
-            # --- Gap Bridging (matches _build_data_structure logic) ---
-            # Merge adjacent silence regions separated by less than 150ms.
-            # Without bridging, very short speech islands create false positives.
-            bridged = []
-            if raw_silences:
-                curr = dict(raw_silences[0])
-                for next_s in raw_silences[1:]:
-                    if next_s['s'] - curr['e'] < 0.15:
-                        curr['e'] = next_s['e']
-                    else:
-                        bridged.append(curr)
-                        curr = dict(next_s)
-                bridged.append(curr)
-
-            # --- Compute audio duration from the physical WAV file ---
-            duration_s = self._get_audio_duration(wav_path)
-
-            # Clamp trailing 999999.0 markers to real audio duration before padding
-            if duration_s and duration_s > 0:
-                clamped_bridged = []
-                for s in bridged:
-                    ss = max(0.0, float(s['s']))
-                    ee = min(float(s['e']), float(duration_s))
-                    if ee > ss:
-                        clamped_bridged.append({'s': ss, 'e': ee})
-                bridged = clamped_bridged
-
-            # Apply padding to each detected silence
-            padded_silences = []
-            for s in bridged:
-                new_start = s['s'] if s['s'] < 0.01 else s['s'] + padding_s
-                new_end   = s['e'] if s['e'] >= duration_s or abs(s['e'] - duration_s) < 0.01 else s['e'] - padding_s
-                if new_end > new_start:
-                    padded_silences.append({'s': new_start, 'e': new_end})
+            from engine.silence_detector import postprocess_silence_ranges
+            padded_silences = postprocess_silence_ranges(
+                raw_silences,
+                duration_s=duration_s,
+                pad_s=padding_s,
+            )
 
             # Single fake word that spans the entire audio;
             # calculate_timeline_structure will use meta_global_silence for precise cuts.
@@ -1135,6 +1266,11 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 'id':               0,
                 'meta_global_silence': padded_silences,
                 'meta_audio_duration': float(duration_s) if duration_s and duration_s > 0 else 0.0,
+                'meta_silence_auto_threshold_db': sil_meta.get('auto_threshold_db'),
+                'meta_silence_noise_floor_db': sil_meta.get('noise_floor_db'),
+                'meta_silence_speech_p85_db': sil_meta.get('speech_p85_db'),
+                'meta_silence_threshold_used_db': sil_meta.get('threshold_used_db'),
+                'meta_silence_auto_mode': bool(auto_thresh),
                 'clips_info':       clips_info,
                 'proxy_video_path': proxy_video_path,
             }]
@@ -1148,12 +1284,6 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             log_error(f"run_fast_silence_pipeline error: {traceback.format_exc()}")
             return None, None
         finally:
-            # Cleanup temp files safely
-            for p in [normalized_wav, wav_path]:
-                if p and p != wav_path and os.path.exists(p):
-                    try: os.remove(p)
-                    except Exception as e:
-                        log_error(f"run_fast_silence_pipeline cleanup: cannot remove {p}: {e}")
             if wav_path and os.path.exists(wav_path) and 'words_data' in locals() and words_data:
                 words_data[0]['meta_audio_path'] = wav_path
                 if clips_info:
@@ -1307,37 +1437,47 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             os.makedirs(temp_dir, exist_ok=True)
 
             if not self._resolve_working_ffmpeg():
-                err_msg = self.txt(
-                    "err_ffmpeg_missing",
-                    "FFmpeg could not be started or was not found on this system. "
-                    "Please install FFmpeg (e.g. via your system package manager on Linux) "
-                    "or re-run the BadWords Setup Installer to repair bin/ffmpeg.",
-                )
+                err_msg = self._get_ffmpeg_missing_error_text()
                 self.last_pipeline_error = (PipelineUserError(err_msg), "")
                 log_error(f"[AnalysisPipeline] {err_msg}")
                 return None, None
 
             wav_path = None
+            audio_stream_selection = settings.get('audio_stream_selection')
             if clips_info:
                 log_info(f"[AnalysisPipeline] Using standalone source files ({len(clips_info)}): {[c['path'] for c in clips_info]}")
                 update_status(self.txt("status_extracting_source"))
-                update_progress(20)
+                update_progress(12)
                 wav_path = os.path.join(temp_dir, f"{unique_id}_source.wav")
-                ok_audio = self.extract_and_concat_source_audio(clips_info, wav_path, callback_status=update_status)
-                if not ok_audio or not os.path.exists(wav_path) or os.path.getsize(wav_path) == 0:
-                    err_msg = self.txt(
-                        "err_audio_extract_failed",
-                        "Failed to extract audio from the selected media file(s). "
-                        "Please verify the file is not corrupted and FFmpeg is working properly.",
+                try:
+                    ok_audio = self.extract_and_concat_source_audio(
+                        clips_info,
+                        wav_path,
+                        callback_status=update_status,
+                        progress_callback=update_progress,
+                        audio_stream_selection=audio_stream_selection,
                     )
-                    self.last_pipeline_error = (PipelineUserError(err_msg), "")
+                except TypeError:
+                    ok_audio = self.extract_and_concat_source_audio(
+                        clips_info,
+                        wav_path,
+                        callback_status=update_status,
+                    )
+                if not ok_audio or not os.path.exists(wav_path) or os.path.getsize(wav_path) == 0:
+                    if not self._is_analysis_cancelled() and not getattr(self, "last_pipeline_error", None):
+                        err_msg = self.txt(
+                            "err_audio_extract_failed",
+                            "Failed to extract audio from the selected media file(s). "
+                            "Please verify the file is not corrupted and FFmpeg is working properly.",
+                        )
+                        self.last_pipeline_error = (PipelineUserError(err_msg), "")
                     log_error("[AnalysisPipeline] Audio extraction/concat failed.")
                     return None, None
 
                 update_progress(40)
             else:
                 update_status(self.txt("status_render"))
-                # ── 1. Try Direct Audio first (skip Resolve render when possible) ───
+                # 1. Try Direct Audio first (skip Resolve render when possible)
                 tl_name_for_direct = settings.get('timeline_name') or (
                     self.resolve_handler.timeline.GetName() if self.resolve_handler.timeline else getattr(self.resolve_handler, 'bridge_timeline_name', '')
                 )
@@ -1356,6 +1496,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     ok_direct = self._extract_audio_direct(
                         direct_info, _direct_wav,
                         callback_status=update_status,
+                        progress_callback=update_progress,
                     )
                     if ok_direct:
                         wav_path = _direct_wav
@@ -1364,8 +1505,8 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     else:
                         log_info("[DirectAudio] Direct extraction failed, falling back to Resolve render.")
 
-                # ── 2. Fall back to Resolve render only if Direct Audio was not possible ───
-                if not wav_path:
+                # 2. Fall back to Resolve render only if Direct Audio was not possible
+                if not wav_path and not self._is_analysis_cancelled():
                     end_frame_override_tx = None
                     if track_indices_for_render and tl_name_for_direct:
                         _end_s = self.resolve_handler.get_selected_tracks_end_seconds(
@@ -1396,29 +1537,18 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 log_error("Render failed.")
                 return None, None
 
-            
-            update_progress(50)
+            if self._is_analysis_cancelled():
+                return None, None
 
-            # 1. NO SLOW DOWN (Removed per user request)
+            # INVARIANT: Keep raw source WAV completely untouched for ASR v2 and preview playback.
+            # No _norm.wav disk copy is created; silence detection runs on a dedicated in-memory stream.
             current_wav_path = wav_path
-            
-            update_progress(75)
-
-            # 2. NORMALIZE
-            # (Silently normalizes audio under the fast motion process without flashing screen)
-            normalized_wav = self.normalize_audio(current_wav_path)
-            target_wav = normalized_wav
-            # Keep current_analysis_audio_path pointing at permanent current_wav_path so
-            # waveform_timeline extracts peaks ONCE during live streaming and keeps zoom on finish.
             self.current_analysis_audio_path = current_wav_path
             if hasattr(self.os_doc, "register_active_temp_path"):
                 self.os_doc.register_active_temp_path(current_wav_path)
-                self.os_doc.register_active_temp_path(target_wav)
             self.last_audio_path = current_wav_path
 
-            update_progress(100)
-            # FIX OP-03: Removed time.sleep(0.3) — UI logic does not belong in the Engine layer
-
+            update_progress(60)
             update_status(self.txt("status_check_model"))
             
             # Switch to Indeterminate during model check phase
@@ -1494,23 +1624,25 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     update_progress(-1)
                     update_status(self.txt('status_whisper_init'))
 
-            # ── Silence detection BEFORE Whisper ─────────────────────────────
-            # Results are reused both for island computation and _build_data_structure
-            # (single FFmpeg call, same quality as before).
+            # Dedicated P10/P85 silence track BEFORE Whisper (never touches raw audio for ASR v2 or playback).
+            # ASR v2 uses its own Silero VAD v6 chunking, so legacy FFmpeg sound islands are no longer computed.
             update_status(self.txt("status_silence"))
             _silence_prefs       = self.os_doc.get_all_prefs()
-            silence_threshold_db = _silence_prefs.get('silence_threshold_db', -42.0)
-            silence_min_dur      = _silence_prefs.get('silence_min_dur', 0.2)
-            silence_ranges       = self.detect_silence(target_wav, silence_threshold_db, silence_min_dur)
-
-            # ── Compute sound islands for chunked transcription ───────────────
-            total_dur = self._get_audio_duration(target_wav)
-            islands   = self._compute_sound_islands(silence_ranges, total_dur)
-            log_info(f"[Chunked] {len(islands)} sound island(s) detected (total_dur={total_dur:.2f}s).")
-
-            # Execute Faster-Whisper via Runner with RESOLVED parameters
-            # Execute Faster-Whisper via Runner with RESOLVED parameters
-            # Chunking is now always enabled by default if len(islands) > 1
+            silence_threshold_db = float(_silence_prefs.get('silence_threshold_db', -42.0))
+            silence_min_dur      = float(_silence_prefs.get('silence_min_dur', 0.2))
+            silence_auto_mode    = bool(_silence_prefs.get('silence_auto_threshold', True))
+            silence_vad_guard    = bool(_silence_prefs.get('silence_vad_guard', True))
+            total_dur = self._get_audio_duration(current_wav_path)
+            silence_ranges, silence_meta = self.detect_silence_v2(
+                current_wav_path,
+                threshold_db=silence_threshold_db,
+                min_dur=silence_min_dur,
+                auto_threshold=silence_auto_mode,
+                use_vad_guard=silence_vad_guard,
+                total_duration_hint=total_dur,
+            )
+            if self._is_analysis_cancelled():
+                return None, None
             
             accumulated_chunks = {}
             committed_words = []
@@ -1537,6 +1669,11 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                             words_list[0]["meta_global_silence"] = silence_ranges
                     if total_dur and total_dur > 0 and "meta_audio_duration" not in words_list[0]:
                         words_list[0]["meta_audio_duration"] = float(total_dur)
+                    words_list[0]["meta_silence_auto_threshold_db"] = silence_meta.get("auto_threshold_db")
+                    words_list[0]["meta_silence_noise_floor_db"] = silence_meta.get("noise_floor_db")
+                    words_list[0]["meta_silence_speech_p85_db"] = silence_meta.get("speech_p85_db")
+                    words_list[0]["meta_silence_threshold_used_db"] = silence_meta.get("threshold_used_db")
+                    words_list[0]["meta_silence_auto_mode"] = bool(silence_auto_mode)
                     words_list[0]["meta_exp_align"] = _align_meta
 
             def on_whisper_chunk(chunk_data):
@@ -1592,14 +1729,13 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             update_progress(-1)
             
             # ASR v2 transcribes raw extracted audio directly (preserving quiet dynamics
-            # and avoiding FFmpeg loudnorm artifacts) while keeping normalized target_wav for
-            # panel silence detection compatibility.
+            # and never touched by the separate P10/P85 silence detector).
             json_path = self.run_whisper(
                 current_wav_path, model, lang, True, device_mode, fw_compute,
                 filler_words,
                 initial_prompt=ai_initial_prompt,
                 progress_callback=whisper_live_progress,
-                islands=islands,
+                islands=None,
                 chunk_callback=on_whisper_chunk,
                 backend_override=asr_backend,
                 hotwords_str=hotwords_str_native,
@@ -1612,16 +1748,8 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 log_error("Whisper failed.")
                 return None, None
 
-            # silence_ranges already computed above — reused here for data structure
-            
-            # Cleanup
+            # silence_ranges already computed above - reused here for data structure
             final_audio = wav_path
-            
-            for p in [wav_path, current_wav_path, normalized_wav]:
-                if p and os.path.exists(p) and p != final_audio:
-                    try: os.remove(p)
-                    except Exception as e:
-                        log_error(f"run_analysis_pipeline cleanup: cannot remove {p}: {e}")
             update_status(self.txt("status_process"))
             with open(json_path, 'r', encoding='utf-8') as f:
                 data = json.load(f)
@@ -1642,6 +1770,11 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 words_data[0]['meta_asr_version'] = data.get('asr_version', 2)
                 words_data[0]['meta_asr_backend'] = data.get('asr_backend', asr_backend)
                 words_data[0]['meta_exp_align'] = data.get('asr_align_method', 'wav2vec2_onnx_int8')
+                words_data[0]['meta_silence_auto_threshold_db'] = silence_meta.get('auto_threshold_db')
+                words_data[0]['meta_silence_noise_floor_db'] = silence_meta.get('noise_floor_db')
+                words_data[0]['meta_silence_speech_p85_db'] = silence_meta.get('speech_p85_db')
+                words_data[0]['meta_silence_threshold_used_db'] = silence_meta.get('threshold_used_db')
+                words_data[0]['meta_silence_auto_mode'] = bool(silence_auto_mode)
                 if clips_info:
                     words_data[0]['clips_info'] = clips_info
                 if proxy_video_path:

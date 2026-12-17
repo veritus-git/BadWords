@@ -2592,7 +2592,37 @@ fn ensure_ffmpeg(bin_dir: &Path, sender: &EventSender) {
         }
     };
 
-    if ffmpeg_bin.exists() {
+    let verify_ffmpeg_bin = |path: &Path| -> bool {
+        if !path.is_file() {
+            return false;
+        }
+        os::create_hidden_command(path)
+            .arg("-version")
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    };
+
+    #[cfg(target_os = "macos")]
+    let link_homebrew_ffmpeg = |brew_ff: &Path| -> bool {
+        if !verify_ffmpeg_bin(brew_ff) {
+            return false;
+        }
+        let _ = fs::remove_file(&ffmpeg_bin);
+        if std::os::unix::fs::symlink(brew_ff, &ffmpeg_bin).is_ok() {
+            if let Some(parent) = brew_ff.parent() {
+                let brew_probe = parent.join(ffprobe_name);
+                if brew_probe.is_file() {
+                    let _ = fs::remove_file(&ffprobe_bin);
+                    let _ = std::os::unix::fs::symlink(&brew_probe, &ffprobe_bin);
+                }
+            }
+            return true;
+        }
+        false
+    };
+
+    if ffmpeg_bin.exists() && verify_ffmpeg_bin(&ffmpeg_bin) {
         if !ffprobe_bin.exists() {
             if let Some(repo) = find_local_repo() {
                 copy_companion_ffprobe(&repo.join("bin").join(ffmpeg_name));
@@ -2603,23 +2633,38 @@ fn ensure_ffmpeg(bin_dir: &Path, sender: &EventSender) {
                     if out.status.success() {
                         let sys_p = String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or("").trim().to_string();
                         if !sys_p.is_empty() && Path::new(&sys_p).is_file() {
-                            let _ = fs::copy(&sys_p, &ffprobe_bin);
-                            #[cfg(unix)]
+                            #[cfg(target_os = "macos")]
                             {
-                                use std::os::unix::fs::PermissionsExt;
-                                let _ = fs::set_permissions(&ffprobe_bin, fs::Permissions::from_mode(0o755));
+                                let _ = fs::remove_file(&ffprobe_bin);
+                                let _ = std::os::unix::fs::symlink(&sys_p, &ffprobe_bin);
                             }
-                            #[cfg(target_os = "windows")]
+                            #[cfg(not(target_os = "macos"))]
                             {
-                                os::unblock_file(&ffprobe_bin);
+                                let _ = fs::copy(&sys_p, &ffprobe_bin);
+                                #[cfg(unix)]
+                                {
+                                    use std::os::unix::fs::PermissionsExt;
+                                    let _ = fs::set_permissions(&ffprobe_bin, fs::Permissions::from_mode(0o755));
+                                }
+                                #[cfg(target_os = "windows")]
+                                {
+                                    os::unblock_file(&ffprobe_bin);
+                                }
                             }
                         }
                     }
                 }
             }
         }
-        emit_log(sender, "OK", "Portable FFmpeg binary is present.");
+        emit_log(sender, "OK", "Portable FFmpeg binary is present and verified.");
         return;
+    } else if ffmpeg_bin.exists() {
+        emit_log(
+            sender,
+            "WARN",
+            "Existing bin/ffmpeg failed verification; replacing with a working binary...",
+        );
+        let _ = fs::remove_file(&ffmpeg_bin);
     }
 
     // 1. Check if local repo already has bin/ffmpeg
@@ -2637,55 +2682,60 @@ fn ensure_ffmpeg(bin_dir: &Path, sender: &EventSender) {
         }
     }
 
-    // 2. Check if system ffmpeg exists on the machine
-    let which_cmd = if cfg!(target_os = "windows") {
-        "where"
-    } else {
-        "which"
-    };
-    if let Ok(output) = os::create_hidden_command(which_cmd)
-        .arg(ffmpeg_name)
-        .output()
+    // 2. Check if system ffmpeg exists on the machine (non-macOS copy; macOS uses static download or symlink)
+    #[cfg(not(target_os = "macos"))]
     {
-        if output.status.success() {
-            let sys_ff = String::from_utf8_lossy(&output.stdout)
-                .lines()
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_string();
-            if !sys_ff.is_empty()
-                && Path::new(&sys_ff).is_file()
-                && fs::copy(&sys_ff, &ffmpeg_bin).is_ok()
-            {
-                #[cfg(unix)]
+        let which_cmd = if cfg!(target_os = "windows") {
+            "where"
+        } else {
+            "which"
+        };
+        if let Ok(output) = os::create_hidden_command(which_cmd)
+            .arg(ffmpeg_name)
+            .output()
+        {
+            if output.status.success() {
+                let sys_ff = String::from_utf8_lossy(&output.stdout)
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if !sys_ff.is_empty()
+                    && Path::new(&sys_ff).is_file()
+                    && fs::copy(&sys_ff, &ffmpeg_bin).is_ok()
                 {
-                    use std::os::unix::fs::PermissionsExt;
-                    let _ = fs::set_permissions(&ffmpeg_bin, fs::Permissions::from_mode(0o755));
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        let _ = fs::set_permissions(&ffmpeg_bin, fs::Permissions::from_mode(0o755));
+                    }
+                    if verify_ffmpeg_bin(&ffmpeg_bin) {
+                        copy_companion_ffprobe(Path::new(&sys_ff));
+                        emit_log(
+                            sender,
+                            "OK",
+                            &format!("Copied system FFmpeg ({}) as local runtime binary.", sys_ff),
+                        );
+                        return;
+                    }
+                    let _ = fs::remove_file(&ffmpeg_bin);
                 }
-                copy_companion_ffprobe(Path::new(&sys_ff));
-                emit_log(
-                    sender,
-                    "OK",
-                    &format!("Copied system FFmpeg ({}) as local runtime binary.", sys_ff),
-                );
-                return;
             }
         }
     }
 
     #[cfg(target_os = "macos")]
     {
-        for path in ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"] {
+        // INVARIANT (Decision 5A): Never copy dynamically-linked Homebrew ffmpeg into bin/
+        // (brew upgrade breaks dylib links). Symlink live Homebrew binary or download static binary.
+        for path in ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/opt/local/bin/ffmpeg"] {
             let p = Path::new(path);
-            if p.is_file() && fs::copy(p, &ffmpeg_bin).is_ok() {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = fs::set_permissions(&ffmpeg_bin, fs::Permissions::from_mode(0o755));
-                copy_companion_ffprobe(p);
+            if link_homebrew_ffmpeg(p) {
                 emit_log(
                     sender,
                     "OK",
-                    &format!("Copied Homebrew FFmpeg ({}) as local runtime binary.", path),
+                    &format!("Linked system/Homebrew FFmpeg ({}) into bin/ directory.", path),
                 );
                 return;
             }
@@ -2815,45 +2865,7 @@ fn ensure_ffmpeg(bin_dir: &Path, sender: &EventSender) {
 
     #[cfg(target_os = "macos")]
     {
-        // 1. Homebrew check first
-        for brew_p in ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"] {
-            let bp = Path::new(brew_p);
-            if bp.is_file() && fs::copy(bp, &ffmpeg_bin).is_ok() {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = fs::set_permissions(&ffmpeg_bin, fs::Permissions::from_mode(0o755));
-                emit_log(
-                    sender,
-                    "OK",
-                    &format!("Copied Homebrew FFmpeg ({}) into bin/ directory.", brew_p),
-                );
-                return;
-            }
-        }
-
-        // Try installing via brew if available
-        if let Ok(output) = os::create_hidden_command("which").arg("brew").output() {
-            if output.status.success() {
-                emit_log(
-                    sender,
-                    "INFO",
-                    "Homebrew detected; installing FFmpeg via brew...",
-                );
-                let _ = os::create_hidden_command("brew")
-                    .args(["install", "ffmpeg"])
-                    .status();
-                for brew_p in ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"] {
-                    let bp = Path::new(brew_p);
-                    if bp.is_file() && fs::copy(bp, &ffmpeg_bin).is_ok() {
-                        use std::os::unix::fs::PermissionsExt;
-                        let _ = fs::set_permissions(&ffmpeg_bin, fs::Permissions::from_mode(0o755));
-                        emit_log(sender, "OK", "Installed and configured Homebrew FFmpeg.");
-                        return;
-                    }
-                }
-            }
-        }
-
-        // 2. Direct static binary fallback from GitHub
+        // 1. Direct static binary download first (self-contained, immune to brew dylib upgrades)
         let arch = if std::env::consts::ARCH == "aarch64" {
             "arm64"
         } else {
@@ -2899,65 +2911,110 @@ fn ensure_ffmpeg(bin_dir: &Path, sender: &EventSender) {
         if dl_ok && ffmpeg_bin.is_file() {
             use std::os::unix::fs::PermissionsExt;
             let _ = fs::set_permissions(&ffmpeg_bin, fs::Permissions::from_mode(0o755));
+            let _ = os::create_hidden_command("xattr")
+                .args(["-d", "com.apple.quarantine", &ffmpeg_bin.to_string_lossy()])
+                .status();
+            if verify_ffmpeg_bin(&ffmpeg_bin) {
+                emit_log(
+                    sender,
+                    "OK",
+                    &format!(
+                        "Portable static FFmpeg for macOS ({}) installed and verified.",
+                        arch
+                    ),
+                );
+                return;
+            }
+            let _ = fs::remove_file(&ffmpeg_bin);
             emit_log(
                 sender,
-                "OK",
-                &format!(
-                    "Portable static FFmpeg for macOS ({}) installed successfully.",
-                    arch
-                ),
+                "WARN",
+                "Downloaded static FFmpeg failed verification on macOS; trying Homebrew fallback...",
             );
-            return;
+        }
+
+        // 2. Homebrew fallback via symlink (never copies dynamic Mach-O binary)
+        for brew_p in ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/opt/local/bin/ffmpeg"] {
+            if link_homebrew_ffmpeg(Path::new(brew_p)) {
+                emit_log(
+                    sender,
+                    "OK",
+                    &format!("Linked Homebrew FFmpeg ({}) into bin/ directory.", brew_p),
+                );
+                return;
+            }
+        }
+
+        if let Ok(output) = os::create_hidden_command("which").arg("brew").output() {
+            if output.status.success() {
+                emit_log(
+                    sender,
+                    "INFO",
+                    "Homebrew detected; installing FFmpeg via brew...",
+                );
+                let _ = os::create_hidden_command("brew")
+                    .args(["install", "ffmpeg"])
+                    .status();
+                for brew_p in ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"] {
+                    if link_homebrew_ffmpeg(Path::new(brew_p)) {
+                        emit_log(sender, "OK", "Installed and linked Homebrew FFmpeg.");
+                        return;
+                    }
+                }
+            }
         }
     }
 
     // Secondary fallback: check system ffmpeg on any platform
-    let which_cmd = if cfg!(target_os = "windows") {
-        "where"
-    } else {
-        "which"
-    };
-    if let Ok(output) = os::create_hidden_command(which_cmd)
-        .arg(ffmpeg_name)
-        .output()
+    #[cfg(not(target_os = "macos"))]
     {
-        if output.status.success() {
-            let sys_ff = String::from_utf8_lossy(&output.stdout)
-                .lines()
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_string();
-            if !sys_ff.is_empty()
-                && Path::new(&sys_ff).is_file()
-                && fs::copy(&sys_ff, &ffmpeg_bin).is_ok()
-            {
-                #[cfg(unix)]
+        let which_cmd = if cfg!(target_os = "windows") {
+            "where"
+        } else {
+            "which"
+        };
+        if let Ok(output) = os::create_hidden_command(which_cmd)
+            .arg(ffmpeg_name)
+            .output()
+        {
+            if output.status.success() {
+                let sys_ff = String::from_utf8_lossy(&output.stdout)
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if !sys_ff.is_empty()
+                    && Path::new(&sys_ff).is_file()
+                    && fs::copy(&sys_ff, &ffmpeg_bin).is_ok()
                 {
-                    use std::os::unix::fs::PermissionsExt;
-                    let _ = fs::set_permissions(&ffmpeg_bin, fs::Permissions::from_mode(0o755));
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        let _ = fs::set_permissions(&ffmpeg_bin, fs::Permissions::from_mode(0o755));
+                    }
+                    if verify_ffmpeg_bin(&ffmpeg_bin) {
+                        emit_log(
+                            sender,
+                            "OK",
+                            &format!("Copied system FFmpeg ({}) as local runtime binary.", sys_ff),
+                        );
+                        return;
+                    }
+                    let _ = fs::remove_file(&ffmpeg_bin);
                 }
-                emit_log(
-                    sender,
-                    "OK",
-                    &format!("Copied system FFmpeg ({}) as local runtime binary.", sys_ff),
-                );
-                return;
             }
         }
     }
 
     #[cfg(target_os = "macos")]
     {
-        for path in ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"] {
-            let p = Path::new(path);
-            if p.is_file() && fs::copy(p, &ffmpeg_bin).is_ok() {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = fs::set_permissions(&ffmpeg_bin, fs::Permissions::from_mode(0o755));
+        for path in ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/opt/local/bin/ffmpeg"] {
+            if link_homebrew_ffmpeg(Path::new(path)) {
                 emit_log(
                     sender,
                     "OK",
-                    &format!("Copied Homebrew FFmpeg ({}) as local runtime binary.", path),
+                    &format!("Linked Homebrew FFmpeg ({}) into bin/ directory.", path),
                 );
                 return;
             }

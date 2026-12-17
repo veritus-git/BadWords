@@ -1375,9 +1375,49 @@ class ResolvePythonBridge:
         tl_start_f = _as_int(tl.GetStartFrame(), 0)
         tl_fps = _as_float(tl.GetSetting("timelineFrameRate"), 0.0)
         clips: List[Dict[str, Any]] = []
+        requires_render = False
+        render_reason = ""
 
         for tr_idx in track_indices:
+            track_enabled = True
+            try:
+                if hasattr(tl, "GetIsTrackEnabled") and tl.GetIsTrackEnabled("audio", tr_idx) is False:
+                    track_enabled = False
+            except Exception:
+                pass
+            if not track_enabled:
+                if raw_indices:
+                    requires_render = True
+                    render_reason = "track_disabled"
+                continue
             for item in _as_list(tl.GetItemListInTrack("audio", tr_idx)):
+                clip_enabled = True
+                try:
+                    if hasattr(item, "GetClipEnabled") and item.GetClipEnabled() is False:
+                        clip_enabled = False
+                        requires_render = True
+                        render_reason = "clip_disabled"
+                except Exception:
+                    pass
+                clip_speed = 100.0
+                try:
+                    sp = _as_str(item.GetProperty("Clip Speed"), "").replace("%", "").strip()
+                    if sp:
+                        clip_speed = float(sp)
+                        if abs(clip_speed - 100.0) > 0.5:
+                            requires_render = True
+                            render_reason = "clip_speed"
+                except Exception:
+                    pass
+                audio_fx = ""
+                try:
+                    audio_fx = _as_str(item.GetProperty("Audio FX"), "").strip()
+                    if audio_fx not in ("", "0", "None", "false", "nil"):
+                        requires_render = True
+                        render_reason = "audio_fx"
+                except Exception:
+                    pass
+
                 clip_name = _as_str(item.GetName(), "")
                 start_f = _as_int(item.GetStart(), 0)
                 dur_f = _as_int(item.GetDuration(), 0)
@@ -1405,6 +1445,9 @@ class ResolvePythonBridge:
                     "duration": dur_f,
                     "left_offset": left_offset,
                     "file_path": file_path,
+                    "clip_enabled": clip_enabled,
+                    "clip_speed": clip_speed,
+                    "audio_fx": audio_fx,
                 })
 
         v_count = _as_int(tl.GetTrackCount("video"), 0)
@@ -1430,7 +1473,15 @@ class ResolvePythonBridge:
                 except Exception:
                     pass
 
-        return {"ok": True, "clips": clips, "start_frame": tl_start_f, "tl_start_frame": tl_start_f, "fps": tl_fps}, None
+        return {
+            "ok": True,
+            "clips": clips,
+            "start_frame": tl_start_f,
+            "tl_start_frame": tl_start_f,
+            "fps": tl_fps,
+            "requires_render": requires_render,
+            "render_reason": render_reason,
+        }, None
 
     def _h_start_audio_render(self, req: Dict[str, Any]):
         proj, err = self._get_project()

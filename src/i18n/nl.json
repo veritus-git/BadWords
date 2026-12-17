@@ -733,5 +733,18 @@
   "opt_file_proxy_thresh_all": "Alle video's",
   "opt_file_proxy_thresh_720p": "Boven 720p (1080p+)",
   "opt_file_proxy_thresh_1080p": "Boven 1080p (1440p / 4K+)",
-  "opt_file_proxy_thresh_1440p": "Boven 1440p (4K+)"
+  "opt_file_proxy_thresh_1440p": "Boven 1440p (4K+)",
+  "lbl_auto_silence_threshold": "Auto-drempel",
+  "tt_auto_silence_threshold": "Kalibreert de stiltedrempel automatisch op basis van achtergrondruis (P10) en actieve spraak (P85) na een 80 Hz hoogdoorlaatfilter, met hysterese om zachte medeklinkers te beschermen.",
+  "lbl_silence_vad_guard": "Zachte spraak beschermen (Silero VAD)",
+  "tt_silence_vad_guard": "Gebruikt het lokale Silero VAD-model (indien aanwezig) zodat fluisteren of zachte lettergrepen niet als stilte worden weggeknipt.",
+  "lbl_audio_track_select": "Audiospoor:",
+  "lbl_audio_track_item": "Spoor {idx} ({info})",
+  "lbl_audio_track_all_mixed": "Alle sporen (gemixt)",
+  "lbl_no_audio_track_badge": "Geen audio",
+  "tt_no_audio_track_queue": "Dit bestand heeft geen audiospoor. In een wachtrij met meerdere bestanden wordt het opgevuld met exacte stilte om synchroon te blijven.",
+  "err_no_audio_track": "Het geselecteerde bestand bevat geen audiospoor.",
+  "err_ffmpeg_missing_win": "FFmpeg kon niet worden gestart of gevonden op deze Windows-pc. Start het BadWords-installatieprogramma opnieuw en kies Herstellen om bin/ffmpeg.exe te herstellen.",
+  "err_ffmpeg_missing_mac": "FFmpeg kon niet worden gestart of gevonden op deze Mac. Start het BadWords-installatieprogramma (Herstellen) of installeer FFmpeg via Homebrew (brew install ffmpeg).",
+  "err_ffmpeg_missing_linux": "FFmpeg kon niet worden gestart of gevonden op dit Linux-systeem. Installeer FFmpeg via je pakketbeheerder (bijv. sudo apt install ffmpeg / sudo pacman -S ffmpeg) of voer het BadWords-installatieprogramma opnieuw uit."
 }

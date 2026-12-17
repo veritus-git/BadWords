@@ -3880,14 +3880,43 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         self._card_ai_audio = SettingsCard(parent=page_ai)
         card_audio = self._card_ai_audio
 
+        def_auto_thr = bool(config.DEFAULT_SETTINGS.get('silence_auto_threshold', True))
+        self.tgl_silence_auto_thresh = ToggleSwitch(parent=card_audio)
+        self.tgl_silence_auto_thresh.setChecked(bool(prefs.get('silence_auto_threshold', def_auto_thr)), animated=False)
+        self._add_card_row(
+            card_audio, "lbl_auto_silence_threshold", self.tgl_silence_auto_thresh, def_auto_thr,
+            lambda v: self.tgl_silence_auto_thresh.setChecked(bool(v)),
+            info_key="tt_auto_silence_threshold", is_advanced=True, add_divider_above=False,
+            section_key="hdr_audio_preprocessing", tab_key="tab_ai_engine",
+            keywords_en="auto silence threshold p10 p85 highpass hysteresis",
+        )
+
+        def_vad_guard = bool(config.DEFAULT_SETTINGS.get('silence_vad_guard', True))
+        self.tgl_silence_vad_guard = ToggleSwitch(parent=card_audio)
+        self.tgl_silence_vad_guard.setChecked(bool(prefs.get('silence_vad_guard', def_vad_guard)), animated=False)
+        self._add_card_row(
+            card_audio, "lbl_silence_vad_guard", self.tgl_silence_vad_guard, def_vad_guard,
+            lambda v: self.tgl_silence_vad_guard.setChecked(bool(v)),
+            info_key="tt_silence_vad_guard", is_advanced=True,
+            section_key="hdr_audio_preprocessing", tab_key="tab_ai_engine",
+            keywords_en="silence silero vad protect quiet speech whisper",
+        )
+
         def_thresh = config.DEFAULT_SETTINGS.get('silence_threshold_db', -42.0)
         self.spin_silence_thresh = CustomNumberInput(float(prefs.get('silence_threshold_db', def_thresh)), -80.0, -10.0, step=1.0, decimals=1, parent=card_audio)
         self._add_card_row(
             card_audio, "lbl_silence_threshold_db", self.spin_silence_thresh, def_thresh, self.spin_silence_thresh.setValue,
-            info_key="tt_silence_threshold_db", is_advanced=True, add_divider_above=False,
+            info_key="tt_silence_threshold_db", is_advanced=True,
             section_key="hdr_audio_preprocessing", tab_key="tab_ai_engine",
             keywords_en="silence threshold db ffmpeg audio",
         )
+
+        def _sync_settings_silence_thresh_enabled(auto_on: bool):
+            self.spin_silence_thresh.setEnabled(not bool(auto_on))
+            self.spin_silence_thresh.setAttribute(Qt.WA_TransparentForMouseEvents, bool(auto_on))
+
+        self.tgl_silence_auto_thresh.toggled.connect(_sync_settings_silence_thresh_enabled)
+        _sync_settings_silence_thresh_enabled(self.tgl_silence_auto_thresh.isChecked())
 
         def_pad = config.DEFAULT_SETTINGS.get('ui_spin_pad', 0.1)
         self.spin_silence_pad = CustomNumberInput(float(prefs.get('ui_spin_pad', def_pad)), 0.0, 2.0, step=0.05, decimals=2, parent=card_audio)
@@ -5573,6 +5602,8 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                 'ai_no_repeat_ngram_size':  self._safe_get('spin_no_repeat', old_prefs.get('ai_no_repeat_ngram_size', 0), 'value'),
                 'ai_length_penalty':        self._safe_get('spin_length_penalty', old_prefs.get('ai_length_penalty', config.DEFAULT_SETTINGS.get('ai_length_penalty', 1.0)), 'value'),
                 'ai_repetition_penalty':    self._safe_get('spin_repetition_penalty', old_prefs.get('ai_repetition_penalty', config.DEFAULT_SETTINGS.get('ai_repetition_penalty', 1.0)), 'value'),
+                'silence_auto_threshold':   self._safe_get('tgl_silence_auto_thresh', old_prefs.get('silence_auto_threshold', True), 'isChecked'),
+                'silence_vad_guard':        self._safe_get('tgl_silence_vad_guard', old_prefs.get('silence_vad_guard', True), 'isChecked'),
                 'silence_threshold_db':     self._safe_get('spin_silence_thresh', old_prefs.get('silence_threshold_db', -42.0), 'value'),
                 'ui_spin_pad':              self._safe_get('spin_silence_pad', old_prefs.get('ui_spin_pad', 0.1), 'value'),
                 'silence_min_dur':          self._safe_get('spin_silence_min_dur', old_prefs.get('silence_min_dur', 0.2), 'value'),
@@ -5584,7 +5615,8 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                 "algo_anchor_depth", "ai_vad_filter", "ai_beam_size", "ai_temperature",
                 "ai_condition_on_prev", "ai_logprob_threshold", "ai_no_speech_threshold", "ai_patience",
                 "ai_compression_ratio_threshold", "ai_no_repeat_ngram_size", "ai_length_penalty",
-                "ai_repetition_penalty", "silence_threshold_db", "ui_spin_pad", "silence_min_dur"
+                "ai_repetition_penalty", "silence_auto_threshold", "silence_vad_guard",
+                "silence_threshold_db", "ui_spin_pad", "silence_min_dur"
             ]
             for key in advanced_keys:
                 state[key] = old_prefs.get(key, config.DEFAULT_SETTINGS.get(key))
@@ -5791,6 +5823,8 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             self._safe_set('spin_lookahead', _g('algo_retake_lookahead', 80), 'setValue')
             self._safe_set('spin_penalty', _g('algo_distance_penalty', 2.0), 'setValue')
             self._safe_set('spin_anchor', _g('algo_anchor_depth', 3), 'setValue')
+            self._safe_set('tgl_silence_auto_thresh', bool(_g('silence_auto_threshold', True)), 'setChecked')
+            self._safe_set('tgl_silence_vad_guard', bool(_g('silence_vad_guard', True)), 'setChecked')
             self._safe_set('spin_silence_thresh', _g('silence_threshold_db', -42.0), 'setValue')
             self._safe_set('spin_silence_pad', _g('ui_spin_pad', 0.1), 'setValue')
             self._safe_set('spin_silence_min_dur', _g('silence_min_dur', 0.2), 'setValue')
@@ -6031,6 +6065,8 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                 'model': f"{self.txt('tab_ai_engine')}: {self.txt('lbl_ai_model')}",
                 'device': f"{self.txt('tab_ai_engine')}: {self.txt('lbl_device')}",
                 'ai_compute_type': f"{self.txt('tab_ai_engine')}: {self.txt('lbl_compute_type')}",
+                'silence_auto_threshold': f"{self.txt('tab_ai_engine')}: {self.txt('lbl_auto_silence_threshold')}",
+                'silence_vad_guard': f"{self.txt('tab_ai_engine')}: {self.txt('lbl_silence_vad_guard')}",
                 'silence_threshold_db': f"{self.txt('tab_ai_engine')}: {self.txt('lbl_silence_threshold_db')}",
                 'ui_spin_pad': f"{self.txt('tab_ai_engine')}: {self.txt('lbl_padding_s')}",
                 'silence_min_dur': f"{self.txt('tab_ai_engine')}: {self.txt('lbl_min_silence_dur')}",

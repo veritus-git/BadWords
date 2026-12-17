@@ -733,5 +733,18 @@
   "opt_file_proxy_thresh_all": "Усі відео",
   "opt_file_proxy_thresh_720p": "Понад 720p (1080p+)",
   "opt_file_proxy_thresh_1080p": "Понад 1080p (1440p / 4K+)",
-  "opt_file_proxy_thresh_1440p": "Понад 1440p (4K+)"
+  "opt_file_proxy_thresh_1440p": "Понад 1440p (4K+)",
+  "lbl_auto_silence_threshold": "Авто-поріг",
+  "tt_auto_silence_threshold": "Автоматично підбирає поріг тиші для кожного запису за рівнем фонового шуму (P10) та активного мовлення (P85) після фільтра 80 Гц, із гістерезисом для захисту тихих приголосних.",
+  "lbl_silence_vad_guard": "Захист тихого мовлення (Silero VAD)",
+  "tt_silence_vad_guard": "Використовує локальну модель Silero VAD (за наявності), щоб не вирізати шепіт або тихі склади як тишу.",
+  "lbl_audio_track_select": "Аудіодоріжка:",
+  "lbl_audio_track_item": "Доріжка {idx} ({info})",
+  "lbl_audio_track_all_mixed": "Усі доріжки (мікс)",
+  "lbl_no_audio_track_badge": "Без звуку",
+  "tt_no_audio_track_queue": "Цей файл не містить аудіодоріжки. У черзі з кількох файлів замість нього буде вставлено рівну тишу для збереження синхронізації.",
+  "err_no_audio_track": "Вибраний файл не містить аудіодоріжки.",
+  "err_ffmpeg_missing_win": "Не вдалося запустити або знайти FFmpeg на цьому ПК з Windows. Запустіть інсталятор BadWords і виберіть Відновити (Repair), щоб відновити bin/ffmpeg.exe.",
+  "err_ffmpeg_missing_mac": "Не вдалося запустити або знайти FFmpeg на цьому Mac. Запустіть інсталятор BadWords (Repair) або встановіть FFmpeg через Homebrew (brew install ffmpeg).",
+  "err_ffmpeg_missing_linux": "Не вдалося запустити або знайти FFmpeg у цій системі Linux. Встановіть FFmpeg через менеджер пакетів (наприклад: sudo apt install ffmpeg / sudo pacman -S ffmpeg) або повторно запустіть інсталятор BadWords."
 }

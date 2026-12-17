@@ -733,5 +733,18 @@
   "opt_file_proxy_thresh_all": "Tutti i video",
   "opt_file_proxy_thresh_720p": "Oltre 720p (1080p+)",
   "opt_file_proxy_thresh_1080p": "Oltre 1080p (1440p / 4K+)",
-  "opt_file_proxy_thresh_1440p": "Oltre 1440p (4K+)"
+  "opt_file_proxy_thresh_1440p": "Oltre 1440p (4K+)",
+  "lbl_auto_silence_threshold": "Soglia automatica",
+  "tt_auto_silence_threshold": "Calibra automaticamente la soglia del silenzio dal rumore di fondo (P10) e dal parlato attivo (P85) dopo un filtro passa-alto a 80 Hz, con isteresi per proteggere le consonanti deboli.",
+  "lbl_silence_vad_guard": "Proteggi voce bassa (Silero VAD)",
+  "tt_silence_vad_guard": "Usa il modello locale Silero VAD (se disponibile) per evitare che sussurri o sillabe basse vengano tagliati come silenzio.",
+  "lbl_audio_track_select": "Traccia audio:",
+  "lbl_audio_track_item": "Traccia {idx} ({info})",
+  "lbl_audio_track_all_mixed": "Tutte le tracce (mix)",
+  "lbl_no_audio_track_badge": "Senza audio",
+  "tt_no_audio_track_queue": "Questo file non ha una traccia audio. In una coda multi-file verrà inserito silenzio equivalente per mantenere la sincronizzazione.",
+  "err_no_audio_track": "Il file selezionato non contiene una traccia audio.",
+  "err_ffmpeg_missing_win": "Impossibile avviare o trovare FFmpeg su questo PC Windows. Esegui l'installer di BadWords e scegli Ripara per ripristinare bin/ffmpeg.exe.",
+  "err_ffmpeg_missing_mac": "Impossibile avviare o trovare FFmpeg su questo Mac. Esegui l'installer di BadWords (Ripara) o installa FFmpeg con Homebrew (brew install ffmpeg).",
+  "err_ffmpeg_missing_linux": "Impossibile avviare o trovare FFmpeg su questo sistema Linux. Installa FFmpeg tramite il gestore pacchetti (es. sudo apt install ffmpeg / sudo pacman -S ffmpeg) o riesegui l'installer di BadWords."
 }

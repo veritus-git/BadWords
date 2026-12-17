@@ -197,13 +197,104 @@ def build_silence_panel(win) -> QFrame:
         if hasattr(win, '_refresh_cut_preview'):
             win._refresh_cut_preview()
 
-    # 1. Próg ciszy (dB): -80.0 to -10.0 dB, default -42.0 dB
+    # 1. Auto-threshold toggle (P10/P85) - Decision 1A (default ON)
+    row_auto_thresh = QHBoxLayout()
+    row_auto_thresh.setContentsMargins(0, 0, 0, 0)
+    lbl_auto_thresh = QLabel(win.txt("lbl_auto_silence_threshold"))
+    lbl_auto_thresh.setStyleSheet(
+        f"color: #e0e0e0; font-family: '{config.UI_FONT_NAME}'; font-size: {config.FS_PX(9.5)}px; font-weight: 500;"
+    )
+    lbl_auto_thresh.setWordWrap(True)
+    row_auto_thresh.addWidget(lbl_auto_thresh)
+    row_auto_thresh.addStretch()
+    info_auto_thresh = win._create_info_icon("tt_auto_silence_threshold")
+    row_auto_thresh.addWidget(info_auto_thresh)
+    row_auto_thresh.addSpacing(config.S(6))
+    win.tgl_silence_auto_thresh = ToggleSwitch()
+    _init_auto_thresh = bool(_sil_prefs.get('silence_auto_threshold', True))
+    win.tgl_silence_auto_thresh.setChecked(_init_auto_thresh, animated=False)
+    row_auto_thresh.addWidget(win.tgl_silence_auto_thresh)
+    l_params.addLayout(row_auto_thresh)
+    l_params.addSpacing(config.S(4))
+
+    # 1b. Silence threshold (dB): -80.0 to -10.0 dB, default -42.0 dB
     # Decoupled from pre-transcription baseline silence_threshold_db.
     vb_thresh, win.spin_thresh, win.slider_thresh, _rst_thresh = _param_block(
         win.txt("lbl_silence_threshold_db"), 'panel_silence_threshold_db', -42.0, -80.0, -10.0, 1.0, 1,
         _on_recompute_change,
         win.txt("tt_silence_threshold_db")
     )
+    win._rst_thresh = _rst_thresh
+    win._lbl_silence_thresh = vb_thresh.itemAt(0).widget() if vb_thresh.count() > 0 else None
+
+    _sil_input_dimmed_style = f"""
+        QLineEdit {{ background: #191919; color: #6e6e6e; border: 1px solid #2c2c2c;
+        border-radius: {config.S(3)}px; padding: {config.S(2)}px {config.S(6)}px; outline: none;
+        font-family: '{config.UI_FONT_NAME}'; font-size: {config.FS_PX(9.5)}px; }}
+    """
+
+    def _apply_auto_thresh_visuals(auto_on: bool, computed_db=None):
+        """
+        Dims/locks manual threshold slider+input without nesting a second QGraphicsOpacityEffect
+        inside w_params, and shows the computed P10/P85 auto threshold when available.
+        """
+        is_manual = not bool(auto_on)
+        if win._lbl_silence_thresh is not None:
+            win._lbl_silence_thresh.setStyleSheet(
+                f"color: {'#e0e0e0' if is_manual else '#6e6e6e'}; "
+                f"font-family: '{config.UI_FONT_NAME}'; font-size: {config.FS_PX(9.5)}px; font-weight: 500;"
+            )
+        win.slider_thresh.setEnabled(is_manual)
+        win.spin_thresh.setEnabled(is_manual)
+        win._rst_thresh.setEnabled(is_manual)
+        win.spin_thresh.setStyleSheet(_sil_input_style if is_manual else _sil_input_dimmed_style)
+        if auto_on and computed_db is not None:
+            try:
+                c_val = round(min(-10.0, max(-80.0, float(computed_db))), 1)
+                win.slider_thresh.blockSignals(True)
+                win.spin_thresh.blockSignals(True)
+                win.slider_thresh.setValue(int(round(c_val * 1.0)))
+                win.spin_thresh.setText(f"{c_val:.1f}")
+                win.slider_thresh.blockSignals(False)
+                win.spin_thresh.blockSignals(False)
+            except Exception:
+                pass
+        elif is_manual:
+            # Restore user's manual threshold value when switching back to manual
+            try:
+                p_now = win.engine.load_preferences() if hasattr(win, 'engine') and win.engine else {}
+                m_val = round(min(-10.0, max(-80.0, float(p_now.get('panel_silence_threshold_db', p_now.get('silence_threshold_db', -42.0))))), 1)
+                win.slider_thresh.blockSignals(True)
+                win.spin_thresh.blockSignals(True)
+                win.slider_thresh.setValue(int(round(m_val * 1.0)))
+                win.spin_thresh.setText(f"{m_val:.1f}")
+                win.slider_thresh.blockSignals(False)
+                win.spin_thresh.blockSignals(False)
+            except Exception:
+                pass
+
+    win._update_silence_auto_thresh_ui = _apply_auto_thresh_visuals
+
+    def _on_auto_thresh_toggled(checked: bool):
+        win._save_single_pref('silence_auto_threshold', bool(checked))
+        # Keep Welcome Fast Silence toggle in sync if present
+        fs_tgl = getattr(win, 'tgl_fs_auto_thresh', None)
+        if fs_tgl is not None and fs_tgl.isChecked() != bool(checked):
+            fs_tgl.blockSignals(True)
+            fs_tgl.setChecked(bool(checked), animated=False)
+            fs_tgl.blockSignals(False)
+            if hasattr(win, '_update_fs_auto_thresh_ui'):
+                win._update_fs_auto_thresh_ui(bool(checked))
+        comp_db = None
+        canvas = getattr(win, 'text_canvas', None)
+        if canvas and getattr(canvas, 'words_data', None) and isinstance(canvas.words_data[0], dict):
+            comp_db = canvas.words_data[0].get('meta_silence_auto_threshold_db')
+        _apply_auto_thresh_visuals(bool(checked), computed_db=comp_db)
+        _on_recompute_change()
+
+    win.tgl_silence_auto_thresh.toggled.connect(_on_auto_thresh_toggled)
+    _apply_auto_thresh_visuals(_init_auto_thresh)
+
     l_params.addLayout(vb_thresh)
     l_params.addSpacing(config.S(2))
     l_params.addWidget(_create_separator())

@@ -2007,11 +2007,80 @@ def build_welcome_view(win) -> QWidget:
         vbox.addLayout(hbox)
         return vbox
 
+    # Auto-threshold toggle (P10/P85) - Decision 1A (default ON)
+    w_fs_auto = QWidget()
+    w_fs_auto.setFixedHeight(config.S(22))
+    row_fs_auto = QHBoxLayout(w_fs_auto)
+    row_fs_auto.setContentsMargins(0, 0, 0, 0)
+    lbl_fs_auto = QLabel(win.txt("lbl_auto_silence_threshold"))
+    lbl_fs_auto.setStyleSheet(f"color: {config.FG_COLOR}; font-family: '{config.UI_FONT_NAME}'; font-size: {config.FS_PX(9.5)}px; background: transparent;")
+    row_fs_auto.addWidget(lbl_fs_auto)
+    row_fs_auto.addStretch()
+    info_fs_auto = win._create_info_icon("tt_auto_silence_threshold")
+    row_fs_auto.addWidget(info_fs_auto)
+    row_fs_auto.addSpacing(config.S(6))
+    win.tgl_fs_auto_thresh = ToggleSwitch()
+    _init_fs_auto = bool(prefs.get('silence_auto_threshold', True))
+    win.tgl_fs_auto_thresh.setChecked(_init_fs_auto, animated=False)
+    row_fs_auto.addWidget(win.tgl_fs_auto_thresh)
+    l_fast.addWidget(w_fs_auto)
+    l_fast.addSpacing(config.S(8))
+
     win.input_fs_thresh = QLineEdit()
     win.input_fs_thresh.setText(str(prefs.get('silence_threshold_db', prefs.get('ui_spin_thresh', -42.0))))
     win.input_fs_thresh.setStyleSheet(input_style)
     win.input_fs_thresh.setFixedHeight(config.S(30))
-    l_fast.addLayout(_row_rst(win.txt("lbl_silence_threshold_db"), win.input_fs_thresh, "-42.0"))
+    _vb_fs_thresh = _row_rst(win.txt("lbl_silence_threshold_db"), win.input_fs_thresh, "-42.0")
+    _fs_thresh_lbl = _vb_fs_thresh.itemAt(0).widget()
+    _fs_thresh_hbox = _vb_fs_thresh.itemAt(1).layout()
+    _fs_thresh_rst = _fs_thresh_hbox.itemAt(1).widget() if _fs_thresh_hbox and _fs_thresh_hbox.count() > 1 else None
+
+    input_dimmed_style = f"""
+        QLineEdit {{
+            background-color: #191919;
+            color: #666666;
+            border: 1px solid #2b2b2b;
+            border-radius: {config.S(4)}px;
+            padding: 0px {config.S(8)}px;
+            min-height: {h_in}px;
+            max-height: {h_in}px;
+            height: {h_in}px;
+            outline: none;
+            font-family: '{config.UI_FONT_NAME}';
+            font-size: {config.FS_PX(9.5)}px;
+        }}
+    """
+
+    def _update_fs_auto_thresh_ui(auto_on: bool):
+        is_manual = not bool(auto_on)
+        win.input_fs_thresh.setEnabled(is_manual)
+        win.input_fs_thresh.setStyleSheet(input_style if is_manual else input_dimmed_style)
+        if _fs_thresh_lbl is not None:
+            _fs_thresh_lbl.setStyleSheet(
+                f"color: {'#9e9e9e' if is_manual else '#5a5a5a'}; font-size: {config.FS_PX(9.5)}px; "
+                f"font-weight: 500; font-family: '{config.UI_FONT_NAME}'; background: transparent; padding: 0;"
+            )
+        if _fs_thresh_rst is not None:
+            _fs_thresh_rst.setEnabled(is_manual)
+
+    win._update_fs_auto_thresh_ui = _update_fs_auto_thresh_ui
+
+    def _on_fs_auto_toggled(checked: bool):
+        _update_fs_auto_thresh_ui(bool(checked))
+        if hasattr(win, '_save_single_pref'):
+            win._save_single_pref('silence_auto_threshold', bool(checked))
+        ed_tgl = getattr(win, 'tgl_silence_auto_thresh', None)
+        if ed_tgl is not None and ed_tgl.isChecked() != bool(checked):
+            ed_tgl.blockSignals(True)
+            ed_tgl.setChecked(bool(checked), animated=False)
+            ed_tgl.blockSignals(False)
+            if hasattr(win, '_update_silence_auto_thresh_ui'):
+                win._update_silence_auto_thresh_ui(bool(checked))
+
+    win.tgl_fs_auto_thresh.toggled.connect(_on_fs_auto_toggled)
+    _update_fs_auto_thresh_ui(_init_fs_auto)
+
+    l_fast.addLayout(_vb_fs_thresh)
     l_fast.addSpacing(config.S(10))
 
     win.input_fs_pad = QLineEdit()
@@ -2025,10 +2094,7 @@ def build_welcome_view(win) -> QWidget:
     win.input_fs_min_dur.setText(str(prefs.get('silence_min_dur', 0.2)))
     win.input_fs_min_dur.setStyleSheet(input_style)
     win.input_fs_min_dur.setFixedHeight(config.S(30))
-    win.input_fs_min_dur.setToolTip(
-        "Threshold duration: gaps longer than this are considered silence.\n"
-        "Lower = more gaps detected. Shared with post-transcript mode."
-    )
+    win.input_fs_min_dur.setToolTip(win.txt("tt_min_silence_dur"))
     l_fast.addLayout(_row_rst(win.txt("lbl_min_silence_dur"), win.input_fs_min_dur, "0.2"))
     l_fast.addSpacing(config.S(6))
 
@@ -2157,8 +2223,20 @@ def build_welcome_view(win) -> QWidget:
             if hasattr(win, 'drop_zone_0') and win.drop_zone_0.get_files() != flist:
                 win.drop_zone_0.set_files(flist)
 
+        def _sync_streams_0(smap: dict):
+            if hasattr(win, 'drop_zone_1') and hasattr(win.drop_zone_1, 'set_audio_stream_selection'):
+                win.drop_zone_1.set_audio_stream_selection(smap, emit=False)
+
+        def _sync_streams_1(smap: dict):
+            if hasattr(win, 'drop_zone_0') and hasattr(win.drop_zone_0, 'set_audio_stream_selection'):
+                win.drop_zone_0.set_audio_stream_selection(smap, emit=False)
+
         win.drop_zone_0.files_changed.connect(_sync_files_0)
         win.drop_zone_1.files_changed.connect(_sync_files_1)
+        if hasattr(win.drop_zone_0, 'audio_streams_changed'):
+            win.drop_zone_0.audio_streams_changed.connect(_sync_streams_0)
+        if hasattr(win.drop_zone_1, 'audio_streams_changed'):
+            win.drop_zone_1.audio_streams_changed.connect(_sync_streams_1)
     else:
         page.welcome_root.move(0, page._target_y(0, "resolve"))
 

@@ -30,35 +30,261 @@ import algorithms
 from osdoc import log_info, log_error
 
 class AudioExtractionMixin:
+    def _run_ffmpeg_with_progress(
+        self,
+        cmd,
+        expected_dur_s: float = 0.0,
+        progress_callback=None,
+        is_cancelled_cb=None,
+        pct_start: float = 0.0,
+        pct_end: float = 100.0,
+    ) -> tuple[bool, str]:
+        """
+        Runs an FFmpeg command with `-progress pipe:1`, streaming monotonic progress updates
+        and supporting immediate subprocess termination on cancel.
+        Returns (success: bool, stderr_tail: str).
+        """
+        sp_kwargs = self.os_doc.get_subprocess_kwargs() if hasattr(self.os_doc, "get_subprocess_kwargs") else {}
+        is_cancel = is_cancelled_cb or getattr(self, "_is_analysis_cancelled", None)
+        last_pct = -1
+
+        def _emit(p_val: int):
+            nonlocal last_pct
+            clamped = max(0, min(100, int(p_val)))
+            if clamped > last_pct:
+                last_pct = clamped
+                if progress_callback:
+                    try:
+                        progress_callback(clamped)
+                    except Exception:
+                        pass
+
+        # Insert `-progress pipe:1` right after executable if not already present
+        full_cmd = list(cmd)
+        if "-progress" not in full_cmd:
+            full_cmd[1:1] = ["-progress", "pipe:1"]
+
+        proc = None
+        stderr_chunks = []
+
+        def _drain_stderr(pipe):
+            try:
+                for ln in iter(pipe.readline, ""):
+                    if len(stderr_chunks) < 120:
+                        stderr_chunks.append(ln)
+                    else:
+                        stderr_chunks.pop(0)
+                        stderr_chunks.append(ln)
+            except Exception:
+                pass
+
+        try:
+            proc = subprocess.Popen(
+                full_cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+                encoding="utf-8",
+                errors="replace",
+                **sp_kwargs,
+            )
+            if hasattr(self, "_register_subprocess"):
+                try:
+                    self._register_subprocess(proc)
+                except Exception:
+                    pass
+            t_err = threading.Thread(target=_drain_stderr, args=(proc.stderr,), daemon=True)
+            t_err.start()
+
+            cancelled = False
+            if proc.stdout is not None:
+                for raw_line in iter(proc.stdout.readline, ""):
+                    if callable(is_cancel) and is_cancel():
+                        cancelled = True
+                        break
+                    if expected_dur_s and expected_dur_s > 0.0 and hasattr(self, "_parse_ffmpeg_out_time_seconds"):
+                        out_t = self._parse_ffmpeg_out_time_seconds(raw_line)
+                        if out_t is not None:
+                            frac = min(1.0, max(0.0, out_t / float(expected_dur_s)))
+                            mapped = pct_start + frac * (pct_end - pct_start)
+                            _emit(int(min(pct_end, mapped)))
+            if cancelled or (callable(is_cancel) and is_cancel()):
+                try:
+                    if proc.poll() is None:
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=1.0)
+                        except Exception:
+                            proc.kill()
+                            proc.wait()
+                except Exception:
+                    pass
+                t_err.join(timeout=0.5)
+                return False, "cancelled"
+
+            rc = proc.wait()
+            t_err.join(timeout=1.0)
+            err_tail = "".join(stderr_chunks)[-400:]
+            return (rc == 0), err_tail
+        except Exception as e:
+            if proc is not None and proc.poll() is None:
+                try:
+                    proc.kill()
+                    proc.wait()
+                except Exception:
+                    pass
+            return False, str(e)
+        finally:
+            if proc is not None:
+                for s in (proc.stdout, proc.stderr):
+                    if s is not None:
+                        try:
+                            s.close()
+                        except Exception:
+                            pass
+
     def normalize_audio(self, input_path):
         """
-        STAGE 9 FIX: Gentle processing only — preserves micro-pauses between stutters.
-        Removed loudnorm (was raising noise floor and masking silence gaps).
-        Using a very light compressor just to catch hard peaks, nothing more.
+        Legacy compatibility helper (not used by the P10/P85 silence track or ASR v2).
+        Preserved for backwards compatibility with any external caller/test.
         """
-        # FIX KR-04: use splitext instead of replace() — safe for .WAV and other extensions
         base, ext = os.path.splitext(input_path)
         norm_path = base + "_norm" + ext
         filter_chain = (
             "highpass=f=80, "
             "acompressor=threshold=-15dB:ratio=2:attack=10:release=50"
         )
-        cmd = [self.ffmpeg_cmd, "-y", "-i", input_path, "-af", filter_chain,
+        cmd = [self.ffmpeg_cmd, "-y", "-nostdin", "-i", input_path, "-af", filter_chain,
                "-ar", "48000", "-ac", "1", norm_path]
         try:
-            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                            check=True, **self.os_doc.get_subprocess_kwargs())
             return norm_path
         except Exception as e:
             log_error(f"normalize_audio: FFmpeg failed, returning original: {e}")
             return input_path
-    
 
+    def clear_silence_profile_cache(self):
+        """Drops the cached in-memory SilenceProfile (called on session reset)."""
+        self._silence_profile_cache = None
 
-    def _extract_audio_direct(self, source_info, output_wav_path, callback_status=None):
+    def get_or_build_silence_profile(
+        self,
+        audio_path: str,
+        use_vad: bool = True,
+        total_duration_hint: float = None,
+        progress_callback=None,
+        is_cancelled_cb=None,
+    ):
+        """
+        Returns a cached `SilenceProfile` (highpass=80 Hz + 20 ms RMS + P10/P85 + optional Silero VAD)
+        for `audio_path`, computing it once via bounded streaming if not cached or modified.
+        """
+        from engine.silence_detector import compute_silence_profile
+
+        if not audio_path or not os.path.isfile(audio_path):
+            return None
+        try:
+            st = os.stat(audio_path)
+            cache_key = (os.path.abspath(audio_path), int(st.st_size), float(st.st_mtime))
+        except OSError:
+            return None
+
+        cached = getattr(self, "_silence_profile_cache", None)
+        if cached is not None:
+            c_key, c_prof = cached
+            # Reuse cached profile if same file and (VAD not requested OR VAD already present)
+            if c_key == cache_key and (not use_vad or c_prof.vad_probs is not None):
+                return c_prof
+
+        ff_cmd = self._get_ffmpeg_cmd() if hasattr(self, "_get_ffmpeg_cmd") else getattr(self, "ffmpeg_cmd", "ffmpeg")
+        sp_kw = self.os_doc.get_subprocess_kwargs() if hasattr(self.os_doc, "get_subprocess_kwargs") else {}
+        models_dir = getattr(self, "models_dir", None)
+        cancel_fn = is_cancelled_cb or getattr(self, "_is_analysis_cancelled", None)
+        reg_fn = getattr(self, "_register_subprocess", None)
+
+        prof = compute_silence_profile(
+            audio_path,
+            ffmpeg_cmd=ff_cmd,
+            sp_kwargs=sp_kw,
+            models_dir=models_dir,
+            use_vad=use_vad,
+            total_duration_hint=total_duration_hint,
+            is_cancelled_cb=cancel_fn,
+            progress_callback=progress_callback,
+            register_proc_cb=reg_fn,
+        )
+        if prof is not None:
+            self._silence_profile_cache = (cache_key, prof)
+        return prof
+
+    def detect_silence_v2(
+        self,
+        audio_path: str,
+        threshold_db: float = -42.0,
+        min_dur: float = 0.2,
+        auto_threshold: bool = True,
+        use_vad_guard: bool = True,
+        total_duration_hint: float = None,
+        progress_callback=None,
+        is_cancelled_cb=None,
+    ) -> tuple[list, dict]:
+        """
+        Dedicated P10/P85 silence detector (highpass 80 Hz + hysteresis + optional Silero VAD).
+        Does NOT modify raw audio used by ASR v2 or preview playback.
+        Returns (raw_silence_ranges, metadata_dict).
+        """
+        from engine.silence_detector import detect_silence_from_profile
+
+        prof = self.get_or_build_silence_profile(
+            audio_path,
+            use_vad=use_vad_guard,
+            total_duration_hint=total_duration_hint,
+            progress_callback=progress_callback,
+            is_cancelled_cb=is_cancelled_cb,
+        )
+        if prof is None:
+            # Emergency fallback to hardened FFmpeg silencedetect if profile could not be built
+            fallback_ranges = self.detect_silence(audio_path, threshold_db, min_dur)
+            return fallback_ranges, {
+                "auto_threshold_db": float(threshold_db),
+                "noise_floor_db": None,
+                "speech_p85_db": None,
+                "threshold_used_db": float(threshold_db),
+                "auto_mode": bool(auto_threshold),
+                "vad_guard_active": False,
+            }
+
+        eff_thr = float(prof.auto_threshold_db) if auto_threshold else float(threshold_db)
+        ranges = detect_silence_from_profile(
+            prof,
+            threshold_db=eff_thr,
+            min_dur=min_dur,
+            use_vad_guard=bool(use_vad_guard),
+        )
+        meta = {
+            "auto_threshold_db": float(prof.auto_threshold_db),
+            "noise_floor_db": float(prof.noise_floor_db),
+            "speech_p85_db": float(prof.speech_p85_db),
+            "threshold_used_db": float(eff_thr),
+            "auto_mode": bool(auto_threshold),
+            "vad_guard_active": bool(use_vad_guard and prof.vad_probs is not None),
+        }
+        return ranges, meta
+
+    def _extract_audio_direct(
+        self,
+        source_info,
+        output_wav_path,
+        callback_status=None,
+        progress_callback=None,
+        is_cancelled_cb=None,
+    ):
         """
         Extracts and concatenates audio directly from source file(s) using FFmpeg,
-        bypassing DaVinci Resolve render. The source file is NEVER modified —
+        bypassing DaVinci Resolve render. The source file is NEVER modified -
         we write to output_wav_path (a temp file).
 
         NOTE: Resolve clip effects (EQ, gain, normalisation) are intentionally
@@ -67,8 +293,8 @@ class AudioExtractionMixin:
         confuse VAD and silence detection.
 
         Supports:
-          single_uncut            → simple -ss / -t trim
-          single_source_multicopy → filter_complex atrim+concat per clip
+          single_uncut            -> simple -ss / -t trim
+          single_source_multicopy -> filter_complex atrim+concat per clip
 
         Returns True on success, False on failure.
         """
@@ -83,10 +309,12 @@ class AudioExtractionMixin:
         if callback_status:
             callback_status(self.txt("status_direct_source"))
 
+        expected_dur_s = sum(max(0.0, float(c.get("duration_s", 0.0) or 0.0)) for c in clips)
+
         try:
             first_tl_start_s = max(0.0, float(clips[0].get("tl_start_s", 0.0) or 0.0))
             if len(clips) == 1 and first_tl_start_s <= 0.001:
-                # ── Single uncut clip at timeline start: direct trim (zero overhead) ──
+                # Single uncut clip at timeline start: direct trim (zero overhead)
                 c   = clips[0]
                 in_s  = c["src_in_s"]
                 dur_s = c["duration_s"]
@@ -98,14 +326,15 @@ class AudioExtractionMixin:
                     "-ss", f"{in_s:.6f}",
                     "-t",  f"{dur_s:.6f}",
                     "-vn",
-                    "-map", "0:a?",
+                    "-map", "0:a:0",
                     "-ar", "48000",
                     "-ac", "1",
+                    "-c:a", "pcm_s16le",
                     output_wav_path,
                 ]
 
             else:
-                # ── Multi-clip or offset/gapped concat via filter_complex (48 kHz mono silence gaps) ──
+                # Multi-clip or offset/gapped concat via filter_complex (48 kHz mono silence gaps)
                 log_info(f"[DirectAudio] {mode or 'filter_complex'}: {len(clips)} clip(s)")
 
                 filter_parts = []
@@ -132,7 +361,7 @@ class AudioExtractionMixin:
                     end_s = in_s + dur_s
                     s_lbl = f"[s{idx}]"
                     filter_parts.append(
-                        f"[0:a]atrim=start={in_s:.6f}:end={end_s:.6f},"
+                        f"[0:a:0]atrim=start={in_s:.6f}:end={end_s:.6f},"
                         f"asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=mono{s_lbl}"
                     )
                     concat_labels.append(s_lbl)
@@ -142,6 +371,7 @@ class AudioExtractionMixin:
                     log_error("_extract_audio_direct: no valid positive-duration clips.")
                     return False
 
+                expected_dur_s = max(expected_dur_s, cursor_s)
                 n = len(concat_labels)
                 filter_parts.append(f"{''.join(concat_labels)}concat=n={n}:v=0:a=1[out]")
                 filter_complex = ";".join(filter_parts)
@@ -153,29 +383,35 @@ class AudioExtractionMixin:
                     "-map", "[out]",
                     "-ar", "48000",
                     "-ac", "1",
+                    "-c:a", "pcm_s16le",
                     output_wav_path,
                 ]
 
-            result = subprocess.run(
+            ok_ff, err_tail = self._run_ffmpeg_with_progress(
                 cmd,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
-                text=True,
-                encoding='utf-8',
-                errors='replace',
-                **self.os_doc.get_subprocess_kwargs()
+                expected_dur_s=expected_dur_s,
+                progress_callback=progress_callback,
+                is_cancelled_cb=is_cancelled_cb,
+                pct_start=12.0,
+                pct_end=40.0,
             )
 
-            if result.returncode != 0:
-                log_error(f"[DirectAudio] FFmpeg failed (rc={result.returncode}): {result.stderr[-400:]}")
+            if not ok_ff:
+                if err_tail == "cancelled":
+                    try:
+                        if os.path.exists(output_wav_path):
+                            os.remove(output_wav_path)
+                    except Exception:
+                        pass
+                    return False
+                log_error(f"[DirectAudio] FFmpeg failed: {err_tail}")
                 return False
 
             if not os.path.exists(output_wav_path) or os.path.getsize(output_wav_path) <= 1024:
                 log_error(f"[DirectAudio] Output WAV is missing or empty ({os.path.getsize(output_wav_path) if os.path.exists(output_wav_path) else 0} bytes).")
                 return False
 
-            log_info(f"[DirectAudio] Success → {output_wav_path}")
+            log_info(f"[DirectAudio] Success -> {output_wav_path}")
             return True
 
         except Exception as e:
@@ -183,20 +419,19 @@ class AudioExtractionMixin:
             return False
 
     def detect_silence(self, audio_path, threshold_db, min_dur):
-        cmd = [self.ffmpeg_cmd, "-i", audio_path, "-af", 
-               f"silencedetect=noise={threshold_db}dB:d={min_dur}", "-f", "null", "-"]
+        """
+        Hardened FFmpeg silencedetect fallback (signed/scientific timestamp parser + -nostdin).
+        """
+        from engine.silence_detector import parse_ffmpeg_silencedetect_stderr
+
+        cmd = [self.ffmpeg_cmd, "-nostdin", "-i", audio_path, "-af",
+               f"highpass=f=80,silencedetect=noise={threshold_db}dB:d={min_dur}", "-f", "null", "-"]
         try:
-            res = subprocess.run(cmd, stderr=subprocess.PIPE, text=True, 
+            res = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.PIPE, text=True,
                                  encoding='utf-8', errors='replace',
                                  **self.os_doc.get_subprocess_kwargs())
-            output = res.stderr
-            starts = [float(x) for x in re.findall(r'silence_start: (\d+\.?\d*)', output)]
-            ends = [float(x) for x in re.findall(r'silence_end: (\d+\.?\d*)', output)]
-            ranges = []
-            count = min(len(starts), len(ends))
-            for i in range(count): ranges.append({'s': starts[i], 'e': ends[i]})
-            if len(starts) > len(ends): ranges.append({'s': starts[-1], 'e': 999999.0})
-            return ranges
+            return parse_ffmpeg_silencedetect_stderr(res.stderr or "")
         except Exception as e:
             log_error(f"Silence Detection Error: {e}")
             return []
@@ -223,8 +458,8 @@ class AudioExtractionMixin:
             if ffprobe and os.path.exists(ffprobe):
                 cmd = [ffprobe, "-v", "error", "-show_entries", "format=duration",
                        "-of", "default=noprint_wrappers=1:nokey=1", wav_path]
-                res = subprocess.run(cmd, capture_output=True, text=True,
-                                     encoding='utf-8', errors='replace',
+                res = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                     text=True, encoding='utf-8', errors='replace', timeout=15,
                                      **self.os_doc.get_subprocess_kwargs())
                 return float(res.stdout.strip())
         except Exception:
@@ -232,9 +467,9 @@ class AudioExtractionMixin:
 
         try:
             import re
-            cmd = [self.ffmpeg_cmd, "-i", wav_path]
-            res = subprocess.run(cmd, capture_output=True, text=True,
-                                 encoding='utf-8', errors='replace',
+            cmd = [self.ffmpeg_cmd, "-nostdin", "-i", wav_path]
+            res = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 text=True, encoding='utf-8', errors='replace', timeout=15,
                                  **self.os_doc.get_subprocess_kwargs())
             match = re.search(r'Duration:\s*(\d+):(\d+):(\d+\.\d+)', res.stderr)
             if match:
@@ -455,25 +690,27 @@ class AudioExtractionMixin:
         return None
 
     def _convert_wav_to_flac(self, wav_path, flac_path):
-        """Convert WAV to FLAC Vorbis using FFmpeg. Returns True on success."""
+        """Convert WAV to FLAC using FFmpeg with dynamic long-recording timeout. Returns True on success."""
         try:
+            dur_s = self._get_audio_duration(wav_path)
+            flac_timeout = max(180, int(dur_s * 0.25) + 60)
             cmd = [
-                self.ffmpeg_cmd, "-y",
+                self.ffmpeg_cmd, "-y", "-nostdin",
                 "-i", wav_path,
                 "-codec:a", "flac",
                 "-compression_level", "5",
                 flac_path
             ]
             result = subprocess.run(
-                cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                text=True, encoding="utf-8", errors="replace", timeout=120,
+                cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, encoding="utf-8", errors="replace", timeout=flac_timeout,
                 **self.os_doc.get_subprocess_kwargs()
             )
             if result.returncode == 0 and os.path.exists(flac_path):
                 wav_size = os.path.getsize(wav_path)
                 flac_size = os.path.getsize(flac_path)
-                log_info(f"_convert_wav_to_flac: {wav_size} → {flac_size} bytes "
-                         f"({flac_size/wav_size*100:.1f}%)")
+                log_info(f"_convert_wav_to_flac: {wav_size} -> {flac_size} bytes "
+                         f"({flac_size/max(1, wav_size)*100:.1f}%)")
                 return True
             else:
                 log_error(f"_convert_wav_to_flac failed: {result.stderr[:500]}")

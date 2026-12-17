@@ -244,7 +244,7 @@ class TestE2TimelineGapsAndCrashes(unittest.TestCase):
             self.assertGreater(_wav_rms_window(out_offset_single, 1.35, 2.15), 1000.0)
 
             # Case C: single clip at tl_start_s == 0.0 uses fast direct trim without filter_complex
-            with patch("subprocess.run", wraps=subprocess.run) as spy_run:
+            with patch("subprocess.Popen", wraps=subprocess.Popen) as spy_popen:
                 ok_fast = engine._extract_audio_direct(
                     {
                         "mode": "single_uncut",
@@ -256,7 +256,7 @@ class TestE2TimelineGapsAndCrashes(unittest.TestCase):
                     out_fast_single,
                 )
             self.assertTrue(ok_fast)
-            called_cmd = spy_run.call_args[0][0]
+            called_cmd = spy_popen.call_args[0][0]
             self.assertNotIn("-filter_complex", called_cmd)
             self.assertIn("-ss", called_cmd)
 

@@ -733,5 +733,18 @@
   "opt_file_proxy_thresh_all": "Todos los videos",
   "opt_file_proxy_thresh_720p": "Más de 720p (1080p+)",
   "opt_file_proxy_thresh_1080p": "Más de 1080p (1440p / 4K+)",
-  "opt_file_proxy_thresh_1440p": "Más de 1440p (4K+)"
+  "opt_file_proxy_thresh_1440p": "Más de 1440p (4K+)",
+  "lbl_auto_silence_threshold": "Umbral automático",
+  "tt_auto_silence_threshold": "Calibra automáticamente el umbral de silencio a partir del ruido de fondo (P10) y la voz activa (P85) tras un filtro paso alto de 80 Hz, con histéresis para proteger consonantes suaves.",
+  "lbl_silence_vad_guard": "Proteger voz baja (Silero VAD)",
+  "tt_silence_vad_guard": "Usa el modelo local Silero VAD (cuando está disponible) para evitar cortar susurros o sílabas suaves como silencio.",
+  "lbl_audio_track_select": "Pista de audio:",
+  "lbl_audio_track_item": "Pista {idx} ({info})",
+  "lbl_audio_track_all_mixed": "Todas las pistas (mezcla)",
+  "lbl_no_audio_track_badge": "Sin audio",
+  "tt_no_audio_track_queue": "Este archivo no tiene pista de audio. En una cola de varios archivos se rellenará con silencio exacto para mantener la sincronización.",
+  "err_no_audio_track": "El archivo seleccionado no contiene ninguna pista de audio.",
+  "err_ffmpeg_missing_win": "No se pudo iniciar ni encontrar FFmpeg en este PC con Windows. Ejecuta el instalador de BadWords y elige Reparar para restaurar bin/ffmpeg.exe.",
+  "err_ffmpeg_missing_mac": "No se pudo iniciar ni encontrar FFmpeg en este Mac. Ejecuta el instalador de BadWords (Reparar) o instala FFmpeg con Homebrew (brew install ffmpeg).",
+  "err_ffmpeg_missing_linux": "No se pudo iniciar ni encontrar FFmpeg en este sistema Linux. Instala FFmpeg con tu gestor de paquetes (por ejemplo: sudo apt install ffmpeg / sudo pacman -S ffmpeg) o vuelve a ejecutar el instalador de BadWords."
 }

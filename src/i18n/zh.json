@@ -733,5 +733,18 @@
   "opt_file_proxy_thresh_all": "所有视频",
   "opt_file_proxy_thresh_720p": "高于 720p (1080p+)",
   "opt_file_proxy_thresh_1080p": "高于 1080p (1440p / 4K+)",
-  "opt_file_proxy_thresh_1440p": "高于 1440p (4K+)"
+  "opt_file_proxy_thresh_1440p": "高于 1440p (4K+)",
+  "lbl_auto_silence_threshold": "自动阈值",
+  "tt_auto_silence_threshold": "经过 80 Hz 高通滤波后，根据每段录音的环境底噪 (P10) 与人声电平 (P85) 自动校准静音阈值，并通过滞回保护轻声辅音收尾。",
+  "lbl_silence_vad_guard": "保护轻声语音 (Silero VAD)",
+  "tt_silence_vad_guard": "在本地存在 Silero VAD 模型时，防止轻声细语或较弱音节被误判为静音并剪掉。",
+  "lbl_audio_track_select": "音轨:",
+  "lbl_audio_track_item": "音轨 {idx} ({info})",
+  "lbl_audio_track_all_mixed": "全部音轨 (混合)",
+  "lbl_no_audio_track_badge": "无音频",
+  "tt_no_audio_track_queue": "此文件不包含音轨。在多文件队列中会自动补齐等长静音以保持时间线同步。",
+  "err_no_audio_track": "所选文件不包含音轨。",
+  "err_ffmpeg_missing_win": "无法在此 Windows 电脑上启动或找到 FFmpeg。请重新运行 BadWords 安装程序并选择修复以恢复 bin/ffmpeg.exe。",
+  "err_ffmpeg_missing_mac": "无法在此 Mac 上启动或找到 FFmpeg。请重新运行 BadWords 安装程序（修复）或通过 Homebrew 安装 FFmpeg (brew install ffmpeg)。",
+  "err_ffmpeg_missing_linux": "无法在此 Linux 系统上启动或找到 FFmpeg。请使用包管理器安装 FFmpeg（例如: sudo apt install ffmpeg / sudo pacman -S ffmpeg）或重新运行 BadWords 安装程序。"
 }

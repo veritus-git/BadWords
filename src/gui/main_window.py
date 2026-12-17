@@ -2732,6 +2732,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             self.engine.current_proxy_video_path = None
             self.engine.current_analysis_audio_path = None
             self.engine.last_audio_path = None
+            if hasattr(self.engine, 'clear_silence_profile_cache'):
+                self.engine.clear_silence_profile_cache()
             if clear_clips_info:
                 self.engine.current_clips_info = None
 
@@ -3676,6 +3678,12 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 return
             # Persist updated silence params so post-transcript path uses same values
             _p = self.engine.load_preferences() or {}
+            fs_auto_on = (
+                bool(self.tgl_fs_auto_thresh.isChecked())
+                if hasattr(self, 'tgl_fs_auto_thresh')
+                else bool(_p.get('silence_auto_threshold', True))
+            )
+            _p['silence_auto_threshold'] = fs_auto_on
             _p['silence_threshold_db'] = thresh_val
             _p['silence_min_dur']      = min_dur_val
             self.engine.save_preferences(_p)
@@ -3705,15 +3713,24 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 "assembly_track_config": {'audio_mode': 'all', 'video_mode': 'all'},
             }
 
+            audio_stream_sel = (
+                self.drop_zone_1.get_audio_stream_selection()
+                if is_file_source and hasattr(self, 'drop_zone_1') and hasattr(self.drop_zone_1, 'get_audio_stream_selection')
+                else {}
+            )
+
             settings = {
                 'threshold_db':    thresh_val,
                 'padding_s':       pad_val,
                 'silence_min_dur': min_dur_val,
+                'silence_auto_threshold': fs_auto_on,
+                'silence_vad_guard': bool(_p.get('silence_vad_guard', True)),
                 'timeline_name':   selected_tl_name or None,
                 'track_indices':   track_indices or None,
                 '_unresolved_track_names': selected_track_names if (not is_file_source and selected_track_names and not track_indices) else None,
                 'source_file':     source_file_path,
                 'source_files':    source_files if is_file_source else None,
+                'audio_stream_selection': audio_stream_sel if is_file_source else None,
             }
             self._fs_settings = settings
 
@@ -4096,6 +4113,12 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         thresh_val = float(prefs.get('panel_silence_threshold_db', prefs.get('silence_threshold_db', -42.0)))
         min_dur_val = float(prefs.get('silence_min_dur', 0.2))
         pad_s = float(prefs.get('ui_spin_pad', 0.05))
+        auto_thresh = (
+            bool(self.tgl_silence_auto_thresh.isChecked())
+            if hasattr(self, 'tgl_silence_auto_thresh')
+            else bool(prefs.get('silence_auto_threshold', True))
+        )
+        use_vad = bool(prefs.get('silence_vad_guard', True))
 
         prev_worker = getattr(self, '_silence_detect_worker', None)
         if prev_worker is not None and prev_worker.isRunning():
@@ -4105,95 +4128,72 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             except Exception:
                 pass
 
-        import subprocess
-        import re
         from PySide6.QtCore import QThread, Signal as _Signal
 
         class _SilenceDetectWorker(QThread):
-            detected = _Signal(list)
+            detected = _Signal(list, dict)
 
-            def __init__(self, engine, wav, thresh, min_dur, pad):
+            def __init__(self, engine, wav, thresh, min_dur, pad, auto_on, vad_on):
                 super().__init__()
                 self.engine = engine
                 self.wav = wav
                 self.thresh = thresh
                 self.min_dur = min_dur
                 self.pad = pad
-                self._proc = None
+                self.auto_on = auto_on
+                self.vad_on = vad_on
                 self._is_cancelled = False
 
             def cancel(self):
                 self._is_cancelled = True
-                if self._proc is not None:
-                    try:
-                        self._proc.kill()
-                    except Exception:
-                        pass
 
             def run(self):
                 try:
                     if self._is_cancelled:
                         return
-                    cmd = [
-                        self.engine.ffmpeg_cmd, "-i", self.wav,
-                        "-af", f"silencedetect=noise={self.thresh}dB:d={self.min_dur}",
-                        "-f", "null", "-"
-                    ]
-                    self._proc = subprocess.Popen(
-                        cmd, stderr=subprocess.PIPE, text=True,
-                        encoding='utf-8', errors='replace',
-                        **self.engine.os_doc.get_subprocess_kwargs()
+                    from engine.silence_detector import postprocess_silence_ranges
+                    dur = self.engine._get_audio_duration(self.wav)
+                    raw_silences, sil_meta = self.engine.detect_silence_v2(
+                        self.wav,
+                        threshold_db=self.thresh,
+                        min_dur=self.min_dur,
+                        auto_threshold=self.auto_on,
+                        use_vad_guard=self.vad_on,
+                        total_duration_hint=dur,
+                        is_cancelled_cb=lambda: self._is_cancelled,
                     )
-                    _, stderr = self._proc.communicate()
                     if self._is_cancelled:
                         return
-                    starts = [float(x) for x in re.findall(r'silence_start: (\d+\.?\d*)', stderr)]
-                    ends = [float(x) for x in re.findall(r'silence_end: (\d+\.?\d*)', stderr)]
-                    raw = []
-                    count = min(len(starts), len(ends))
-                    for i in range(count):
-                        raw.append({'s': starts[i], 'e': ends[i]})
-                    if len(starts) > len(ends):
-                        raw.append({'s': starts[-1], 'e': 999999.0})
-
-                    bridged = []
-                    if raw:
-                        curr = dict(raw[0])
-                        for next_s in raw[1:]:
-                            if next_s['s'] - curr['e'] < 0.15:
-                                curr['e'] = next_s['e']
-                            else:
-                                bridged.append(curr)
-                                curr = dict(next_s)
-                        bridged.append(curr)
-
-                    dur = self.engine._get_audio_duration(self.wav)
-                    if dur and dur > 0:
-                        bridged = [
-                            {'s': max(0.0, float(s['s'])), 'e': min(float(s['e']), float(dur))}
-                            for s in bridged
-                            if min(float(s['e']), float(dur)) > max(0.0, float(s['s']))
-                        ]
-                    padded = []
-                    for s in bridged:
-                        ns = s['s'] if s['s'] < 0.01 else s['s'] + self.pad
-                        ne = s['e'] if s['e'] >= dur or abs(s['e'] - dur) < 0.01 else s['e'] - self.pad
-                        if ne > ns:
-                            padded.append({'s': ns, 'e': ne})
+                    padded = postprocess_silence_ranges(
+                        raw_silences,
+                        duration_s=dur,
+                        pad_s=self.pad,
+                    )
                     if not self._is_cancelled:
-                        self.detected.emit(padded)
+                        self.detected.emit(padded, sil_meta or {})
                 except Exception as e:
                     if not self._is_cancelled:
                         from osdoc import log_error
                         log_error(f"_SilenceDetectWorker error: {e}")
-                        self.detected.emit([])
+                        self.detected.emit([], {})
 
-        def _on_detected(new_silences):
-            if canvas and canvas.words_data:
+        def _on_detected(new_silences, sil_meta):
+            if canvas and canvas.words_data and isinstance(canvas.words_data[0], dict):
                 canvas.words_data[0]['meta_global_silence'] = new_silences
+                if isinstance(sil_meta, dict):
+                    if sil_meta.get('auto_threshold_db') is not None:
+                        canvas.words_data[0]['meta_silence_auto_threshold_db'] = sil_meta.get('auto_threshold_db')
+                    if sil_meta.get('noise_floor_db') is not None:
+                        canvas.words_data[0]['meta_silence_noise_floor_db'] = sil_meta.get('noise_floor_db')
+                    if sil_meta.get('speech_p85_db') is not None:
+                        canvas.words_data[0]['meta_silence_speech_p85_db'] = sil_meta.get('speech_p85_db')
+                    canvas.words_data[0]['meta_silence_threshold_used_db'] = sil_meta.get('threshold_used_db')
+                    canvas.words_data[0]['meta_silence_auto_mode'] = bool(auto_thresh)
+                    if auto_thresh and hasattr(self, '_update_silence_auto_thresh_ui'):
+                        self._update_silence_auto_thresh_ui(True, computed_db=sil_meta.get('auto_threshold_db'))
             self._refresh_cut_preview()
 
-        worker = _SilenceDetectWorker(self.engine, active_wav, thresh_val, min_dur_val, pad_s)
+        worker = _SilenceDetectWorker(self.engine, active_wav, thresh_val, min_dur_val, pad_s, auto_thresh, use_vad)
         worker.detected.connect(_on_detected)
         self._silence_detect_worker = worker
         worker.start()
@@ -5284,6 +5284,11 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             track_indices = [] if is_file_source else self._track_names_to_indices(
                 selected_tl_name_local, selected_track_names_local, allow_resolve_rpc=False
             )
+            audio_stream_sel = (
+                self.drop_zone_0.get_audio_stream_selection()
+                if is_file_source and hasattr(self, 'drop_zone_0') and hasattr(self.drop_zone_0, 'get_audio_stream_selection')
+                else {}
+            )
             settings = {
                 "lang": lang_code,
                 "model": model,
@@ -5296,6 +5301,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 "expected_script": _expected_script_txt,
                 "source_file": source_file_path,
                 "source_files": source_files if is_file_source else None,
+                "audio_stream_selection": audio_stream_sel if is_file_source else None,
             }
 
             # Start AnalysisWorker immediately so progress updates begin without waiting for media probes
@@ -6043,6 +6049,19 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             return
             
         self.go_to_page(2)
+
+        # Sync Silence Panel Auto-threshold toggle & computed P10/P85 readout with finished pipeline metadata
+        if words_data and isinstance(words_data[0], dict) and hasattr(self, '_update_silence_auto_thresh_ui'):
+            _meta_auto_mode = words_data[0].get('meta_silence_auto_mode')
+            _meta_auto_db = words_data[0].get('meta_silence_auto_threshold_db')
+            if _meta_auto_mode is None:
+                _p_sil = self.engine.load_preferences() or {}
+                _meta_auto_mode = bool(_p_sil.get('silence_auto_threshold', True))
+            if hasattr(self, 'tgl_silence_auto_thresh'):
+                self.tgl_silence_auto_thresh.blockSignals(True)
+                self.tgl_silence_auto_thresh.setChecked(bool(_meta_auto_mode), animated=False)
+                self.tgl_silence_auto_thresh.blockSignals(False)
+            self._update_silence_auto_thresh_ui(bool(_meta_auto_mode), computed_db=_meta_auto_db)
 
         if hasattr(self, 'top_island'):
             self.top_island.set_completed(self.txt("msg_transcription_complete", "Transcription complete"))
