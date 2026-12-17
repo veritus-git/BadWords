@@ -746,5 +746,21 @@
   "err_no_audio_track": "Вибраний файл не містить аудіодоріжки.",
   "err_ffmpeg_missing_win": "Не вдалося запустити або знайти FFmpeg на цьому ПК з Windows. Запустіть інсталятор BadWords і виберіть Відновити (Repair), щоб відновити bin/ffmpeg.exe.",
   "err_ffmpeg_missing_mac": "Не вдалося запустити або знайти FFmpeg на цьому Mac. Запустіть інсталятор BadWords (Repair) або встановіть FFmpeg через Homebrew (brew install ffmpeg).",
-  "err_ffmpeg_missing_linux": "Не вдалося запустити або знайти FFmpeg у цій системі Linux. Встановіть FFmpeg через менеджер пакетів (наприклад: sudo apt install ffmpeg / sudo pacman -S ffmpeg) або повторно запустіть інсталятор BadWords."
+  "err_ffmpeg_missing_linux": "Не вдалося запустити або знайти FFmpeg у цій системі Linux. Встановіть FFmpeg через менеджер пакетів (наприклад: sudo apt install ffmpeg / sudo pacman -S ffmpeg) або повторно запустіть інсталятор BadWords.",
+  "status_gpu_fallback_cpu": "GPU недоступна - перемкнуто на процесор (CPU)...",
+  "banner_ai_vcpp_warning": "Пакет Microsoft Visual C++ 2015-2022 Redistributable (x64) відсутній або застарілий. Транскрибація безпечно працює в резервному режимі, але точне вирівнювання слів вимкнено. Встановіть або оновіть VC++ 2015-2022 від Microsoft, щоб відновити повну точність монтажних склейок.",
+  "hw_status_cuda_active": "Активний рушій: {gpu} (NVIDIA CUDA)",
+  "hw_status_vulkan_active": "Активний рушій: {gpu} (Vulkan GPU)",
+  "hw_status_mlx_active": "Активний рушій: {gpu} (Apple Silicon MLX)",
+  "hw_status_mlx_cpu_active": "Активний рушій: CPU (Apple Silicon MLX CPU)",
+  "hw_status_manual_cpu": "Активний рушій: CPU (обрано вручну)",
+  "hw_status_nvidia_driver_old": "Активний рушій: CPU - драйвер NVIDIA {driver} нижчий за потрібний 525+",
+  "hw_status_nvidia_cuda_failed": "Активний рушій: CPU - бібліотеки NVIDIA CUDA недоступні",
+  "hw_status_vulkan_igpu": "Активний рушій: CPU - вбудована/застаріла графіка ({gpu})",
+  "hw_status_vulkan_low_vram": "Активний рушій: CPU - GPU ({gpu}) має {vram} ГБ VRAM (потрібно від 6 ГБ)",
+  "hw_status_vulkan_runtime_missing": "Активний рушій: CPU - відсутній модуль Vulkan для {gpu}",
+  "hw_status_intel_mac": "Активний рушій: CPU (Intel Mac)",
+  "hw_status_rosetta": "Активний рушій: CPU (режим macOS Rosetta 2)",
+  "hw_status_mlx_unavailable": "Активний рушій: CPU - середовище Apple Silicon MLX недоступне",
+  "hw_status_no_gpu": "Активний рушій: CPU - підтримувану дискретну GPU не виявлено"
 }

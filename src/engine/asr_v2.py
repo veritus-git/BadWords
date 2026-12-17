@@ -682,13 +682,34 @@ def decode_audio_16k(audio_path: str, ffmpeg_cmd: Optional[str] = None) -> np.nd
 
 _ORT_HEALTH_LOCK = threading.Lock()
 _ORT_HEALTH_CACHE: Optional[Tuple[bool, str]] = None
+_ORT_VCPP_ISSUE_FLAG: bool = False
 
 
 def reset_onnxruntime_health_cache() -> None:
     """Clears the cached ONNX Runtime health probe result (used in tests)."""
-    global _ORT_HEALTH_CACHE
+    global _ORT_HEALTH_CACHE, _ORT_VCPP_ISSUE_FLAG
     with _ORT_HEALTH_LOCK:
         _ORT_HEALTH_CACHE = None
+        _ORT_VCPP_ISSUE_FLAG = False
+
+
+def get_onnxruntime_health_status(force: bool = False) -> Dict[str, Any]:
+    """Returns structured ONNX Runtime health status including Windows VC++ diagnostic hint."""
+    ok, reason = probe_onnxruntime_health(force=force)
+    with _ORT_HEALTH_LOCK:
+        vcpp_flag = bool(_ORT_VCPP_ISSUE_FLAG)
+    if not ok and not vcpp_flag and (os.name == "nt" or sys.platform == "win32"):
+        try:
+            from engine.hardware import check_windows_vcpp_status
+            if not check_windows_vcpp_status().get("ok", True):
+                vcpp_flag = True
+        except Exception:
+            pass
+    return {
+        "ok": bool(ok),
+        "is_vcpp_issue": bool((not ok) and vcpp_flag),
+        "reason": str(reason or ""),
+    }
 
 
 def probe_onnxruntime_health(force: bool = False, timeout_s: float = 10.0) -> Tuple[bool, str]:
@@ -698,21 +719,24 @@ def probe_onnxruntime_health(force: bool = False, timeout_s: float = 10.0) -> Tu
     Protects against native 0xC0000005 access violations (e.g. outdated msvcp140.dll
     < 14.40 / missing VC++ 2015-2022 Redistributable on Windows) and enables clean
     fallback to energy VAD + +133 ms Whisper alignment.
+    # INVARIANT: Uses hardware.resolve_isolated_python_executable() so probes invoked
+    from native BadWords.exe / BadWords never fail on clean PCs without system Python.
     """
-    global _ORT_HEALTH_CACHE
+    global _ORT_HEALTH_CACHE, _ORT_VCPP_ISSUE_FLAG
     with _ORT_HEALTH_LOCK:
         if _ORT_HEALTH_CACHE is not None and not force:
             return _ORT_HEALTH_CACHE
 
         if importlib.util.find_spec("onnxruntime") is None:
+            _ORT_VCPP_ISSUE_FLAG = False
             _ORT_HEALTH_CACHE = (False, "onnxruntime is not installed")
             return _ORT_HEALTH_CACHE
 
-        py_exe = sys.executable or ""
-        exe_low = os.path.basename(py_exe).lower()
-        if not py_exe or exe_low.startswith(("resolve", "fuscript")) or not ("python" in exe_low or "py" in exe_low):
-            py_exe = shutil.which("python3") or shutil.which("python") or ""
+        from engine.hardware import resolve_isolated_python_executable
+
+        py_exe = resolve_isolated_python_executable(prefer_console=True)
         if not py_exe:
+            _ORT_VCPP_ISSUE_FLAG = False
             _ORT_HEALTH_CACHE = (False, "no Python executable available for onnxruntime probe")
             return _ORT_HEALTH_CACHE
 
@@ -756,6 +780,7 @@ def probe_onnxruntime_health(force: bool = False, timeout_s: float = 10.0) -> Tu
             out_s = (res.stdout or "").strip()
             err_s = (res.stderr or "").strip()
             if res.returncode == 0 and "ORT_OK:" in out_s:
+                _ORT_VCPP_ISSUE_FLAG = False
                 _ORT_HEALTH_CACHE = (True, out_s)
                 return _ORT_HEALTH_CACHE
 
@@ -767,6 +792,7 @@ def probe_onnxruntime_health(force: bool = False, timeout_s: float = 10.0) -> Tu
                 or "vcruntime" in detail.lower()
                 or "dll" in detail.lower()
             )
+            _ORT_VCPP_ISSUE_FLAG = bool(is_vcpp_hint)
             if is_vcpp_hint:
                 msg = (
                     f"ONNX Runtime probe crashed ({rc_hex}: {detail}). "
@@ -777,6 +803,7 @@ def probe_onnxruntime_health(force: bool = False, timeout_s: float = 10.0) -> Tu
             _ORT_HEALTH_CACHE = (False, msg)
             return _ORT_HEALTH_CACHE
         except Exception as exc:
+            _ORT_VCPP_ISSUE_FLAG = False
             _ORT_HEALTH_CACHE = (False, f"ONNX Runtime probe exception: {exc}")
             return _ORT_HEALTH_CACHE
 
@@ -2607,10 +2634,15 @@ try:
             num_workers={worker_cnt},
             download_root=models_dir,
         )
-    elif backend == "mlx":
+    elif backend in ("mlx", "mlx_cpu"):
         from huggingface_hub import snapshot_download
         import mlx_whisper
-        print(f"[ASRv2] Loading Apple Silicon MLX model {{mlx_repo}}...", flush=True)
+        if backend == "mlx_cpu":
+            import mlx.core as mx
+            mx.set_default_device(mx.cpu)
+            print(f"[ASRv2] Loading Apple Silicon MLX model {{mlx_repo}} on CPU...", flush=True)
+        else:
+            print(f"[ASRv2] Loading Apple Silicon MLX model {{mlx_repo}}...", flush=True)
         mlx_model_path = snapshot_download(mlx_repo, cache_dir=models_dir)
     elif backend in ("wcpp_vulkan", "wcpp_cpu"):
         from engine.wcpp_backend import (
@@ -2718,7 +2750,7 @@ try:
                     words_out.extend(seg_kept)
             return words_out, det_l
 
-        if cur_backend == "mlx":
+        if cur_backend in ("mlx", "mlx_cpu"):
             import mlx_whisper
             combined_prompt = f"{{hot_s}}... {{prompt_s}}" if (hot_s and prompt_s) else (hot_s or prompt_s or None)
             res = mlx_whisper.transcribe(

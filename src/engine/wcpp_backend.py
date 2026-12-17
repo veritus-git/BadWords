@@ -741,13 +741,12 @@ def _run_vulkan_ctypes_probe(timeout_s: float = 5.0) -> Tuple[bool, List[Tuple[i
     vkEnumeratePhysicalDevices + vkGetPhysicalDeviceProperties +
     vkGetPhysicalDeviceMemoryProperties) so broken ICD drivers cannot crash the main process.
     Returns (probe_ran_ok, [(device_type, device_name, vram_bytes), ...], detail_msg).
+    # INVARIANT: Uses hardware.resolve_isolated_python_executable() so standalone BadWords.exe
+    on clean Windows (without system Python) never fails or hits WindowsApps stubs.
     """
-    import sys
+    from engine.hardware import resolve_isolated_python_executable
 
-    py_exe = sys.executable or ""
-    exe_low = os.path.basename(py_exe).lower()
-    if not py_exe or exe_low.startswith(("resolve", "fuscript")) or not ("python" in exe_low or "py" in exe_low):
-        py_exe = shutil.which("python3") or shutil.which("python") or ""
+    py_exe = resolve_isolated_python_executable(prefer_console=True)
     if not py_exe:
         return False, [], "no python executable for Vulkan probe"
 

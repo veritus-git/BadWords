@@ -746,5 +746,21 @@
   "err_no_audio_track": "Die ausgewählte Datei enthält keine Audiospur.",
   "err_ffmpeg_missing_win": "FFmpeg konnte auf diesem Windows-PC nicht gestartet oder gefunden werden. Bitte starte den BadWords-Installer und wähle Reparieren, um bin/ffmpeg.exe wiederherzustellen.",
   "err_ffmpeg_missing_mac": "FFmpeg konnte auf diesem Mac nicht gestartet oder gefunden werden. Bitte starte den BadWords-Installer (Reparieren) oder installiere FFmpeg über Homebrew (brew install ffmpeg).",
-  "err_ffmpeg_missing_linux": "FFmpeg konnte auf diesem Linux-System nicht gestartet oder gefunden werden. Bitte installiere FFmpeg über deinen Paketmanager (z. B. sudo apt install ffmpeg / sudo pacman -S ffmpeg) oder starte den BadWords-Installer erneut."
+  "err_ffmpeg_missing_linux": "FFmpeg konnte auf diesem Linux-System nicht gestartet oder gefunden werden. Bitte installiere FFmpeg über deinen Paketmanager (z. B. sudo apt install ffmpeg / sudo pacman -S ffmpeg) oder starte den BadWords-Installer erneut.",
+  "status_gpu_fallback_cpu": "GPU nicht verfügbar - auf CPU-Modus umgeschaltet...",
+  "banner_ai_vcpp_warning": "Microsoft Visual C++ 2015-2022 Redistributable (x64) fehlt oder ist veraltet. Die Transkription läuft sicher im Ersatzmodus, aber die millisekundengenaue Wortausrichtung ist deaktiviert. Installiere oder aktualisiere VC++ 2015-2022 von Microsoft für volle Schnittgenauigkeit.",
+  "hw_status_cuda_active": "Aktive Engine: {gpu} (NVIDIA CUDA)",
+  "hw_status_vulkan_active": "Aktive Engine: {gpu} (Vulkan GPU)",
+  "hw_status_mlx_active": "Aktive Engine: {gpu} (Apple Silicon MLX)",
+  "hw_status_mlx_cpu_active": "Aktive Engine: CPU (Apple Silicon MLX CPU)",
+  "hw_status_manual_cpu": "Aktive Engine: CPU (manuell gewählt)",
+  "hw_status_nvidia_driver_old": "Aktive Engine: CPU - NVIDIA-Treiber {driver} ist älter als 525+",
+  "hw_status_nvidia_cuda_failed": "Aktive Engine: CPU - NVIDIA CUDA-Bibliotheken nicht verfügbar",
+  "hw_status_vulkan_igpu": "Aktive Engine: CPU - integrierte/ältere GPU ({gpu})",
+  "hw_status_vulkan_low_vram": "Aktive Engine: CPU - GPU ({gpu}) hat {vram} GB VRAM (< 6 GB benötigt)",
+  "hw_status_vulkan_runtime_missing": "Aktive Engine: CPU - Vulkan-Laufzeit für {gpu} fehlt",
+  "hw_status_intel_mac": "Aktive Engine: CPU (Intel Mac)",
+  "hw_status_rosetta": "Aktive Engine: CPU (macOS Rosetta 2-Modus)",
+  "hw_status_mlx_unavailable": "Aktive Engine: CPU - Apple Silicon MLX-Laufzeit nicht verfügbar",
+  "hw_status_no_gpu": "Aktive Engine: CPU - keine unterstützte dedizierte GPU erkannt"
 }

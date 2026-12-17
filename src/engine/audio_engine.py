@@ -1306,8 +1306,16 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             # --- ASR v2 BACKEND RESOLUTION & COMPUTE TYPE ---
             raw_device = settings.get('device', 'Auto')
             asr_backend, device_mode = self.resolve_transcription_backend(raw_device)
-            use_mlx = (asr_backend == "mlx")
+            use_mlx = asr_backend in ("mlx", "mlx_cpu")
             log_info(f"[ASRv2] Backend resolved: {asr_backend} (device_mode={device_mode}, raw_device={raw_device!r}).")
+            hw_dec = getattr(self, "_last_hardware_decision", None)
+            if isinstance(hw_dec, dict) and hw_dec.get("fallback_occurred") and device_mode == "CPU":
+                update_status(
+                    self.txt(
+                        "status_gpu_fallback_cpu",
+                        "GPU unavailable - switched to CPU mode...",
+                    )
+                )
 
             saved_prefs = self.os_doc.get_all_prefs()
             manual_model_flag = settings.get("model_manually_selected")

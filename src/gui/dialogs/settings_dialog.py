@@ -1556,6 +1556,7 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         lbl = QLabel(label_text, row_frame)
         lbl.setWordWrap(True)
         lbl.setStyleSheet(f"color: #e4e4e4; font-size: {config.FS_PX(10)}px; background: transparent; border: none;")
+        row_frame._title_lbl = lbl
         hl.addWidget(lbl, 1)
 
         container = QWidget(row_frame)
@@ -3503,8 +3504,158 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         "tiny": "80 MB",
     }
 
+    def _format_hw_status_from_decision(self, dec: dict) -> tuple:
+        """
+        Formats a concise, localized single-line active AI engine status from a
+        resolved hardware decision dict.
+        Returns (text, icon_name, icon_color, text_color).
+        """
+        if not isinstance(dec, dict):
+            return ("", "info", "#9aa0a6", "#9aa0a6")
+        rc = str(dec.get("reason_code") or "").strip().lower()
+        gpu = str(dec.get("gpu_name") or "").strip() or "GPU"
+        drv = str(dec.get("driver_version") or "").strip() or "?"
+        vram_val = float(dec.get("vram_gb") or 0.0)
+        vram_s = f"{vram_val:.1f}" if vram_val > 0 else "?"
+
+        if rc == "cuda_active":
+            txt = self.txt("hw_status_cuda_active", "Active engine: {gpu} (NVIDIA CUDA)").format(gpu=gpu)
+            return (txt, "check", "#4caf50", "#6fcf77")
+        if rc == "vulkan_active":
+            txt = self.txt("hw_status_vulkan_active", "Active engine: {gpu} (Vulkan GPU)").format(gpu=gpu)
+            return (txt, "check", "#4caf50", "#6fcf77")
+        if rc == "mlx_active":
+            txt = self.txt("hw_status_mlx_active", "Active engine: {gpu} (Apple Silicon MLX)").format(gpu=gpu)
+            return (txt, "check", "#4caf50", "#6fcf77")
+        if rc == "mlx_cpu_active":
+            txt = self.txt("hw_status_mlx_cpu_active", "Active engine: CPU (Apple Silicon MLX CPU)")
+            return (txt, "info", "#9aa0a6", "#b8bdc2")
+        if rc == "manual_cpu":
+            txt = self.txt("hw_status_manual_cpu", "Active engine: CPU (selected manually)")
+            return (txt, "info", "#9aa0a6", "#b8bdc2")
+        if rc == "nvidia_driver_too_old":
+            txt = self.txt(
+                "hw_status_nvidia_driver_old",
+                "Active engine: CPU - NVIDIA driver {driver} is below required 525+",
+            ).format(driver=drv)
+            return (txt, "warning", "#f5b041", "#e8c78a")
+        if rc == "nvidia_cuda_init_failed":
+            txt = self.txt(
+                "hw_status_nvidia_cuda_failed",
+                "Active engine: CPU - NVIDIA CUDA libraries unavailable",
+            )
+            return (txt, "warning", "#f5b041", "#e8c78a")
+        if rc == "vulkan_igpu_or_legacy":
+            txt = self.txt(
+                "hw_status_vulkan_igpu",
+                "Active engine: CPU - integrated/legacy GPU ({gpu})",
+            ).format(gpu=gpu)
+            return (txt, "info", "#f5b041", "#e8c78a")
+        if rc == "vulkan_low_vram":
+            txt = self.txt(
+                "hw_status_vulkan_low_vram",
+                "Active engine: CPU - GPU ({gpu}) has {vram} GB VRAM (< 6 GB required)",
+            ).format(gpu=gpu, vram=vram_s)
+            return (txt, "warning", "#f5b041", "#e8c78a")
+        if rc == "vulkan_runtime_missing":
+            txt = self.txt(
+                "hw_status_vulkan_runtime_missing",
+                "Active engine: CPU - Vulkan runtime missing for {gpu}",
+            ).format(gpu=gpu)
+            return (txt, "warning", "#f5b041", "#e8c78a")
+        if rc == "intel_mac_cpu":
+            txt = self.txt("hw_status_intel_mac", "Active engine: CPU (Intel Mac)")
+            return (txt, "info", "#9aa0a6", "#b8bdc2")
+        if rc == "rosetta_cpu":
+            txt = self.txt("hw_status_rosetta", "Active engine: CPU (macOS Rosetta 2 mode)")
+            return (txt, "warning", "#f5b041", "#e8c78a")
+        if rc == "mlx_unavailable":
+            txt = self.txt("hw_status_mlx_unavailable", "Active engine: CPU - Apple Silicon MLX runtime unavailable")
+            return (txt, "warning", "#f5b041", "#e8c78a")
+        txt = self.txt("hw_status_no_gpu", "Active engine: CPU - no supported discrete GPU detected")
+        return (txt, "info", "#9aa0a6", "#b8bdc2")
+
+    def _apply_compute_type_opacity(self, applicable: bool):
+        """Decision 4A: Dim and disable Compute Type when active backend does not use CTranslate2 (MLX/Vulkan)."""
+        val = 1.0 if applicable else 0.35
+        is_translucent = not applicable
+        row_w = getattr(self, "_row_ai_compute", None)
+        if row_w is not None:
+            ctrl_c = getattr(row_w, "_ctrl_container", row_w)
+            if ctrl_c.testAttribute(Qt.WA_TransparentForMouseEvents) != is_translucent:
+                ctrl_c.setAttribute(Qt.WA_TransparentForMouseEvents, is_translucent)
+            rev_btn = getattr(row_w, "_revert_btn", None)
+            if rev_btn is not None:
+                if rev_btn.isEnabled() == is_translucent:
+                    rev_btn.setEnabled(not is_translucent)
+                if hasattr(rev_btn, "set_opacity"):
+                    rev_btn.set_opacity(val)
+            info_btn = getattr(row_w, "_info_btn", None)
+            if info_btn is not None:
+                if hasattr(info_btn, "set_opacity"):
+                    info_btn.set_opacity(val)
+                elif hasattr(info_btn, "set_dimmed"):
+                    info_btn.set_dimmed(is_translucent)
+            lbl_w = getattr(row_w, "_title_lbl", None)
+            if lbl_w is not None:
+                lbl_w.setStyleSheet(
+                    f"font-size: {config.FS_PX(10)}px; color: {_blend_hex('#e4e4e4', SETTINGS_CARD_BG, val)}; background: transparent;"
+                )
+        dd_w = getattr(self, "dropdown_compute", None)
+        if dd_w is not None:
+            if dd_w.isEnabled() == is_translucent:
+                dd_w.setEnabled(not is_translucent)
+            if hasattr(dd_w, "set_opacity"):
+                dd_w.set_opacity(val)
+
+    def _update_hw_status_row(self, dec: dict = None):
+        """Updates the single-line active AI hardware status indicator and Compute Type applicability."""
+        wrap = getattr(self, "_hw_status_wrap", None)
+        lbl_icon = getattr(self, "_lbl_hw_status_icon", None)
+        lbl_text = getattr(self, "_lbl_hw_status_text", None)
+        if dec is None:
+            if wrap is not None:
+                wrap.setVisible(False)
+            return
+        if wrap is not None and lbl_icon is not None and lbl_text is not None:
+            txt, ico, ico_col, txt_col = self._format_hw_status_from_decision(dec)
+            if txt:
+                lbl_icon.setPixmap(get_vector_pixmap(ico, config.S(14), ico_col))
+                lbl_text.setText(txt)
+                lbl_text.setStyleSheet(
+                    f"color: {txt_col}; font-size: {config.FS_PX(8.8)}px; font-weight: 600; background: transparent; border: none;"
+                )
+                wrap.setVisible(True)
+            else:
+                wrap.setVisible(False)
+        self._apply_compute_type_opacity(bool(dec.get("compute_type_applicable", True)))
+
+    def _update_vcpp_warning_banner(self):
+        """Decision 3A: Show subtle VC++/ONNX warning banner on Windows only when VC++ < 14.40 or ONNX fallback active."""
+        wrap = getattr(self, "_vcpp_warning_wrap", None)
+        if wrap is None:
+            return
+        show_vcpp = False
+        try:
+            from engine.hardware import check_windows_vcpp_status
+            vcpp_st = check_windows_vcpp_status()
+            if not vcpp_st.get("ok", True):
+                show_vcpp = True
+        except Exception:
+            pass
+        if not show_vcpp:
+            try:
+                from engine import asr_v2
+                cached_ort = getattr(asr_v2, "_ORT_HEALTH_CACHE", None)
+                if isinstance(cached_ort, tuple) and cached_ort and cached_ort[0] is False:
+                    if getattr(asr_v2, "_ORT_VCPP_ISSUE_FLAG", False):
+                        show_vcpp = True
+            except Exception:
+                pass
+        wrap.setVisible(show_vcpp)
+
     def _update_cpu_warning_banner(self, device_text=None):
-        """Shows CPU-only warning banner when Device is CPU or Auto resolves to CPU."""
+        """Shows CPU-only warning banner, active hardware status row, and VC++ banner."""
         wrap = getattr(self, "_cpu_warning_wrap", None)
         raw = str(
             device_text
@@ -3515,37 +3666,85 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         if not isinstance(cache, dict):
             cache = {}
             self._cached_ai_backend_by_device = cache
+        dec_cache = getattr(self, "_cached_ai_decision_by_device", None)
+        if not isinstance(dec_cache, dict):
+            dec_cache = {}
+            self._cached_ai_decision_by_device = dec_cache
 
         show_warn = False
+        active_dec = None
         if raw == "cpu":
-            cache[raw] = "cpu_fw"
+            dev_key = "cpu"
+            if dev_key in dec_cache:
+                active_dec = dec_cache[dev_key]
+                bk = str(active_dec.get("backend") or "cpu_fw").lower()
+                cache[dev_key] = bk
+            else:
+                mlx_fn = getattr(self.engine, "mlx_available", None)
+                has_fw_fn = getattr(self.engine, "_has_faster_whisper", None)
+                is_mlx_only = False
+                try:
+                    is_mlx_only = bool(callable(mlx_fn) and mlx_fn() and (not callable(has_fw_fn) or not has_fw_fn()))
+                except Exception:
+                    is_mlx_only = False
+                if is_mlx_only:
+                    bk = "mlx_cpu"
+                    active_dec = {"backend": "mlx_cpu", "device_mode": "CPU", "reason_code": "mlx_cpu_active", "compute_type_applicable": False}
+                else:
+                    bk = "cpu_fw"
+                    active_dec = {"backend": "cpu_fw", "device_mode": "CPU", "reason_code": "manual_cpu", "compute_type_applicable": True}
+                cache[dev_key] = bk
+                dec_cache[dev_key] = active_dec
             show_warn = True
         else:
             dev_key = raw or "auto"
             if dev_key in cache:
                 bk = str(cache[dev_key] or "").lower()
-                show_warn = bk in ("cpu_fw", "wcpp_cpu")
+                active_dec = dec_cache.get(dev_key)
+                show_warn = bk in ("cpu_fw", "wcpp_cpu", "mlx_cpu")
             else:
+                cached_dec_fn = getattr(self.engine, "get_cached_hardware_decision", None)
+                cached_dec = cached_dec_fn(dev_key) if callable(cached_dec_fn) else None
                 cached_fn = getattr(self.engine, "get_cached_transcription_backend", None)
                 cached_res = cached_fn(dev_key) if callable(cached_fn) else None
-                if isinstance(cached_res, (tuple, list)) and len(cached_res) >= 2:
+                if isinstance(cached_dec, dict) and cached_dec.get("backend"):
+                    bk = str(cached_dec.get("backend") or "").lower()
+                    mode = str(cached_dec.get("device_mode") or "").upper()
+                    cache[dev_key] = bk
+                    dec_cache[dev_key] = dict(cached_dec)
+                    active_dec = dict(cached_dec)
+                    if mode == "CPU" or bk in ("cpu_fw", "wcpp_cpu", "mlx_cpu"):
+                        show_warn = True
+                elif isinstance(cached_res, (tuple, list)) and len(cached_res) >= 2:
                     bk, mode = str(cached_res[0] or "").lower(), str(cached_res[1] or "").upper()
                     if bk:
                         cache[dev_key] = bk
-                    if mode == "CPU" or bk in ("cpu_fw", "wcpp_cpu"):
+                    if mode == "CPU" or bk in ("cpu_fw", "wcpp_cpu", "mlx_cpu"):
                         show_warn = True
                 else:
                     resolve_fn = getattr(self.engine, "resolve_transcription_backend", None)
+                    resolve_dec_fn = getattr(self.engine, "resolve_hardware_decision", None)
                     is_real_audio_engine = type(self.engine).__name__ == "AudioEngine" and not hasattr(resolve_fn, "assert_called")
                     if callable(resolve_fn) and not is_real_audio_engine:
                         try:
-                            res = resolve_fn(dev_key)
-                            if isinstance(res, (tuple, list)) and len(res) >= 2:
-                                bk, mode = str(res[0] or "").lower(), str(res[1] or "").upper()
-                                if bk:
+                            if callable(resolve_dec_fn) and not hasattr(resolve_fn, "assert_called"):
+                                dec = resolve_dec_fn(dev_key)
+                                if isinstance(dec, dict) and dec.get("backend"):
+                                    bk = str(dec.get("backend") or "").lower()
+                                    mode = str(dec.get("device_mode") or "").upper()
                                     cache[dev_key] = bk
-                                if mode == "CPU" or bk in ("cpu_fw", "wcpp_cpu"):
-                                    show_warn = True
+                                    dec_cache[dev_key] = dict(dec)
+                                    active_dec = dict(dec)
+                                    if mode == "CPU" or bk in ("cpu_fw", "wcpp_cpu", "mlx_cpu"):
+                                        show_warn = True
+                            if active_dec is None:
+                                res = resolve_fn(dev_key)
+                                if isinstance(res, (tuple, list)) and len(res) >= 2:
+                                    bk, mode = str(res[0] or "").lower(), str(res[1] or "").upper()
+                                    if bk:
+                                        cache[dev_key] = bk
+                                    if mode == "CPU" or bk in ("cpu_fw", "wcpp_cpu", "mlx_cpu"):
+                                        show_warn = True
                         except Exception:
                             pass
                     elif callable(resolve_fn):
@@ -3553,6 +3752,8 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                         self._start_async_ai_backend_probe(dev_key)
         if wrap is not None:
             wrap.setVisible(show_warn)
+        self._update_hw_status_row(active_dec)
+        self._update_vcpp_warning_banner()
 
     def _start_async_ai_backend_probe(self, dev_key: str):
         """Resolves ASR backend off the GUI thread when cold-opening Settings -> AI Engine."""
@@ -3565,36 +3766,50 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         eng = self.engine
 
         class _AiProbeWorker(QThread):
-            done = Signal(str, str, str)
+            done = Signal(str, str, str, object)
 
             def run(self):
                 bk, mode = "cpu_fw", "CPU"
+                dec_obj = None
                 try:
                     prewarm_fn = getattr(eng, "prewarm_backend_cache", None)
                     res = prewarm_fn(key) if callable(prewarm_fn) else eng.resolve_transcription_backend(key)
                     if isinstance(res, (tuple, list)) and len(res) >= 2:
                         bk = str(res[0] or "cpu_fw").lower()
                         mode = str(res[1] or "CPU").upper()
+                    get_dec_fn = getattr(eng, "get_cached_hardware_decision", None)
+                    if callable(get_dec_fn):
+                        dec_obj = get_dec_fn(key)
                 except Exception:
                     pass
-                self.done.emit(key, bk, mode)
+                self.done.emit(key, bk, mode, dec_obj)
 
         w = _AiProbeWorker(self)
         self._ai_probe_thread = w
 
-        def _on_probe_done(k, bk, mode):
+        def _on_probe_done(k, bk, mode, dec_obj):
+            if not _is_valid_qobj(self):
+                return
             self._ai_probe_inflight_key = None
             cache = getattr(self, "_cached_ai_backend_by_device", None)
             if not isinstance(cache, dict):
                 cache = {}
                 self._cached_ai_backend_by_device = cache
             cache[k] = bk
+            dec_cache = getattr(self, "_cached_ai_decision_by_device", None)
+            if not isinstance(dec_cache, dict):
+                dec_cache = {}
+                self._cached_ai_decision_by_device = dec_cache
+            if isinstance(dec_obj, dict):
+                dec_cache[k] = dict(dec_obj)
             try:
                 cur_dev = (self.dropdown_device.text() if hasattr(self, "dropdown_device") else "Auto").strip().lower() or "auto"
                 if cur_dev == k:
                     wrap = getattr(self, "_cpu_warning_wrap", None)
                     if wrap is not None:
-                        wrap.setVisible(mode == "CPU" or bk in ("cpu_fw", "wcpp_cpu"))
+                        wrap.setVisible(mode == "CPU" or bk in ("cpu_fw", "wcpp_cpu", "mlx_cpu"))
+                    self._update_hw_status_row(dec_cache.get(k))
+                    self._update_vcpp_warning_banner()
                     self._update_model_status_label(device_text=cur_dev)
             except RuntimeError:
                 pass
@@ -3639,7 +3854,7 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                     bk = "mlx" if (callable(mlx_fn) and mlx_fn()) else "cpu_fw"
                 except Exception:
                     bk = "cpu_fw"
-        use_mlx = (bk == "mlx")
+        use_mlx = bk in ("mlx", "mlx_cpu")
 
         exists_local = False
         check_fn = getattr(self.engine, "check_model_exists", None)
@@ -3804,6 +4019,28 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             options_static=_device_items, keywords_en="device cpu gpu cuda vulkan mlx hardware",
         )
 
+        # Point 6 (Decision 2A): Single-line active AI hardware status (vector SVG, zero emojis)
+        self._hw_status_wrap = QWidget(card_hw)
+        scope_transparent(self._hw_status_wrap)
+        hw_st_l = QHBoxLayout(self._hw_status_wrap)
+        hw_st_l.setContentsMargins(config.S(16), 0, config.S(16), config.S(8))
+        hw_st_l.setSpacing(config.S(7))
+
+        self._lbl_hw_status_icon = QLabel(self._hw_status_wrap)
+        self._lbl_hw_status_icon.setFixedSize(config.S(14), config.S(14))
+        self._lbl_hw_status_icon.setAlignment(Qt.AlignCenter)
+        self._lbl_hw_status_icon.setStyleSheet("background: transparent; border: none;")
+        hw_st_l.addWidget(self._lbl_hw_status_icon, 0, Qt.AlignVCenter)
+
+        self._lbl_hw_status_text = QLabel("", self._hw_status_wrap)
+        self._lbl_hw_status_text.setWordWrap(True)
+        self._lbl_hw_status_text.setStyleSheet(
+            f"color: #b8bdc2; font-size: {config.FS_PX(8.8)}px; font-weight: 600; background: transparent; border: none;"
+        )
+        hw_st_l.addWidget(self._lbl_hw_status_text, 1)
+        self._hw_status_wrap.setVisible(False)
+        card_hw._lay.addWidget(self._hw_status_wrap)
+
         # S2B: Subtle CPU-only warning banner (vector SVG icon, zero emojis, ASCII '-' only).
         # Shown when Device is set to CPU or Auto resolves to CPU (no supported discrete GPU / Apple Silicon).
         self._cpu_warning_wrap = QWidget(card_hw)
@@ -3848,27 +4085,72 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         cpu_wrap_l.addWidget(self._cpu_warning_banner)
         card_hw._lay.addWidget(self._cpu_warning_wrap)
 
+        # Point 6 (Decision 3A): Subtle Windows VC++ / ONNX fallback warning banner (hidden when healthy)
+        self._vcpp_warning_wrap = QWidget(card_hw)
+        scope_transparent(self._vcpp_warning_wrap)
+        vcpp_wrap_l = QVBoxLayout(self._vcpp_warning_wrap)
+        vcpp_wrap_l.setContentsMargins(config.S(16), config.S(2), config.S(16), config.S(12))
+        vcpp_wrap_l.setSpacing(0)
+
+        self._vcpp_warning_banner = QFrame(self._vcpp_warning_wrap)
+        self._vcpp_warning_banner.setObjectName("VcppWarningBanner")
+        self._vcpp_warning_banner.setStyleSheet(
+            f"#VcppWarningBanner {{"
+            f"  background-color: rgba(245, 176, 65, 0.10);"
+            f"  border: 1px solid rgba(245, 176, 65, 0.32);"
+            f"  border-radius: {config.S(6)}px;"
+            f"}}"
+        )
+        vcpp_l = QHBoxLayout(self._vcpp_warning_banner)
+        vcpp_l.setContentsMargins(config.S(12), config.S(9), config.S(12), config.S(9))
+        vcpp_l.setSpacing(config.S(10))
+
+        self._lbl_vcpp_warning_icon = QLabel(self._vcpp_warning_banner)
+        self._lbl_vcpp_warning_icon.setPixmap(get_vector_pixmap("warning", config.S(16), "#f5b041"))
+        self._lbl_vcpp_warning_icon.setAlignment(Qt.AlignTop | Qt.AlignHCenter)
+        self._lbl_vcpp_warning_icon.setStyleSheet("background: transparent; border: none;")
+        self._lbl_vcpp_warning_icon.setFixedWidth(config.S(18))
+        vcpp_l.addWidget(self._lbl_vcpp_warning_icon, 0, Qt.AlignTop)
+
+        self._lbl_vcpp_warning_text = QLabel(
+            self.txt(
+                "banner_ai_vcpp_warning",
+                "Microsoft Visual C++ 2015-2022 Redistributable (x64) is missing or outdated. Transcription works safely in fallback mode, but millisecond word alignment is disabled. Install or update VC++ 2015-2022 from Microsoft to restore full cut accuracy.",
+            ),
+            self._vcpp_warning_banner,
+        )
+        self._lbl_vcpp_warning_text.setWordWrap(True)
+        self._lbl_vcpp_warning_text.setStyleSheet(
+            f"color: #e8c78a; font-size: {config.FS_PX(8.8)}px; background: transparent; border: none;"
+        )
+        vcpp_l.addWidget(self._lbl_vcpp_warning_text, 1)
+
+        vcpp_wrap_l.addWidget(self._vcpp_warning_banner)
+        self._vcpp_warning_wrap.setVisible(False)
+        card_hw._lay.addWidget(self._vcpp_warning_wrap)
+
         def _on_device_changed(val_str: str):
             self._update_cpu_warning_banner(val_str)
             self._update_model_status_label(device_text=val_str)
 
         self.dropdown_device.valueChanged.connect(_on_device_changed)
-        self._update_cpu_warning_banner(self.dropdown_device.text())
-        self._update_model_status_label(
-            model_key=saved_model_key,
-            device_text=self.dropdown_device.text(),
-        )
 
         _compute_items = ["Auto", "float16", "int8", "float32", "int8_float16", "int8_float32"]
         self.dropdown_compute = CustomDropdown(_compute_items, parent=card_hw)
         self.dropdown_compute.setFixedHeight(config.S(30))
         saved_compute = prefs.get('ai_compute_type', 'Auto')
         self.dropdown_compute.setText(saved_compute if saved_compute in _compute_items else 'Auto')
-        self._add_card_row(
+        self._row_ai_compute = self._add_card_row(
             card_hw, "lbl_compute_type", self.dropdown_compute, 'Auto', self.dropdown_compute.setValue,
             info_key="tt_ai_compute_type", is_advanced=True,
             section_key="sec_ai_hardware", tab_key="tab_ai_engine",
             options_static=_compute_items, keywords_en="compute type precision float16 int8 float32",
+        )
+
+        self._update_cpu_warning_banner(self.dropdown_device.text())
+        self._update_model_status_label(
+            model_key=saved_model_key,
+            device_text=self.dropdown_device.text(),
         )
 
         l_ai.addWidget(card_hw)

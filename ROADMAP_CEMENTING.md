@@ -20,7 +20,7 @@
 - [x] **Punkt 3** - Okno bez ramki, własny pasek tytułu, tryb „Zawsze na wierzchu” i płynność animacji między systemami *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 4)*
 - [x] **Punkt 4** - Spójność języków, brak emoji i tekstów na sztywno, wygląd paska postępu i skalowanie interfejsu *(✅ ZAKOŃCZONO 2026-11-25 → `docs/CEMENTED.md` Sekcja 10)*
 - [x] **Punkt 5** - Wyciąganie dźwięku z wideo/osi, wyszukiwanie FFmpeg i osobny tor wykrywania ciszy P10/P85 *(✅ ZAKOŃCZONO 2026-12-17 -> `docs/CEMENTED.md` Sekcja 13)*
-- [ ] **Punkt 6** - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Wykrywanie sprzętu AI (CUDA / Vulkan / Apple Silicon MLX / CPU) i bezpieczny powrót na procesor
+- [x] **Punkt 6** - Wykrywanie sprzętu AI (CUDA / Vulkan / Apple Silicon MLX / CPU) i bezpieczny powrót na procesor *(✅ ZAKOŃCZONO 2026-12-17 -> `docs/CEMENTED.md` Sekcja 14)*
 - [ ] **Punkt 7** - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Pobieranie modeli AI, silnik ASR v2 (`whisper.cpp`/CUDA/MLX + ONNX) i strumieniowanie słów na żywo
 - [ ] **Punkt 8** - `[WYMAGA ADAPTACJI]` Wykrywanie powtórek, słów-wypełniaczy, fragmentów niezrozumiałych i ochrona ręcznych oznaczeń/kłódek
 - [ ] **Punkt 9** - `[WYMAGA ADAPTACJI]` Wczytywanie scenariuszy (DOCX/PDF/TXT), porównanie ze scenariuszem i widok obok siebie (Side-by-Side) z ochroną edycji słów
@@ -46,7 +46,7 @@
 ## Przegląd etapów
 
 1. **Etap 1 (v4.1): Fundamenty, start aplikacji i spójność systemowa** - punkty 1-4 *(ukończono: 4/4 ✅)*
-2. **Etap 2 (v4.2): Dźwięk, transkrypcja AI i analiza tekstu** - punkty 5-9 *(ukończono: 1/5)*
+2. **Etap 2 (v4.2): Dźwięk, transkrypcja AI i analiza tekstu** - punkty 5-9 *(ukończono: 2/5)*
 3. **Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień** - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 0/9)*
 4. **Etap 4 (v4.4): DaVinci Resolve, montaż osi czasu, eksport i zapis projektów** - punkty 16-19 *(ukończono: 0/4)*
 5. **Etap 5 (v4.5): Instalator, aktualizacje, zgłaszanie błędów i sprzątanie** - punkty 20-22 *(ukończono: 0/3)*
@@ -271,14 +271,20 @@ Po mojej akceptacji i wdrożeniu: napisz testy blokujące regresję (tests/ + ru
 
 ---
 
-### 6. `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Wykrywanie sprzętu AI (CUDA / Vulkan / Apple Silicon MLX / CPU) i bezpieczny powrót na procesor
+### 6. ✅ [ZAKOŃCZONO 2026-12-17] Wykrywanie sprzętu AI (CUDA / Vulkan / Apple Silicon MLX / CPU) i bezpieczny powrót na procesor
 
-- **Status po 4.2.0:** `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` - Krytyczne wykrywanie (`driver >= 525`, czarna lista starych iGPU, sonda Vulkana, brak `psutil`, sonda ONNX, fallback `wcpp_vulkan -> wcpp_cpu` i dobór domyślnego modelu wg RAM/sprzętu) zostało naprawione w Sesjach `S1A`/`S1B`/`S6A`. Ten punkt służy pełnemu scaleniu rozproszonej detekcji sprzętu (`osdoc.py`, `wcpp_backend.py`, `transcription.py`, `self_heal.py`) w jeden czysty moduł bez sklejanych skryptów.
-- **Co obejmuje:** Jednolite sprawdzanie sprzętu przed startem ASR v2: NVIDIA CUDA (sterownik `>= 525` + biblioteki `cublas`/`cudnn`), AMD/Intel GPU Vulkan (`wcpp_vulkan` z wykluczeniem słabych iGPU), Apple Silicon (`mlx`), Intel Mac / procesor (`wcpp_cpu` / `cpu_fw`) oraz kondycja `onnxruntime` - bez nagłego zamykania programu.
-- **Dlaczego to ważne:** Na słabszych lub szkolnych komputerach, przy niekompletnych sterownikach NVIDIA, starych iGPU lub niekompatybilnym VC++ dla ONNX silnik AI potrafił wybuchnąć przy starcie. Jedno źródło prawdy eliminuje rozjazdy między aplikacją, `self_heal` i instalatorem.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Detekcja sprzętu nadal jest rozproszona po kilku modułach. Zebranie jej w jeden czysty komponent sprzętowy ułatwi dodanie przyszłych akceleratorów bez rozjazdów.
+> **Status:** ✅ **ZAKOŃCZONO I ZACEMENTOWANO (2026-12-17)**
+> **Co zostało naprawione dla użytkownika:**
+> - Scalono rozproszone wykrywanie sprzętu AI (`osdoc.py`, `wcpp_backend.py`, `transcription.py`, `asr_v2.py`, `self_heal.py`) w jeden wspólny, lekki moduł (`src/engine/hardware.py`) z pamięcią podręczną i jawnymi limitami czasu (`timeout=5s`), bez wywoływania `nvidia-smi` na macOS i bez dublowania sondy CUDA przy starcie analizy (sprawdzane są teraz jednocześnie `cuBLAS` i `cuDNN`, z potwierdzeniem braku regresji GitHub `#19`).
+> - Naprawiono krytyczny błąd sondy Vulkan i ONNX przy uruchamianiu przez natywną ikonę `BadWords.exe` / `BadWords` na czystym Windowsie bez zainstalowanego Pythona w systemie (sondy zawsze używają wbudowanego środowiska `venv` i odrzucają zaślepki Sklepu Microsoft `WindowsApps`), dzięki czemu karty AMD/Intel Vulkan oraz ochrona cichej mowy Silero VAD działają niezawodnie u każdego użytkownika.
+> - Naprawiono tryb `CPU` oraz awaryjny powrót na procesor na Macach Apple Silicon (M1-M5) przez bezpieczny tryb `mlx_cpu` korzystający z już pobranego modelu MLX (bez błędu braku `faster-whisper`), naprawiono spójność dla Rosetta 2 oraz wygaszono i pominięto niekompatybilne sprawdzanie `Typu obliczeń` na Apple Silicon i kartach Vulkan.
+> - Dodano w **Ustawienia -> Silnik AI** czytelny, jednowierszowy status aktywnego silnika z powodem użycia CPU (np. sterownik NVIDIA `< 525`, zintegrowana grafika, VRAM `< 6 GB`, Rosetta 2), dyskretny pasek ostrzeżenia o nieaktualnym/brakującym pakiecie Microsoft Visual C++ 2015-2022 na Windowsie (gdy ONNX działa w trybie zapasowym), komunikat na pasku statusu podczas awaryjnego przełączenia z GPU na CPU (wszystko w 11 językach, 764 klucze) oraz pełną ochronę wolnego RAM (`LowMemoryError`) także na ścieżce awaryjnego przełączenia przed startem CUDA.
+> - Naprawiono szybkie wykrywanie kart AMD/Intel Vulkan w samonaprawie na Windowsie (bez odrzucania karty, gdy sterownik nie zapisał `qwMemorySize` w rejestrze) oraz szybkie pomijanie starych sterowników NVIDIA `< 525` na starcie Linuksa.
+> **Gdzie opisano szczegóły i testy:** `docs/CEMENTED.md` (Sekcja 3 i Sekcja 14), `docs/DEV_STATE.md`, testy regresyjne i sondowanie na żywo w `tests/test_point6_hardware_detection_and_fallback.py`.
 
-**Prompt do wklejenia:**
+<details>
+<summary>Archiwalny prompt zrealizowanego punktu 6 (punkt zamknięty - nie uruchamiaj ponownie)</summary>
+
 ```text
 Przeanalizuj punkt 6 planu cementowania (przekalibrowany po ASR v2 i stabilizacji S1A/S1B/S6A): Ujednolicone wykrywanie i weryfikacja sprzętu dla ASR v2 (NVIDIA CUDA, Vulkan GPU, Apple Silicon MLX, Intel Mac, CPU, ONNX) oraz bezpieczne przełączanie awaryjne na procesor.
 
@@ -298,6 +304,8 @@ ZASADY PRACY:
 
 Po mojej akceptacji i wdrożeniu: rozbuduj testy w tests/ (uruchom run_tests.py), przetestuj na żywo prawdziwe sondowanie sprzętu i bezpieczny powrót awaryjny na procesor, a jeśli zmienisz okienka/komunikaty ostrzeżeń - wygeneruj i obejrzyj zrzuty ekranu, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 6 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 ```
+
+</details>
 
 ---
 

@@ -746,5 +746,21 @@
   "err_no_audio_track": "所选文件不包含音轨。",
   "err_ffmpeg_missing_win": "无法在此 Windows 电脑上启动或找到 FFmpeg。请重新运行 BadWords 安装程序并选择修复以恢复 bin/ffmpeg.exe。",
   "err_ffmpeg_missing_mac": "无法在此 Mac 上启动或找到 FFmpeg。请重新运行 BadWords 安装程序（修复）或通过 Homebrew 安装 FFmpeg (brew install ffmpeg)。",
-  "err_ffmpeg_missing_linux": "无法在此 Linux 系统上启动或找到 FFmpeg。请使用包管理器安装 FFmpeg（例如: sudo apt install ffmpeg / sudo pacman -S ffmpeg）或重新运行 BadWords 安装程序。"
+  "err_ffmpeg_missing_linux": "无法在此 Linux 系统上启动或找到 FFmpeg。请使用包管理器安装 FFmpeg（例如: sudo apt install ffmpeg / sudo pacman -S ffmpeg）或重新运行 BadWords 安装程序。",
+  "status_gpu_fallback_cpu": "GPU 不可用 - 已切换至 CPU 模式...",
+  "banner_ai_vcpp_warning": "缺少或过时的 Microsoft Visual C++ 2015-2022 Redistributable (x64)。转写仍可在备用模式下安全运行，但毫秒级词对齐已禁用。请安装或更新 Microsoft VC++ 2015-2022 以恢复完整剪辑精度。",
+  "hw_status_cuda_active": "当前引擎：{gpu} (NVIDIA CUDA)",
+  "hw_status_vulkan_active": "当前引擎：{gpu} (Vulkan GPU)",
+  "hw_status_mlx_active": "当前引擎：{gpu} (Apple Silicon MLX)",
+  "hw_status_mlx_cpu_active": "当前引擎：CPU (Apple Silicon MLX CPU)",
+  "hw_status_manual_cpu": "当前引擎：CPU (手动选择)",
+  "hw_status_nvidia_driver_old": "当前引擎：CPU - NVIDIA 驱动 {driver} 低于所需的 525+",
+  "hw_status_nvidia_cuda_failed": "当前引擎：CPU - NVIDIA CUDA 运行库不可用",
+  "hw_status_vulkan_igpu": "当前引擎：CPU - 检测到核显/旧款显卡 ({gpu})",
+  "hw_status_vulkan_low_vram": "当前引擎：CPU - 显卡 ({gpu}) 显存仅 {vram} GB (需要 >= 6 GB)",
+  "hw_status_vulkan_runtime_missing": "当前引擎：CPU - 缺少适用于 {gpu} 的 Vulkan 运行组件",
+  "hw_status_intel_mac": "当前引擎：CPU (Intel Mac)",
+  "hw_status_rosetta": "当前引擎：CPU (macOS Rosetta 2 模式)",
+  "hw_status_mlx_unavailable": "当前引擎：CPU - Apple Silicon MLX 组件不可用",
+  "hw_status_no_gpu": "当前引擎：CPU - 未检测到受支持的独立 GPU"
 }

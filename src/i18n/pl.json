@@ -746,5 +746,21 @@
   "err_no_audio_track": "Wybrany plik nie zawiera ścieżki dźwiękowej.",
   "err_ffmpeg_missing_win": "Nie udało się uruchomić lub znaleźć narzędzia FFmpeg na tym komputerze z Windows. Uruchom ponownie instalator BadWords i wybierz opcję Napraw, aby odtworzyć plik bin/ffmpeg.exe.",
   "err_ffmpeg_missing_mac": "Nie udało się uruchomić lub znaleźć narzędzia FFmpeg na tym Macu. Uruchom ponownie instalator BadWords (Napraw) albo zainstaluj FFmpeg przez Homebrew (brew install ffmpeg).",
-  "err_ffmpeg_missing_linux": "Nie udało się uruchomić lub znaleźć narzędzia FFmpeg w tym systemie Linux. Zainstaluj FFmpeg przez menedżer pakietów (np. sudo apt install ffmpeg / sudo pacman -S ffmpeg) lub uruchom ponownie instalator BadWords."
+  "err_ffmpeg_missing_linux": "Nie udało się uruchomić lub znaleźć narzędzia FFmpeg w tym systemie Linux. Zainstaluj FFmpeg przez menedżer pakietów (np. sudo apt install ffmpeg / sudo pacman -S ffmpeg) lub uruchom ponownie instalator BadWords.",
+  "status_gpu_fallback_cpu": "Karta graficzna niedostępna - przełączono na procesor (CPU)...",
+  "banner_ai_vcpp_warning": "Pakiet Microsoft Visual C++ 2015-2022 Redistributable (x64) jest nieaktualny lub brakuje go w systemie. Transkrypcja działa bezpiecznie w trybie zapasowym, ale precyzyjne wyrównywanie słów co do milisekundy jest wyłączone. Zainstaluj lub zaktualizuj pakiet VC++ 2015-2022 od Microsoftu, aby przywrócić pełną dokładność cięć.",
+  "hw_status_cuda_active": "Aktywny silnik: {gpu} (NVIDIA CUDA)",
+  "hw_status_vulkan_active": "Aktywny silnik: {gpu} (Vulkan GPU)",
+  "hw_status_mlx_active": "Aktywny silnik: {gpu} (Apple Silicon MLX)",
+  "hw_status_mlx_cpu_active": "Aktywny silnik: CPU (Apple Silicon MLX CPU)",
+  "hw_status_manual_cpu": "Aktywny silnik: CPU (wybrano ręcznie)",
+  "hw_status_nvidia_driver_old": "Aktywny silnik: CPU - sterownik NVIDIA {driver} jest poniżej wymaganego 525+",
+  "hw_status_nvidia_cuda_failed": "Aktywny silnik: CPU - brak sprawnych bibliotek NVIDIA CUDA",
+  "hw_status_vulkan_igpu": "Aktywny silnik: CPU - wykryto grafikę zintegrowaną/starszą ({gpu})",
+  "hw_status_vulkan_low_vram": "Aktywny silnik: CPU - karta ({gpu}) ma {vram} GB VRAM (wymagane min. 6 GB)",
+  "hw_status_vulkan_runtime_missing": "Aktywny silnik: CPU - brak pakietu Vulkan dla karty {gpu}",
+  "hw_status_intel_mac": "Aktywny silnik: CPU (Intel Mac)",
+  "hw_status_rosetta": "Aktywny silnik: CPU (tryb macOS Rosetta 2)",
+  "hw_status_mlx_unavailable": "Aktywny silnik: CPU - pakiet Apple Silicon MLX jest niedostępny",
+  "hw_status_no_gpu": "Aktywny silnik: CPU - nie wykryto wspieranej dedykowanej karty GPU"
 }

@@ -746,5 +746,21 @@
   "err_no_audio_track": "Il file selezionato non contiene una traccia audio.",
   "err_ffmpeg_missing_win": "Impossibile avviare o trovare FFmpeg su questo PC Windows. Esegui l'installer di BadWords e scegli Ripara per ripristinare bin/ffmpeg.exe.",
   "err_ffmpeg_missing_mac": "Impossibile avviare o trovare FFmpeg su questo Mac. Esegui l'installer di BadWords (Ripara) o installa FFmpeg con Homebrew (brew install ffmpeg).",
-  "err_ffmpeg_missing_linux": "Impossibile avviare o trovare FFmpeg su questo sistema Linux. Installa FFmpeg tramite il gestore pacchetti (es. sudo apt install ffmpeg / sudo pacman -S ffmpeg) o riesegui l'installer di BadWords."
+  "err_ffmpeg_missing_linux": "Impossibile avviare o trovare FFmpeg su questo sistema Linux. Installa FFmpeg tramite il gestore pacchetti (es. sudo apt install ffmpeg / sudo pacman -S ffmpeg) o riesegui l'installer di BadWords.",
+  "status_gpu_fallback_cpu": "GPU non disponibile - passaggio alla modalità CPU...",
+  "banner_ai_vcpp_warning": "Microsoft Visual C++ 2015-2022 Redistributable (x64) è mancante o obsoleto. La trascrizione funziona in sicurezza in modalità di riserva, ma l'allineamento preciso delle parole è disattivato. Installa o aggiorna VC++ 2015-2022 da Microsoft per ripristinare la piena precisione dei tagli.",
+  "hw_status_cuda_active": "Motore attivo: {gpu} (NVIDIA CUDA)",
+  "hw_status_vulkan_active": "Motore attivo: {gpu} (Vulkan GPU)",
+  "hw_status_mlx_active": "Motore attivo: {gpu} (Apple Silicon MLX)",
+  "hw_status_mlx_cpu_active": "Motore attivo: CPU (Apple Silicon MLX CPU)",
+  "hw_status_manual_cpu": "Motore attivo: CPU (selezionato manualmente)",
+  "hw_status_nvidia_driver_old": "Motore attivo: CPU - il driver NVIDIA {driver} è inferiore al 525+",
+  "hw_status_nvidia_cuda_failed": "Motore attivo: CPU - librerie NVIDIA CUDA non disponibili",
+  "hw_status_vulkan_igpu": "Motore attivo: CPU - GPU integrata/datata ({gpu})",
+  "hw_status_vulkan_low_vram": "Motore attivo: CPU - la GPU ({gpu}) ha {vram} GB VRAM (< 6 GB richiesti)",
+  "hw_status_vulkan_runtime_missing": "Motore attivo: CPU - runtime Vulkan mancante per {gpu}",
+  "hw_status_intel_mac": "Motore attivo: CPU (Intel Mac)",
+  "hw_status_rosetta": "Motore attivo: CPU (modalità macOS Rosetta 2)",
+  "hw_status_mlx_unavailable": "Motore attivo: CPU - runtime Apple Silicon MLX non disponibile",
+  "hw_status_no_gpu": "Motore attivo: CPU - nessuna GPU dedicata supportata rilevata"
 }

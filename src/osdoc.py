@@ -899,12 +899,20 @@ class OSDoctor:
         log_info("="*30)
 
     def log_hardware_info(self):
-        """Logs NVIDIA GPU and CPU topology diagnostics off the splash critical path."""
+        """Logs NVIDIA GPU, CPU topology, and Windows VC++ diagnostics off the splash critical path."""
         nv_ok = bool(self.has_nvidia_support())
         self._startup_nvidia_ok = nv_ok
         if self.is_win and nv_ok:
             self.setup_cuda_dll_paths()
         log_info(f"NVIDIA Support Detected: {nv_ok}")
+        if self.is_win:
+            try:
+                from engine.hardware import check_windows_vcpp_status
+                vcpp_st = check_windows_vcpp_status()
+                if not vcpp_st.get("ok", True):
+                    log_warn(f"[VC++] Outdated or missing Microsoft Visual C++ runtime: {vcpp_st.get('reason', '')}")
+            except Exception:
+                pass
         try:
             topo = self.get_cpu_topology()
             if topo.get("is_apple_silicon"):
@@ -2370,68 +2378,30 @@ class OSDoctor:
         """
         Checks if physical NVIDIA hardware is present AND libraries/driver are sufficient.
         CUDA 12 runtime requires NVIDIA driver >= 525 (Windows: >= 528.33, Linux: >= 525.60.13).
-        Used by GUI and Engine to determine if 'GPU' mode is safe.
+        Delegates to unified engine.hardware.probe_nvidia_driver_info() (cached + explicit timeout).
+        # INVARIANT: Always returns False immediately on macOS (zero nvidia-smi spawns).
         """
-        # 1. Hardware verification (cross-platform with hidden console on Win)
-        has_hardware = False
-        nvsmi = "nvidia-smi"
-        if self.is_win and not shutil.which("nvidia-smi"):
-            for cand in [
-                os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "nvidia-smi.exe"),
-                r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe",
-            ]:
-                if os.path.isfile(cand):
-                    nvsmi = cand
-                    break
-        try:
-            res = subprocess.run(
-                [nvsmi, '--query-gpu=driver_version', '--format=csv,noheader'], 
-                stdout=subprocess.PIPE, 
-                stderr=subprocess.PIPE, 
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                check=True,
-                **self.get_subprocess_kwargs()
-            )
-            out = res.stdout.strip()
-            if out:
-                first_line = out.split('\n')[0].strip()
-                m = re.search(r'(\d+)(?:\.\d+)?', first_line)
-                if m:
-                    driver_major = int(m.group(1))
-                    if driver_major < 525:
-                        log_warn(f"[CUDA] NVIDIA GPU detected, but driver version ({first_line}) is below 525 (CUDA 12 minimum required). Kepler/legacy GPUs not supported by CUDA 12. Disabling GPU mode.")
-                        return False
-            has_hardware = True
-        except Exception:
-            try:
-                res = subprocess.run(
-                    [nvsmi], 
-                    stdout=subprocess.PIPE, 
-                    stderr=subprocess.DEVNULL, 
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    check=True,
-                    **self.get_subprocess_kwargs()
-                )
-                m = re.search(r'Driver Version:\s*(\d+)', res.stdout)
-                if m:
-                    driver_major = int(m.group(1))
-                    if driver_major < 525:
-                        log_warn(f"[CUDA] NVIDIA GPU detected via nvidia-smi, but driver version ({m.group(0)}) is below 525. Disabling GPU mode.")
-                        return False
-                has_hardware = True
-            except Exception:
-                has_hardware = False
+        if self.is_mac:
+            return False
 
-        if not has_hardware:
+        from engine.hardware import MIN_NVIDIA_DRIVER_MAJOR, probe_nvidia_driver_info
+
+        info = probe_nvidia_driver_info(timeout_s=5.0, is_mac=False)
+        if not info.get("present"):
+            return False
+        if not info.get("cuda_12_ok"):
+            drv_s = info.get("driver_str") or str(info.get("driver_major") or "unknown")
+            if not getattr(self, "_logged_old_nvidia_driver", False):
+                self._logged_old_nvidia_driver = True
+                log_warn(
+                    f"[CUDA] NVIDIA GPU detected, but driver version ({drv_s}) is below "
+                    f"{MIN_NVIDIA_DRIVER_MAJOR} (CUDA 12 minimum required). Kepler/legacy GPUs not supported by CUDA 12. Disabling GPU mode."
+                )
             return False
 
         if self.is_win:
             return True  # On Windows, rely on system drivers if GPU is present and driver >= 525
-            
+
         # 2. Library verification (Linux)
         libs_path = os.path.join(self.install_dir, "libs")
         cublas_path = os.path.join(libs_path, "nvidia", "cublas")
@@ -2449,41 +2419,18 @@ class OSDoctor:
 
     def setup_cuda_dll_paths(self) -> list:
         """
-        Discovers all NVIDIA CUDA / cuBLAS / cuDNN / NVRTC DLL directories,
+        Discovers all NVIDIA CUDA / cuBLAS / cuDNN / NVRTC DLL directories via engine.hardware,
         registers them with os.add_dll_directory, and prepends them to os.environ["PATH"]
         to guarantee CTranslate2 succeeds on Windows without crashing SEH.
         Returns the list of discovered DLL directories.
         """
         if not self.is_win or not self.has_nvidia_support():
             return []
-        
-        discovered_bins = []
-        candidates = [
-            os.path.join(self.install_dir, "venv", "Lib", "site-packages"),
-            os.path.join(self.install_dir, "libs"),
-            os.path.join(sys.prefix, "Lib", "site-packages"),
-            os.path.join(sys.prefix, "lib", "site-packages"),
-        ]
-        for p in sys.path:
-            if "site-packages" in p and os.path.isdir(p) and p not in candidates:
-                candidates.append(p)
-                
-        for sp in candidates:
-            if not sp or not os.path.isdir(sp):
-                continue
-            nv_base = os.path.join(sp, "nvidia")
-            if os.path.isdir(nv_base):
-                for sub in ["cublas", "cudnn", "cuda_nvrtc", "cuda_runtime"]:
-                    bin_dir = os.path.join(nv_base, sub, "bin")
-                    if os.path.isdir(bin_dir) and bin_dir not in discovered_bins:
-                        discovered_bins.append(os.path.abspath(bin_dir))
-            torch_lib = os.path.join(sp, "torch", "lib")
-            if os.path.isdir(torch_lib) and torch_lib not in discovered_bins:
-                discovered_bins.append(os.path.abspath(torch_lib))
-            cand_bin = os.path.join(sp, "bin")
-            if os.path.isdir(cand_bin) and cand_bin not in discovered_bins:
-                discovered_bins.append(os.path.abspath(cand_bin))
-                        
+
+        from engine.hardware import discover_cuda_dll_dirs
+
+        discovered_bins = discover_cuda_dll_dirs(install_dir=self.install_dir, is_win=True)
+
         if discovered_bins:
             # 1. Prepend and deduplicate os.environ["PATH"] entries preserving order (HF-22)
             current_path = os.environ.get("PATH", "")
@@ -2497,7 +2444,7 @@ class OSDoctor:
                     seen_norm.add(norm_key)
                     deduped_parts.append(part)
             os.environ["PATH"] = os.pathsep.join(deduped_parts)
-            
+
             # 2. Add with os.add_dll_directory
             if hasattr(os, "add_dll_directory"):
                 for bd in discovered_bins:
@@ -2505,7 +2452,9 @@ class OSDoctor:
                         os.add_dll_directory(bd)
                     except Exception:
                         pass
-            log_info(f"[CUDA] Successfully registered {len(discovered_bins)} NVIDIA DLL directories.")
+            if not getattr(self, "_logged_cuda_dll_dirs", False):
+                self._logged_cuda_dll_dirs = True
+                log_info(f"[CUDA] Successfully registered {len(discovered_bins)} NVIDIA DLL directories.")
         return discovered_bins
 
     def is_process_running(self, proc_names: list) -> bool:
@@ -2689,175 +2638,49 @@ class OSDoctor:
     @staticmethod
     def _detect_physical_cores_win32() -> int:
         """Detects physical CPU cores on Windows via GetLogicalProcessorInformationEx (no psutil)."""
-        try:
-            import ctypes
-            from ctypes import wintypes
-
-            k32 = ctypes.windll.kernel32
-            k32.GetLogicalProcessorInformationEx.argtypes = [
-                ctypes.c_int,
-                ctypes.c_void_p,
-                ctypes.POINTER(wintypes.DWORD),
-            ]
-            k32.GetLogicalProcessorInformationEx.restype = wintypes.BOOL
-
-            RelationProcessorCore = 0
-            buf_len = wintypes.DWORD(0)
-            k32.GetLogicalProcessorInformationEx(RelationProcessorCore, None, ctypes.byref(buf_len))
-            if buf_len.value < 8:
-                return 0
-            buf = (ctypes.c_ubyte * buf_len.value)()
-            if not k32.GetLogicalProcessorInformationEx(RelationProcessorCore, buf, ctypes.byref(buf_len)):
-                return 0
-
-            cores = 0
-            offset = 0
-            total = int(buf_len.value)
-            while offset + 8 <= total:
-                rel = ctypes.c_uint32.from_buffer(buf, offset).value
-                size = ctypes.c_uint32.from_buffer(buf, offset + 4).value
-                if size < 8 or offset + size > total:
-                    break
-                if rel == RelationProcessorCore:
-                    cores += 1
-                offset += size
-            return cores
-        except Exception:
-            return 0
+        from engine.hardware import detect_physical_cores_win32
+        return detect_physical_cores_win32()
 
     @staticmethod
     def _detect_physical_cores_linux(sys_cpu_dir: str = "/sys/devices/system/cpu") -> int:
         """Detects physical CPU cores on Linux via /sys/devices/system/cpu/cpu*/topology/core_id."""
-        try:
-            if not os.path.isdir(sys_cpu_dir):
-                return 0
-            unique_cores = set()
-            for entry in os.listdir(sys_cpu_dir):
-                if not re.match(r"^cpu\d+$", entry):
-                    continue
-                cpu_path = os.path.join(sys_cpu_dir, entry)
-                online_path = os.path.join(cpu_path, "online")
-                if os.path.isfile(online_path):
-                    try:
-                        with open(online_path, "r", encoding="utf-8", errors="ignore") as f:
-                            if f.read().strip() == "0":
-                                continue
-                    except Exception:
-                        pass
-                core_id_path = os.path.join(cpu_path, "topology", "core_id")
-                if not os.path.isfile(core_id_path):
-                    continue
-                try:
-                    with open(core_id_path, "r", encoding="utf-8", errors="ignore") as f:
-                        core_id = int(f.read().strip())
-                except Exception:
-                    continue
-                pkg_id = 0
-                pkg_path = os.path.join(cpu_path, "topology", "physical_package_id")
-                if os.path.isfile(pkg_path):
-                    try:
-                        with open(pkg_path, "r", encoding="utf-8", errors="ignore") as f:
-                            pkg_id = int(f.read().strip())
-                    except Exception:
-                        pkg_id = 0
-                unique_cores.add((pkg_id, core_id))
-            return len(unique_cores)
-        except Exception:
-            return 0
+        from engine.hardware import detect_physical_cores_linux
+        return detect_physical_cores_linux(sys_cpu_dir)
 
     def get_cpu_topology(self) -> dict:
         """
-        Detects CPU topology, specifically handling Apple Silicon asymmetric cores
-        (Performance P-cores vs Efficiency E-cores across M1, M2, M3, M4, M5, Pro/Max/Ultra),
-        legacy Intel Macs (x86_64), Linux, and Windows without requiring psutil.
+        Detects CPU topology via engine.hardware, handling Apple Silicon P/E-cores,
+        legacy Intel Macs, Linux, and Windows without requiring psutil.
+        Cached per OSDoctor instance when OS probes are not monkeypatched in tests.
         """
         import multiprocessing
-        logical = multiprocessing.cpu_count() or 1
-        try:
-            chip_name = platform.processor() or platform.machine()
-        except Exception:
-            chip_name = platform.machine()
-        topo = {
-            "logical_cores": logical,
-            "physical_cores": logical,
-            "p_cores": logical,
-            "e_cores": 0,
-            "is_apple_silicon": False,
-            "is_rosetta": False,
-            "chip_name": chip_name,
-        }
+        from engine.hardware import get_cpu_topology as _hw_get_cpu_topology
 
-        if self.is_mac:
-            import subprocess
-            def _sysctl_int(param):
-                try:
-                    out = subprocess.check_output(["sysctl", "-n", param], stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace").strip()
-                    return int(out) if out.isdigit() else 0
-                except Exception:
-                    return 0
+        win32_fn = self._detect_physical_cores_win32
+        linux_fn = self._detect_physical_cores_linux
+        is_mocked = (
+            getattr(win32_fn, "__module__", "") not in ("osdoc", "engine.hardware")
+            or getattr(linux_fn, "__module__", "") not in ("osdoc", "engine.hardware")
+            or getattr(multiprocessing.cpu_count, "__module__", "") != "multiprocessing.context"
+            and getattr(multiprocessing.cpu_count, "__module__", "") != "multiprocessing"
+            or getattr(subprocess.check_output, "__module__", "") != "subprocess"
+        )
+        os_key = (bool(self.is_mac), bool(self.is_win), bool(self.is_linux))
+        cached = getattr(self, "_cached_cpu_topology", None)
+        cached_key = getattr(self, "_cached_cpu_topology_key", None)
+        if not is_mocked and cached is not None and cached_key == os_key:
+            return dict(cached)
 
-            # Rosetta 2 check
-            topo["is_rosetta"] = (_sysctl_int("sysctl.proc_translated") == 1)
-
-            # Query Apple Silicon Performance vs Efficiency cores
-            # hw.perflevel0 = High Performance cores (P-cores)
-            # hw.perflevel1 = Power Efficiency cores (E-cores)
-            p_cores = _sysctl_int("hw.perflevel0.physicalcpu")
-            if p_cores == 0:
-                p_cores = _sysctl_int("hw.perflevel0.logicalcpu")
-            e_cores = _sysctl_int("hw.perflevel1.physicalcpu")
-            if e_cores == 0:
-                e_cores = _sysctl_int("hw.perflevel1.logicalcpu")
-
-            phys = _sysctl_int("hw.physicalcpu")
-
-            # Brand string (e.g. "Apple M4", "Apple M3 Pro", "Intel(R) Core(TM) i9...")
-            try:
-                brand = subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace").strip()
-                if brand:
-                    topo["chip_name"] = brand
-            except Exception:
-                pass
-
-            if p_cores > 0:
-                topo["is_apple_silicon"] = True
-                topo["p_cores"] = p_cores
-                topo["e_cores"] = e_cores
-                topo["physical_cores"] = phys if phys > 0 else (p_cores + e_cores)
-            elif platform.machine() == "arm64" or topo["is_rosetta"]:
-                topo["is_apple_silicon"] = True
-                topo["physical_cores"] = phys if phys > 0 else logical
-                # Fallback: base Apple Silicon chips typically feature 3-4 P-cores
-                topo["p_cores"] = max(2, min(4, logical // 2))
-                topo["e_cores"] = max(0, logical - topo["p_cores"])
-            else:
-                # Intel Mac (x86_64): fall back to logical without blind // 2 on small non-HT CPUs
-                topo["is_apple_silicon"] = False
-                topo["physical_cores"] = phys if phys > 0 else logical
-                topo["p_cores"] = topo["physical_cores"]
-                topo["e_cores"] = 0
-        else:
-            # Windows / Linux: native OS physical-core detection first (zero psutil required)
-            phys = 0
-            if self.is_win:
-                phys = self._detect_physical_cores_win32()
-            elif self.is_linux:
-                phys = self._detect_physical_cores_linux()
-
-            if not phys or phys <= 0:
-                try:
-                    import psutil
-                    ps_phys = psutil.cpu_count(logical=False)
-                    if ps_phys and ps_phys > 0:
-                        phys = int(ps_phys)
-                except Exception:
-                    phys = 0
-
-            # Fallback to logical cores without blindly halving (protects 4c/4t CPUs like i5-6500)
-            resolved_phys = phys if (phys and phys > 0) else logical
-            topo["physical_cores"] = max(1, min(logical, int(resolved_phys)))
-            topo["p_cores"] = topo["physical_cores"]
-
+        topo = _hw_get_cpu_topology(
+            is_mac=self.is_mac,
+            is_win=self.is_win,
+            is_linux=self.is_linux,
+            win32_fn=win32_fn,
+            linux_fn=linux_fn,
+        )
+        if not is_mocked:
+            self._cached_cpu_topology = dict(topo)
+            self._cached_cpu_topology_key = os_key
         return topo
 
     def get_optimal_whisper_threading(
@@ -2873,7 +2696,7 @@ class OSDoctor:
         topo = self.get_cpu_topology()
         dev_low = str(device or "cpu").lower()
         bk_low = str(backend or "").strip().lower()
-        is_cpu_fw = (bk_low == "cpu_fw")
+        is_cpu_fw = bk_low in ("cpu_fw", "mlx_cpu")
         is_single_wcpp = (bool(single_worker) or ("wcpp" in dev_low) or bk_low in ("wcpp_cpu", "wcpp_vulkan")) and not is_cpu_fw
 
         # 1. GPU (CUDA on Linux / Windows)

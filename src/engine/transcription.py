@@ -49,11 +49,11 @@ class LowMemoryError(ModelDownloadError):
 
 def get_min_free_ram_gb_for_model(model_name: str, backend: str) -> float:
     """
-    S2B (Doprecyzowanie 4a): Returns minimum free host RAM (in GB) required before
+    S2B + Point 6 (Decision 5A): Returns minimum free host RAM (in GB) required before
     loading `model_name` on `backend`, preventing swap freezes on 8 GB systems:
       - Full large-v3 / large:
           * GPU backends (`cuda_fw`, `wcpp_vulkan`, `mlx`): 1.2 GB host RAM
-          * `cpu_fw` (faster-whisper CPU int8 + ONNX aligner): 2.2 GB
+          * `cpu_fw` / `mlx_cpu` (CPU int8 / MLX CPU + ONNX aligner): 2.2 GB
           * `wcpp_cpu` (whisper.cpp CPU FP16 3.1 GB + ONNX aligner): 3.5 GB
       - large-v3-turbo: 1.2 GB GPU / 1.5 GB CPU
       - Smaller models (medium/small/base/tiny): 0.0 (no hard pre-block)
@@ -123,160 +123,67 @@ def cluster_sound_islands(raw, max_dur=22.0, min_dur=8.0, min_gap=0.5):
 
 
 class TranscriptionMixin:
-    def _get_system_ram_gb(self):
-        try:
-            import psutil
-            return psutil.virtual_memory().total / (1024**3)
-        except ImportError:
-            pass
-        
-        try:
-            import platform, subprocess
-            if platform.system() == "Darwin":
-                res = subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, encoding="utf-8", errors="replace")
-                return int(res.stdout.strip()) / (1024**3)
-            elif platform.system() == "Windows":
-                # Prefer in-process Win32 API to avoid any console window flash
+    def _tx_txt(self, key: str, fallback: str = "", **kwargs) -> str:
+        txt_fn = getattr(self, "txt", None)
+        if callable(txt_fn):
+            try:
+                return str(txt_fn(key, **kwargs))
+            except TypeError:
                 try:
-                    import ctypes
-                    class MEMORYSTATUSEX(ctypes.Structure):
-                        _fields_ = [
-                            ("dwLength", ctypes.c_ulong),
-                            ("dwMemoryLoad", ctypes.c_ulong),
-                            ("ullTotalPhys", ctypes.c_ulonglong),
-                            ("ullAvailPhys", ctypes.c_ulonglong),
-                            ("ullTotalPageFile", ctypes.c_ulonglong),
-                            ("ullAvailPageFile", ctypes.c_ulonglong),
-                            ("ullTotalVirtual", ctypes.c_ulonglong),
-                            ("ullAvailVirtual", ctypes.c_ulonglong),
-                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
-                        ]
-                    stat = MEMORYSTATUSEX()
-                    stat.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
-                    if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
-                        return int(stat.ullTotalPhys) / (1024**3)
+                    return str(txt_fn(key))
                 except Exception:
                     pass
-
-                # Hidden subprocess fallback in case ctypes fails
-                sp_kwargs = getattr(self.os_doc, 'get_subprocess_kwargs', lambda: {})() if hasattr(self, 'os_doc') else {}
-                if not sp_kwargs and os.name == 'nt':
-                    sp_kwargs = {
-                        "creationflags": getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000),
-                        "startupinfo": subprocess.STARTUPINFO()
-                    }
-                    sp_kwargs["startupinfo"].dwFlags |= getattr(subprocess, 'STARTF_USESHOWWINDOW', 1)
-                    sp_kwargs["startupinfo"].wShowWindow = getattr(subprocess, 'SW_HIDE', 0)
-                res = subprocess.run(["wmic", "computersystem", "get", "TotalPhysicalMemory"], capture_output=True, text=True, encoding="utf-8", errors="replace", **sp_kwargs)
-                lines = res.stdout.strip().split('\n')
-                if len(lines) > 1:
-                    return int(lines[1].strip()) / (1024**3)
-            elif platform.system() == "Linux":
-                with open('/proc/meminfo', 'r') as f:
-                    for line in f:
-                        if line.startswith('MemTotal:'):
-                            return int(line.split()[1]) / (1024**2)
+            except Exception:
+                pass
+        try:
+            return fallback.format(**kwargs) if kwargs else fallback
         except Exception:
-            pass
-        return 8.0 # fallback
+            return fallback or key
+
+    def _get_system_ram_gb(self):
+        from engine.hardware import get_system_ram_gb
+        return get_system_ram_gb()
 
     def _get_available_ram_gb(self):
         """Returns free/available physical RAM in GB without requiring psutil (or None if unknown)."""
-        try:
-            import psutil
-            return psutil.virtual_memory().available / (1024**3)
-        except ImportError:
-            pass
-
-        try:
-            sys_name = platform.system()
-            if sys_name == "Windows":
-                import ctypes
-                class MEMORYSTATUSEX(ctypes.Structure):
-                    _fields_ = [
-                        ("dwLength", ctypes.c_ulong),
-                        ("dwMemoryLoad", ctypes.c_ulong),
-                        ("ullTotalPhys", ctypes.c_ulonglong),
-                        ("ullAvailPhys", ctypes.c_ulonglong),
-                        ("ullTotalPageFile", ctypes.c_ulonglong),
-                        ("ullAvailPageFile", ctypes.c_ulonglong),
-                        ("ullTotalVirtual", ctypes.c_ulonglong),
-                        ("ullAvailVirtual", ctypes.c_ulonglong),
-                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
-                    ]
-                stat = MEMORYSTATUSEX()
-                stat.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
-                if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
-                    return int(stat.ullAvailPhys) / (1024**3)
-            elif sys_name == "Linux":
-                mem_avail = None
-                mem_free = None
-                with open("/proc/meminfo", "r", encoding="utf-8", errors="ignore") as f:
-                    for line in f:
-                        if line.startswith("MemAvailable:"):
-                            mem_avail = int(line.split()[1]) / (1024**2)
-                            break
-                        if line.startswith("MemFree:"):
-                            mem_free = int(line.split()[1]) / (1024**2)
-                return mem_avail if mem_avail is not None else mem_free
-            elif sys_name == "Darwin":
-                ps_res = subprocess.run(["sysctl", "-n", "hw.pagesize"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2)
-                page_size = int(ps_res.stdout.strip()) if ps_res.returncode == 0 and ps_res.stdout.strip().isdigit() else 4096
-                vm_res = subprocess.run(["vm_stat"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2)
-                if vm_res.returncode == 0:
-                    avail_pages = 0
-                    for line in vm_res.stdout.splitlines():
-                        low = line.lower()
-                        if low.startswith(("pages free:", "pages inactive:", "pages speculative:")):
-                            nums = re.findall(r"(\d+)", line)
-                            if nums:
-                                avail_pages += int(nums[-1])
-                    if avail_pages > 0:
-                        return (avail_pages * page_size) / (1024**3)
-        except Exception:
-            pass
-        return None
+        from engine.hardware import get_available_ram_gb
+        return get_available_ram_gb()
 
     def get_recommended_whisper_model(self, backend: str = None) -> str:
         """
-        Decision 1A: Selects the recommended default Whisper model for current hardware/RAM
-        when the user has not manually overridden the model in Settings.
+        Decision 1A (S2B/Point 6): Selects the recommended default Whisper model (`large-v3`)
+        without triggering redundant hardware probes.
         """
         from config.settings_defaults import select_recommended_whisper_model
-        from engine.wcpp_backend import get_vulkan_device_info
-
-        if not backend:
-            backend, _ = self.resolve_transcription_backend("Auto")
-        ram_gb = self._get_system_ram_gb()
-        is_legacy_igpu = False
-        if backend in ("wcpp_cpu", "cpu_fw", "wcpp_vulkan"):
-            try:
-                vk_info = get_vulkan_device_info()
-                is_legacy_igpu = bool(vk_info.get("is_legacy_igpu", False))
-            except Exception:
-                is_legacy_igpu = False
-        return select_recommended_whisper_model(backend, total_ram_gb=ram_gb, is_legacy_igpu=is_legacy_igpu)
+        return select_recommended_whisper_model(backend or "cpu_fw")
 
     def _get_optimal_compute_type(self, device="cpu"):
         """
         3-LEVEL SMART COMPUTE DETECTION:
-          CPU (any):         → int8   (safest, universal)
-          GPU cc < 7.0:      → int8_float32  (Pascal/Maxwell: GTX 9xx/10xx)
-          GPU cc >= 7.0:     → int8_float16  (Volta/Turing/Ampere+: RTX 2xxx+)
+          CPU (any):         -> int8   (safest, universal)
+          GPU cc < 7.0:      -> int8_float32  (Pascal/Maxwell: GTX 9xx/10xx)
+          GPU cc >= 7.0:     -> int8_float16  (Volta/Turing/Ampere+: RTX 2xxx+)
 
-        NOTE: This is only called when ai_compute_type == 'Auto'.
-        If the user explicitly sets float16 or float32, that value is used
-        directly without calling this function.
+        NOTE: Only called when ai_compute_type == 'Auto' on CUDA.
         """
         if device != "cuda":
             return "int8"
         try:
+            from engine.hardware import is_subprocess_mocked, probe_nvidia_driver_info
+            if not is_subprocess_mocked():
+                nv_info = probe_nvidia_driver_info(timeout_s=5.0)
+                cap = str(nv_info.get("compute_cap") or "").strip()
+                m = re.match(r'^(\d+)\.(\d+)$', cap)
+                if m:
+                    return "int8_float16" if int(m.group(1)) >= 7 else "int8_float32"
+
             result = subprocess.run(
                 ['nvidia-smi', '--query-gpu=compute_cap', '--format=csv,noheader'],
                 capture_output=True,
                 text=True,
                 encoding='utf-8',
                 errors='replace',
+                timeout=5,
                 **self.os_doc.get_subprocess_kwargs()
             )
             if result.returncode != 0:
@@ -301,122 +208,62 @@ class TranscriptionMixin:
 
     def is_cuda_functional(self) -> tuple:
         """
-        Validates whether CUDA runtime, driver, and ctranslate2 can actually initialize on GPU.
-        Checks for driver incompatibility (e.g. driver < 525 for CUDA 12) or hardware errors.
+        Validates whether CUDA runtime, driver, cuBLAS, cuDNN, and ctranslate2 can initialize on GPU.
+        Delegates to unified engine.hardware.probe_cuda_runtime() (cached when unmocked).
         Returns: (usable: bool, reason: str)
         """
         if self.os_doc.is_mac:
             return False, "macOS does not support CUDA"
 
+        from engine.hardware import probe_cuda_runtime
+
         python_exe = self._get_python_executable()
-        env = os.environ.copy()
-        if self.os_doc.is_win:
-            cuda_bins = self.os_doc.setup_cuda_dll_paths()
-            if cuda_bins:
-                env["PATH"] = os.pathsep.join(cuda_bins) + os.pathsep + env.get("PATH", "")
-        elif self.os_doc.is_linux:
-            nvidia_base = os.path.join(self.libs_dir, "nvidia")
-            if os.path.exists(nvidia_base):
-                nvidia_libs_paths = []
-                for root, dirs, files in os.walk(nvidia_base):
-                    if 'lib' in dirs:
-                        lib_path = os.path.abspath(os.path.join(root, 'lib'))
-                        if lib_path not in nvidia_libs_paths:
-                            nvidia_libs_paths.append(lib_path)
-                if nvidia_libs_paths:
-                    cur_ld = env.get("LD_LIBRARY_PATH", "")
-                    env["LD_LIBRARY_PATH"] = ":".join(nvidia_libs_paths) + ((":" + cur_ld) if cur_ld else "")
-
-        safe_libs_dir = self.os_doc.get_short_path(self.libs_dir) if (hasattr(self, 'os_doc') and hasattr(self, 'libs_dir') and self.libs_dir) else ""
-        cuda_preinit = self._get_cuda_preinit_code("cuda")
-
-        probe_script = f"""
-import sys, os
-libs_dir = {repr(safe_libs_dir)}
-if libs_dir and os.path.exists(libs_dir) and libs_dir not in sys.path:
-    sys.path.insert(0, libs_dir)
-
-{cuda_preinit}
-
-try:
-    import ctranslate2
-    cnt = ctranslate2.get_cuda_device_count()
-    if cnt <= 0:
-        print('NO_CUDA_DEVICES')
-        sys.exit(2)
-    types = ctranslate2.get_supported_compute_types('cuda')
-    if not types:
-        print('NO_COMPUTE_TYPES')
-        sys.exit(3)
-    if sys.platform.startswith('win'):
-        import ctypes
-        loaded = False
-        for dll_name in ['cublas64_12.dll', 'cublas64_11.dll']:
-            try:
-                ctypes.CDLL(dll_name)
-                loaded = True
-                break
-            except Exception:
-                pass
-        if not loaded:
-            print('CUBLAS_MISSING: Library cublas64_12.dll or cublas64_11.dll is not found or cannot be loaded')
-            sys.exit(4)
-    elif sys.platform.startswith('linux'):
-        import ctypes
-        loaded = False
-        for so_name in ['libcublas.so.12', 'libcublas.so.11', 'libcublas.so']:
-            try:
-                ctypes.CDLL(so_name)
-                loaded = True
-                break
-            except Exception:
-                pass
-        if not loaded:
-            print('CUBLAS_MISSING: Library libcublas.so.12 or libcublas.so.11 is not found or cannot be loaded')
-            sys.exit(4)
-    print('CUDA_OK')
-    sys.exit(0)
-except Exception as e:
-    print(f'CUDA_INIT_ERROR: {{e}}')
-    sys.exit(1)
-"""
-
-        try:
-            kwargs = {}
-            if hasattr(self.os_doc, 'get_subprocess_kwargs'):
-                kwargs = self.os_doc.get_subprocess_kwargs()
-            if not kwargs and os.name == 'nt':
-                kwargs = {
-                    "creationflags": getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000),
-                    "startupinfo": subprocess.STARTUPINFO()
-                }
-                kwargs["startupinfo"].dwFlags |= getattr(subprocess, 'STARTF_USESHOWWINDOW', 1)
-                kwargs["startupinfo"].wShowWindow = getattr(subprocess, 'SW_HIDE', 0)
-            res = subprocess.run(
-                [python_exe, "-c", probe_script],
-                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10,
-                env=env,
-                **kwargs
-            )
-            out = res.stdout.strip()
-            if res.returncode == 0 and "CUDA_OK" in out:
-                return True, ""
-            err_line = out if out else (res.stderr.strip() or f"exit code {res.returncode}")
-            return False, err_line
-        except Exception as exc:
-            return False, str(exc)
+        cuda_bins = self.os_doc.setup_cuda_dll_paths() if getattr(self.os_doc, "is_win", False) else None
+        safe_libs_dir = (
+            self.os_doc.get_short_path(self.libs_dir)
+            if (hasattr(self, 'os_doc') and hasattr(self, 'libs_dir') and self.libs_dir)
+            else ""
+        )
+        return probe_cuda_runtime(
+            python_exe=python_exe,
+            libs_dir=safe_libs_dir,
+            install_dir=getattr(self.os_doc, "install_dir", "") or "",
+            is_mac=bool(getattr(self.os_doc, "is_mac", False)),
+            is_win=bool(getattr(self.os_doc, "is_win", False)),
+            is_linux=bool(getattr(self.os_doc, "is_linux", False)),
+            cuda_preinit_code=self._get_cuda_preinit_code("cuda"),
+            cuda_bins=cuda_bins,
+            timeout_s=10.0,
+        )
 
     def verify_hardware_compute(self, device_pref: str, compute_pref: str) -> bool:
         """
-        Stage 6A v2: Validates that the chosen compute type is actually supported
-        by the hardware, using ctranslate2 directly (no model load needed).
-        Returns True if supported or if compute_pref is 'auto' (skips validation).
+        Stage 6A v2 + Point 6 (Decision 4A): Validates that the chosen compute type is
+        supported by CTranslate2 on the target device.
+        # INVARIANT: Skips CTranslate2 validation on backends where ai_compute_type does not apply
+        (Apple Silicon MLX, MLX CPU, Vulkan whisper.cpp, CPU whisper.cpp) so Settings never
+        falsely blocks saving on non-CTranslate2 hardware.
         """
-        if compute_pref.lower() == "auto":
+        if str(compute_pref or "auto").strip().lower() == "auto":
+            return True
+
+        # Check effective backend: ai_compute_type only applies to cuda_fw / cpu_fw
+        try:
+            cached_dec = self.get_cached_hardware_decision(device_pref)
+            if isinstance(cached_dec, dict) and not cached_dec.get("compute_type_applicable", True):
+                return True
+            if cached_dec is None:
+                bk, _ = self.resolve_transcription_backend(device_pref)
+                if bk in ("mlx", "mlx_cpu", "wcpp_vulkan", "wcpp_cpu"):
+                    return True
+        except Exception:
+            pass
+
+        if not self._has_faster_whisper():
             return True
 
         # Determine the real target device
-        if device_pref.lower() in ("gpu", "auto") and self.os_doc.has_nvidia_support():
+        if str(device_pref or "auto").strip().lower() in ("gpu", "auto") and self.os_doc.has_nvidia_support():
             target_device = "cuda"
         else:
             target_device = "cpu"
@@ -450,6 +297,9 @@ except Exception as e:
                 env=env,
                 **kwargs,
             )
+            if result.returncode != 0:
+                log_info(f"[VerifyCompute] Probe exited rc={result.returncode}; defaulting to supported=True")
+                return True
             log_info(f"[VerifyCompute] target={target_device} probe stdout: {result.stdout.strip()}")
             return compute_pref in result.stdout
         except Exception as exc:
@@ -470,52 +320,187 @@ except Exception as e:
         libs_dir = getattr(self, "libs_dir", "") or ""
         return bool(libs_dir and os.path.isdir(os.path.join(libs_dir, "faster_whisper")))
 
-    def resolve_transcription_backend(self, raw_device: str = "Auto") -> tuple:
+    def resolve_hardware_decision(self, raw_device: str = "Auto") -> dict:
         """
-        Resolves the active ASR v2 backend and high-level device mode ('GPU' | 'CPU'):
-          - NVIDIA GPU (driver >= 525 + functional CUDA) -> ('cuda_fw', 'GPU')
-          - Apple Silicon GPU (arm64 + MLX) -> ('mlx', 'GPU')
-          - Modern discrete AMD / Intel GPU (>= 6 GB VRAM + whisper-server Vulkan) -> ('wcpp_vulkan', 'GPU')
-          - CPU-only, weak/integrated GPU, Intel Mac, or manual CPU -> ('cpu_fw', 'CPU') when
-            faster-whisper is installed; ('wcpp_cpu', 'CPU') only as emergency fallback when
-            faster-whisper is missing and whisper-server exists.
+        Unified Point 6 ASR v2 hardware resolver returning both the active backend and
+        structured diagnostic metadata (for Settings -> AI Engine status/banners and fallback logs):
+          - NVIDIA GPU (driver >= 525 + functional CUDA/cuBLAS/cuDNN) -> cuda_fw (GPU)
+          - Apple Silicon (native arm64 + MLX) -> mlx (GPU), or mlx_cpu (CPU) on manual CPU without fw
+          - Modern discrete AMD / Intel GPU (>= 6 GB VRAM + whisper-server Vulkan) -> wcpp_vulkan (GPU)
+          - CPU-only, weak/integrated GPU, < 6 GB GPU, old NVIDIA driver (< 525), Intel Mac, Rosetta 2,
+            or manual CPU -> cpu_fw (CPU) when faster-whisper is installed; wcpp_cpu only as offline fallback.
         """
-        from engine.wcpp_backend import find_whisper_server_binary, has_vulkan_gpu_support
+        from engine.hardware import detect_apple_silicon_host, probe_nvidia_driver_info
+        from engine.wcpp_backend import (
+            find_whisper_server_binary,
+            get_vulkan_device_info,
+            has_vulkan_gpu_support,
+        )
 
-        raw = str(raw_device or "Auto").strip().lower()
+        raw = str(raw_device or "Auto").strip().lower() or "auto"
         install_dir = getattr(self.os_doc, "install_dir", "") or ""
         bin_dir = getattr(self.os_doc, "bin_dir", "") or ""
         srv_bin = find_whisper_server_binary(install_dir, bin_dir)
         has_fw = self._has_faster_whisper()
         cpu_choice = ("cpu_fw", "CPU") if (has_fw or not srv_bin) else ("wcpp_cpu", "CPU")
 
+        def _make(
+            backend: str,
+            mode: str,
+            reason_code: str,
+            *,
+            fallback: bool = False,
+            gpu_name: str = "",
+            driver_version: str = "",
+            vram_gb: float = 0.0,
+        ) -> dict:
+            dec = {
+                "backend": backend,
+                "device_mode": mode,
+                "requested_device": raw,
+                "fallback_occurred": bool(fallback),
+                "reason_code": reason_code,
+                "gpu_name": str(gpu_name or ""),
+                "driver_version": str(driver_version or ""),
+                "vram_gb": float(vram_gb or 0.0),
+                "compute_type_applicable": backend in ("cuda_fw", "cpu_fw"),
+            }
+            self._last_hardware_decision = dec
+            return dec
+
         if getattr(self.os_doc, "is_mac", False):
-            if raw in ("auto", "gpu") and self.mlx_available():
-                return ("mlx", "GPU")
-            return cpu_choice
+            apple_info = detect_apple_silicon_host(sys_plat="darwin")
+            chip = apple_info.get("chip_name") or ("Apple Silicon" if apple_info.get("is_apple_silicon") else "Intel Mac")
+            mlx_ok = self.mlx_available()
+
+            if raw in ("auto", "gpu") and mlx_ok:
+                return _make("mlx", "GPU", "mlx_active", gpu_name=chip)
+
+            if raw == "cpu":
+                if has_fw:
+                    return _make("cpu_fw", "CPU", "manual_cpu", gpu_name=chip)
+                if srv_bin:
+                    return _make("wcpp_cpu", "CPU", "manual_cpu", gpu_name=chip)
+                if mlx_ok:
+                    # Decision 4A: On Apple Silicon without faster-whisper, run MLX on CPU instead of crashing
+                    return _make("mlx_cpu", "CPU", "mlx_cpu_active", gpu_name=chip)
+                return _make("cpu_fw", "CPU", "manual_cpu", gpu_name=chip)
+
+            # raw in ("auto", "gpu") and not mlx_ok
+            if apple_info.get("is_rosetta"):
+                rc = "rosetta_cpu"
+            elif apple_info.get("is_apple_silicon"):
+                rc = "mlx_unavailable"
+            else:
+                rc = "intel_mac_cpu"
+            return _make(cpu_choice[0], cpu_choice[1], rc, fallback=(raw == "gpu"), gpu_name=chip)
+
+        # Non-macOS (Windows / Linux)
+        if raw == "cpu":
+            return _make(cpu_choice[0], cpu_choice[1], "manual_cpu")
 
         if raw in ("auto", "gpu"):
+            nv_info = probe_nvidia_driver_info(timeout_s=5.0, is_mac=False)
+            nv_name = nv_info.get("gpu_name") or ("NVIDIA GPU" if nv_info.get("present") else "")
+            nv_drv = nv_info.get("driver_str") or ""
+
             if self.os_doc.has_nvidia_support() and has_fw:
                 cuda_ok, cuda_err = self.is_cuda_functional()
                 if cuda_ok:
-                    return ("cuda_fw", "GPU")
-                log_warn(f"Auto Mode: NVIDIA GPU present but CUDA initialization failed ({cuda_err}). Falling back to CPU.")
-                return cpu_choice
-            if srv_bin and has_vulkan_gpu_support(srv_bin):
-                return ("wcpp_vulkan", "GPU")
-            return cpu_choice
+                    return _make("cuda_fw", "GPU", "cuda_active", gpu_name=nv_name, driver_version=nv_drv)
+                mode_lbl = "Manual GPU" if raw == "gpu" else "Auto Mode"
+                log_warn(f"{mode_lbl}: NVIDIA GPU present but CUDA initialization failed ({cuda_err}). Falling back to CPU.")
+                return _make(
+                    cpu_choice[0],
+                    cpu_choice[1],
+                    "nvidia_cuda_init_failed",
+                    fallback=True,
+                    gpu_name=nv_name,
+                    driver_version=nv_drv,
+                )
 
-        return cpu_choice
+            if srv_bin and has_vulkan_gpu_support(srv_bin):
+                vk_info = get_vulkan_device_info()
+                vram_gb = round(float(vk_info.get("vram_bytes") or 0) / (1024.0 ** 3), 1)
+                return _make(
+                    "wcpp_vulkan",
+                    "GPU",
+                    "vulkan_active",
+                    gpu_name=vk_info.get("device_name", ""),
+                    vram_gb=vram_gb,
+                )
+
+            # Determine clear human-facing reason why CPU was selected
+            if nv_info.get("present") and not nv_info.get("cuda_12_ok"):
+                return _make(
+                    cpu_choice[0],
+                    cpu_choice[1],
+                    "nvidia_driver_too_old",
+                    fallback=True,
+                    gpu_name=nv_name,
+                    driver_version=nv_drv,
+                )
+
+            try:
+                vk_info = get_vulkan_device_info()
+            except Exception:
+                vk_info = {}
+            vk_name = str(vk_info.get("device_name") or "")
+            vk_vram_gb = round(float(vk_info.get("vram_bytes") or 0) / (1024.0 ** 3), 1)
+            if vk_info.get("available") and not srv_bin:
+                return _make(
+                    cpu_choice[0],
+                    cpu_choice[1],
+                    "vulkan_runtime_missing",
+                    fallback=(raw == "gpu"),
+                    gpu_name=vk_name,
+                    vram_gb=vk_vram_gb,
+                )
+            if vk_info.get("is_igpu"):
+                return _make(
+                    cpu_choice[0],
+                    cpu_choice[1],
+                    "vulkan_igpu_or_legacy",
+                    fallback=(raw == "gpu"),
+                    gpu_name=vk_name,
+                    vram_gb=vk_vram_gb,
+                )
+            if vk_info.get("is_legacy_igpu") and vk_name:
+                return _make(
+                    cpu_choice[0],
+                    cpu_choice[1],
+                    "vulkan_low_vram",
+                    fallback=(raw == "gpu"),
+                    gpu_name=vk_name,
+                    vram_gb=vk_vram_gb,
+                )
+            return _make(cpu_choice[0], cpu_choice[1], "no_supported_gpu", fallback=(raw == "gpu"))
+
+        return _make(cpu_choice[0], cpu_choice[1], "manual_cpu")
+
+    def resolve_transcription_backend(self, raw_device: str = "Auto") -> tuple:
+        """
+        Resolves the active ASR v2 backend and high-level device mode ('GPU' | 'CPU').
+        Delegates to resolve_hardware_decision() as the single source of truth.
+        """
+        dec = self.resolve_hardware_decision(raw_device)
+        return (dec["backend"], dec["device_mode"])
 
     def prewarm_backend_cache(self, raw_device: str = "auto") -> tuple:
-        """Resolves and caches ASR backend off the GUI thread (called by InitThread / background probe)."""
+        """Resolves and caches ASR backend & hardware decision off the GUI thread."""
         key = str(raw_device or "auto").strip().lower() or "auto"
-        res = self.resolve_transcription_backend(key)
+        dec = self.resolve_hardware_decision(key)
+        res = (dec["backend"], dec["device_mode"])
         cache = getattr(self, "_prewarmed_backend_cache", None)
         if not isinstance(cache, dict):
             cache = {}
             self._prewarmed_backend_cache = cache
         cache[key] = res
+        dec_cache = getattr(self, "_prewarmed_decision_cache", None)
+        if not isinstance(dec_cache, dict):
+            dec_cache = {}
+            self._prewarmed_decision_cache = dec_cache
+        dec_cache[key] = dict(dec)
         return res
 
     def get_cached_transcription_backend(self, raw_device: str = "auto"):
@@ -524,6 +509,14 @@ except Exception as e:
         cache = getattr(self, "_prewarmed_backend_cache", None)
         if isinstance(cache, dict) and key in cache:
             return cache[key]
+        return None
+
+    def get_cached_hardware_decision(self, raw_device: str = "auto"):
+        """Returns cached structured hardware decision dict if already prewarmed, else None."""
+        key = str(raw_device or "auto").strip().lower() or "auto"
+        dec_cache = getattr(self, "_prewarmed_decision_cache", None)
+        if isinstance(dec_cache, dict) and key in dec_cache:
+            return dict(dec_cache[key])
         return None
 
     def _ensure_proc_tracking(self):
@@ -620,6 +613,7 @@ except Exception as e:
             self.last_download_error = "Cancelled"
             self.last_download_error_kind = "cancelled"
             return False
+        use_mlx = bool(use_mlx) or (backend in ("mlx", "mlx_cpu"))
         is_wcpp = backend in ("wcpp_vulkan", "wcpp_cpu")
         label = "Whisper.cpp" if is_wcpp else ("MLX" if use_mlx else "Faster-Whisper")
         log_info(f"Starting interactive download for {label} model: {model_name}")
@@ -1052,6 +1046,7 @@ except Exception as e:
         return detail, "technical"
 
     def check_model_exists(self, model_name, use_mlx=False, backend=None):
+        use_mlx = bool(use_mlx) or (backend in ("mlx", "mlx_cpu"))
         if backend in ("wcpp_vulkan", "wcpp_cpu"):
             from engine.wcpp_backend import find_wcpp_model_file
             return bool(find_wcpp_model_file(model_name, self.models_dir))
@@ -1123,6 +1118,7 @@ except Exception as e:
 
     def model_cache_folder(self, model_name, use_mlx=False, backend=None) -> str:
         """Cache folder name of a model inside models_dir (0 ms, never imports faster_whisper on GUI thread)."""
+        use_mlx = bool(use_mlx) or (backend in ("mlx", "mlx_cpu"))
         if model_name == "large":
             model_name = "large-v3"
         if backend in ("wcpp_vulkan", "wcpp_cpu"):
@@ -1265,7 +1261,36 @@ elif sys.platform.startswith("linux"):
         if fw_device == "cuda":
             cuda_usable, cuda_reason = self.is_cuda_functional()
             if not cuda_usable:
-                log_warn(f"[CUDA Fallback] CUDA runtime cannot initialize ({cuda_reason}). Automatically falling back to CPU mode.")
+                fb_bk = "cpu_fw" if self._has_faster_whisper() else "wcpp_cpu"
+                # INVARIANT (Decision 5A): Never bypass CPU free-RAM guard when falling back from CUDA pre-launch
+                min_fb_gb = get_min_free_ram_gb_for_model(model, fb_bk)
+                avail_fb_gb = self._get_available_ram_gb()
+                if min_fb_gb > 0.0 and avail_fb_gb is not None and avail_fb_gb < min_fb_gb:
+                    log_error(
+                        f"[LowMemory] Critically low free RAM ({avail_fb_gb:.2f} GB < {min_fb_gb:.1f} GB) "
+                        f"for pre-launch CUDA->CPU fallback '{model}' on backend={fb_bk}."
+                    )
+                    raise LowMemoryError(
+                        self._tx_txt(
+                            "msg_low_ram_for_model",
+                            "Not enough free RAM ({avail_gb} GB available) to load Whisper model '{model}' safely.",
+                            model=model,
+                            avail_gb=f"{avail_fb_gb:.1f}",
+                            min_gb=f"{min_fb_gb:.1f}",
+                        )
+                    )
+                log_warn(f"[CUDA Fallback] CUDA runtime cannot initialize ({cuda_reason}). Automatically falling back to CPU mode ({fb_bk}).")
+                self._last_runtime_fallback_reason = str(cuda_reason or "cuda_init_failed")
+                if status_callback:
+                    try:
+                        status_callback(
+                            self._tx_txt(
+                                "status_gpu_fallback_cpu",
+                                "GPU unavailable - switched to CPU mode...",
+                            )
+                        )
+                    except Exception:
+                        pass
                 if progress_callback:
                     try:
                         progress_callback(-1)
@@ -1278,7 +1303,7 @@ elif sys.platform.startswith("linux"):
                     progress_callback=progress_callback,
                     islands=islands,
                     chunk_callback=chunk_callback,
-                    backend_override="cpu_fw" if self._has_faster_whisper() else "wcpp_cpu",
+                    backend_override=fb_bk,
                     hotwords_str=hotwords_str,
                     status_callback=status_callback,
                 )
@@ -1478,11 +1503,26 @@ elif sys.platform.startswith("linux"):
             elif has_wcpp_bin:
                 _check_ram_or_raise("wcpp_cpu")
                 fb_override = "wcpp_cpu"
+            elif backend == "mlx" and self.mlx_available():
+                # Decision 4A: Apple Silicon installs only MLX; fall back to MLX CPU using cached weights
+                _check_ram_or_raise("mlx_cpu")
+                fb_override = "mlx_cpu"
             else:
-                log_error("[GPU Fallback] Neither faster-whisper nor whisper-server is available for CPU retry.")
+                log_error("[GPU Fallback] Neither faster-whisper, whisper-server, nor MLX CPU is available for CPU retry.")
                 return None
 
             log_warn(f"[GPU Fallback] {reason_msg} Retrying transcription automatically on CPU ({fb_override})...")
+            self._last_runtime_fallback_reason = str(reason_msg or "gpu_runtime_error")
+            if status_callback:
+                try:
+                    status_callback(
+                        self._tx_txt(
+                            "status_gpu_fallback_cpu",
+                            "GPU unavailable - switched to CPU mode...",
+                        )
+                    )
+                except Exception:
+                    pass
             if progress_callback:
                 try:
                     progress_callback(-1)

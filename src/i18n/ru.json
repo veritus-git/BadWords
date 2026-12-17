@@ -746,5 +746,21 @@
   "err_no_audio_track": "Выбранный файл не содержит аудиодорожки.",
   "err_ffmpeg_missing_win": "Не удалось запустить или найти FFmpeg на этом ПК с Windows. Запустите установщик BadWords и выберите Восстановить, чтобы вернуть bin/ffmpeg.exe.",
   "err_ffmpeg_missing_mac": "Не удалось запустить или найти FFmpeg на этом Mac. Запустите установщик BadWords (Восстановить) или установите FFmpeg через Homebrew (brew install ffmpeg).",
-  "err_ffmpeg_missing_linux": "Не удалось запустить или найти FFmpeg в этой системе Linux. Установите FFmpeg через менеджер пакетов (например: sudo apt install ffmpeg / sudo pacman -S ffmpeg) или повторно запустите установщик BadWords."
+  "err_ffmpeg_missing_linux": "Не удалось запустить или найти FFmpeg в этой системе Linux. Установите FFmpeg через менеджер пакетов (например: sudo apt install ffmpeg / sudo pacman -S ffmpeg) или повторно запустите установщик BadWords.",
+  "status_gpu_fallback_cpu": "GPU недоступна - переключение на процессор (CPU)...",
+  "banner_ai_vcpp_warning": "Пакет Microsoft Visual C++ 2015-2022 Redistributable (x64) отсутствует или устарел. Транскрибация безопасно работает в резервном режиме, но точное выравнивание слов отключено. Установите или обновите VC++ 2015-2022 от Microsoft для максимальной точности склеек.",
+  "hw_status_cuda_active": "Активный движок: {gpu} (NVIDIA CUDA)",
+  "hw_status_vulkan_active": "Активный движок: {gpu} (Vulkan GPU)",
+  "hw_status_mlx_active": "Активный движок: {gpu} (Apple Silicon MLX)",
+  "hw_status_mlx_cpu_active": "Активный движок: CPU (Apple Silicon MLX CPU)",
+  "hw_status_manual_cpu": "Активный движок: CPU (выбран вручную)",
+  "hw_status_nvidia_driver_old": "Активный движок: CPU - драйвер NVIDIA {driver} ниже требуемой версии 525+",
+  "hw_status_nvidia_cuda_failed": "Активный движок: CPU - библиотеки NVIDIA CUDA недоступны",
+  "hw_status_vulkan_igpu": "Активный движок: CPU - встроенная/устаревшая графика ({gpu})",
+  "hw_status_vulkan_low_vram": "Активный движок: CPU - у GPU ({gpu}) {vram} ГБ VRAM (нужно от 6 ГБ)",
+  "hw_status_vulkan_runtime_missing": "Активный движок: CPU - отсутствует модуль Vulkan для {gpu}",
+  "hw_status_intel_mac": "Активный движок: CPU (Intel Mac)",
+  "hw_status_rosetta": "Активный движок: CPU (режим macOS Rosetta 2)",
+  "hw_status_mlx_unavailable": "Активный движок: CPU - среда Apple Silicon MLX недоступна",
+  "hw_status_no_gpu": "Активный движок: CPU - поддерживаемая дискретная GPU не найдена"
 }

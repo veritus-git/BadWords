@@ -32,8 +32,9 @@ description: Architecture zones, environment isolation, cemented index, coding r
 8. Unified UI scaling
 9. i18n, vector UI & theme
 10. macOS UX, Bridge & search
-11. ASR v2 & word edits (BETA)
+11. ASR v2 & word edits
 12. FFmpeg & silence P10/P85
+13. AI hardware & CPU fallback
 
 ## 4. Coding & Verification Rules
 1. **No Monoliths**: Keep subpackages focused; do not bloat `main_window.py`.

@@ -27,6 +27,7 @@ SOFT_REQUIRED = ("onnxruntime", "anyascii", "num2words", "pypdf", "certifi", "hu
 # VulkanGpu (Option 1 CPU fallback), and StandardCpu (primary cpu_fw); skipped ONLY on AppleSilicon.
 # NVIDIA CUDA libraries are ONLY installed on NvidiaCuda (never on VulkanGpu/StandardCpu).
 FASTER_WHISPER_REQUIRED = ("faster_whisper", "av")
+MLX_REQUIRED = ("mlx", "mlx_whisper")
 NVIDIA_REQUIRED = FASTER_WHISPER_REQUIRED  # legacy alias
 PIP_NAMES = {
     "PySide6": "PySide6",
@@ -37,6 +38,8 @@ PIP_NAMES = {
     "faster_whisper": "faster-whisper",
     "ctranslate2": "ctranslate2",
     "av": "av<19",
+    "mlx": "mlx",
+    "mlx_whisper": "mlx-whisper",
     "pypdf": "pypdf",
     "certifi": "certifi",
     "huggingface_hub": "huggingface_hub",

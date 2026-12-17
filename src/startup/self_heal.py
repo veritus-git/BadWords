@@ -27,6 +27,7 @@ from startup.crash_report import primary_log_hint
 from startup.env_guard import (
     FASTER_WHISPER_REQUIRED,
     HARD_REQUIRED,
+    MLX_REQUIRED,
     NVIDIA_REQUIRED,
     PIP_NAMES,
     SOFT_REQUIRED,
@@ -65,6 +66,11 @@ def _build_ssl_context():
 
 def _maybe_nvidia_hardware():
     """Zero-subprocess check for NVIDIA driver indicator on Windows/Linux."""
+    try:
+        from engine.hardware import maybe_nvidia_hardware
+        return maybe_nvidia_hardware()
+    except Exception:
+        pass
     if sys.platform == "darwin":
         return False
     if sys.platform == "win32" or os.name == "nt":
@@ -83,6 +89,12 @@ def nvidia_driver_major():
     """Return installed NVIDIA driver major version, or None if unavailable/macOS."""
     if sys.platform == "darwin":
         return None
+    try:
+        from engine.hardware import probe_nvidia_driver_info
+        info = probe_nvidia_driver_info(timeout_s=5.0, runner=subprocess.run, is_mac=False)
+        return info.get("driver_major")
+    except Exception:
+        pass
     nvsmi = shutil.which("nvidia-smi")
     if not nvsmi and (sys.platform == "win32" or os.name == "nt"):
         for cand in (
@@ -225,6 +237,11 @@ def is_qtwidgets_dll_load_error(err_text):
 
 def check_windows_vcpp_status(system32_dir=None, version_reader=None):
     """Check presence of VC++ 2015-2022 runtime DLLs and msvcp140.dll >= 14.40."""
+    try:
+        from engine.hardware import check_windows_vcpp_status as _hw_vcpp
+        return _hw_vcpp(system32_dir=system32_dir, version_reader=version_reader)
+    except Exception:
+        pass
     if os.name != "nt" and system32_dir is None:
         return {"ok": True, "missing_dlls": [], "msvcp_ver": None, "reason": ""}
 
@@ -373,6 +390,8 @@ _PKG_SIZE_MB = {
     "faster_whisper": 40.0,
     "ctranslate2": 38.0,
     "av": 20.0,
+    "mlx": 35.0,
+    "mlx_whisper": 5.0,
     "huggingface_hub": 1.5,
     "pypdf": 1.0,
     "certifi": 0.5,
@@ -623,6 +642,12 @@ def _find_whisper_server(src_dir):
 def _is_apple_silicon():
     if sys.platform != "darwin":
         return False
+    try:
+        from engine.hardware import detect_apple_silicon_host
+        info = detect_apple_silicon_host(sys_plat=sys.platform, runner=subprocess.run)
+        return bool(info.get("is_apple_silicon", False))
+    except Exception:
+        pass
     mach = (platform.machine() or "").strip().lower()
     if mach in ("arm64", "aarch64"):
         return True
@@ -647,109 +672,26 @@ def _is_apple_silicon():
     return False
 
 
+def _is_native_apple_silicon():
+    """True ONLY on native arm64 macOS (False under x86_64 Rosetta 2, where MLX cannot run)."""
+    if sys.platform != "darwin":
+        return False
+    mach = (platform.machine() or "").strip().lower()
+    return mach in ("arm64", "aarch64") and _is_apple_silicon()
+
+
 def _has_vulkan_adapter():
     """
-    Decision 4A (S2B): True ONLY for modern dedicated AMD/Intel Vulkan GPUs (>= 6 GB VRAM).
-    Uses zero-subprocess OS inspection first (Windows winreg 64-bit HardwareInformation.qwMemorySize,
-    Linux /sys/class/drm vendor + mem_info_vram_total) so startup stays instant and never spawns
-    subprocesses on NVIDIA or CPU-only systems. Delegates to wcpp_backend.is_eligible_vulkan_gpu()
-    for 1:1 parity with runtime and Rust installer.
+    Decision 4A (S2B + Point 6): True ONLY for modern dedicated AMD/Intel Vulkan GPUs (>= 6 GB VRAM).
+    Delegates to engine.hardware.has_vulkan_adapter_fast() for 1:1 parity with runtime and installer.
     """
     if sys.platform == "darwin":
         return False
     try:
-        from engine.wcpp_backend import (
-            MIN_VULKAN_VRAM_BYTES,
-            is_eligible_vulkan_gpu,
-            probe_vulkan_gpu_info,
-        )
+        from engine.hardware import has_vulkan_adapter_fast
+        return bool(has_vulkan_adapter_fast())
     except Exception:
         return False
-
-    if sys.platform == "win32" or os.name == "nt":
-        sys32 = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
-        if not os.path.isfile(os.path.join(sys32, "vulkan-1.dll")):
-            return False
-        try:
-            import winreg
-            with winreg.OpenKey(
-                winreg.HKEY_LOCAL_MACHINE,
-                r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}",
-            ) as key:
-                num = winreg.QueryInfoKey(key)[0]
-                for i in range(num):
-                    try:
-                        sub_name = winreg.EnumKey(key, i)
-                        with winreg.OpenKey(key, sub_name) as sk:
-                            desc, _ = winreg.QueryValueEx(sk, "DriverDesc")
-                            vram_bytes = None
-                            try:
-                                raw_qw, _ = winreg.QueryValueEx(sk, "HardwareInformation.qwMemorySize")
-                                if isinstance(raw_qw, int):
-                                    vram_bytes = int(raw_qw)
-                                elif isinstance(raw_qw, (bytes, bytearray)) and len(raw_qw) >= 8:
-                                    vram_bytes = int.from_bytes(raw_qw[:8], "little", signed=False)
-                            except OSError:
-                                vram_bytes = None
-                            if is_eligible_vulkan_gpu(None, str(desc), vram_bytes):
-                                return True
-                    except OSError:
-                        continue
-            return False
-        except Exception:
-            info = probe_vulkan_gpu_info(force=False)
-            return bool(info.get("available", False))
-
-    # Linux zero-subprocess fast pre-check: if no AMD (0x1002) or Intel (0x8086) DRM card exists,
-    # skip Vulkan ctypes/vulkaninfo subprocesses completely.
-    has_vk_lib = any(
-        os.path.isfile(p)
-        for p in (
-            "/usr/lib/x86_64-linux-gnu/libvulkan.so.1",
-            "/usr/lib/libvulkan.so.1",
-            "/usr/lib64/libvulkan.so.1",
-            "/lib/x86_64-linux-gnu/libvulkan.so.1",
-        )
-    )
-    if not has_vk_lib or not os.path.isdir("/sys/class/drm"):
-        return False
-
-    has_candidate_drm = False
-    try:
-        for card in os.listdir("/sys/class/drm"):
-            if not re.match(r"^card\d+$", card):
-                continue
-            dev_dir = os.path.join("/sys/class/drm", card, "device")
-            vfile = os.path.join(dev_dir, "vendor")
-            if not os.path.isfile(vfile):
-                continue
-            with open(vfile, "r", encoding="utf-8", errors="ignore") as vf:
-                vendor = vf.read().strip().lower()
-            if vendor not in ("0x1002", "0x8086"):
-                continue
-            # If sysfs reports VRAM explicitly and it is < 6 GB, this card cannot qualify
-            mem_known = False
-            mem_ok = False
-            for mf in ("mem_info_vram_total", "lmem_total_bytes"):
-                mp = os.path.join(dev_dir, mf)
-                if os.path.isfile(mp):
-                    with open(mp, "r", encoding="utf-8", errors="ignore") as f:
-                        raw = f.read().strip()
-                        if raw.isdigit():
-                            mem_known = True
-                            mem_ok = int(raw) >= MIN_VULKAN_VRAM_BYTES
-                            break
-            if (not mem_known) or mem_ok:
-                has_candidate_drm = True
-                break
-    except Exception:
-        return False
-
-    if not has_candidate_drm:
-        return False
-
-    info = probe_vulkan_gpu_info(force=False)
-    return bool(info.get("available", False))
 
 
 def ensure_whisper_server_binary(src_dir):
@@ -903,25 +845,42 @@ def ensure_components(src_dir):
                     sys.exit(EXIT_FATAL_REPORTED)
                 hard_missing.append("PySide6")
     has_wcpp = bool(_find_whisper_server(abs_src))
-    is_apple_si = _is_apple_silicon()
+    is_native_arm_mac = _is_native_apple_silicon()
 
-    # S2B 4-tier policy: faster-whisper + av<19 are required on NvidiaCuda, VulkanGpu,
-    # AND StandardCpu (regardless of any legacy whisper-server binary on disk).
-    # Skipped ONLY on Apple Silicon (MLX).
+    # S2B + Point 6 (Decision 1A & 4A) 4-tier policy:
+    # - Native Apple Silicon (arm64): uses MLX; repair mlx/mlx_whisper if missing and no CPU engine exists.
+    # - Rosetta 2 (x86_64 on Apple Silicon), Intel Mac, NvidiaCuda, VulkanGpu, StandardCpu:
+    #   requires lightweight faster-whisper + av<19 (ZERO nvidia-*/CUDA/PyTorch on non-NVIDIA).
+    # INVARIANT: Under Rosetta 2 (x86_64), MLX cannot run so faster_whisper MUST NOT be skipped.
     fw_missing = (
         []
-        if is_apple_si
+        if is_native_arm_mac
         else [pkg for pkg in FASTER_WHISPER_REQUIRED if importlib.util.find_spec(pkg) is None]
     )
+    if is_native_arm_mac:
+        mlx_missing = [pkg for pkg in MLX_REQUIRED if importlib.util.find_spec(pkg) is None]
+        has_any_cpu_fw = importlib.util.find_spec("faster_whisper") is not None
+        if mlx_missing and not has_any_cpu_fw and not has_wcpp:
+            for pkg in mlx_missing:
+                if pkg not in soft_missing:
+                    soft_missing.append(pkg)
 
     nv_missing = []
     if _maybe_nvidia_hardware():
-        for nv_mod in ("nvidia.cublas", "nvidia.cudnn"):
-            try:
-                if importlib.util.find_spec(nv_mod) is None:
+        # Zero-subprocess Linux fast bailout when kernel module driver is already known < 525
+        fast_lin_drv = None
+        try:
+            from engine.hardware import read_linux_nvidia_driver_major_fast
+            fast_lin_drv = read_linux_nvidia_driver_major_fast()
+        except Exception:
+            fast_lin_drv = None
+        if fast_lin_drv is None or fast_lin_drv >= 525:
+            for nv_mod in ("nvidia.cublas", "nvidia.cudnn"):
+                try:
+                    if importlib.util.find_spec(nv_mod) is None:
+                        nv_missing.append(nv_mod)
+                except Exception:
                     nv_missing.append(nv_mod)
-            except Exception:
-                nv_missing.append(nv_mod)
 
     # Fast path: skip GPU driver probing (nvidia-smi) before BootSplash when all required
     # Python packages are present and either whisper-server exists or machine is not VulkanGpu.
