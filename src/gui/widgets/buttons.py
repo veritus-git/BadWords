@@ -389,7 +389,8 @@ class ReloadButton(QPushButton):
         super().paintEvent(event)
 
     def enterEvent(self, event):
-        self.setIcon(self._icon_hover)
+        if self.isEnabled():
+            self.setIcon(self._icon_hover)
         super().enterEvent(event)
 
     def leaveEvent(self, event):
@@ -512,7 +513,8 @@ class CloseIconButton(QPushButton):
         super().paintEvent(event)
 
     def enterEvent(self, event):
-        self.setIcon(self._icon_hover)
+        if self.isEnabled():
+            self.setIcon(self._icon_hover)
         super().enterEvent(event)
 
     def leaveEvent(self, event):

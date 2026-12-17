@@ -37,9 +37,14 @@ class JumpSlider(QSlider):
         self.setStyleSheet("background: transparent; border: none; margin: 0px; padding: 0px;")
         self._hovered = False
         self._dragging = False
+        self._opacity = 1.0
         self._transcription_ratio = None
         self._center_mark_ratio = None
         self._snap_step = max(1, int(snap_step))
+
+    def set_opacity(self, val: float) -> None:
+        self._opacity = max(0.0, min(1.0, float(val)))
+        self.update()
 
     def sizeHint(self):
         return QSize(self.config.S(150), self.config.S(20))
@@ -70,8 +75,9 @@ class JumpSlider(QSlider):
         self.update()
 
     def enterEvent(self, ev):
-        self._hovered = True
-        self.update()
+        if self.isEnabled():
+            self._hovered = True
+            self.update()
         super().enterEvent(ev)
 
     def leaveEvent(self, ev):
@@ -85,6 +91,8 @@ class JumpSlider(QSlider):
 
     def mousePressEvent(self, ev):
         from PySide6.QtCore import Qt
+        if not self.isEnabled():
+            return
         if ev.button() == Qt.LeftButton:
             self._dragging = True
             pos_x = ev.position().x() if hasattr(ev, 'position') else ev.x()
@@ -99,6 +107,8 @@ class JumpSlider(QSlider):
 
     def mouseMoveEvent(self, ev):
         from PySide6.QtCore import Qt
+        if not self.isEnabled():
+            return
         if ev.buttons() & Qt.LeftButton:
             pos_x = ev.position().x() if hasattr(ev, 'position') else ev.x()
             val = self._value_from_x(pos_x)
@@ -111,6 +121,9 @@ class JumpSlider(QSlider):
 
     def mouseReleaseEvent(self, ev):
         from PySide6.QtCore import Qt
+        if not self.isEnabled():
+            self._dragging = False
+            return
         if ev.button() == Qt.LeftButton:
             self._dragging = False
             self.sliderReleased.emit()
@@ -122,6 +135,11 @@ class JumpSlider(QSlider):
     def paintEvent(self, ev):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
+        eff_op = float(getattr(self, "_opacity", 1.0))
+        if not self.isEnabled() and eff_op > 0.99:
+            eff_op = 0.35
+        if eff_op < 0.99:
+            painter.setOpacity(eff_op)
         w = float(self.width())
         h = float(self.height())
         cy = h / 2.0

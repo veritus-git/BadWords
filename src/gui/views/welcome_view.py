@@ -2054,6 +2054,7 @@ def build_welcome_view(win) -> QWidget:
     def _update_fs_auto_thresh_ui(auto_on: bool):
         is_manual = not bool(auto_on)
         win.input_fs_thresh.setEnabled(is_manual)
+        win.input_fs_thresh.setAttribute(Qt.WA_TransparentForMouseEvents, not is_manual)
         win.input_fs_thresh.setStyleSheet(input_style if is_manual else input_dimmed_style)
         if _fs_thresh_lbl is not None:
             _fs_thresh_lbl.setStyleSheet(
@@ -2062,6 +2063,9 @@ def build_welcome_view(win) -> QWidget:
             )
         if _fs_thresh_rst is not None:
             _fs_thresh_rst.setEnabled(is_manual)
+            _fs_thresh_rst.setAttribute(Qt.WA_TransparentForMouseEvents, not is_manual)
+            if hasattr(_fs_thresh_rst, "set_opacity"):
+                _fs_thresh_rst.set_opacity(1.0 if is_manual else 0.35)
 
     win._update_fs_auto_thresh_ui = _update_fs_auto_thresh_ui
 

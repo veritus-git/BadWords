@@ -227,27 +227,60 @@ def build_silence_panel(win) -> QFrame:
     win._rst_thresh = _rst_thresh
     win._lbl_silence_thresh = vb_thresh.itemAt(0).widget() if vb_thresh.count() > 0 else None
 
-    _sil_input_dimmed_style = f"""
-        QLineEdit {{ background: #191919; color: #6e6e6e; border: 1px solid #2c2c2c;
-        border-radius: {config.S(3)}px; padding: {config.S(2)}px {config.S(6)}px; outline: none;
-        font-family: '{config.UI_FONT_NAME}'; font-size: {config.FS_PX(9.5)}px; }}
-    """
+    def _blend_hex(fg_hex: str, bg_hex: str, op: float) -> str:
+        t = max(0.0, min(1.0, float(op)))
+        fg, bg = fg_hex.lstrip("#"), bg_hex.lstrip("#")
+        r = int(round(int(fg[0:2], 16) * t + int(bg[0:2], 16) * (1.0 - t)))
+        g = int(round(int(fg[2:4], 16) * t + int(bg[2:4], 16) * (1.0 - t)))
+        b = int(round(int(fg[4:6], 16) * t + int(bg[4:6], 16) * (1.0 - t)))
+        return f"#{r:02x}{g:02x}{b:02x}"
 
-    def _apply_auto_thresh_visuals(auto_on: bool, computed_db=None):
+    win._thresh_row_opacity = 0.35 if _init_auto_thresh else 1.0
+
+    def _apply_thresh_row_opacity(op: float):
+        op = max(0.0, min(1.0, float(op)))
+        win._thresh_row_opacity = op
+        if win._lbl_silence_thresh is not None:
+            lbl_c = _blend_hex("#e0e0e0", "#222222", op)
+            win._lbl_silence_thresh.setStyleSheet(
+                f"color: {lbl_c}; font-family: '{config.UI_FONT_NAME}'; font-size: {config.FS_PX(9.5)}px; font-weight: 500;"
+            )
+        txt_c = _blend_hex("#d4d4d4", "#1e1e1e", op)
+        bd_c = _blend_hex("#3a3a3a", "#1e1e1e", op)
+        win.spin_thresh.setStyleSheet(
+            f"QLineEdit {{ background: #1e1e1e; color: {txt_c}; border: 1px solid {bd_c}; "
+            f"border-radius: {config.S(3)}px; padding: {config.S(2)}px {config.S(6)}px; outline: none; "
+            f"font-family: '{config.UI_FONT_NAME}'; font-size: {config.FS_PX(9.5)}px; }} "
+            f"QLineEdit:focus {{ border: 1px solid #1a7a3e; outline: none; }}"
+        )
+        if hasattr(win.slider_thresh, "set_opacity"):
+            win.slider_thresh.set_opacity(op)
+        if hasattr(win._rst_thresh, "set_opacity"):
+            win._rst_thresh.set_opacity(op)
+
+    win._thresh_fade_anim = QVariantAnimation(w_params)
+    win._thresh_fade_anim.setDuration(220)
+    win._thresh_fade_anim.setEasingCurve(QEasingCurve.InOutQuad)
+    win._thresh_fade_anim.valueChanged.connect(_apply_thresh_row_opacity)
+
+    def _apply_auto_thresh_visuals(auto_on: bool, computed_db=None, animate: bool = False):
         """
-        Dims/locks manual threshold slider+input without nesting a second QGraphicsOpacityEffect
-        inside w_params, and shows the computed P10/P85 auto threshold when available.
+        Smoothly dims ONLY the manual Silence threshold (dB) row (1.0 <-> 0.35 over 220ms)
+        without nesting a second QGraphicsOpacityEffect inside w_params, keeping all other
+        silence sliders (Pauses %, Min duration, Min clip, Keep pause) at full brightness.
         """
         is_manual = not bool(auto_on)
-        if win._lbl_silence_thresh is not None:
-            win._lbl_silence_thresh.setStyleSheet(
-                f"color: {'#e0e0e0' if is_manual else '#6e6e6e'}; "
-                f"font-family: '{config.UI_FONT_NAME}'; font-size: {config.FS_PX(9.5)}px; font-weight: 500;"
-            )
-        win.slider_thresh.setEnabled(is_manual)
-        win.spin_thresh.setEnabled(is_manual)
-        win._rst_thresh.setEnabled(is_manual)
-        win.spin_thresh.setStyleSheet(_sil_input_style if is_manual else _sil_input_dimmed_style)
+        target_op = 1.0 if is_manual else 0.35
+        for ctrl in (win.slider_thresh, win.spin_thresh, win._rst_thresh):
+            ctrl.setEnabled(is_manual)
+            ctrl.setAttribute(Qt.WA_TransparentForMouseEvents, not is_manual)
+        win._thresh_fade_anim.stop()
+        if animate:
+            win._thresh_fade_anim.setStartValue(float(getattr(win, "_thresh_row_opacity", target_op)))
+            win._thresh_fade_anim.setEndValue(target_op)
+            win._thresh_fade_anim.start()
+        else:
+            _apply_thresh_row_opacity(target_op)
         if auto_on and computed_db is not None:
             try:
                 c_val = round(min(-10.0, max(-80.0, float(computed_db))), 1)
@@ -289,7 +322,7 @@ def build_silence_panel(win) -> QFrame:
         canvas = getattr(win, 'text_canvas', None)
         if canvas and getattr(canvas, 'words_data', None) and isinstance(canvas.words_data[0], dict):
             comp_db = canvas.words_data[0].get('meta_silence_auto_threshold_db')
-        _apply_auto_thresh_visuals(bool(checked), computed_db=comp_db)
+        _apply_auto_thresh_visuals(bool(checked), computed_db=comp_db, animate=True)
         _on_recompute_change()
 
     win.tgl_silence_auto_thresh.toggled.connect(_on_auto_thresh_toggled)
