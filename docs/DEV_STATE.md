@@ -38,7 +38,7 @@
 
 ## 3. Automated Test Suite (`python3 run_tests.py`)
 
-**349 Python tests** across 46 modules (`unittest`, parallel isolated runner with `stdin=DEVNULL`) + **41 Cargo tests** (`installer/`). Last verified (Point 5 Cementing + live `demo.bws` A/B & Silero VAD fix, 2026-12-17): full suite **349/349** PASS, **41/41 Cargo PASS**, `compileall` PASS, offscreen `gui` import PASS, 11 locales at **748 keys**. Per-module detail: archive Sec. 3.
+**349 Python tests** across 46 modules (`unittest`, parallel isolated runner with `stdin=DEVNULL`) + **41 Cargo tests** (`installer/`). Last verified (Point 5 Cementing + quiet-mic 1A/2A/3A stress-test EN & `demo.bws`, 2026-12-17): full suite **349/349** PASS, **41/41 Cargo PASS**, `compileall` PASS, offscreen `gui` import PASS, 11 locales at **748 keys**. Per-module detail: archive Sec. 3.
 
 | Area | Test Modules | Status |
 | :--- | :--- | :--- |

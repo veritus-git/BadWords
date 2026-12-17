@@ -1468,11 +1468,34 @@ class WaveformTimelineWidget(QWidget):
                         v_max = peaks_max[exact_idx]
                         v_min = peaks_min[exact_idx]
 
-                abs_max = np.abs(v_max)
-                abs_min = np.abs(v_min)
-                quiet = (abs_max < 0.002) & (abs_min < 0.002)
-                s_max = np.where(abs_max < 1e-4, 0.0, np.sign(v_max) * np.power(np.maximum(abs_max, 1e-8), 0.65))
-                s_min = np.where(abs_min < 1e-4, 0.0, np.sign(v_min) * np.power(np.maximum(abs_min, 1e-8), 0.65))
+                # Purely visual auto-gain for quiet recordings (zero audio modification):
+                # Normal/loud recordings (p99 >= 0.35) stay at 1.0x; quiet mics scale up to 16x
+                # so speech peaks are clearly readable on the timeline while silence stays flat.
+                peaks_id = id(self._peaks)
+                if getattr(self, "_wf_visual_gain_peaks_id", None) != peaks_id:
+                    amp_all = np.maximum(np.abs(peaks_max), np.abs(peaks_min))
+                    p99_amp = float(np.percentile(amp_all, 99.0)) if amp_all.size > 0 else 1.0
+                    if 1e-4 < p99_amp < 0.35:
+                        self._wf_visual_gain = float(min(16.0, max(1.0, 0.55 / p99_amp)))
+                    else:
+                        self._wf_visual_gain = 1.0
+                    self._wf_visual_gain_peaks_id = peaks_id
+                vis_gain = float(getattr(self, "_wf_visual_gain", 1.0))
+
+                if vis_gain > 1.001:
+                    v_max_vis = np.clip(v_max * vis_gain, -1.0, 1.0)
+                    v_min_vis = np.clip(v_min * vis_gain, -1.0, 1.0)
+                    quiet_floor = 0.004
+                else:
+                    v_max_vis = v_max
+                    v_min_vis = v_min
+                    quiet_floor = 0.002
+
+                abs_max = np.abs(v_max_vis)
+                abs_min = np.abs(v_min_vis)
+                quiet = (abs_max < quiet_floor) & (abs_min < quiet_floor)
+                s_max = np.where(abs_max < 1e-4, 0.0, np.sign(v_max_vis) * np.power(np.maximum(abs_max, 1e-8), 0.65))
+                s_min = np.where(abs_min < 1e-4, 0.0, np.sign(v_min_vis) * np.power(np.maximum(abs_min, 1e-8), 0.65))
                 s_max = np.where(quiet, 0.003, s_max)
                 s_min = np.where(quiet, -0.003, s_min)
 

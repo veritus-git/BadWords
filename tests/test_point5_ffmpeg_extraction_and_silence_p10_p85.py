@@ -306,6 +306,34 @@ class TestPoint5FFmpegAndSilence(unittest.TestCase):
         self.assertNotIn("is_onnxruntime_usable", sd_src)
         self.assertIn("probe_onnxruntime_health", sd_src)
 
+        # (g) Decision 2A: ultra-quiet mic (-43 dB speech, -75 dB floor) must NOT be clamped at -60 dB
+        from engine.silence_detector import compute_auto_threshold_db
+        quiet_rms = np.concatenate([
+            np.full(100, -75.0, dtype=np.float32),
+            np.full(100, -43.0, dtype=np.float32),
+        ])
+        q_p10, q_p85, q_thr = compute_auto_threshold_db(quiet_rms)
+        self.assertLess(q_thr, -62.0, f"Quiet mic auto_threshold should drop below -62 dB, got {q_thr}")
+        self.assertGreater(q_thr, q_p10 + 3.0)
+        self.assertLess(q_thr, q_p85 - 14.0)
+
+        # (h) Decision 3A: _refine_pause_border_edges_waveform trims >= 140ms dead silence glued to word edges
+        sr = 16000
+        t_ax = np.arange(int(sr * 2.5), dtype=np.float32) / sr
+        audio_3a = np.zeros_like(t_ax)
+        # Word 1 voiced at [0.60..0.90], Word 2 voiced at [1.40..1.70]
+        audio_3a[int(0.60 * sr):int(0.90 * sr)] = 0.08 * np.sin(2.0 * np.pi * 240.0 * t_ax[int(0.60 * sr):int(0.90 * sr)])
+        audio_3a[int(1.40 * sr):int(1.70 * sr)] = 0.08 * np.sin(2.0 * np.pi * 280.0 * t_ax[int(1.40 * sr):int(1.70 * sr)])
+        stretched_words = [
+            {"text": "BIOS,", "start": 0.10, "end": 0.90},   # 0.50s dead silence glued to start
+            {"text": "twoim", "start": 1.40, "end": 2.10},   # 0.40s dead silence glued to end
+        ]
+        refined = _asr_v2._refine_pause_border_edges_waveform(stretched_words, audio_3a, sr=sr)
+        self.assertGreaterEqual(refined[0]["start"], 0.55, f"Leading dead silence not trimmed: {refined[0]}")
+        self.assertLessEqual(refined[0]["start"], 0.62)
+        self.assertLessEqual(refined[1]["end"], 1.76, f"Trailing dead silence not trimmed: {refined[1]}")
+        self.assertGreaterEqual(refined[1]["end"], 1.68)
+
     # 4. Live FFmpeg test: multi-stream MKV (Track 1 = 440Hz, Track 2 = 1200Hz), Unicode/spaces/apostrophe paths,
     #    video-only silent file error (Decision 4A), and mixed queue silent B-roll padding!
     def test_04_live_ffmpeg_multistream_unicode_paths_and_silent_clips(self):
@@ -572,6 +600,36 @@ class TestPoint5FFmpegAndSilence(unittest.TestCase):
         self.assertTrue(fw.spin_thresh.isEnabled())
         self.assertEqual(fw.saved.get("silence_auto_threshold"), False)
         self.assertGreaterEqual(fw.recomputed, 1)
+
+        # Decision 1A: WaveformTimelineWidget purely visual auto-gain on quiet audio (loud stays 1.0x)
+        from gui.components.waveform_timeline import WaveformTimelineWidget
+        from engine.waveform import WaveformPeaks
+        wt = WaveformTimelineWidget(parent=None, main_window=None)
+        wt.resize(400, 120)
+        quiet_peaks = WaveformPeaks(
+            peaks_max=np.full(400, 0.04, dtype=np.float32),
+            peaks_min=np.full(400, -0.04, dtype=np.float32),
+            peaks_rms=np.full(400, 0.025, dtype=np.float32),
+            duration=2.0,
+            points_per_second=200,
+        )
+        wt._audio_path = "quiet.wav"
+        wt._on_peaks_ready(quiet_peaks, "quiet.wav")
+        wt.grab()
+        self.assertGreater(getattr(wt, "_wf_visual_gain", 1.0), 4.0)
+
+        loud_peaks = WaveformPeaks(
+            peaks_max=np.full(400, 0.70, dtype=np.float32),
+            peaks_min=np.full(400, -0.70, dtype=np.float32),
+            peaks_rms=np.full(400, 0.45, dtype=np.float32),
+            duration=2.0,
+            points_per_second=200,
+        )
+        wt._audio_path = "loud.wav"
+        wt._on_peaks_ready(loud_peaks, "loud.wav")
+        wt.grab()
+        self.assertAlmostEqual(getattr(wt, "_wf_visual_gain", 0.0), 1.0, places=3)
+        wt.close()
 
         fz.close()
         panel.close()

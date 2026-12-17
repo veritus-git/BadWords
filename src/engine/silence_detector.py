@@ -162,32 +162,35 @@ def compute_auto_threshold_db(rms_db: np.ndarray) -> Tuple[float, float, float]:
     else:
         noise_floor_db = raw_p10
 
-    active = finite[finite > -65.0]
+    active_floor = max(-74.0, noise_floor_db + 6.0)
+    active = finite[finite > active_floor]
     if len(active) >= 8:
         speech_p85_db = float(np.percentile(active, 85))
     else:
         speech_p85_db = float(np.percentile(finite, 85))
 
-    if raw_p10 <= -72.0 and raw_p05 <= -72.0:
-        # Digital silence / hard OBS noise gate: anchor relative to active speech level
-        if speech_p85_db <= -68.0:
+    if raw_p10 <= -80.0 and raw_p05 <= -82.0:
+        # True digital silence / hard OBS noise gate (~-85 dB floor):
+        # Anchor relative to active speech level while staying above the -78 dB PCM floor
+        # (matching the -80 dB UI slider limit so quiet mics are never clamped prematurely at -60 dB).
+        if speech_p85_db <= -76.0:
             # Recording is essentially pure silence
-            auto_thr = -60.0
+            auto_thr = -78.0
         else:
-            auto_thr = max(-60.0, min(-24.0, speech_p85_db - 26.0))
+            auto_thr = max(-78.0, min(-24.0, speech_p85_db - 26.0))
     else:
         snr = max(0.0, speech_p85_db - noise_floor_db)
         if snr < 8.0:
             # Either continuous speech with ~0% pauses or completely flat noise:
             # stay safely below active speech so continuous talking is never chopped.
-            auto_thr = max(-65.0, min(-22.0, speech_p85_db - 15.0))
+            auto_thr = max(-78.0, min(-22.0, speech_p85_db - 15.0))
         else:
             margin = max(3.5, min(10.0, snr * 0.30))
             cand = noise_floor_db + margin
             speech_cap = speech_p85_db - 14.0
             if cand > speech_cap:
                 cand = noise_floor_db + snr * 0.38
-            auto_thr = max(-65.0, min(-18.0, cand))
+            auto_thr = max(-78.0, min(-18.0, cand))
 
     return (
         round(float(noise_floor_db), 1),

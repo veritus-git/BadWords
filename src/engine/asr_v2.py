@@ -1609,9 +1609,9 @@ def _compute_adaptive_activity_mask(
     hf_rms = np.sqrt(np.mean(diff_frames * diff_frames, axis=1) + 1e-12)
     hf_db = 20.0 * np.log10(hf_rms + 1e-9)
 
-    active_ref = rms_db[rms_db > -62.0]
+    active_ref = rms_db[rms_db > -72.0]
     speech_p85 = float(np.percentile(active_ref, 85)) if len(active_ref) > 10 else -20.0
-    hf_ref = hf_db[rms_db > -62.0]
+    hf_ref = hf_db[rms_db > -72.0]
     hf_p85 = float(np.percentile(hf_ref, 85)) if len(hf_ref) > 10 else -24.0
 
     quiet_mask = rms_db < (speech_p85 - 15.0)
@@ -1622,8 +1622,8 @@ def _compute_adaptive_activity_mask(
         noise_floor = -68.0
         hf_floor = -70.0
 
-    sil_rms_thr = max(-62.0, min(-44.0, max(noise_floor + 12.0, speech_p85 - 30.0)))
-    sil_hf_thr = max(-64.0, min(-46.0, max(hf_floor + 12.0, hf_p85 - 30.0)))
+    sil_rms_thr = max(-72.0, min(-44.0, max(noise_floor + 10.0, speech_p85 - 30.0)))
+    sil_hf_thr = max(-74.0, min(-46.0, max(hf_floor + 10.0, hf_p85 - 30.0)))
     is_active = (rms_db >= sil_rms_thr) | (hf_db >= sil_hf_thr)
     return rms_db, is_active, dt, half_win
 
@@ -1899,6 +1899,51 @@ def _refine_pause_border_edges_waveform(
                     new_e = min(next_start - 0.015, _f2t(found_sil_f) + 0.012)
                     if new_e > we:
                         we = new_e
+
+        # Inward dead-silence edge trim for stretched word boxes (>= 0.22s):
+        # When CTC glues >= 140 ms of flat dead silence onto a word's start or end
+        # (even when adjacent to a neighbor so gap < 0.12s), tighten the silent edge
+        # back onto the actual voiced envelope with safe 25ms/30ms consonant margins.
+        if (we - ws) >= 0.22:
+            f_s_cur = _t2f(ws)
+            f_e_cur = _t2f(we)
+            if not is_active[f_s_cur]:
+                f_lim_s = _t2f(we - 0.05)
+                act_run = 0
+                found_onset_f = None
+                for k in range(f_s_cur, f_lim_s + 1):
+                    if is_active[k]:
+                        act_run += 1
+                        if act_run >= 3:
+                            found_onset_f = k - 2
+                            break
+                    else:
+                        act_run = 0
+                if found_onset_f is not None:
+                    onset_t = _f2t(found_onset_f)
+                    if (onset_t - ws) >= 0.14:
+                        new_s = min(we - 0.05, onset_t - 0.025)
+                        if new_s > ws:
+                            ws = new_s
+
+            if (we - ws) >= 0.22 and not is_active[f_e_cur]:
+                f_lim_e = _t2f(ws + 0.05)
+                act_run = 0
+                found_offset_f = None
+                for k in range(f_e_cur, f_lim_e - 1, -1):
+                    if is_active[k]:
+                        act_run += 1
+                        if act_run >= 3:
+                            found_offset_f = k + 2
+                            break
+                    else:
+                        act_run = 0
+                if found_offset_f is not None:
+                    offset_t = _f2t(found_offset_f)
+                    if (we - offset_t) >= 0.14:
+                        new_e = max(ws + 0.05, offset_t + 0.030)
+                        if new_e < we:
+                            we = new_e
 
         w["start"] = round(max(0.0, ws), 4)
         w["end"] = round(min(total_dur, max(w["start"] + 0.03, we)), 4)
