@@ -58,4 +58,5 @@ Always check whether the change is **actually released** in a downloadable tag (
        --out devlogs/YYYY-MM-DD_<slug> --views editor
      ```
      For focused feature posts, isolate ANY widget by alias, activity panel (`panel_silence`, `panel_colors`, `panel_assembly`), dotted attribute path (`audio_preview.btn_play`, `btn_assemble`), or `objectName[#idx]` (e.g. `--element waveform_timeline --playhead 22 --zoom 5 --word-bounds`, `--element video_preview`, `--view side_by_side --scroll-top`, `--view export_dialog`, or `--view settings_davinci`).
-  3. Inspect **every** generated PNG with `read_file` to verify crisp English text, zero clipping, and clean shadow alpha.
+  3. **Zero Empty-Void Framing & Reader Clarity:** Never submit a tall narrow sidebar crop where half the image is empty dark-gray background. Show the feature in live action (full 2K editor with transcript + timeline, or tightly cropped active UI), and for behavioral/audio/timeline upgrades include self-explanatory 2K English BEFORE vs AFTER comparison cards with a clean visual legend and plain-English callouts (and explain the screenshots clearly in `post.md`).
+  4. Inspect **every** generated PNG with `read_file` to verify crisp English text, zero clipping, zero wasted empty void, and clean shadow alpha.
