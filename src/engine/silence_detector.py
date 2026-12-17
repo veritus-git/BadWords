@@ -144,11 +144,19 @@ def _first_order_highpass_chunk(
     return out.astype(np.float32), (float(x[-1]), y_carry)
 
 
-def compute_auto_threshold_db(rms_db: np.ndarray) -> Tuple[float, float, float]:
+def compute_auto_threshold_db(
+    rms_db: np.ndarray,
+    vad_probs: Optional[np.ndarray] = None,
+    hop_s: float = DEFAULT_HOP_S,
+    vad_hop_s: float = 0.032,
+) -> Tuple[float, float, float]:
     """
     Computes (noise_floor_db, speech_p85_db, auto_threshold_db) from 20 ms highpassed RMS frames.
     # INVARIANT: Uses P10 (with P05 fast-speaker guard) vs P85 active speech without any
-    # loudnorm/gain boosting, so room noise is never amplified into pauses.
+    # loudnorm/gain boosting, so room noise is never amplified into pauses. When Silero VAD
+    # probabilities are present and momentary digital-gate dips pull P10 far below the true
+    # median pause noise floor (non-speech P50 - P10 >= 4 dB), anchors on non-speech P50
+    # capped safely below quiet speech (speech P25) so real room-noise pauses are not missed.
     """
     if rms_db is None or len(rms_db) == 0:
         return -60.0, -20.0, -42.0
@@ -169,28 +177,58 @@ def compute_auto_threshold_db(rms_db: np.ndarray) -> Tuple[float, float, float]:
     else:
         speech_p85_db = float(np.percentile(finite, 85))
 
-    if raw_p10 <= -80.0 and raw_p05 <= -82.0:
-        # True digital silence / hard OBS noise gate (~-85 dB floor):
-        # Anchor relative to active speech level while staying above the -78 dB PCM floor
-        # (matching the -80 dB UI slider limit so quiet mics are never clamped prematurely at -60 dB).
-        if speech_p85_db <= -76.0:
-            # Recording is essentially pure silence
-            auto_thr = -78.0
+    # Optional Silero VAD pause-median refinement: catches recordings where macOS/OBS/mic
+    # noise suppression creates momentary -75 dB dips (dragging P10 down) while actual
+    # non-speech room pauses sit 10-15 dB higher (e.g. -61 dB).
+    vad_calibrated = False
+    if vad_probs is not None and len(vad_probs) > 0 and len(finite) >= 40:
+        rms_t = (np.arange(len(finite), dtype=np.float64) + 0.5) * float(hop_s)
+        v_idx = np.clip(
+            np.floor(rms_t / max(1e-4, float(vad_hop_s))).astype(np.int64),
+            0,
+            len(vad_probs) - 1,
+        )
+        vad_on_rms = vad_probs[v_idx]
+        non_speech = finite[vad_on_rms < 0.15]
+        speech_frames = finite[vad_on_rms >= 0.45]
+        if len(non_speech) >= max(20, int(0.08 * len(finite))) and len(speech_frames) >= 20:
+            vad_noise_p50 = float(np.percentile(non_speech, 50))
+            if (vad_noise_p50 - noise_floor_db) >= 4.0 and vad_noise_p50 > -76.0:
+                vad_speech_p85 = float(np.percentile(speech_frames, 85))
+                vad_speech_p25 = float(np.percentile(speech_frames, 25))
+                noise_floor_db = vad_noise_p50
+                speech_p85_db = vad_speech_p85
+                snr = max(0.0, vad_speech_p85 - vad_noise_p50)
+                margin = max(2.5, min(9.0, snr * 0.25))
+                cand = vad_noise_p50 + margin
+                if vad_speech_p25 > vad_noise_p50 + 2.0:
+                    cand = min(cand, vad_speech_p25 - 0.5)
+                auto_thr = max(-78.0, min(-18.0, cand))
+                vad_calibrated = True
+
+    if not vad_calibrated:
+        if raw_p10 <= -80.0 and raw_p05 <= -82.0:
+            # True digital silence / hard OBS noise gate (~-85 dB floor):
+            # Anchor relative to active speech level while staying above the -78 dB PCM floor
+            # (matching the -80 dB UI slider limit so quiet mics are never clamped prematurely at -60 dB).
+            if speech_p85_db <= -76.0:
+                # Recording is essentially pure silence
+                auto_thr = -78.0
+            else:
+                auto_thr = max(-78.0, min(-24.0, speech_p85_db - 26.0))
         else:
-            auto_thr = max(-78.0, min(-24.0, speech_p85_db - 26.0))
-    else:
-        snr = max(0.0, speech_p85_db - noise_floor_db)
-        if snr < 8.0:
-            # Either continuous speech with ~0% pauses or completely flat noise:
-            # stay safely below active speech so continuous talking is never chopped.
-            auto_thr = max(-78.0, min(-22.0, speech_p85_db - 15.0))
-        else:
-            margin = max(3.5, min(10.0, snr * 0.30))
-            cand = noise_floor_db + margin
-            speech_cap = speech_p85_db - 14.0
-            if cand > speech_cap:
-                cand = noise_floor_db + snr * 0.38
-            auto_thr = max(-78.0, min(-18.0, cand))
+            snr = max(0.0, speech_p85_db - noise_floor_db)
+            if snr < 8.0:
+                # Either continuous speech with ~0% pauses or completely flat noise:
+                # stay safely below active speech so continuous talking is never chopped.
+                auto_thr = max(-78.0, min(-22.0, speech_p85_db - 15.0))
+            else:
+                margin = max(3.5, min(10.0, snr * 0.30))
+                cand = noise_floor_db + margin
+                speech_cap = speech_p85_db - 14.0
+                if cand > speech_cap:
+                    cand = noise_floor_db + snr * 0.38
+                auto_thr = max(-78.0, min(-18.0, cand))
 
     return (
         round(float(noise_floor_db), 1),
@@ -587,11 +625,16 @@ def compute_silence_profile(
         if abs(duration_s - float(total_duration_hint)) < 0.25:
             duration_s = float(total_duration_hint)
 
-    noise_floor_db, speech_p85_db, auto_thr = compute_auto_threshold_db(rms_db)
     vad_probs = (
         (np.concatenate(vad_outputs, axis=0) if len(vad_outputs) > 1 else vad_outputs[0])
         if vad_outputs
         else None
+    )
+    noise_floor_db, speech_p85_db, auto_thr = compute_auto_threshold_db(
+        rms_db,
+        vad_probs=vad_probs,
+        hop_s=hop_s,
+        vad_hop_s=512.0 / float(sr),
     )
 
     if progress_callback:

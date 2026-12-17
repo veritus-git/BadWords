@@ -317,6 +317,22 @@ class TestPoint5FFmpegAndSilence(unittest.TestCase):
         self.assertGreater(q_thr, q_p10 + 3.0)
         self.assertLess(q_thr, q_p85 - 14.0)
 
+        # (g2) Silero VAD pause-median refinement: momentary -75 dB gate dips must NOT drag
+        #      auto_threshold below actual -61.5 dB room-noise pauses.
+        mixed_rms = np.concatenate([
+            np.full(30, -75.5, dtype=np.float32),   # brief digital-gate dips (P10 = -75.5)
+            np.full(70, -61.5, dtype=np.float32),   # real room-noise pauses (non-speech P50 = -61.5)
+            np.full(40, -56.0, dtype=np.float32),   # quiet speech
+            np.full(60, -39.0, dtype=np.float32),   # normal speech
+        ])
+        mixed_vad = np.concatenate([
+            np.full(63, 0.03, dtype=np.float32),    # non-speech (first 2.0s)
+            np.full(63, 0.90, dtype=np.float32),    # speech (last 2.0s)
+        ])
+        v_noise, v_speech, v_thr = compute_auto_threshold_db(mixed_rms, vad_probs=mixed_vad, hop_s=0.020, vad_hop_s=0.032)
+        self.assertGreaterEqual(v_thr, -60.0, f"VAD pause-median should lift threshold above -61.5 dB room noise, got {v_thr}")
+        self.assertLessEqual(v_thr, -56.0, f"VAD pause-median must stay safely below quiet speech (-56 dB), got {v_thr}")
+
         # (h) Decision 3A: _refine_pause_border_edges_waveform trims >= 140ms dead silence glued to word edges
         sr = 16000
         t_ax = np.arange(int(sr * 2.5), dtype=np.float32) / sr
