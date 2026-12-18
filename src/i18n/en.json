@@ -772,5 +772,11 @@
     "tt_edit_word_locked_streaming": "Word text editing unlocks after transcription finishes",
     "status_cancelling": "Cancelling...",
     "lbl_top_island_error": "Error",
-    "lbl_file_mode_source": "File Mode"
+    "lbl_file_mode_source": "File Mode",
+    "sec_ed_analysis": "Retake Detection (Standalone)",
+    "lbl_standalone_sensitivity": "Detection sensitivity",
+    "tt_standalone_sensitivity": "Controls how strictly Standalone mode (without a script) marks retakes, stutters, and unfinished fragments. Conservative is safest for podcasts and casual talks; Balanced fits most videos; Aggressive catches more repeats on scripted voiceovers.",
+    "opt_sens_conservative": "Conservative",
+    "opt_sens_balanced": "Balanced",
+    "opt_sens_aggressive": "Aggressive"
 }

@@ -2191,7 +2191,9 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             dlg = CustomMsgBox(self, self.txt("msg_warning"), self.txt("msg_no_active_transcription_t"), self.txt("btn_ok"))
             dlg.exec()
             return
-            
+        if getattr(self, '_standalone_worker', None) is not None and self._standalone_worker.isRunning():
+            return
+
         prefs = self.engine.load_preferences() or {}
         show_inaudible = prefs.get('show_inaudible', True)
 
@@ -2199,10 +2201,57 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         pre_words = copy.deepcopy(self.text_canvas.words_data)
         pre_manual = copy.deepcopy(getattr(self.text_canvas, 'manual_edits', {}))
         work_words = copy.deepcopy(self.text_canvas.words_data)
-        
-        # Standalone analysis returns a tuple: (processed_words, count)
-        updated_words, _ = self.engine.run_standalone_analysis(work_words, show_inaudible)
-        self._finalize_analysis_words(updated_words, pre_words=pre_words, pre_manual=pre_manual)
+
+        # Short/medium clips finish in a few milliseconds synchronously; offload multi-hour
+        # transcripts (> 3,000 tokens) to a background QThread so GUI never blocks > 15 ms.
+        if len(work_words) <= 3000:
+            updated_words, _ = self.engine.run_standalone_analysis(work_words, show_inaudible)
+            self._finalize_analysis_words(updated_words, pre_words=pre_words, pre_manual=pre_manual)
+            return
+
+        class _StandaloneWorker(QThread):
+            finished_ok = Signal(object)
+            failed = Signal(str)
+
+            def __init__(self, eng, w_list, show_inaud, parent=None):
+                super().__init__(parent)
+                self._eng = eng
+                self._w_list = w_list
+                self._show_inaud = show_inaud
+
+            def run(self):
+                try:
+                    updated, _ = self._eng.run_standalone_analysis(self._w_list, self._show_inaud)
+                    self.finished_ok.emit(updated)
+                except Exception as exc:
+                    self.failed.emit(str(exc))
+
+        if hasattr(self, 'btn_analyze_standalone') and self.btn_analyze_standalone is not None:
+            self.btn_analyze_standalone.setEnabled(False)
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+
+        worker = _StandaloneWorker(self.engine, work_words, show_inaudible, parent=self)
+        self._standalone_worker = worker
+
+        def _cleanup_worker():
+            QApplication.restoreOverrideCursor()
+            if hasattr(self, 'btn_analyze_standalone') and self.btn_analyze_standalone is not None:
+                self.btn_analyze_standalone.setEnabled(True)
+            self._standalone_worker = None
+            worker.deleteLater()
+
+        def _on_ok(updated_words):
+            _cleanup_worker()
+            self._finalize_analysis_words(updated_words, pre_words=pre_words, pre_manual=pre_manual)
+
+        def _on_err(err_msg):
+            _cleanup_worker()
+            from osdoc import log_error
+            log_error(f"[StandaloneWorker] Failed: {err_msg}")
+
+        worker.finished_ok.connect(_on_ok)
+        worker.failed.connect(_on_err)
+        worker.start()
 
     def _switch_chapter(self, chapter_name):
         if not self._chapters: return
@@ -7348,6 +7397,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                     ('_ref_worker', ('finished',)),
                     ('_timeline_worker', ('data_ready', 'finished')),
                     ('_track_worker', ('done', 'finished')),
+                    ('_standalone_worker', ('done', 'finished')),
                 ):
                     _w_obj = getattr(self, _w_attr, None)
                     if _w_obj is not None:
@@ -7364,7 +7414,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             for _th_attr in (
                 '_analysis_worker', '_proxy_worker', '_clips_probe_worker',
                 '_resolve_proxy_worker', '_ref_worker', '_timeline_worker',
-                '_track_worker', '_analyze_thread', '_sbs_thread',
+                '_track_worker', '_standalone_worker', '_analyze_thread', '_sbs_thread',
                 '_import_worker', '_silence_detect_worker', '_assembly_thread',
             ):
                 _th = getattr(self, _th_attr, None)

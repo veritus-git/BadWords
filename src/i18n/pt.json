@@ -772,5 +772,11 @@
     "tt_edit_word_locked_streaming": "A edição de texto é desbloqueada após o fim da transcrição",
     "status_cancelling": "Cancelando...",
     "lbl_top_island_error": "Erro",
-    "lbl_file_mode_source": "Modo arquivo"
+    "lbl_file_mode_source": "Modo arquivo",
+    "sec_ed_analysis": "Detecção de repetições (Sem script)",
+    "lbl_standalone_sensitivity": "Sensibilidade de detecção",
+    "tt_standalone_sensitivity": "Controla o rigor do modo sem script para marcar repetições, gaguejos e fragmentos inacabados. Conservadora é mais segura para podcasts e conversas livres; Equilibrada funciona para a maioria dos vídeos; Agressiva captura mais repetições em locuções.",
+    "opt_sens_conservative": "Conservadora",
+    "opt_sens_balanced": "Equilibrada",
+    "opt_sens_aggressive": "Agressiva"
 }

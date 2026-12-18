@@ -772,5 +772,11 @@
     "tt_edit_word_locked_streaming": "Textbearbeitung wird nach Abschluss der Transkription freigeschaltet",
     "status_cancelling": "Wird abgebrochen...",
     "lbl_top_island_error": "Fehler",
-    "lbl_file_mode_source": "Dateimodus"
+    "lbl_file_mode_source": "Dateimodus",
+    "sec_ed_analysis": "Wiederholungserkennung (Ohne Skript)",
+    "lbl_standalone_sensitivity": "Erkennungsempfindlichkeit",
+    "tt_standalone_sensitivity": "Steuert, wie streng der Modus ohne Skript Wiederholungen, Stottern und abgebrochene Fragmente markiert. Vorsichtig ist am sichersten für Podcasts und freie Gespräche; Ausgewogen passt für die meisten Videos; Aggressiv erkennt mehr Wiederholungen bei eingesprochenen Texten.",
+    "opt_sens_conservative": "Vorsichtig",
+    "opt_sens_balanced": "Ausgewogen",
+    "opt_sens_aggressive": "Aggressiv"
 }

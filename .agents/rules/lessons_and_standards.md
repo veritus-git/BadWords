@@ -15,7 +15,7 @@ When the Product Owner (PO) corrects output, requests missing proof, or states a
 
 ## 2. Mandatory Quality Gates Before Reporting
 1. **No Long Dashes**: Never use `\u2014` or `\u2013` anywhere (replies, UI strings, translations, code, comments, docs); ASCII `-` only.
-2. **Real User-Side Polish**: Explain findings, bugs, workarounds, and numbered decisions in plain Polish via concrete user scenarios, never dry slogans or raw code unless asked.
+2. **Real User-Side Polish**: Explain findings, bugs, workarounds, test reports, and numbered decisions in natural, human Polish via real user scenarios and concrete `%` metrics, never dry jargon or raw code unless asked.
 3. **`raport/` (`open/` & `notes/`)**: On every code change (unless PO opts out) follow `crash-reports` skill (check both crash reports in `raport/open/` and open PO note threads in `raport/notes/*/triage.md`) and ALWAYS include the dedicated Polish error section (symptoms, cause, fix).
 4. **Reddit Devlog & Public Voice**: After every change (unless PO opts out) follow `reddit-devlog` skill: short English non-technical post in `devlogs/YYYY-MM-DD_<slug>/post.md`; unreleased = "coming in the next update"; EN UI PNGs ONLY when visuals changed. **Solo-dev voice**: NEVER use "we"/"our"/"us" for the author in releases, issues, devlogs, or public text - always "I"/"my".
 5. **Empirical Verification**: Real Qt widgets (`QT_QPA_PLATFORM=offscreen`), real file/subprocess roundtrips, Resolve 21.1+ limits (`davinci-resolve-current` skill).
@@ -29,3 +29,4 @@ When the Product Owner (PO) corrects output, requests missing proof, or states a
 - **OS Theme Immunity**: `Fusion` style + full dark `QPalette` globally so OS Light themes never paint black text on dark UI.
 - **Windows / Clean-OS Safety**: Static CRT (`+crt-static`) on Rust/C launchers, BOM-free ASCII `setupfiles/*.ps1`, zero `QGraphicsOpacityEffect` inside frameless dialogs, `user.json` privacy keys isolated from `settings.json`, `Apply`-deferred scaling.
 - **Tooltips & NLE Timeline UX**: Never native `QToolTip` (always `IDETooltip` / `shared_tooltip`); timeline drags/zooms vectorized & disk-free (60-144 FPS), padlocks above waveform, never hijack viewport when `Keep centered` is OFF; LMB = selection, RMB = context menu.
+- **Language-Agnostic Detection**: Never hardcode language/phrase/slate/swear word lists into core detection engines; use corpus statistics (IDF), Unicode structure, and streaming acoustics.

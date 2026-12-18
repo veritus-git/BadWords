@@ -1585,268 +1585,29 @@ def _fuzzy_word_eq(a, b):
     return sim >= 0.70
 
 
-def analyze_repeats(words_data, show_inaudible=True, algo_settings=None):
+def analyze_repeats(words_data, show_inaudible=True, algo_settings=None, audio_path=None):
     """
-    Standalone Human Error & Repeat Detector v5.0 (Point 8 Cemented).
+    Standalone Human Error & Repeat Detector v6.1 PURE (Point 8 Cemented).
 
-    Detects human speech errors WITHOUT a reference script:
-    1. Direct Stutters (1-word repeats, gated by sentence boundary & <= 3.0s pause)
-    2. False Starts & Cut-offs (words ending in '-', Unicode dash, '...' or Unicode ellipsis,
-       with Polish/Latin diacritic folding on the first letter)
-    3. Phrase Retakes (Dynamic gap-based n-gram matching with multilingual stop words
-       and temporal pause gates)
-
-    Decision 1A: Marks ONLY earlier failed take(s) / earlier stutter token(s) as 'repeat',
-    leaving the final keeper take clean/white for direct auto-cutting.
-    Decision 2A: Preserves manual color overrides while allowing post-Eraser ('normal')
-    words to be re-detected on explicit Standalone re-runs.
+    Delegates to the decoupled language-agnostic Signal + Sequence Engine in
+    `engine.standalone_analyzer.analyze_standalone_v6` (zero hardcoded word lists,
+    recording-adaptive Zipf/IDF, Unicode stem/inflection matching, banded DNA
+    self-alignment, streaming O(1)-RAM WAV acoustic fusion, multi-speaker podcast
+    guard, and 60-second Chaos Circuit Breaker).
     """
     if not words_data:
         return words_data, 0
     if algo_settings is None:
         algo_settings = {}
+    from engine.standalone_analyzer import analyze_standalone_v6
 
-    # 1. Smart Reset: clear stale standalone 'repeat' marks without touching manual overrides,
-    # hallucinations, fillers, silence, or [inaudible] blocks.
-    for w in words_data:
-        if w.get('_is_hallucination') or w.get('type') in ['silence', 'inaudible'] or w.get('is_inaudible'):
-            continue
-        if w.get('status') == 'repeat' or w.get('algo_status') == 'repeat':
-            w['status'] = w.get('manual_status')
-            w['selected'] = bool(w['status']) and w['status'] != 'normal'
-            w['is_auto'] = False
-            if w.get('algo_status') == 'repeat':
-                w['algo_status'] = None
-
-    # 2. Build flow with raw text, timestamps, sentence-end flags, and multilingual stop-word checks
-    flow = []
-    for idx, w in enumerate(words_data):
-        if w.get('type') in ['silence', 'inaudible']:
-            continue
-        if w.get('is_inaudible'):
-            continue
-        if w.get('_is_hallucination'):
-            continue
-
-        raw_text = str(w.get('text', '') or '').strip()
-        clean_text = re.sub(r'[^\w]', '', raw_text).lower()
-
-        if not clean_text and not raw_text:
-            continue
-
-        start_val = w.get('start')
-        end_val = w.get('end')
-        try:
-            start_f = float(start_val) if start_val is not None else None
-        except (TypeError, ValueError):
-            start_f = None
-        try:
-            end_f = float(end_val) if end_val is not None else start_f
-        except (TypeError, ValueError):
-            end_f = start_f
-
-        flow.append({
-            'real_idx': idx,
-            'clean': clean_text,
-            'raw': raw_text,
-            'start': start_f,
-            'end': end_f,
-            'ends_sentence': ends_sentence_punct(raw_text),
-            'is_stop': clean_text in MULTILINGUAL_STOP_WORDS,
-        })
-
-    def _pause_between(idx_a: int, idx_b: int):
-        """Returns pause in seconds between flow[idx_a].end and flow[idx_b].start, or None if unavailable."""
-        ea = flow[idx_a]['end']
-        sb = flow[idx_b]['start']
-        if ea is None or sb is None:
-            return None
-        return sb - ea
-
-    n_flow = len(flow)
-    marked_indices = set()
-
-    # PASS 1: Micro-errors (Cut-offs, Partial Words, Direct Stutters)
-    for i in range(n_flow):
-        curr = flow[i]
-        raw = curr['raw']
-        clean = curr['clean']
-
-        # A. Dash cutoffs (e.g., "archit-", ASCII or Unicode en/em dash)
-        if raw.endswith(('-', '\u2013', '\u2014')) and len(clean) > 0:
-            marked_indices.add(i)
-
-        # B. Ellipsis cutoffs (e.g., "Log... Look", "s... świat", "te… touched")
-        elif (raw.endswith('...') or raw.endswith('\u2026')) and len(clean) > 0:
-            curr_base = fold_base_letter(clean[0])
-            for j in range(1, 3):
-                if i + j < n_flow:
-                    pause_s = _pause_between(i, i + j)
-                    if pause_s is not None and pause_s > 3.0:
-                        break
-                    next_clean = flow[i + j]['clean']
-                    if len(next_clean) > 0 and curr_base and curr_base == fold_base_letter(next_clean[0]):
-                        marked_indices.add(i)
-                        break
-
-        # C. Direct 1-word stutters ("to to", "I I")
-        # INVARIANT (Point 8, Decisions 1A & 6A):
-        # - Never link two identical words separated by a sentence end or a pause > 3.0s.
-        # - Mark ONLY the earlier stutter token (i), keeping the final token (i+1) clean.
-        if i + 1 < n_flow and len(clean) > 0:
-            next_clean = flow[i + 1]['clean']
-            if clean == next_clean:
-                pause_s = _pause_between(i, i + 1)
-                long_pause = (pause_s is not None and pause_s > 3.0)
-                if not curr['ends_sentence'] and not long_pause:
-                    marked_indices.add(i)
-
-    # PASS 2: Phrase Retakes & False Starts (Dynamic Gap-based N-gram)
-    LOOKAHEAD = int(algo_settings.get('algo_retake_lookahead', 60))
-
-    for i in range(n_flow):
-        # We don't want to start phrase matching on a pure cut-off word
-        if flow[i]['raw'].endswith(('-', '\u2013', '\u2014')):
-            continue
-
-        for j in range(i + 1, min(n_flow, i + LOOKAHEAD)):
-            w_i_anchor = flow[i]['clean']
-            w_j_anchor = flow[j]['clean']
-
-            if not w_i_anchor or not w_j_anchor:
-                continue
-
-            # Anchor must match to even start comparing the phrase
-            if w_i_anchor != w_j_anchor and not _fuzzy_word_eq(w_i_anchor, w_j_anchor):
-                continue
-
-            curr_i = i
-            curr_j = j
-            mismatches = 0
-            best_i = i
-            best_j = j
-
-            # Expand match with tolerance for mismatched words inside the phrase
-            while curr_i < j and curr_j < n_flow:
-                w_i = flow[curr_i]['clean']
-                w_j = flow[curr_j]['clean']
-
-                if not w_i or not w_j:
-                    break
-
-                if w_i == w_j or _fuzzy_word_eq(w_i, w_j):
-                    curr_i += 1
-                    curr_j += 1
-                    best_i = curr_i
-                    best_j = curr_j
-                else:
-                    matched_so_far = curr_i - i
-                    max_allowed = 1 if matched_so_far < 4 else 2
-
-                    if mismatches >= max_allowed:
-                        break
-
-                    recovered = False
-                    if curr_i + 1 < j and curr_j + 1 < n_flow:
-                        w_i1 = flow[curr_i + 1]['clean']
-                        w_j1 = flow[curr_j + 1]['clean']
-
-                        # Substitution recovery
-                        if w_i1 == w_j1 or _fuzzy_word_eq(w_i1, w_j1):
-                            curr_i += 2
-                            curr_j += 2
-                            mismatches += 1
-                            recovered = True
-                            best_i = curr_i
-                            best_j = curr_j
-                        # Deletion in phrase 2
-                        elif flow[curr_i]['clean'] == w_j1 or _fuzzy_word_eq(flow[curr_i]['clean'], w_j1):
-                            curr_i += 1
-                            curr_j += 2
-                            mismatches += 1
-                            recovered = True
-                            best_i = curr_i
-                            best_j = curr_j
-                        # Deletion in phrase 1
-                        elif w_i1 == flow[curr_j]['clean'] or _fuzzy_word_eq(w_i1, flow[curr_j]['clean']):
-                            curr_i += 2
-                            curr_j += 1
-                            mismatches += 1
-                            recovered = True
-                            best_i = curr_i
-                            best_j = curr_j
-
-                    if not recovered:
-                        break
-
-            match_len_i = best_i - i
-            match_len_j = best_j - j
-            match_len = max(match_len_i, match_len_j)
-
-            if match_len < 2 or match_len_i < 1:
-                continue
-
-            # Temporal pause guard (Decision 6A): separate speech sections separated by long silences
-            # should not be conflated into a retake.
-            pause_s = _pause_between(best_i - 1, j)
-            if pause_s is not None:
-                max_pause_s = 3.0 if match_len == 2 else 8.0
-                if pause_s > max_pause_s:
-                    continue
-
-            gap = max(0, j - best_i)
-            content_count = sum(1 for k in range(match_len_i) if not flow[i + k]['is_stop'])
-            has_long_word = any(len(flow[i + k]['clean']) >= 4 and not flow[i + k]['is_stop'] for k in range(match_len_i))
-
-            is_retake = False
-
-            # INVARIANT (Point 8, Decision 6A): Require at least one non-stop content word
-            # for 2-4 word repeats so multilingual connectors ("to nie jest", "w tym", "in the")
-            # never trigger false-positive blue highlights.
-            if match_len == 2:
-                if content_count >= 1 and gap <= 2:
-                    is_retake = True
-                elif gap <= 4 and content_count >= 2 and has_long_word:
-                    is_retake = True
-            elif match_len == 3:
-                if content_count >= 1 and gap <= 8:
-                    is_retake = True
-            elif match_len == 4:
-                if content_count >= 1 and gap <= 10:
-                    is_retake = True
-            elif match_len >= 5:
-                if gap <= 10 and content_count >= 1:
-                    is_retake = True
-                elif content_count >= 2:
-                    is_retake = True
-
-            # INVARIANT (Point 8, Decision 1A): Mark ONLY the earlier failed take (i..best_i-1)
-            # so the final keeper take (j..best_j-1) stays clean/white.
-            if is_retake:
-                for k in range(match_len_i):
-                    marked_indices.add(i + k)
-
-    # 3. Apply markings
-    count = 0
-    for fi in marked_indices:
-        real_idx = flow[fi]['real_idx']
-        w = words_data[real_idx]
-        # INVARIANT (Point 8, Decision 2A): Preserve manual color overrides ('bad', 'typo',
-        # 'custom_*', etc.) while allowing post-Eraser ('normal') words to be re-marked.
-        m_stat = w.get('manual_status')
-        if m_stat and m_stat not in ('repeat', 'normal'):
-            continue
-        if m_stat == 'normal':
-            w['manual_status'] = None
-        w['status'] = 'repeat'
-        w['selected'] = True
-        w['is_auto'] = True
-        w['algo_status'] = 'repeat'
-        w['overlay_suppressed'] = False
-        count += 1
-
-    log_info(f"[Standalone v5.0] Marked {count} words as human errors/repeats.")
-    return words_data, count
+    sensitivity = algo_settings.get("algo_standalone_sensitivity", "balanced")
+    return analyze_standalone_v6(
+        words_data,
+        audio_path=audio_path,
+        sensitivity=sensitivity,
+        algo_settings=algo_settings,
+    )
 
 # ==========================================
 # 6. GUI LOGIC HELPERS (Decoupled Logic)

@@ -772,5 +772,11 @@
     "tt_edit_word_locked_streaming": "Edycja tekstu słowa odblokuje się po zakończeniu transkrypcji",
     "status_cancelling": "Anulowanie...",
     "lbl_top_island_error": "Błąd",
-    "lbl_file_mode_source": "Tryb pliku"
+    "lbl_file_mode_source": "Tryb pliku",
+    "sec_ed_analysis": "Wykrywanie powtórek (Bez scenariusza)",
+    "lbl_standalone_sensitivity": "Czułość wykrywania",
+    "tt_standalone_sensitivity": "Określa, jak stanowczo tryb bez scenariusza oznacza powtórki, zacięcia i urwane fragmenty. Ostrożna jest najbezpieczniejsza do podcastów i luźnych rozmów; Zbalansowana pasuje do większości filmów; Agresywna wyłapuje więcej powtórek przy nagraniach lektorskich.",
+    "opt_sens_conservative": "Ostrożna",
+    "opt_sens_balanced": "Zbalansowana",
+    "opt_sens_aggressive": "Agresywna"
 }

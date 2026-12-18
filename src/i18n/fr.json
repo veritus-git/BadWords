@@ -772,5 +772,11 @@
     "tt_edit_word_locked_streaming": "La modification du texte se débloque à la fin de la transcription",
     "status_cancelling": "Annulation...",
     "lbl_top_island_error": "Erreur",
-    "lbl_file_mode_source": "Mode fichier"
+    "lbl_file_mode_source": "Mode fichier",
+    "sec_ed_analysis": "Détection des reprises (Sans script)",
+    "lbl_standalone_sensitivity": "Sensibilité de détection",
+    "tt_standalone_sensitivity": "Définit la rigueur du mode sans script pour marquer les reprises, bégaiements et fragments inachevés. Prudente est idéale pour les podcasts et discussions libres; Équilibrée convient à la plupart des vidéos; Agressive repère davantage de reprises en voix off.",
+    "opt_sens_conservative": "Prudente",
+    "opt_sens_balanced": "Équilibrée",
+    "opt_sens_aggressive": "Agressive"
 }

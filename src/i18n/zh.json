@@ -772,5 +772,11 @@
     "tt_edit_word_locked_streaming": "转录完成后即可编辑文字",
     "status_cancelling": "正在取消...",
     "lbl_top_island_error": "错误",
-    "lbl_file_mode_source": "文件模式"
+    "lbl_file_mode_source": "文件模式",
+    "sec_ed_analysis": "重复检测（无脚本）",
+    "lbl_standalone_sensitivity": "检测灵敏度",
+    "tt_standalone_sensitivity": "控制无脚本模式标记重录、口吃和未完成片段的严格程度。保守模式最适合播客和自由聊天；均衡模式适合大多数视频；激进模式可在配音录制中捕捉更多重复。",
+    "opt_sens_conservative": "保守",
+    "opt_sens_balanced": "均衡",
+    "opt_sens_aggressive": "激进"
 }

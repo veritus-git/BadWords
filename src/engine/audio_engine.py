@@ -1368,6 +1368,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             algo_settings   = {k: saved_prefs[k] for k in (
                 'algo_fuzzy_threshold', 'algo_retake_lookahead',
                 'algo_distance_penalty', 'algo_anchor_depth',
+                'algo_standalone_sensitivity',
             ) if k in saved_prefs}
             # Store so GUI-triggered compare calls can reuse them
             self._last_algo_settings = algo_settings
@@ -2037,6 +2038,14 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                         "type": "word",
                         "id": word_id,
                     }
+                    raw_prob = w.get("probability", w.get("prob"))
+                    if raw_prob is not None:
+                        try:
+                            p_val = float(raw_prob)
+                            if 0.0 <= p_val < 0.999:
+                                w_obj["prob"] = round(p_val, 3)
+                        except (TypeError, ValueError):
+                            pass
                     word_id += 1
 
                     if is_filler_word:
@@ -3182,10 +3191,31 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
     # 6. WRAPPERS (Logic Orchestration)
     # ==========================================
 
-    def run_standalone_analysis(self, words_data, show_inaudible=True):
+    def run_standalone_analysis(self, words_data, show_inaudible=True, audio_path=None):
         prefs = self.os_doc.get_all_prefs()
-        algo_settings = {k: prefs[k] for k in ('algo_fuzzy_threshold', 'algo_retake_lookahead', 'algo_distance_penalty', 'algo_anchor_depth') if k in prefs}
-        processed_words, count = algorithms.analyze_repeats(words_data, show_inaudible=show_inaudible, algo_settings=algo_settings)
+        algo_settings = {
+            k: prefs[k]
+            for k in (
+                'algo_fuzzy_threshold',
+                'algo_retake_lookahead',
+                'algo_distance_penalty',
+                'algo_anchor_depth',
+                'algo_standalone_sensitivity',
+            )
+            if k in prefs
+        }
+        resolved_audio = audio_path
+        if not resolved_audio and words_data and isinstance(words_data[0], dict):
+            resolved_audio = words_data[0].get('meta_audio_path')
+        if not resolved_audio:
+            resolved_audio = getattr(self, 'current_analysis_audio_path', None) or getattr(self, 'last_audio_path', None)
+
+        processed_words, count = algorithms.analyze_repeats(
+            words_data,
+            show_inaudible=show_inaudible,
+            algo_settings=algo_settings,
+            audio_path=resolved_audio,
+        )
         processed_words = algorithms.absorb_inaudible_into_repeats(processed_words)
         processed_words = self._enforce_hallucination_status(processed_words)
         

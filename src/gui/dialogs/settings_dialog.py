@@ -2074,6 +2074,23 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                 self.combo_mouse_lmb.setText(lmb_map.get(cur_lmb, target.get("opt_mouse_text", "Text selection")))
                 self.combo_mouse_lmb.blockSignals(False)
 
+            if hasattr(self, 'combo_standalone_sensitivity') and self.combo_standalone_sensitivity is not None:
+                cur_sens = self.combo_standalone_sensitivity.property("sensitivity_key") or cur_prefs.get('algo_standalone_sensitivity', 'balanced')
+                if cur_sens not in ('conservative', 'balanced', 'aggressive'):
+                    cur_sens = 'balanced'
+                self.combo_standalone_sensitivity.setProperty("sensitivity_key", cur_sens)
+                sens_map = {
+                    'conservative': target.get("opt_sens_conservative", "Conservative"),
+                    'balanced': target.get("opt_sens_balanced", "Balanced"),
+                    'aggressive': target.get("opt_sens_aggressive", "Aggressive"),
+                }
+                self.combo_standalone_sensitivity.options_list = [
+                    sens_map['conservative'], sens_map['balanced'], sens_map['aggressive']
+                ]
+                self.combo_standalone_sensitivity.blockSignals(True)
+                self.combo_standalone_sensitivity.setText(sens_map.get(cur_sens, sens_map['balanced']))
+                self.combo_standalone_sensitivity.blockSignals(False)
+
             if hasattr(self, 'dropdown_audio_device') and self.dropdown_audio_device is not None:
                 auto_txt = target.get("opt_audio_device_auto", "Auto (System Default)")
                 cur_id = self.dropdown_audio_device.property("audio_device_id") or "auto"
@@ -2677,6 +2694,59 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         )
 
         l_ed.addWidget(card_canvas)
+
+        # Section 1B: Standalone Retake Detection (v6.1 Pure)
+        l_ed.addSpacing(config.S(4))
+        l_ed.addWidget(SettingsSectionLabel(self.txt("sec_ed_analysis"), page_ed))
+        card_analysis = SettingsCard(parent=page_ed)
+
+        def _sens_items():
+            return [
+                self.txt("opt_sens_conservative"),
+                self.txt("opt_sens_balanced"),
+                self.txt("opt_sens_aggressive"),
+            ]
+
+        def _sens_text_to_key(val_str: str, fallback: str = "balanced") -> str:
+            t_low = str(val_str or "").strip().lower()
+            for key, i18n_k in (
+                ("conservative", "opt_sens_conservative"),
+                ("balanced", "opt_sens_balanced"),
+                ("aggressive", "opt_sens_aggressive"),
+            ):
+                if t_low == self.txt(i18n_k).strip().lower():
+                    return key
+                for lang_dict in config.TRANS.values():
+                    if t_low == str(lang_dict.get(i18n_k, "")).strip().lower():
+                        return key
+            return fallback if fallback in ("conservative", "balanced", "aggressive") else "balanced"
+
+        self.combo_standalone_sensitivity = CustomDropdown(_sens_items(), options_getter=_sens_items)
+        curr_sens = str(prefs.get("algo_standalone_sensitivity", "balanced") or "balanced").strip().lower()
+        if curr_sens not in ("conservative", "balanced", "aggressive"):
+            curr_sens = "balanced"
+        self.combo_standalone_sensitivity.setProperty("sensitivity_key", curr_sens)
+        sens_label_map = {
+            "conservative": self.txt("opt_sens_conservative"),
+            "balanced": self.txt("opt_sens_balanced"),
+            "aggressive": self.txt("opt_sens_aggressive"),
+        }
+        self.combo_standalone_sensitivity.setText(sens_label_map[curr_sens])
+
+        def _on_sens_changed(v):
+            k = _sens_text_to_key(v, self.combo_standalone_sensitivity.property("sensitivity_key") or "balanced")
+            self.combo_standalone_sensitivity.setProperty("sensitivity_key", k)
+
+        self.combo_standalone_sensitivity.valueChanged.connect(_on_sens_changed)
+        self._add_card_row(
+            card_analysis, "lbl_standalone_sensitivity", self.combo_standalone_sensitivity,
+            self.txt("opt_sens_balanced"), lambda v: self.combo_standalone_sensitivity.setValue(self.txt("opt_sens_balanced")),
+            info_key="tt_standalone_sensitivity", add_divider_above=False,
+            section_key="sec_ed_analysis", tab_key="tab_editor",
+            options_keys=["opt_sens_conservative", "opt_sens_balanced", "opt_sens_aggressive"],
+            keywords_en="standalone retake repeat stutter sensitivity conservative balanced aggressive podcast",
+        )
+        l_ed.addWidget(card_analysis)
 
         # Section 2: Chunking & Timestamps [Advanced Only]
         w_ed_adv = QWidget(page_ed)
@@ -5777,6 +5847,9 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         prop_lmb = self.combo_mouse_lmb.property("mouse_mode_key") if hasattr(self, 'combo_mouse_lmb') and self.combo_mouse_lmb else None
         lmb_mode = prop_lmb if prop_lmb in ('text', 'box', 'brush', 'none') else _get_mouse_mode_from_text(lmb_text, old_prefs.get('mouse_lmb_mode', 'text'))
 
+        prop_sens = self.combo_standalone_sensitivity.property("sensitivity_key") if hasattr(self, 'combo_standalone_sensitivity') and self.combo_standalone_sensitivity else None
+        standalone_sens = prop_sens if prop_sens in ('conservative', 'balanced', 'aggressive') else old_prefs.get('algo_standalone_sensitivity', 'balanced')
+
         # Merge shortcuts across _pending_shortcuts and Shortcuts tab
         shortcuts_dict = dict(old_prefs.get('shortcuts', {}))
         shortcuts_dict.update(getattr(self, '_pending_shortcuts', {}))
@@ -5822,6 +5895,7 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             'auto_crash_report':  self._safe_get('chk_auto_crash_report', crash_fallback, 'isChecked'),
             'view_mode':          view_mode,
             'mouse_lmb_mode':     lmb_mode,
+            'algo_standalone_sensitivity': standalone_sens,
             'editor_font_family': self._safe_get('combo_font', old_prefs.get('editor_font_family', config.UI_FONT_NAME), 'currentText'),
             'editor_font_size':   self._safe_get('spin_fsize', old_prefs.get('editor_font_size', 12), 'value'),
             'editor_line_height': self._safe_get('spin_lheight', old_prefs.get('editor_line_height', 7), 'value'),
@@ -5976,6 +6050,21 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             self.combo_mouse_lmb.setProperty("mouse_mode_key", lmb_mode)
             lmb_map = {'text': self.txt("opt_mouse_text"), 'box': self.txt("opt_mouse_box"), 'brush': self.txt("opt_mouse_brush"), 'none': self.txt("opt_mouse_none")}
             self._safe_set('combo_mouse_lmb', lmb_map.get(lmb_mode, self.txt("opt_mouse_text")), 'setText')
+
+        sens_key = str(_g('algo_standalone_sensitivity', 'balanced') or 'balanced').strip().lower()
+        if sens_key not in ('conservative', 'balanced', 'aggressive'):
+            sens_key = 'balanced'
+        if hasattr(self, 'combo_standalone_sensitivity') and self.combo_standalone_sensitivity is not None:
+            sens_map = {
+                'conservative': self.txt("opt_sens_conservative"),
+                'balanced': self.txt("opt_sens_balanced"),
+                'aggressive': self.txt("opt_sens_aggressive"),
+            }
+            self.combo_standalone_sensitivity.options_list = [
+                sens_map['conservative'], sens_map['balanced'], sens_map['aggressive']
+            ]
+            self.combo_standalone_sensitivity.setProperty("sensitivity_key", sens_key)
+            self._safe_set('combo_standalone_sensitivity', sens_map[sens_key], 'setText')
 
         self._safe_set('combo_font', _g('editor_font_family', config.UI_FONT_NAME), 'setText')
         self._safe_set('spin_fsize', _g('editor_font_size', 12), 'setValue')

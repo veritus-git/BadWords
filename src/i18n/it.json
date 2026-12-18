@@ -772,5 +772,11 @@
     "tt_edit_word_locked_streaming": "La modifica del testo si sblocca al termine della trascrizione",
     "status_cancelling": "Annullamento...",
     "lbl_top_island_error": "Errore",
-    "lbl_file_mode_source": "Modalità file"
+    "lbl_file_mode_source": "Modalità file",
+    "sec_ed_analysis": "Rilevamento ripetizioni (Senza script)",
+    "lbl_standalone_sensitivity": "Sensibilità rilevamento",
+    "tt_standalone_sensitivity": "Controlla quanto severamente la modalità senza script evidenzia ripetizioni, balbettii e frammenti interrotti. Prudente è la più sicura per podcast e chiacchierate; Bilanciata va bene per la maggior parte dei video; Aggressiva cattura più ripetizioni nei voiceover.",
+    "opt_sens_conservative": "Prudente",
+    "opt_sens_balanced": "Bilanciata",
+    "opt_sens_aggressive": "Aggressiva"
 }

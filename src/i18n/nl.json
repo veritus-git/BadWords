@@ -772,5 +772,11 @@
     "tt_edit_word_locked_streaming": "Woordbewerking wordt ontgrendeld zodra de transcriptie klaar is",
     "status_cancelling": "Annuleren...",
     "lbl_top_island_error": "Fout",
-    "lbl_file_mode_source": "Bestandsmodus"
+    "lbl_file_mode_source": "Bestandsmodus",
+    "sec_ed_analysis": "Herhalingsdetectie (Zonder script)",
+    "lbl_standalone_sensitivity": "Detectiegevoeligheid",
+    "tt_standalone_sensitivity": "Bepaalt hoe streng de modus zonder script herhalingen, haperingen en afgebroken fragmenten markeert. Voorzichtig is het veiligst voor podcasts en vrije gesprekken; Gebalanceerd past bij de meeste video's; Agressief pakt meer herhalingen bij voice-overs.",
+    "opt_sens_conservative": "Voorzichtig",
+    "opt_sens_balanced": "Gebalanceerd",
+    "opt_sens_aggressive": "Agressief"
 }
