@@ -74,6 +74,30 @@ class TestDataContracts(unittest.TestCase):
         # Anchor start should have been set
         self.assertIn('anchor_start', w)
 
+    def test_build_data_structure_empty_and_all_filler_contracts(self):
+        """Empty / punctuation-only inputs return empty lists; all-filler inputs stay visible."""
+        words_empty, segs_empty = self.engine._build_data_structure(
+            {"segments": []}, [], ["um", "yyy"], 24.0, audio_duration=5.0
+        )
+        self.assertEqual(words_empty, [])
+        self.assertEqual(segs_empty, [])
+
+        words_punct, segs_punct = self.engine._build_data_structure(
+            {"segments": [{"words": [{"word": "...", "start": 0.1, "end": 0.3}, {"word": "-", "start": 0.4, "end": 0.5}]}]},
+            [], ["um", "yyy"], 24.0, audio_duration=1.0
+        )
+        self.assertEqual(words_punct, [])
+        self.assertEqual(segs_punct, [])
+
+        words_only_fillers, _ = self.engine._build_data_structure(
+            {"segments": [{"words": [{"word": "yyy", "start": 0.2, "end": 0.5}, {"word": "um", "start": 0.6, "end": 0.9}]}]},
+            [], ["um", "yyy"], 24.0, audio_duration=2.0
+        )
+        self.assertEqual(len(words_only_fillers), 2)
+        self.assertFalse(any(w.get("is_hidden_start") for w in words_only_fillers))
+        self.assertAlmostEqual(words_only_fillers[0]["meta_audio_duration"], 2.0)
+        self.assertIn("meta_global_silence", words_only_fillers[0])
+
 
 if __name__ == "__main__":
     unittest.main()

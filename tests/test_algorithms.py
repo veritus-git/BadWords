@@ -27,12 +27,17 @@ class TestAlgorithms(unittest.TestCase):
 
         algorithms.analyze_repeats(words)
 
-        # Repetition should mark words 1-6 as repeat
+        # Decision 1A: Repetition marks earlier failed take (words 0-2) as repeat
+        # while keeping the final keeper take (words 3-5) and 'works' (word 6) clean.
         statuses = [w.get('status') for w in words]
         self.assertEqual(statuses[0], 'repeat')
         self.assertEqual(statuses[1], 'repeat')
         self.assertEqual(statuses[2], 'repeat')
+        self.assertNotEqual(statuses[3], 'repeat')
+        self.assertNotEqual(statuses[4], 'repeat')
+        self.assertNotEqual(statuses[5], 'repeat')
         self.assertNotEqual(statuses[6], 'repeat')
+        self.assertTrue(words[0]['selected'])
 
     def test_manual_status_priority_over_algo_status(self):
         """Verify manual color overrides survive analyze_repeats, while post-Eraser 'normal' can be re-marked."""

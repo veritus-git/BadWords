@@ -1040,17 +1040,21 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
     
     def _enforce_hallucination_status(self, words_data):
         """
-        Forces hallucination objects to remain 'bad' and 'selected'.
-        Necessary because algorithms.analyze_repeats clears all initial statuses 
-        to perform its own clean logic pass.
+        Restores automatic 'bad' status on AI hallucination loops after Standalone/Compare
+        resets, while respecting any explicit user override (Gumka 'normal', manual color,
+        or Clear All overlay suppression).
         """
-        for w in words_data:
-            if w.get('_is_hallucination'):
-                w['status'] = 'bad'
-                w['selected'] = True
-                w['is_auto'] = True
-                w['algo_status'] = 'bad'
-                w['manual_status'] = 'bad'
+        # INVARIANT (Point 8, Decision 4A): Hallucinations are AUTO ('algo_status'='bad'),
+        # never fake manual marks. If the user erased or painted a hallucination, keep their choice.
+        for w in (words_data or []):
+            if not isinstance(w, dict) or not w.get('_is_hallucination'):
+                continue
+            if w.get('manual_status') is not None or w.get('overlay_suppressed', False):
+                continue
+            w['status'] = 'bad'
+            w['selected'] = True
+            w['is_auto'] = True
+            w['algo_status'] = 'bad'
         return words_data
 
     # ==========================================
@@ -1939,52 +1943,18 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
         and Pass 3 (word dict builder). Returns (segment_word_lists, raw_chunks).
         """
         import re
+        import algorithms
 
         def clean_word(txt):
-            t = txt.strip().lower()
-            return re.sub(r'^[^\w]+|[^\w]+$', '', t)
+            return algorithms.normalize_token_edges(txt)
 
-        dynamic_bad = {clean_word(w) for w in filler_words if clean_word(w)}
+        dynamic_bad = {clean_word(w) for w in (filler_words or []) if clean_word(w)}
 
-        def clean_for_match(txt):
-            return re.sub(r'[^\w\s\'-]', '', txt.strip()).lower()
-
-        # Pass 1: N-gram Hallucination Compressor
-        if safe_sanitizer:
-            from engine.asr_v2 import sanitize_hallucinations_safe
-            raw_words = sanitize_hallucinations_safe(all_raw_words, quick=quick)
-        else:
-            raw_words = [w.copy() for w in all_raw_words]
-            if raw_words:
-                start_i = max(0, len(raw_words) - 80) if quick else 0
-                for n in range(1, 6):
-                    i = start_i
-                    while i <= len(raw_words) - n * 2:
-                        ngram = [clean_for_match(w.get('word', '')) for w in raw_words[i:i+n]]
-                        if not any(ngram):
-                            i += 1
-                            continue
-
-                        repeats = 1
-                        curr_idx = i + n
-                        while curr_idx <= len(raw_words) - n:
-                            next_ngram = [clean_for_match(w.get('word', '')) for w in raw_words[curr_idx:curr_idx+n]]
-                            if next_ngram == ngram:
-                                repeats += 1
-                                curr_idx += n
-                            else:
-                                break
-
-                        threshold = 4 if n > 1 else 5
-                        if repeats >= threshold:
-                            merged_word_text = " ".join(w.get('word', '').strip() for w in raw_words[i : i+n])
-                            merged = raw_words[i].copy()
-                            merged['word'] = f"{merged_word_text} [x{repeats}]"
-                            merged['end'] = raw_words[curr_idx - 1].get('end', merged.get('end', 0))
-                            merged['_is_hallucination'] = True
-                            raw_words[i : curr_idx] = [merged]
-
-                        i += 1
+        # Pass 1: Tempo-aware N-gram Hallucination Compressor (single canonical ASR v2 sanitizer)
+        # INVARIANT (Point 8): Always use tempo-calibrated sanitize_hallucinations_safe so
+        # slow 2x-4x human retakes are never collapsed into robotic [xN] hallucination blocks.
+        from engine.asr_v2 import sanitize_hallucinations_safe
+        raw_words = sanitize_hallucinations_safe(all_raw_words, quick=quick)
 
         compressed_words = raw_words
 
@@ -1999,7 +1969,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
         for i, w in enumerate(compressed_words):
             curr_chunk.append(w)
             last_word_text = w.get('word', '').strip()
-            has_punct = last_word_text.endswith(('.', '?', '!'))
+            has_punct = algorithms.ends_sentence_punct(last_word_text)
             should_break = False
 
             if len(curr_chunk) >= c_hard_limit:
@@ -2013,7 +1983,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     found_punct = False
                     for j in range(1, lookahead_limit + 1):
                         next_w_text = compressed_words[i + j].get('word', '').strip()
-                        if next_w_text.endswith(('.', '?', '!')):
+                        if algorithms.ends_sentence_punct(next_w_text):
                             found_punct = True
                             break
                     if not found_punct:
@@ -2044,17 +2014,15 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             for w in chunk:
                 raw_txt = w.get('word', '').strip()
                 cleaned = clean_word(raw_txt)
-                is_hallucination = w.get('_is_hallucination', False)
+                is_hallucination = bool(w.get('_is_hallucination', False))
 
                 if cleaned or is_hallucination:
-                    is_bad = cleaned in dynamic_bad
+                    is_filler_word = (cleaned in dynamic_bad) and not is_hallucination
+                    is_bad = is_filler_word or is_hallucination
                     real_start = w.get('start', 0)
                     real_end = w.get('end', 0)
 
                     status = "bad" if is_bad else None
-                    if is_hallucination:
-                        status = "bad"
-                        is_bad = True
 
                     w_obj = {
                         "text": raw_txt,
@@ -2062,7 +2030,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                         "end": real_end,
                         "selected": is_bad,
                         "status": status,
-                        "is_filler": is_bad,
+                        "is_filler": is_filler_word,
                         "seg_start": seg_start,
                         "seg_end": seg_end,
                         "is_segment_start": is_first,
@@ -2071,14 +2039,15 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     }
                     word_id += 1
 
-                    if is_bad and not is_hallucination:
+                    if is_filler_word:
                         w_obj['is_auto'] = True
                         w_obj['algo_status'] = 'bad'
                     if is_hallucination:
+                        # INVARIANT (Point 8, Decision 4A): Hallucinations are auto-marked 'bad'
+                        # with manual_status=None so Gumka or manual colors override them cleanly.
                         w_obj['_is_hallucination'] = True
                         w_obj['is_auto'] = True
                         w_obj['algo_status'] = 'bad'
-                        w_obj['manual_status'] = 'bad'
 
                     if is_first:
                         is_first = False
@@ -2258,7 +2227,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
 
                 final_words.append(curr_w)
 
-        # Identify start noise
+        # Identify start noise (never hide all tokens if the recording contains ONLY fillers/hallucinations)
         first_good_found = False
         for w in final_words:
             if w.get('type') == 'silence':
@@ -2269,8 +2238,16 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             else:
                 first_good_found = True
 
+        if not first_good_found:
+            # INVARIANT (Point 8): If a recording has only fillers/hallucinations/inaudible,
+            # never hide every word (prevents an empty transcript canvas).
+            for w in final_words:
+                w.pop('is_hidden_start', None)
+
         for i, w in enumerate(final_words): w['id'] = i
         if final_words:
+            # INVARIANT (Point 8): words_data[0] carries project-wide metadata (silence map,
+            # audio duration, language, ASR v2 markers). Downstream passes must preserve index 0 keys.
             final_words[0]['meta_global_silence'] = raw_global_silence
             if audio_duration is not None and float(audio_duration) > 0:
                 final_words[0]['meta_audio_duration'] = float(audio_duration)

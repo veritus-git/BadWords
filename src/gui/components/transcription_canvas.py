@@ -1724,6 +1724,10 @@ class TranscriptionCanvas(QWidget):
             if 'orig_end' not in prev_w:
                 prev_w['orig_end'] = round(float(prev_w.get('end', rem_start)), 4)
             prev_w['end'] = round(max(float(prev_w.get('end', rem_start)), rem_end), 4)
+            # INVARIANT (Point 8): Mark stitched end boundary as manually edited so downstream
+            # number/combo mergers never overwrite the stitched duration.
+            prev_w['manual_edited_end'] = True
+            prev_w['manual_time_edited'] = True
         elif next_idx is not None:
             next_w = self.words_data[next_idx]
             if 'orig_start' not in next_w:
@@ -2057,6 +2061,27 @@ class TranscriptionCanvas(QWidget):
         orig_e = float(self.words_data[end_idx].get('end', orig_s + 0.1))
         layer_engine = getattr(self.main_window, '_calculate_visual_layer', None)
 
+        # Decision 5A: Re-evaluate filler flag on inline text edit/split using active filler list
+        import algorithms
+        _mw = getattr(self, 'main_window', None)
+        _prefs = {}
+        if _mw is not None and getattr(_mw, 'engine', None) is not None and hasattr(_mw.engine, 'load_preferences'):
+            try:
+                _prefs = _mw.engine.load_preferences() or {}
+            except Exception:
+                _prefs = {}
+        _raw_fillers = _prefs.get('filler_words', config.DEFAULT_BAD_WORDS)
+        _fillers_set = {
+            algorithms.normalize_token_edges(f)
+            for f in (_raw_fillers or [])
+            if algorithms.normalize_token_edges(f)
+        }
+        _auto_fillers_on = (
+            _mw.tgl_auto_filler.isChecked()
+            if (_mw is not None and hasattr(_mw, 'tgl_auto_filler'))
+            else bool(_prefs.get('auto_filler_enabled', True))
+        )
+
         if len(tokens) == 1:
             tok = tokens[0]
             if is_inaud:
@@ -2072,6 +2097,23 @@ class TranscriptionCanvas(QWidget):
             word_obj['text'] = tok
             word_obj['word'] = tok
             word_obj['manual_text_edited'] = True
+            # INVARIANT (Point 8, Decision 5A): Re-sync filler status after inline text edit.
+            # Editing a filler word (e.g. 'um' -> 'dom') removes auto-filler red unless manually painted.
+            _was_filler = bool(word_obj.get('is_filler'))
+            _tok_norm = algorithms.normalize_token_edges(tok)
+            _now_filler = bool(_tok_norm and _tok_norm in _fillers_set) and not word_obj.get('_is_hallucination')
+            word_obj['is_filler'] = _now_filler
+            if _was_filler and not _now_filler and word_obj.get('manual_status') is None and not word_obj.get('_is_hallucination'):
+                if word_obj.get('algo_status') == 'bad':
+                    word_obj['algo_status'] = None
+                if word_obj.get('status') == 'bad':
+                    word_obj['status'] = None
+                    word_obj['is_auto'] = False
+                    word_obj['selected'] = False
+            elif _now_filler and _auto_fillers_on and word_obj.get('manual_status') is None:
+                if word_obj.get('algo_status') in (None, 'normal'):
+                    word_obj['algo_status'] = 'bad'
+                word_obj['is_auto'] = True
             word_obj.pop('_display_text', None)
             word_obj.pop('_calc_w', None)
             if layer_engine:
@@ -2085,6 +2127,7 @@ class TranscriptionCanvas(QWidget):
                 if str(k).startswith('meta_') or k in ('clips_info', 'proxy_video_path')
             } if idx == 0 else {}
             base_manual_status = None if is_inaud else word_obj.get('manual_status')
+            src_was_filler = bool(word_obj.get('is_filler'))
             base_algo = 'normal' if is_inaud else word_obj.get('algo_status', 'normal')
             base_is_bad = False if is_inaud else bool(word_obj.get('is_bad', False))
             last_src_w = self.words_data[end_idx]
@@ -2092,6 +2135,11 @@ class TranscriptionCanvas(QWidget):
 
             replacement = []
             for j, (tok, (s_j, e_j)) in enumerate(zip(tokens, spans)):
+                _tok_norm = algorithms.normalize_token_edges(tok)
+                _tok_is_filler = bool(_tok_norm and _tok_norm in _fillers_set)
+                _tok_algo = base_algo
+                if src_was_filler and base_manual_status is None and not word_obj.get('_is_hallucination'):
+                    _tok_algo = 'bad' if (_tok_is_filler and _auto_fillers_on) else None
                 nw = {
                     'text': tok,
                     'word': tok,
@@ -2099,8 +2147,9 @@ class TranscriptionCanvas(QWidget):
                     'end': e_j,
                     'anchor_start': s_j,
                     'type': 'word',
-                    'algo_status': base_algo,
+                    'algo_status': _tok_algo,
                     'is_bad': base_is_bad,
+                    'is_filler': _tok_is_filler,
                     'manual_status': base_manual_status,
                     'manual_text_edited': True,
                     'is_segment_start': bool(word_obj.get('is_segment_start')) if j == 0 else False,

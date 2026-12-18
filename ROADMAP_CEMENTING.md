@@ -22,7 +22,7 @@
 - [x] **Punkt 5** - Wyciąganie dźwięku z wideo/osi, wyszukiwanie FFmpeg i osobny tor wykrywania ciszy P10/P85 *(✅ ZAKOŃCZONO 2026-12-17 -> `docs/CEMENTED.md` Sekcja 13)*
 - [x] **Punkt 6** - Wykrywanie sprzętu AI (CUDA / Vulkan / Apple Silicon MLX / CPU) i bezpieczny powrót na procesor *(✅ ZAKOŃCZONO 2026-12-17 -> `docs/CEMENTED.md` Sekcja 14)*
 - [x] **Punkt 7** - Pobieranie modeli AI, silnik ASR v2 (`whisper.cpp`/CUDA/MLX + ONNX) i strumieniowanie słów na żywo *(✅ ZAKOŃCZONO 2026-12-17 -> `docs/CEMENTED.md` Sekcja 15)*
-- [ ] **Punkt 8** - `[WYMAGA ADAPTACJI]` Wykrywanie powtórek, słów-wypełniaczy, fragmentów niezrozumiałych i ochrona ręcznych oznaczeń/kłódek
+- [x] **Punkt 8** - Wykrywanie powtórek, słów-wypełniaczy, fragmentów niezrozumiałych i ochrona ręcznych oznaczeń/kłódek *(✅ ZAKOŃCZONO 2026-12-18 -> `docs/CEMENTED.md` Sekcja 16)*
 - [ ] **Punkt 9** - `[WYMAGA ADAPTACJI]` Wczytywanie scenariuszy (DOCX/PDF/TXT), porównanie ze scenariuszem i widok obok siebie (Side-by-Side) z ochroną edycji słów
 - [ ] **Punkt 10A** - `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (cz. 1): statystyki cięć, legenda kolorów, podgląd przekreśleń, eksport tekstu i spójność z nową osią NLE
 - [ ] **Punkt 10B** - `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (cz. 2): paski boczne, skróty klawiszowe (w tym oś NLE i edycja słów inline), obsługa zdarzeń i przyciski markerów
@@ -46,7 +46,7 @@
 ## Przegląd etapów
 
 1. **Etap 1 (v4.1): Fundamenty, start aplikacji i spójność systemowa** - punkty 1-4 *(ukończono: 4/4 ✅)*
-2. **Etap 2 (v4.2): Dźwięk, transkrypcja AI i analiza tekstu** - punkty 5-9 *(ukończono: 3/5)*
+2. **Etap 2 (v4.2): Dźwięk, transkrypcja AI i analiza tekstu** - punkty 5-9 *(ukończono: 4/5)*
 3. **Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień** - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 0/9)*
 4. **Etap 4 (v4.4): DaVinci Resolve, montaż osi czasu, eksport i zapis projektów** - punkty 16-19 *(ukończono: 0/4)*
 5. **Etap 5 (v4.5): Instalator, aktualizacje, zgłaszanie błędów i sprzątanie** - punkty 20-22 *(ukończono: 0/3)*
@@ -348,14 +348,19 @@ Po mojej akceptacji i wdrożeniu: napisz testy blokujące regresję (tests/ + ru
 
 ---
 
-### 8. `[WYMAGA ADAPTACJI]` Wykrywanie powtórek, słów-wypełniaczy, fragmentów niezrozumiałych i ochrona ręcznych oznaczeń/kłódek
+### 8. ✅ [ZAKOŃCZONO 2026-12-18] Wykrywanie powtórek, słów-wypełniaczy, fragmentów niezrozumiałych i ochrona ręcznych oznaczeń/kłódek
 
-- **Status po 4.2.0:** `[WYMAGA ADAPTACJI]` - Doszła warstwa ręcznych edycji czasu/tekstu/kłódek (`manual_locked_*`, `manual_edited_*`, `manual_time_edited`, `manual_text_edited`), zachowanie brązowych `[inaudible]` oraz Gumka (`manual_status='normal'`). Regresje Standalone/Compare naprawiono w Sesji `S3`, a Punkt 8 rozbija 2200-linijkowy `algorithms.py` i cementuje dwuwarstwowe reguły priorytetów oraz pełną nietykalność ręcznie edytowanych/zablokowanych słów.
-- **Co obejmuje:** Czyszczenie typowych halucynacji Whispera, dzielenie strumienia słów na zdania i segmenty, samodzielne wykrywanie powtórzonych ujęć (dubli) i jąkań bez scenariusza, oznaczanie słów-wypełniaczy („yyy”, „eee”), nienaruszalność fragmentów niezrozumiałych `(...)` oraz ścisłą zasadę, że ręczne kliknięcie/edycja/kłódka użytkownika jest zawsze ważniejsza niż podpowiedź algorytmu.
-- **Dlaczego to ważne:** To główny „mózg” edycyjny BadWords. Jeśli algorytm nadpisze ręcznie pokolorowane lub zablokowane kłódką słowo albo zgubi dane projektu z `words_data[0]`, kolejne etapy (oś NLE, podgląd cięć, montaż) dostają błędne dane.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Algorytmy tekstowe są w jednym ponad 2-tysięcznym pliku, a odpalanie porównania w tle siedzi zagnieżdżone w środku silnika audio. Rozdzielenie reguł czyszczenia, wykrywania powtórek i porównywania ułatwi przyszłe ulepszanie wykrywania pomyłek bez ruszania reszty aplikacji.
+> **Status:** ✅ **ZAKOŃCZONO I ZACEMENTOWANO (2026-12-18)**
+> **Co zostało naprawione dla użytkownika:**
+> - **Samodzielne wykrywanie powtórek i zacięć (Decyzje 1A, 2A, 6A):** „Analizuj (Samodzielnie)” zaznacza teraz na niebiesko **wyłącznie wcześniejsze, nieudane podejścia i zacięcia**, zostawiając ostatnie dobre ujęcie białe (gotowe do bezpośredniego auto-wycinania). Dodano wielojęzyczną listę spójników (m.in. polskie *„w”*, *„i”*, *„to”*, *„nie”*, *„jest”*), blokadę fałszywych zacięć po kropce i po pauzie > 3 s, obsługę polskich liter z ogonkami przy urywanych słowach (*„s... świat”*, *„z… źródło”*) oraz zachowanie ręcznych kolorów przy ponownym wykrywaniu słów po Gumce.
+> - **Auto-wypełniacze i edycja tekstu (Decyzja 5A):** Przełącznik „Auto-wypełniacze” i zapis listy wypełniaczy dotykają teraz wyłącznie słów-wypełniaczy (przestały kasować niebieskie powtórki, zielone literówki, czerwone błędy ze scenariusza i brązowe `(...)`), trwale synchronizują dodane/usunięte słowa również przy interpunkcji drukarskiej (`„yyy”`, `yyy…`, `um-`), zapamiętują stan przełącznika oraz automatycznie zdejmują czerwień wypełniacza po ręcznej poprawie tekstu słowa (np. *„um”* -> *„dom”*).
+> - **Halucynacje AI i „Wyczyść wszystkie oznaczenia” (Decyzja 4A):** Halucynacje (`[xN]`) są wykrywane wyłącznie jednym, świadomym tempa silnikiem ASR v2 jako automatyczna czerwień (bez udawania ręcznego malowania), dzięki czemu wygumkowane lub przemalowane halucynacje nie wracają na czerwono po ponownej analizie. „Wyczyść wszystkie oznaczenia” czyści cały transkrypt naprawdę do białego (łącznie z wypełniaczami i halucynacjami) z pełnym Cofnij (`Ctrl+Z`).
+> - **Warstwy filtrów, dzielenie zdań, kłódki i `.bws` (Decyzja 3B):** Zachowano przełączanie nakładek brązowych/zielonych z natychmiastowym odświeżaniem przekreśleń cięć, poprawiono dzielenie zdań przy cudzysłowach/nawiasach i znakach CJK (bez ucinania na `...`), zabezpieczono nagrania złożone z samych wypełniaczy i otwieranie `.bws` przed ukryciem pierwszego słowa, a także uszczelniono ochronę kłódek, edycji czasu (również po usunięciu słowa), `words_data[0]` i `propagate_status_change`.
+> **Gdzie opisano szczegóły i testy:** `docs/CEMENTED.md` (Sekcja 16), `docs/DEV_STATE.md`, testy w `tests/test_point8_repeats_fillers_locks.py`, `tests/test_algorithms.py` oraz `tests/test_data_contracts.py`.
 
-**Prompt do wklejenia:**
+<details>
+<summary>Archiwalny prompt zrealizowanego punktu 8 (punkt zamknięty - nie uruchamiaj ponownie)</summary>
+
 ```text
 Przeanalizuj punkt 8 planu cementowania (przekalibrowany po ASR v2 i stabilizacji S3): Czyszczenie halucynacji AI, dzielenie na zdania, samodzielne wykrywanie powtórek i zacięć, automatyczne wypełniacze oraz nienaruszalność ręcznych oznaczeń, Gumki, `[inaudible]` i kłódek słów.
 
@@ -374,6 +379,8 @@ ZASADY PRACY:
 
 Po mojej akceptacji i wdrożeniu: rozbuduj testy w tests/ (run_tests.py) z prawdziwymi przypadkami zdań/powtórek/kłódek/pustych nagrań, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 8 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 ```
+
+</details>
 
 ---
 

@@ -569,7 +569,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             ('ui_tgl_show_inaudible', 'tgl_show_inaudible'),
             ('ui_tgl_mark_inaudible', 'tgl_mark_inaudible'),
             ('ui_tgl_show_typos', 'tgl_show_typos'),
-            ('ui_tgl_ripple_delete', 'tgl_ripple_delete')
+            ('ui_tgl_ripple_delete', 'tgl_ripple_delete'),
+            ('auto_filler_enabled', 'tgl_auto_filler'),
         ]
 
         for key, attr_name in toggles:
@@ -2240,12 +2241,16 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                     pass
 
     def _on_auto_filler_toggled(self, is_checked):
-        if not hasattr(self, 'text_canvas') or not self.text_canvas.words_data: return
-        import algorithms
         prefs = self.engine.load_preferences() or {}
+        if prefs.get('auto_filler_enabled') != bool(is_checked):
+            prefs['auto_filler_enabled'] = bool(is_checked)
+            self.engine.save_preferences(prefs)
+        if not hasattr(self, 'text_canvas') or not self.text_canvas.words_data:
+            return
+        import algorithms
         fillers = prefs.get('filler_words', config.DEFAULT_BAD_WORDS)
-        
-        # Apply filler logic directly to the current state
+
+        # Apply filler logic directly to the current state (touches ONLY filler words)
         if hasattr(algorithms, 'apply_auto_filler_logic'):
             updated_words = algorithms.apply_auto_filler_logic(self.text_canvas.words_data, fillers, is_checked)
             self.text_canvas.words_data = updated_words
@@ -3007,6 +3012,9 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
             # Load Words Data
             if hasattr(self, 'text_canvas'):
+                # INVARIANT (Point 8): Keep leading filler/hallucination tokens visible after .bws import
+                # (matching _on_analysis_finished) so word 0 never vanishes from transcript or .txt export.
+                self.show_hidden_start = True
                 self.text_canvas.load_data(state.get('words_data', []))
                 self._show_transcript_view()
                 
@@ -3175,6 +3183,9 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         WITHOUT touching manual_status.
         """
         # --- BASE LAYER ---
+        # INVARIANT (Point 8, Decisions 3B & 4A):
+        # Base priority: manual_status (including Eraser 'normal') > unsuppressed hallucination/is_bad >
+        # unsuppressed auto-filler (when Auto-Fillers ON) > algo_status ('repeat' / 'bad') > 'normal'.
         base = word_obj.get('manual_status')  # None means 'not set by user'
         if base is None:
             auto_filler_on = (
@@ -3182,9 +3193,10 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 if hasattr(self, 'tgl_auto_filler')
                 else True
             )
-            if word_obj.get('_is_hallucination') or word_obj.get('is_bad'):
+            is_suppressed = bool(word_obj.get('overlay_suppressed', False))
+            if (word_obj.get('_is_hallucination') or word_obj.get('is_bad')) and not is_suppressed:
                 base = 'bad'
-            elif word_obj.get('is_filler') and auto_filler_on and not word_obj.get('overlay_suppressed', False):
+            elif word_obj.get('is_filler') and auto_filler_on and not is_suppressed:
                 base = 'bad'
             elif word_obj.get('algo_status') == 'repeat':
                 base = 'repeat'
@@ -3194,6 +3206,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 base = 'normal'
 
         # --- OVERLAY LAYER (toggle-gated, suppressed after manual paint) ---
+        # INVARIANT (Point 8, Decision 3B): Toggle reload (Mark inaudible / Show typos ON)
+        # clears overlay_suppressed so brown/green resurfaces on top without modifying manual_status.
         overlay = None
         if not word_obj.get('overlay_suppressed', False):
             show_typos = hasattr(self, 'tgl_show_typos') and self.tgl_show_typos.isChecked()
@@ -3212,11 +3226,13 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         if hasattr(self, 'text_canvas') and getattr(self.text_canvas, 'words_data', None):
             self.text_canvas._calculate_layout()
             self.text_canvas.update()
+            if hasattr(self, '_update_text_cut_preview'):
+                self._update_text_cut_preview()
 
     def _on_mark_inaudible_toggled(self, is_checked: bool):
         """
         Reload for 'Mark inaudible fragments with brown'.
-        Turning ON: clears overlay_suppressed so the brown overlay resurfaces on top.
+        Turning ON: clears overlay_suppressed so the brown overlay resurfaces on top (Decision 3B).
         manual_status is NEVER touched - base layer stays intact.
         """
         if not hasattr(self, 'text_canvas') or not getattr(self.text_canvas, 'words_data', None):
@@ -3234,11 +3250,13 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
         self.text_canvas._calculate_layout()
         self.text_canvas.update()
+        if hasattr(self, '_update_text_cut_preview'):
+            self._update_text_cut_preview()
 
     def _on_typos_toggled(self, is_checked: bool):
         """
         Reload for 'Show detected typos'.
-        Turning ON: clears overlay_suppressed so the green overlay resurfaces on top.
+        Turning ON: clears overlay_suppressed so the green overlay resurfaces on top (Decision 3B).
         manual_status is NEVER touched - base layer stays intact.
         """
         if not hasattr(self, 'text_canvas') or not getattr(self.text_canvas, 'words_data', None):
@@ -3256,6 +3274,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
         self.text_canvas._calculate_layout()
         self.text_canvas.update()
+        if hasattr(self, '_update_text_cut_preview'):
+            self._update_text_cut_preview()
     # ------------------------------------------------------------------
     # Timeline / Track combo population & synchronisation
     # ------------------------------------------------------------------
@@ -6458,12 +6478,17 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         if msg_box.exec() == QDialog.Accepted:
             undo_action = {"type": "paint", "changes": {}}
             for w in self.text_canvas.words_data:
-                has_inaud = (w.get('is_inaudible') or w.get('type') == 'inaudible')
-                needs_suppress = has_inaud and not w.get('overlay_suppressed', False)
-                
-                if (w.get('status') or w.get('manual_status') or w.get('algo_status') or 
-                    w.get('is_auto') or w.get('selected') or needs_suppress):
-                    
+                if w.get('type') == 'silence':
+                    continue
+                has_inaud = bool(w.get('is_inaudible') or w.get('type') == 'inaudible')
+                has_auto_base = bool(
+                    w.get('is_filler') or w.get('_is_hallucination') or w.get('is_bad')
+                )
+                needs_suppress = (has_inaud or has_auto_base) and not w.get('overlay_suppressed', False)
+
+                if (w.get('status') not in (None, 'normal') or w.get('manual_status') is not None or
+                    w.get('algo_status') is not None or w.get('is_auto') or w.get('selected') or needs_suppress):
+
                     undo_action["changes"][w['id']] = {
                         'status': w.get('status'),
                         'manual_status': w.get('manual_status'),
@@ -6477,16 +6502,20 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                     w['algo_status'] = None
                     w['is_auto'] = False
                     w['selected'] = False
-                    if has_inaud:
+                    # INVARIANT (Point 8, Decision 4A): Clear All suppresses fillers, hallucinations,
+                    # and inaudible overlays so every word genuinely clears to white (Undo-safe).
+                    if has_inaud or has_auto_base:
                         w['overlay_suppressed'] = True
-                        
+
                     self._calculate_visual_layer(w)
 
             if hasattr(self, 'undo_manager') and undo_action["changes"]:
                 self.undo_manager.push(undo_action)
-                
+
             self.text_canvas.update()
-            if hasattr(self, 'waveform_timeline') and self.waveform_timeline:
+            if hasattr(self, '_refresh_cut_preview'):
+                self._refresh_cut_preview()
+            elif hasattr(self, 'waveform_timeline') and self.waveform_timeline:
                 self.waveform_timeline.set_words_data(self.text_canvas.words_data)
 
     def _on_add_custom_marker(self):

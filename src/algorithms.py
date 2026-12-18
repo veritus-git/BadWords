@@ -13,6 +13,7 @@ Implements core alignment algorithms (Script vs Transcript Alignment).
 
 import re
 import difflib
+import unicodedata
 import zipfile
 import xml.etree.ElementTree as ET
 from collections import defaultdict
@@ -24,19 +25,119 @@ from osdoc import log_info
 
 STOP_WORDS = {"a", "an", "the", "in", "on", "at", "to", "of", "i", "you", "he", "she", "it", "we", "they", "is", "are", "and", "or"}
 
+# Shared multilingual stop-word table used by both Compare (Phase F) and Standalone
+# repeat detection so high-frequency connectors never trigger false-positive retakes.
+MULTILINGUAL_STOP_WORDS = {
+    # English
+    'the', 'it', 'and', 'to', 'you', 'is', 'a', 'an', 'in', 'on',
+    'at', 'of', 'or', 'we', 'they', 'are', 'but', 'for', 'this',
+    'that', 'with', 'have', 'has', 'do', 'was', 'be', 'so', 'if',
+    'not', 'just', 'its', 'i', 'my', 'he', 'she', 'our', 'your',
+    'can', 'will', 'then', 'than', 'from', 'by', 'as', 'im',
+    'dont', 'what', 'how', 'when', 'where', 'all', 'no', 'yes',
+    # Polish
+    'w', 'i', 'na', 'z', 'do', 'o', 'nie', 'to', 'się', 'sie',
+    'je', 'jak', 'co', 'po', 'za', 'od', 'ze', 'że', 'jest', 'ale',
+    'ten', 'ta', 'te', 'tym', 'tego', 'tę', 'tej', 'ich', 'go',
+    'tam', 'tu', 'już', 'juz', 'tak', 'też', 'tez', 'czy', 'bo',
+    'mi', 'nam', 'was', 'by', 'dla', 'przy', 'bez', 'nad', 'pod',
+    'przez', 'więc', 'wiec', 'tylko', 'jeszcze', 'bardzo', 'może',
+    'moze', 'albo', 'lub', 'gdy', 'kiedy', 'gdzie', 'który', 'ktory',
+    'która', 'ktora', 'które', 'ktore', 'sobie', 'mnie', 'ciebie',
+    'niego', 'niej', 'nich', 'są', 'sa', 'być', 'byc', 'był', 'byl',
+    'była', 'byla', 'było', 'bylo',
+    # German
+    'der', 'die', 'das', 'ein', 'und', 'ist', 'ich', 'du', 'er',
+    'wir', 'sie', 'es', 'mit', 'auf', 'fur', 'für', 'von', 'zu', 'den',
+    'dem', 'des', 'im', 'am', 'um', 'als', 'aus', 'bei',
+    # French
+    'le', 'la', 'les', 'un', 'une', 'et', 'est', 'de', 'du',
+    'en', 'il', 'je', 'ce', 'ne', 'pas', 'que', 'qui', 'sur',
+    # Spanish
+    'el', 'la', 'los', 'las', 'un', 'una', 'es', 'en', 'de',
+    'por', 'con', 'no', 'se', 'lo', 'que', 'del', 'y', 'a', 'su',
+    'para', 'al', 'como', 'más', 'o', 'pero', 'sus', 'le', 'me', 'si',
+    # Italian
+    'il', 'lo', 'la', 'i', 'gli', 'le', 'un', 'uno', 'una', 'di', 'a',
+    'da', 'in', 'con', 'su', 'per', 'tra', 'fra', 'e', 'o', 'ma', 'se',
+    'che', 'non', 'mi', 'ti', 'ci', 'vi', 'si', 'del', 'al', 'dal', 'nel',
+    # Portuguese
+    'o', 'a', 'os', 'as', 'um', 'uma', 'e', 'do', 'da', 'dos', 'das',
+    'de', 'em', 'no', 'na', 'nos', 'nas', 'por', 'com', 'para', 'se',
+    'não', 'me', 'te', 'lhe', 'vos', 'que', 'ao', 'aos', 'pelo', 'pela',
+    # Dutch
+    'de', 'het', 'een', 'en', 'van', 'in', 'te', 'dat', 'die', 'is',
+    'voor', 'met', 'op', 'zijn', 'niet', 'aan', 'er', 'ook', 'als',
+    'om', 'dan', 'of', 'uit', 'door', 'over', 'maar',
+    # Russian
+    'и', 'в', 'не', 'на', 'я', 'быть', 'с', 'он', 'что', 'а', 'по',
+    'это', 'она', 'этот', 'к', 'но', 'они', 'мы', 'как', 'из', 'у',
+    'который', 'то', 'за', 'свой', 'весь', 'год', 'от', 'так', 'о',
+    'для', 'ты', 'же', 'все', 'тот', 'мочь', 'вы', 'его',
+    # Japanese
+    'は', 'が', 'に', 'を', 'で', 'て', 'と', 'から', 'まで', 'より', 'も', 'の', 'です', 'ます', 'する', 'した',
+    # Chinese
+    '的', '了', '和', '是', '就', '都', '而', '及', '与', '着', '或', '一个', '没有', '我们', '你们', '他们', '她', '他', '它', '在', '也', '有',
+    # Korean
+    '은', '는', '이', '가', '에', '에서', '를', '을', '의', '로', '으로', '과', '와', '도', '고', '다', '입니다', '합니다',
+    # Arabic
+    'في', 'من', 'على', 'إلى', 'أن', 'عن', 'مع', 'هذا', 'التي', 'كان', 'لا', 'ما', 'أو', 'هذه', 'بعد', 'بين', 'هو', 'كل', 'وقد', 'كانت'
+}
+
+_PL_DIACRITIC_FOLD = {
+    'ą': 'a', 'ć': 'c', 'ę': 'e', 'ł': 'l', 'ń': 'n',
+    'ó': 'o', 'ś': 's', 'ź': 'z', 'ż': 'z',
+}
+
+_TRAILING_CLOSING_CHARS = "\"'\u201d\u201e\u00bb\u2019)]}"
+_SENTENCE_END_PUNCT = ('.', '?', '!', '\u3002', '\uff1f', '\uff01')
+
+
+def normalize_token_edges(text) -> str:
+    """Strips leading/trailing Unicode punctuation (quotes, dashes, ellipsis, brackets) and lowercases."""
+    t = str(text or '').strip().lower()
+    return re.sub(r'^[^\w]+|[^\w]+$', '', t)
+
+
+def fold_base_letter(ch: str) -> str:
+    """Folds Polish and general Latin diacritics to their base ASCII letter for partial-word matching."""
+    if not ch:
+        return ''
+    c = ch[0].lower()
+    if c in _PL_DIACRITIC_FOLD:
+        return _PL_DIACRITIC_FOLD[c]
+    decomposed = unicodedata.normalize('NFKD', c)
+    for part in decomposed:
+        if not unicodedata.combining(part):
+            return part
+    return c
+
+
+def ends_sentence_punct(text) -> bool:
+    """Returns True when a token ends a completed sentence (including inside closing quotes/brackets),
+    while excluding trailing ellipses ('...' or Unicode ellipsis) used for stutters/hesitations."""
+    raw = str(text or '').strip()
+    if not raw:
+        return False
+    stripped = raw.rstrip(_TRAILING_CLOSING_CHARS)
+    if not stripped:
+        return False
+    if stripped.endswith('...') or stripped.endswith('\u2026'):
+        return False
+    return stripped.endswith(_SENTENCE_END_PUNCT)
+
 # Fuzzy Thresholds
 THRESH_LONG = 0.80   # Strict enough to prevent false positives for long words
 THRESH_MID = 0.75    # Strict enough for medium words
 THRESH_SHORT = 0.70  # Very strict for short words to prevent 'init' matching '.net'
-# 0. HALLUCINATION SANITIZER (STAGE 9)
+# 0. HALLUCINATION SANITIZER (LEGACY STAGE 9 COMPATIBILITY HELPER)
 # ==========================================
 
 def sanitize_hallucinations(transcript_words):
     """
-    STAGE 9: Removes technical hallucination loops from raw Whisper output.
-    A hallucination run is defined as: the same word repeating > 3 times
-    consecutively AND each occurrence lasting < 0.2 seconds (suspiciously fast).
-    Action: keep the first 2 instances, drop the rest, log a warning.
+    Legacy Stage 9 compatibility helper (ASR v2 uses engine.asr_v2.sanitize_hallucinations_safe).
+    Removes rapid technical hallucination loops: same word repeating > 3 times
+    consecutively with each occurrence < 0.2s. Keeps first 2 instances, drops the rest.
     """
     if not transcript_words:
         return transcript_words
@@ -48,6 +149,10 @@ def sanitize_hallucinations(transcript_words):
     while i < len(transcript_words):
         w = transcript_words[i]
         raw_text = re.sub(r'[^\w]', '', w.get('text', '')).lower()
+        if not raw_text:
+            cleaned.append(w)
+            i += 1
+            continue
 
         # Count identical consecutive words
         run_count = 1
@@ -328,11 +433,19 @@ class CompareEngineBase:
         i = 0
 
         def _is_protected_manual(word_item):
+            # INVARIANT (Point 8): Locked, time/text-edited, manually colored, or special
+            # silence/inaudible/hallucination tokens must never be merged by _sanitize_numbers.
             return bool(
-                word_item.get('manual_locked_start')
+                word_item.get('type') in ('silence', 'inaudible')
+                or word_item.get('is_inaudible')
+                or word_item.get('_is_hallucination')
+                or word_item.get('manual_locked_start')
                 or word_item.get('manual_locked_end')
+                or word_item.get('manual_edited_start')
+                or word_item.get('manual_edited_end')
                 or word_item.get('manual_time_edited')
                 or word_item.get('manual_text_edited')
+                or word_item.get('manual_status') is not None
             )
 
         while i < len(self.words_data):
@@ -1056,60 +1169,8 @@ class CompareEngine(CompareEngineBase):
             merged_gaps.append((gap_indices, good_before, good_after))
             i += 1
 
-        # v8.1 MULTILINGUAL STOP WORDS
-        # These words appear so frequently in any language that they cannot
-        # serve as evidence of a retake. Extended with common Polish, German,
-        # Spanish, French, and other European language stop words.
-        STOP_SET = {
-            # English
-            'the', 'it', 'and', 'to', 'you', 'is', 'a', 'an', 'in', 'on',
-            'at', 'of', 'or', 'we', 'they', 'are', 'but', 'for', 'this',
-            'that', 'with', 'have', 'has', 'do', 'was', 'be', 'so', 'if',
-            'not', 'just', 'its', 'i', 'my', 'he', 'she', 'our', 'your',
-            'can', 'will', 'then', 'than', 'from', 'by', 'as', 'im',
-            'dont', 'what', 'how', 'when', 'where', 'all', 'no', 'yes',
-            # Polish
-            'w', 'i', 'na', 'z', 'do', 'o', 'nie', 'to', 'się', 'sie',
-            'je', 'jak', 'co', 'po', 'za', 'od', 'ze', 'jest', 'ale',
-            'ten', 'ta', 'te', 'ich', 'go', 'tam', 'tu', 'już', 'juz',
-            'tak', 'też', 'tez', 'czy', 'bo', 'mi', 'nam', 'was',
-            # German
-            'der', 'die', 'das', 'ein', 'und', 'ist', 'ich', 'du', 'er',
-            'wir', 'sie', 'es', 'mit', 'auf', 'fur', 'von', 'zu', 'den',
-            'dem', 'des', 'im', 'am', 'um', 'als', 'aus', 'bei',
-            # French
-            'le', 'la', 'les', 'un', 'une', 'et', 'est', 'de', 'du',
-            'en', 'il', 'je', 'ce', 'ne', 'pas', 'que', 'qui', 'sur',
-            # Spanish
-            'el', 'la', 'los', 'las', 'un', 'una', 'es', 'en', 'de',
-            'por', 'con', 'no', 'se', 'lo', 'que', 'del', 'y', 'a', 'su',
-            'para', 'al', 'como', 'más', 'o', 'pero', 'sus', 'le', 'me', 'si',
-            # Italian
-            'il', 'lo', 'la', 'i', 'gli', 'le', 'un', 'uno', 'una', 'di', 'a', 
-            'da', 'in', 'con', 'su', 'per', 'tra', 'fra', 'e', 'o', 'ma', 'se', 
-            'che', 'non', 'mi', 'ti', 'ci', 'vi', 'si', 'del', 'al', 'dal', 'nel',
-            # Portuguese
-            'o', 'a', 'os', 'as', 'um', 'uma', 'e', 'do', 'da', 'dos', 'das', 
-            'de', 'em', 'no', 'na', 'nos', 'nas', 'por', 'com', 'para', 'se', 
-            'não', 'me', 'te', 'lhe', 'vos', 'que', 'ao', 'aos', 'pelo', 'pela',
-            # Dutch
-            'de', 'het', 'een', 'en', 'van', 'in', 'te', 'dat', 'die', 'is', 
-            'voor', 'met', 'op', 'zijn', 'niet', 'aan', 'er', 'ook', 'als', 
-            'om', 'dan', 'of', 'uit', 'door', 'over', 'maar',
-            # Russian
-            'и', 'в', 'не', 'на', 'я', 'быть', 'с', 'он', 'что', 'а', 'по', 
-            'это', 'она', 'этот', 'к', 'но', 'они', 'мы', 'как', 'из', 'у', 
-            'который', 'то', 'за', 'свой', 'весь', 'год', 'от', 'так', 'о', 
-            'для', 'ты', 'же', 'все', 'тот', 'мочь', 'вы', 'его',
-            # Japanese
-            'は', 'が', 'に', 'を', 'で', 'て', 'と', 'から', 'まで', 'より', 'も', 'の', 'です', 'ます', 'する', 'した',
-            # Chinese
-            '的', '了', '和', '是', '就', '都', '而', '及', '与', '着', '或', '一个', '没有', '我们', '你们', '他们', '她', '他', '它', '在', '也', '有',
-            # Korean
-            '은', '는', '이', '가', '에', '에서', '를', '을', '의', '로', '으로', '과', '와', '도', '고', '다', '입니다', '합니다',
-            # Arabic
-            'في', 'من', 'على', 'إلى', 'أن', 'عن', 'مع', 'هذا', 'التي', 'كان', 'لا', 'ما', 'أو', 'هذه', 'بعد', 'بين', 'هو', 'كل', 'وقد', 'كانت'
-        }
+        # v8.1 MULTILINGUAL STOP WORDS (shared module table)
+        STOP_SET = MULTILINGUAL_STOP_WORDS
         
         FWD_OVERLAP_THRESHOLD = 0.55   # v8.0: raised from 0.35 — need >50% content word overlap
         BWD_OVERLAP_THRESHOLD = 0.65   # v8.0: raised from 0.55
@@ -1423,9 +1484,12 @@ class CompareEngine(CompareEngineBase):
             first_real = real_indices[0]
             last_real = real_indices[-1]
 
+            # INVARIANT (Point 8): Never merge or auto-correct locked or manually time/text-edited words.
             if any(
                 self.words_data[r].get('manual_locked_start')
                 or self.words_data[r].get('manual_locked_end')
+                or self.words_data[r].get('manual_edited_start')
+                or self.words_data[r].get('manual_edited_end')
                 or self.words_data[r].get('manual_time_edited')
                 or self.words_data[r].get('manual_text_edited')
                 for r in real_indices
@@ -1494,7 +1558,11 @@ def compare_script_to_transcript(script_text, words_data, algo_settings=None):
     return engine.run()
 
 def absorb_inaudible_into_repeats(words_data):
-    """Preserves inaudible fragments as-is (brown/manual markings remain intact across Compare/Standalone)."""
+    """
+    INVARIANT (Point 8): Deliberate no-op compatibility stub.
+    Preserves [inaudible] / (...) fragments intact across Compare and Standalone
+    runs so brown/manual markings are never absorbed into blue repeats.
+    """
     return words_data
 
 def _fuzzy_word_eq(a, b):
@@ -1512,24 +1580,34 @@ def _fuzzy_word_eq(a, b):
     if max(la, lb) < 4:
         return False
     sim = difflib.SequenceMatcher(None, a, b).ratio()
-    # For a 4-char word, 1 diff → ratio ~0.75; for 6-char → ~0.83
+    # For a 4-char word, 1 diff -> ratio ~0.75; for 6-char -> ~0.83
     # Threshold: 0.70 to allow exactly 1-char difference in 4+ char words
     return sim >= 0.70
 
 
 def analyze_repeats(words_data, show_inaudible=True, algo_settings=None):
     """
-    Standalone Human Error & Repeat Detector v4.0
-    
+    Standalone Human Error & Repeat Detector v5.0 (Point 8 Cemented).
+
     Detects human speech errors WITHOUT a reference script:
-    1. Direct Stutters (1-word repeats)
-    2. False Starts & Cut-offs (words ending in '-' or '...')
-    3. Phrase Retakes (Dynamic gap-based n-gram matching)
+    1. Direct Stutters (1-word repeats, gated by sentence boundary & <= 3.0s pause)
+    2. False Starts & Cut-offs (words ending in '-', Unicode dash, '...' or Unicode ellipsis,
+       with Polish/Latin diacritic folding on the first letter)
+    3. Phrase Retakes (Dynamic gap-based n-gram matching with multilingual stop words
+       and temporal pause gates)
+
+    Decision 1A: Marks ONLY earlier failed take(s) / earlier stutter token(s) as 'repeat',
+    leaving the final keeper take clean/white for direct auto-cutting.
+    Decision 2A: Preserves manual color overrides while allowing post-Eraser ('normal')
+    words to be re-detected on explicit Standalone re-runs.
     """
+    if not words_data:
+        return words_data, 0
     if algo_settings is None:
         algo_settings = {}
 
-    # 1. Smart Reset
+    # 1. Smart Reset: clear stale standalone 'repeat' marks without touching manual overrides,
+    # hallucinations, fillers, silence, or [inaudible] blocks.
     for w in words_data:
         if w.get('_is_hallucination') or w.get('type') in ['silence', 'inaudible'] or w.get('is_inaudible'):
             continue
@@ -1540,7 +1618,7 @@ def analyze_repeats(words_data, show_inaudible=True, algo_settings=None):
             if w.get('algo_status') == 'repeat':
                 w['algo_status'] = None
 
-    # 2. Build flow with raw text preservation for punctuation analysis
+    # 2. Build flow with raw text, timestamps, sentence-end flags, and multilingual stop-word checks
     flow = []
     for idx, w in enumerate(words_data):
         if w.get('type') in ['silence', 'inaudible']:
@@ -1549,19 +1627,41 @@ def analyze_repeats(words_data, show_inaudible=True, algo_settings=None):
             continue
         if w.get('_is_hallucination'):
             continue
-            
-        raw_text = w['text'].strip()
+
+        raw_text = str(w.get('text', '') or '').strip()
         clean_text = re.sub(r'[^\w]', '', raw_text).lower()
-        
+
         if not clean_text and not raw_text:
             continue
-            
+
+        start_val = w.get('start')
+        end_val = w.get('end')
+        try:
+            start_f = float(start_val) if start_val is not None else None
+        except (TypeError, ValueError):
+            start_f = None
+        try:
+            end_f = float(end_val) if end_val is not None else start_f
+        except (TypeError, ValueError):
+            end_f = start_f
+
         flow.append({
             'real_idx': idx,
             'clean': clean_text,
             'raw': raw_text,
-            'is_stop': clean_text in STOP_WORDS
+            'start': start_f,
+            'end': end_f,
+            'ends_sentence': ends_sentence_punct(raw_text),
+            'is_stop': clean_text in MULTILINGUAL_STOP_WORDS,
         })
+
+    def _pause_between(idx_a: int, idx_b: int):
+        """Returns pause in seconds between flow[idx_a].end and flow[idx_b].start, or None if unavailable."""
+        ea = flow[idx_a]['end']
+        sb = flow[idx_b]['start']
+        if ea is None or sb is None:
+            return None
+        return sb - ea
 
     n_flow = len(flow)
     marked_indices = set()
@@ -1571,61 +1671,69 @@ def analyze_repeats(words_data, show_inaudible=True, algo_settings=None):
         curr = flow[i]
         raw = curr['raw']
         clean = curr['clean']
-        
-        # A. Dash cutoffs (e.g., "archit-")
-        if raw.endswith('-') and len(clean) > 0:
+
+        # A. Dash cutoffs (e.g., "archit-", ASCII or Unicode en/em dash)
+        if raw.endswith(('-', '\u2013', '\u2014')) and len(clean) > 0:
             marked_indices.add(i)
-            
-        # B. Ellipsis cutoffs (e.g., "Log... Look" or "te... touched")
-        elif raw.endswith('...') and len(clean) > 0:
-            # Check next 2 words to see if it's a restart (shares first letter)
+
+        # B. Ellipsis cutoffs (e.g., "Log... Look", "s... świat", "te… touched")
+        elif (raw.endswith('...') or raw.endswith('\u2026')) and len(clean) > 0:
+            curr_base = fold_base_letter(clean[0])
             for j in range(1, 3):
                 if i + j < n_flow:
-                    next_clean = flow[i+j]['clean']
-                    if len(next_clean) > 0 and clean[0] == next_clean[0]:
+                    pause_s = _pause_between(i, i + j)
+                    if pause_s is not None and pause_s > 3.0:
+                        break
+                    next_clean = flow[i + j]['clean']
+                    if len(next_clean) > 0 and curr_base and curr_base == fold_base_letter(next_clean[0]):
                         marked_indices.add(i)
                         break
-                        
+
         # C. Direct 1-word stutters ("to to", "I I")
-        if i + 1 < n_flow:
-            next_clean = flow[i+1]['clean']
-            if clean == next_clean and len(clean) > 0:
-                marked_indices.add(i)
-                marked_indices.add(i+1)
+        # INVARIANT (Point 8, Decisions 1A & 6A):
+        # - Never link two identical words separated by a sentence end or a pause > 3.0s.
+        # - Mark ONLY the earlier stutter token (i), keeping the final token (i+1) clean.
+        if i + 1 < n_flow and len(clean) > 0:
+            next_clean = flow[i + 1]['clean']
+            if clean == next_clean:
+                pause_s = _pause_between(i, i + 1)
+                long_pause = (pause_s is not None and pause_s > 3.0)
+                if not curr['ends_sentence'] and not long_pause:
+                    marked_indices.add(i)
 
     # PASS 2: Phrase Retakes & False Starts (Dynamic Gap-based N-gram)
     LOOKAHEAD = int(algo_settings.get('algo_retake_lookahead', 60))
-    
+
     for i in range(n_flow):
         # We don't want to start phrase matching on a pure cut-off word
-        if flow[i]['raw'].endswith('-'):
+        if flow[i]['raw'].endswith(('-', '\u2013', '\u2014')):
             continue
 
         for j in range(i + 1, min(n_flow, i + LOOKAHEAD)):
             w_i_anchor = flow[i]['clean']
             w_j_anchor = flow[j]['clean']
-            
+
             if not w_i_anchor or not w_j_anchor:
                 continue
-                
+
             # Anchor must match to even start comparing the phrase
             if w_i_anchor != w_j_anchor and not _fuzzy_word_eq(w_i_anchor, w_j_anchor):
                 continue
-                
+
             curr_i = i
             curr_j = j
             mismatches = 0
             best_i = i
             best_j = j
-            
+
             # Expand match with tolerance for mismatched words inside the phrase
             while curr_i < j and curr_j < n_flow:
                 w_i = flow[curr_i]['clean']
                 w_j = flow[curr_j]['clean']
-                
+
                 if not w_i or not w_j:
                     break
-                    
+
                 if w_i == w_j or _fuzzy_word_eq(w_i, w_j):
                     curr_i += 1
                     curr_j += 1
@@ -1634,15 +1742,15 @@ def analyze_repeats(words_data, show_inaudible=True, algo_settings=None):
                 else:
                     matched_so_far = curr_i - i
                     max_allowed = 1 if matched_so_far < 4 else 2
-                    
+
                     if mismatches >= max_allowed:
                         break
-                        
+
                     recovered = False
                     if curr_i + 1 < j and curr_j + 1 < n_flow:
-                        w_i1 = flow[curr_i+1]['clean']
-                        w_j1 = flow[curr_j+1]['clean']
-                        
+                        w_i1 = flow[curr_i + 1]['clean']
+                        w_j1 = flow[curr_j + 1]['clean']
+
                         # Substitution recovery
                         if w_i1 == w_j1 or _fuzzy_word_eq(w_i1, w_j1):
                             curr_i += 2
@@ -1667,68 +1775,77 @@ def analyze_repeats(words_data, show_inaudible=True, algo_settings=None):
                             recovered = True
                             best_i = curr_i
                             best_j = curr_j
-                            
+
                     if not recovered:
                         break
-                        
+
             match_len_i = best_i - i
             match_len_j = best_j - j
             match_len = max(match_len_i, match_len_j)
-            
-            if match_len < 2:
+
+            if match_len < 2 or match_len_i < 1:
                 continue
-                
+
+            # Temporal pause guard (Decision 6A): separate speech sections separated by long silences
+            # should not be conflated into a retake.
+            pause_s = _pause_between(best_i - 1, j)
+            if pause_s is not None:
+                max_pause_s = 3.0 if match_len == 2 else 8.0
+                if pause_s > max_pause_s:
+                    continue
+
             gap = max(0, j - best_i)
-            content_count = sum(1 for k in range(match_len_i) if not flow[i+k]['is_stop'])
-            has_long_word = any(len(flow[i+k]['clean']) >= 4 and not flow[i+k]['is_stop'] for k in range(match_len_i))
-            
+            content_count = sum(1 for k in range(match_len_i) if not flow[i + k]['is_stop'])
+            has_long_word = any(len(flow[i + k]['clean']) >= 4 and not flow[i + k]['is_stop'] for k in range(match_len_i))
+
             is_retake = False
-            
+
+            # INVARIANT (Point 8, Decision 6A): Require at least one non-stop content word
+            # for 2-4 word repeats so multilingual connectors ("to nie jest", "w tym", "in the")
+            # never trigger false-positive blue highlights.
             if match_len == 2:
-                # 2 words: Must be very close to be considered a retake
-                if gap <= 2:
+                if content_count >= 1 and gap <= 2:
                     is_retake = True
                 elif gap <= 4 and content_count >= 2 and has_long_word:
                     is_retake = True
             elif match_len == 3:
-                if gap <= 4:
-                    is_retake = True
-                elif gap <= 8 and content_count >= 1:
+                if content_count >= 1 and gap <= 8:
                     is_retake = True
             elif match_len == 4:
-                if gap <= 6:
-                    is_retake = True
-                elif gap <= 10 and content_count >= 1:
+                if content_count >= 1 and gap <= 10:
                     is_retake = True
             elif match_len >= 5:
-                if gap <= 10:
+                if gap <= 10 and content_count >= 1:
                     is_retake = True
                 elif content_count >= 2:
                     is_retake = True
-                    
+
+            # INVARIANT (Point 8, Decision 1A): Mark ONLY the earlier failed take (i..best_i-1)
+            # so the final keeper take (j..best_j-1) stays clean/white.
             if is_retake:
                 for k in range(match_len_i):
                     marked_indices.add(i + k)
-                for k in range(match_len_j):
-                    marked_indices.add(j + k)
 
     # 3. Apply markings
     count = 0
     for fi in marked_indices:
         real_idx = flow[fi]['real_idx']
         w = words_data[real_idx]
+        # INVARIANT (Point 8, Decision 2A): Preserve manual color overrides ('bad', 'typo',
+        # 'custom_*', etc.) while allowing post-Eraser ('normal') words to be re-marked.
         m_stat = w.get('manual_status')
         if m_stat and m_stat not in ('repeat', 'normal'):
             continue
         if m_stat == 'normal':
             w['manual_status'] = None
         w['status'] = 'repeat'
-        w['selected'] = False
+        w['selected'] = True
         w['is_auto'] = True
         w['algo_status'] = 'repeat'
+        w['overlay_suppressed'] = False
         count += 1
 
-    log_info(f"[Standalone v4.1] Marked {count} words as human errors/repeats.")
+    log_info(f"[Standalone v5.0] Marked {count} words as human errors/repeats.")
     return words_data, count
 
 # ==========================================
@@ -1736,20 +1853,66 @@ def analyze_repeats(words_data, show_inaudible=True, algo_settings=None):
 # ==========================================
 
 def apply_auto_filler_logic(words_data, fillers, is_enabled):
-    fillers_lower = [f.lower() for f in fillers]
+    """
+    Applies or clears automatic filler-word markings in place.
+
+    INVARIANT (Point 8, Decision 5A):
+    - Touches ONLY filler-related flags/states; NEVER wipes non-filler auto marks
+      ('repeat', 'typo', Compare 'bad', or '[inaudible]') when toggled OFF or when
+      the filler list is edited and saved.
+    - Synchronizes word['is_filler'] with the active filler list so added fillers
+      persist through _calculate_visual_layer and removed fillers never come back.
+    - Respects manual_status (both manual colors and Eraser 'normal').
+    """
+    if not words_data:
+        return words_data
+
+    fillers_set = {
+        normalize_token_edges(f)
+        for f in (fillers or [])
+        if normalize_token_edges(f)
+    }
+
     for w in words_data:
-        clean_text = w.get('text', '').strip(".,?!:;\"'()[]{}").lower()
-        if is_enabled and clean_text in fillers_lower:
-            if not w.get('manual_status'): # Do not overwrite manual markings
+        if not isinstance(w, dict):
+            continue
+        if (
+            w.get('type') in ('silence', 'inaudible')
+            or w.get('is_inaudible')
+            or w.get('_is_hallucination')
+        ):
+            continue
+
+        clean_text = normalize_token_edges(w.get('text', ''))
+        matches_filler = bool(clean_text and clean_text in fillers_set)
+        was_filler = bool(w.get('is_filler'))
+        m_stat = w.get('manual_status')
+
+        # Always keep is_filler synced with the current filler list (even when toggled OFF,
+        # words on the list remain tagged is_filler=True so re-enabling works cleanly, while
+        # words removed from the list have is_filler cleared to False).
+        w['is_filler'] = matches_filler
+
+        if is_enabled and matches_filler:
+            if not m_stat:
+                if w.get('algo_status') in (None, 'normal', 'bad'):
+                    w['algo_status'] = 'bad'
                 w['status'] = 'bad'
                 w['is_auto'] = True
                 w['selected'] = True
-        else:
-            # CLEANUP: If it was auto-marked previously, but no longer qualifies, clear it
-            if w.get('is_auto'):
-                w['status'] = w.get('manual_status')
-                w['is_auto'] = False
-                w['selected'] = bool(w['status'])
+                w['overlay_suppressed'] = False
+        elif was_filler:
+            # Word was previously filler-marked, and either auto-fillers were turned OFF
+            # or this word was removed from the filler list. Never touch manual overrides
+            # or unrelated algo marks (e.g. repeat/typo).
+            if not m_stat and w.get('is_auto') and w.get('status') == 'bad':
+                if w.get('algo_status') == 'bad':
+                    w['algo_status'] = None
+                fallback = w.get('algo_status') if w.get('algo_status') in ('repeat', 'typo', 'bad') else None
+                w['status'] = fallback
+                w['is_auto'] = bool(fallback)
+                w['selected'] = fallback in ('bad', 'inaudible', 'typo', 'repeat')
+
     return words_data
 
 def propagate_status_change(words_data, target_id, new_status):
@@ -1757,56 +1920,76 @@ def propagate_status_change(words_data, target_id, new_status):
     Calculates which words need status updates based on 'inaudible' grouping.
     Returns a list of tuples: (word_id, final_status).
     Also updates 'manual_status' to allow base-layer persistence.
+
+    INVARIANT (Point 8): Resolves target_id safely by word['id'] (with O(1) fast path
+    when list index matches id, and index fallback for legacy callers passing list index)
+    and expands across contiguous inaudible/silence runs.
     """
     updates = []
-    
-    if target_id < 0 or target_id >= len(words_data):
+
+    if not words_data or target_id is None:
         return updates
 
-    target_w = words_data[target_id]
+    # Resolve target index safely:
+    # 1. Standard contract: list index when 0 <= target_id < len(words_data)
+    #    (canvas always keeps id == index; legacy callers/tests pass list index).
+    # 2. Fallback: scan for matching word['id'] when target_id is out of list bounds.
+    target_idx = None
+    if isinstance(target_id, int) and 0 <= target_id < len(words_data):
+        target_idx = target_id
+    else:
+        for i, cand in enumerate(words_data):
+            if isinstance(cand, dict) and cand.get('id') == target_id:
+                target_idx = i
+                break
 
-    if target_w.get('is_inaudible'):
+    if target_idx is None:
+        return updates
+
+    target_w = words_data[target_idx]
+
+    if target_w.get('is_inaudible') or target_w.get('type') == 'inaudible':
         # Expand selection to cover contiguous block of inaudible/silence
-        start = target_id
+        start = target_idx
         while start > 0:
-            prev = words_data[start-1]
-            if prev.get('is_inaudible') or prev.get('type') == 'silence':
+            prev = words_data[start - 1]
+            if prev.get('is_inaudible') or prev.get('type') in ('silence', 'inaudible'):
                 start -= 1
             else:
                 break
-        
-        end = target_id
-        while end < len(words_data)-1:
-            nxt = words_data[end+1]
-            if nxt.get('is_inaudible') or nxt.get('type') == 'silence':
+
+        end = target_idx
+        while end < len(words_data) - 1:
+            nxt = words_data[end + 1]
+            if nxt.get('is_inaudible') or nxt.get('type') in ('silence', 'inaudible'):
                 end += 1
             else:
                 break
-        
+
         for i in range(start, end + 1):
             w = words_data[i]
-            if w.get('is_inaudible'):
+            if w.get('is_inaudible') or w.get('type') == 'inaudible':
                 final_status = new_status
-                
+
                 # Apply in-place change. Removed the hardcoded fallback to 'inaudible'
                 # to allow the eraser tool to properly clear the fragment base layer.
                 w['status'] = final_status
-                w['manual_status'] = final_status # Base layer
-                w['is_auto'] = False # Remove auto flag
-                
+                w['manual_status'] = final_status  # Base layer
+                w['is_auto'] = False  # Remove auto flag
+
                 w['selected'] = (final_status in ['bad', 'inaudible', 'typo', 'repeat'])
-                updates.append((w['id'], final_status))
+                updates.append((w.get('id', i), final_status))
     else:
         # Standard word update
         w_obj = target_w
-        
+
         w_obj['status'] = new_status
-        w_obj['manual_status'] = new_status # Base layer
-        w_obj['is_auto'] = False # Remove auto flag
-        
+        w_obj['manual_status'] = new_status  # Base layer
+        w_obj['is_auto'] = False  # Remove auto flag
+
         w_obj['selected'] = (new_status in ['bad', 'inaudible', 'typo', 'repeat'])
-        updates.append((w_obj['id'], new_status))
-        
+        updates.append((w_obj.get('id', target_idx), new_status))
+
     return updates
 
 def calculate_script_missing_ranges(text_content, missing_indices):
