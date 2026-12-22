@@ -46,6 +46,8 @@ def main(argv: list[str] | None = None) -> int:
             cfg.get("words_data", []),
             mode=cfg.get("mode", "linear"),
             algo_settings=cfg.get("algo_settings") or {},
+            audio_path=cfg.get("audio_path") or None,
+            lang=cfg.get("lang") or None,
         )
 
         output_path = cfg["output_json_path"]

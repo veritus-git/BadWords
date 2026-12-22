@@ -1839,7 +1839,11 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     algo_settings_copy = dict(settings.get("algo_settings", {}))
                     algo_settings_copy['run_phase_g'] = True
                     compare_result = self.run_compare_in_subprocess(
-                        expected_script, words_data, algo_settings=algo_settings_copy
+                        expected_script,
+                        words_data,
+                        algo_settings=algo_settings_copy,
+                        audio_path=final_audio,
+                        lang=words_data[0].get("meta_language") if words_data else None,
                     )
                     words_data = self._enforce_hallucination_status(compare_result)
                     
@@ -3204,7 +3208,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 pass
             self._active_compare_proc = None
 
-    def run_compare_in_subprocess(self, script_text, words_data, algo_settings=None, mode="linear"):
+    def run_compare_in_subprocess(self, script_text, words_data, algo_settings=None, mode="linear", audio_path=None, lang=None):
         """
         Runs script comparison via the permanent `engine/script_compare_runner.py` module
         with a UTF-8 JSON config file (never generating executable temp .py scripts).
@@ -3225,6 +3229,19 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             os.path.join(os.path.dirname(__file__), "script_compare_runner.py")
         )
 
+        # Resolve WAV audio path & language from arguments, words_data[0] metadata, or active engine session
+        resolved_audio = audio_path
+        if not resolved_audio and words_data and isinstance(words_data[0], dict):
+            resolved_audio = words_data[0].get("meta_audio_path")
+        if not resolved_audio:
+            resolved_audio = getattr(self, "current_analysis_audio_path", None) or getattr(self, "last_audio_path", None)
+        if resolved_audio and not os.path.isfile(str(resolved_audio)):
+            resolved_audio = None
+
+        resolved_lang = lang
+        if not resolved_lang and words_data and isinstance(words_data[0], dict):
+            resolved_lang = words_data[0].get("meta_language")
+
         clean_words = []
         for w in words_data:
             clean_w = {}
@@ -3240,6 +3257,8 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     "words_data": clean_words,
                     "algo_settings": algo_settings or {},
                     "mode": mode,
+                    "audio_path": resolved_audio or "",
+                    "lang": resolved_lang or "",
                     "output_json_path": output_json_path,
                 },
                 f,

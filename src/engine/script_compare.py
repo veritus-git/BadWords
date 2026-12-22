@@ -6,27 +6,47 @@
 
 """
 MODULE: script_compare.py
-ROLE: Core Engine (Script Alignment & Side-by-Side View Model)
+ROLE: Core Engine (Compare v2 "Signal + Script" Alignment & Side-by-Side View Model)
 DESCRIPTION:
-Decoupled, memory-safe script-to-transcript alignment engine and Side-by-Side
-layout builder. Uses anchor-guided banded DP (O(S * band) RAM) so multi-hour
-recordings, partial-script reads, and long improvisations never OOM or turn red.
-Protects user manual colors (Decision 1A), locks, inline word edits, [inaudible]
-fragments, hallucinations, and words_data[0] metadata. Designed with a clean
-strategy contract (`mode="linear"`, ready for future non-linear GitHub #8 modes).
+Language-agnostic, memory-safe script-to-transcript alignment engine (v2) combining:
+  1. True Damerau-Levenshtein edit distance (eliminating bag-of-chars anagram false positives)
+     + universal morphological stem + multilingual phonetic equivalence (Decision 3A)
+  2. Multilingual spoken-number/year/decimal/percent expansion via `num2words` (supporting
+     inflected Polish/European number words without hardcoded 0-10 tables)
+  3. Anchor-guided banded DP (O(S * band) RAM) with Affine-Gap penalties (preventing retake
+     puncturing and protecting complete takes against aborted later fragments, Decision 4A)
+  4. Streaming O(1)-RAM WAV acoustic sidecar (`AcousticStreamReader` from Standalone v6.1) +
+     Whisper word confidence (`prob`) for quiet off-mic aside separation and slip rescue
+  5. Pure information-theoretic Zipf/IDF weighting (zero hardcoded stop-word lists in core logic)
+  6. Protected short-word stutter detection (`or... or`, `w... w`, `prze-`, `th -th`)
+  7. Lightweight out-of-order paragraph/block recovery (Decision 2A, keeping GitHub #8 open)
+  8. Strict protection of manual colors (Decision 1A), locks, inline edits, [inaudible],
+     hallucinations, and words_data[0] project metadata.
 """
 
 from __future__ import annotations
 
 from array import array
 from bisect import bisect_left
-from collections import defaultdict
+from collections import Counter, defaultdict
 import difflib
+import math
+import os
 import re
 import unicodedata
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from osdoc import log_info
+
+try:
+    from anyascii import anyascii as _anyascii  # type: ignore
+except Exception:
+    _anyascii = None
+
+try:
+    from num2words import num2words as _num2words  # type: ignore
+except Exception:
+    _num2words = None
 
 
 # ==========================================
@@ -37,16 +57,16 @@ THRESH_LONG = 0.80
 THRESH_MID = 0.75
 THRESH_SHORT = 0.70
 
-_EDGE_STRIP_CHARS = ".,?!:;\"'\u201e\u201d\u201c\u2018\u2019\u00ab\u00bb()[]{}\u2026\u2014\u2013"
+_EDGE_STRIP_CHARS = ".,?!:;\"'\u201e\u201d\u201c\u2018\u2019\u00ab\u00bb()[]{}\u2026\u2014\u2013-"
 
 _PL_DIACRITIC_FOLD = {
     "ą": "a", "ć": "c", "ę": "e", "ł": "l", "ń": "n",
     "ó": "o", "ś": "s", "ź": "z", "ż": "z",
 }
 
-_SYMBOL_MAP = {
+# Only internal technical symbols (NEVER edge hyphens like '-this' or 'prze-')
+_INTERNAL_SYMBOL_MAP = {
     "+": "plus",
-    "-": "minus",
     "=": "equals",
     "@": "at",
     "#": "hash",
@@ -55,7 +75,8 @@ _SYMBOL_MAP = {
     "%": "percent",
 }
 
-_NUMBER_WORDS = {
+# Small fallback map only used when `num2words` is unavailable
+_FALLBACK_NUMBER_WORDS = {
     "zero": "0", "one": "1", "two": "2", "three": "3", "four": "4",
     "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9", "ten": "10",
     "jeden": "1", "dwa": "2", "trzy": "3", "cztery": "4",
@@ -63,63 +84,27 @@ _NUMBER_WORDS = {
     "osiem": "8", "dziewięć": "9", "dziewiec": "9", "dziesięć": "10", "dziesiec": "10",
 }
 
-# Shared multilingual stop-word table used by Compare (Phase F retake overlap)
-# so high-frequency connectors never trigger false-positive retakes.
+# Language-universal spoken words for the Unicode '%' symbol and decimal separator
+_PERCENT_SPOKEN_STEMS = {
+    "percent", "procent", "prozent", "pourcent", "porciento", "cento", "protsent", "vidsotk",
+}
+_DECIMAL_SEP_STEMS = {
+    "point", "dot", "comma", "przecinek", "kropka", "komma", "virgule", "coma", "virgola", "zapyat", "koma",
+}
+
+# Supported num2words language codes
+_NUM2WORDS_LANG_MAP = {
+    "en": "en", "pl": "pl", "de": "de", "es": "es", "fr": "fr",
+    "it": "it", "nl": "nl", "pt": "pt", "ru": "ru", "uk": "uk",
+    "cs": "cz", "tr": "tr", "sv": "sv", "no": "no", "da": "da",
+    "fi": "fi", "hu": "hu", "ro": "ro", "sr": "sr", "sl": "sl",
+    "ar": "ar", "ja": "ja", "ko": "ko", "vi": "vi", "id": "id",
+}
+
+# Legacy compatibility export (Compare v2 core uses corpus Zipf/IDF, not static stop-word lists)
 MULTILINGUAL_STOP_WORDS = {
-    # English
-    "the", "it", "and", "to", "you", "is", "a", "an", "in", "on",
-    "at", "of", "or", "we", "they", "are", "but", "for", "this",
-    "that", "with", "have", "has", "do", "was", "be", "so", "if",
-    "not", "just", "its", "i", "my", "he", "she", "our", "your",
-    "can", "will", "then", "than", "from", "by", "as", "im",
-    "dont", "what", "how", "when", "where", "all", "no", "yes",
-    # Polish
-    "w", "i", "na", "z", "do", "o", "nie", "to", "się", "sie",
-    "je", "jak", "co", "po", "za", "od", "ze", "że", "jest", "ale",
-    "ten", "ta", "te", "tym", "tego", "tę", "tej", "ich", "go",
-    "tam", "tu", "już", "juz", "tak", "też", "tez", "czy", "bo",
-    "mi", "nam", "was", "by", "dla", "przy", "bez", "nad", "pod",
-    "przez", "więc", "wiec", "tylko", "jeszcze", "bardzo", "może",
-    "moze", "albo", "lub", "gdy", "kiedy", "gdzie", "który", "ktory",
-    "która", "ktora", "które", "ktore", "sobie", "mnie", "ciebie",
-    "niego", "niej", "nich", "są", "sa", "być", "byc", "był", "byl",
-    "była", "byla", "było", "bylo",
-    # German
-    "der", "die", "das", "ein", "und", "ist", "ich", "du", "er",
-    "wir", "sie", "es", "mit", "auf", "fur", "für", "von", "zu", "den",
-    "dem", "des", "im", "am", "um", "als", "aus", "bei",
-    # French
-    "le", "la", "les", "un", "une", "et", "est", "de", "du",
-    "en", "il", "je", "ce", "ne", "pas", "que", "qui", "sur",
-    # Spanish
-    "el", "la", "los", "las", "un", "una", "es", "en", "de",
-    "por", "con", "no", "se", "lo", "que", "del", "y", "a", "su",
-    "para", "al", "como", "más", "o", "pero", "sus", "le", "me", "si",
-    # Italian
-    "il", "lo", "la", "i", "gli", "le", "un", "uno", "una", "di", "a",
-    "da", "in", "con", "su", "per", "tra", "fra", "e", "o", "ma", "se",
-    "che", "non", "mi", "ti", "ci", "vi", "si", "del", "al", "dal", "nel",
-    # Portuguese
-    "o", "a", "os", "as", "um", "uma", "e", "do", "da", "dos", "das",
-    "de", "em", "no", "na", "nos", "nas", "por", "com", "para", "se",
-    "não", "me", "te", "lhe", "vos", "que", "ao", "aos", "pelo", "pela",
-    # Dutch
-    "de", "het", "een", "en", "van", "in", "te", "dat", "die", "is",
-    "voor", "met", "op", "zijn", "niet", "aan", "er", "ook", "als",
-    "om", "dan", "of", "uit", "door", "over", "maar",
-    # Russian
-    "и", "в", "не", "на", "я", "быть", "с", "он", "что", "а", "по",
-    "это", "она", "этот", "к", "но", "они", "мы", "как", "из", "у",
-    "который", "то", "за", "свой", "весь", "год", "от", "так", "о",
-    "для", "ты", "же", "все", "тот", "мочь", "вы", "его",
-    # Japanese
-    "は", "が", "に", "を", "で", "て", "と", "から", "まで", "より", "も", "の", "です", "ます", "する", "した",
-    # Chinese
-    "的", "了", "和", "是", "就", "都", "而", "及", "与", "着", "或", "一个", "没有", "我们", "你们", "他们", "她", "他", "它", "在", "也", "有",
-    # Korean
-    "은", "는", "이", "가", "에", "에서", "를", "을", "의", "로", "으로", "과", "와", "도", "고", "다", "입니다", "합니다",
-    # Arabic
-    "في", "من", "على", "إلى", "أن", "عن", "مع", "هذا", "التي", "كان", "لا", "ما", "أو", "هذه", "بعد", "بين", "هو", "كل", "وقد", "كانت",
+    "the", "it", "and", "to", "you", "is", "a", "an", "in", "on", "at", "of", "or",
+    "w", "i", "na", "z", "do", "o", "nie", "to", "się", "sie", "że", "jest", "ale",
 }
 
 # Common abbreviations that should not trigger false sentence splits in Side-by-Side view.
@@ -131,50 +116,74 @@ _ABBREV_ENDINGS = {
 }
 
 _NEG_INF = -1e15
+_SENTENCE_END_PUNCT = (".", "!", "?", "\u3002", "\uff1f", "\uff01")
+_NUMERIC_TOKEN_RE = re.compile(
+    r"^(?P<prefix>[$€£¥])?(?P<num>\d+(?:[.,]\d+)?)(?P<suffix>%|°|st|nd|rd|th|r)?$",
+    re.IGNORECASE,
+)
 
 
 def fold_diacritics_text(text: str) -> str:
-    """Folds Polish and general Latin diacritics to base characters for phonetic/fuzzy matching."""
+    """Folds Polish, European, and non-Latin scripts into a clean lowercase ASCII-like base string."""
     if not text:
         return ""
+    s = unicodedata.normalize("NFKC", str(text)).lower()
     out = []
-    for ch in text.lower():
+    for ch in s:
         if ch in _PL_DIACRITIC_FOLD:
             out.append(_PL_DIACRITIC_FOLD[ch])
+        elif ord(ch) < 128:
+            out.append(ch)
         else:
             decomp = unicodedata.normalize("NFKD", ch)
-            for part in decomp:
-                if not unicodedata.combining(part):
-                    out.append(part)
+            kept = [part for part in decomp if not unicodedata.combining(part)]
+            if kept and ord(kept[0]) < 128:
+                out.append("".join(kept))
+            elif _anyascii is not None:
+                out.append(_anyascii(ch).lower())
+            else:
+                out.append(ch)
     return "".join(out)
 
 
 def super_clean(text: Any) -> str:
-    """Normalizes NFKC, maps common spoken symbols, strips punctuation, and normalizes small number words."""
+    """
+    Normalizes NFKC, strips edge punctuation/stutter-hyphens FIRST (so '-this,' becomes
+    'this', never 'minusthis'), maps internal tech symbols (+, =, @, #, *, &, %),
+    and normalizes basic standalone number words.
+    """
     if not text:
         return ""
-    s = unicodedata.normalize("NFKC", str(text)).lower()
-    for sym, word in _SYMBOL_MAP.items():
-        s = s.replace(sym, word)
+    s = unicodedata.normalize("NFKC", str(text)).strip().lower()
+    # INVARIANT (Compare v2): Strip leading/trailing punctuation and stutter dashes BEFORE symbol mapping
+    # so '-this,' -> 'this' and 'prze-' -> 'prze' instead of turning '-' into 'minus'.
+    s = s.strip(_EDGE_STRIP_CHARS)
+    if not s:
+        return ""
+    for sym, word in _INTERNAL_SYMBOL_MAP.items():
+        if sym in s:
+            s = s.replace(sym, word)
     cleaned = re.sub(r"[^\w]", "", s).replace("_", "")
-    return _NUMBER_WORDS.get(cleaned, cleaned)
+    return _FALLBACK_NUMBER_WORDS.get(cleaned, cleaned)
 
 
 def tokenize_v5(text: str) -> List[str]:
     """
-    Tokenization v5.1 (Unicode-safe):
+    Tokenization v5.2 (Unicode-safe):
     1. NFKC normalization + lowercase.
     2. Split on whitespace.
     3. Strip edge punctuation (including Polish quotes, guillemets, dashes, ellipsis)
-       while preserving internal punctuation (192.168.0.1, wi-fi, don't, /etc/netplan).
+       while preserving internal punctuation (192.168.0.1, wi-fi, don't, /etc/netplan, 50%, 23,976).
     """
     if not text:
         return []
     text = unicodedata.normalize("NFKC", text)
     text = re.sub(r"\s+", " ", text)
+    # Keep trailing '%' and internal symbols while stripping surrounding punctuation
+    strip_no_pct = _EDGE_STRIP_CHARS
     clean_tokens: List[str] = []
     for raw in text.lower().split():
-        stripped = raw.strip(_EDGE_STRIP_CHARS)
+        stripped = raw.strip(strip_no_pct)
         if stripped:
             clean_tokens.append(stripped)
     return clean_tokens
@@ -200,14 +209,66 @@ def has_valid_script_mapping(words_data: Sequence[Dict[str, Any]]) -> bool:
 
 
 # ==========================================
-# FUZZY LOGIC & PHONETICS
+# TRUE EDIT DISTANCE, STEMS & PHONETICS
 # ==========================================
 
+def damerau_levenshtein_similarity(s1: str, s2: str) -> float:
+    """
+    Exact Optimal String Alignment (Damerau-Levenshtein) similarity in [0.0, 1.0].
+    Eliminates bag-of-characters anagram false positives (e.g. 'stali' vs 'listę', 'do' vs 'od').
+    """
+    if s1 == s2:
+        return 1.0
+    l1, l2 = len(s1), len(s2)
+    if l1 == 0 or l2 == 0:
+        return 0.0
+    max_l = l1 if l1 >= l2 else l2
+
+    # Fast length-difference bound
+    if abs(l1 - l2) / max_l > 0.65:
+        return 0.0
+
+    # 2-row + prev-prev-row DP (O(min(l1, l2)) memory, tiny strings ~3-15 chars)
+    prev2 = None
+    prev1 = list(range(l2 + 1))
+    for i in range(1, l1 + 1):
+        curr = [i] + [0] * l2
+        c1 = s1[i - 1]
+        for j in range(1, l2 + 1):
+            c2 = s2[j - 1]
+            cost = 0 if c1 == c2 else 1
+            ins = curr[j - 1] + 1
+            dele = prev1[j] + 1
+            sub = prev1[j - 1] + cost
+            best = ins if ins < dele else dele
+            if sub < best:
+                best = sub
+            if prev2 is not None and i > 1 and j > 1 and c1 == s2[j - 2] and s1[i - 2] == c2:
+                trans = prev2[j - 2] + cost
+                if trans < best:
+                    best = trans
+            curr[j] = best
+        prev2 = prev1
+        prev1 = curr
+    return 1.0 - (prev1[l2] / max_l)
+
+
 def simplified_metaphone(word: str) -> str:
-    """Diacritic-aware lightweight phonetic key for fuzzy comparison."""
+    """
+    Multilingual diacritic- and digraph-aware phonetic key.
+    Handles Polish/Slavic/European homophones (morze/może, ch/h, rz/ż, ó/u, sz/sh, ph/f, tion/shun).
+    """
     if not word:
         return ""
-    s = fold_diacritics_text(word)
+    s = unicodedata.normalize("NFKC", str(word)).lower()
+    # Preserve Polish/Slavic phonetic equivalences BEFORE generic folding
+    s = s.replace("rz", "z").replace("ż", "z").replace("ź", "z")
+    s = s.replace("ch", "h").replace("ó", "u")
+    s = s.replace("sz", "S").replace("sh", "S").replace("sch", "S")
+    s = s.replace("cz", "C").replace("dz", "Z").replace("dż", "Z").replace("dź", "Z")
+    s = s.replace("ph", "f").replace("tion", "Sn").replace("sion", "Sn")
+    s = s.replace("ck", "k").replace("qu", "k").replace("w", "v")
+    s = fold_diacritics_text(s)
     s = re.sub(r"[bfpv]", "1", s)
     s = re.sub(r"[cgjkqsxz]", "2", s)
     s = re.sub(r"[dt]", "3", s)
@@ -220,12 +281,64 @@ def simplified_metaphone(word: str) -> str:
     return s
 
 
+def common_prefix_len(a: str, b: str) -> int:
+    lim = len(a) if len(a) < len(b) else len(b)
+    i = 0
+    while i < lim and a[i] == b[i]:
+        i += 1
+    return i
+
+
+def is_inflection_or_stem_match(f1: str, f2: str) -> bool:
+    """
+    Language-agnostic morphological stem check (works for Polish declensions,
+    English -ed/-ing/-s, German/French/Spanish inflections with zero dictionaries).
+    """
+    l1, l2 = len(f1), len(f2)
+    if l1 < 4 or l2 < 4:
+        return False
+    max_l = l1 if l1 >= l2 else l2
+    min_l = l2 if l1 >= l2 else l1
+    if (min_l / max_l) < 0.55:
+        return False
+    cpl = common_prefix_len(f1, f2)
+    # e.g. 'sprawdz' vs 'sprawdzmy' (cpl=7/9=0.78), 'ustawienie' vs 'ustawienia' (cpl=9/10=0.90),
+    # 'dwudziesty' vs 'dwudziestym' (cpl=10/11=0.91), 'export' vs 'exported' (cpl=6/8=0.75)
+    return (cpl >= 5 and (cpl / max_l) >= 0.60) or (cpl >= 4 and (cpl / max_l) >= 0.72)
+
+
+def _ortho_homophone_norm(word: str) -> str:
+    """
+    Normalizes only genuine orthographic homophone digraphs (rz/ż/ź, ch/h, ó/u, ph/f, ck/k, qu/k)
+    WITHOUT stripping vowels or collapsing doubled letters (so 'helo' vs 'hello' stays a green typo).
+    """
+    s = unicodedata.normalize("NFKC", str(word or "")).lower()
+    s = s.replace("rz", "z").replace("ż", "z").replace("ź", "z")
+    s = s.replace("ch", "h").replace("ó", "u")
+    s = s.replace("ph", "f").replace("ck", "k").replace("qu", "k")
+    return fold_diacritics_text(s)
+
+
+def is_true_homophone(w1: str, _ph1: str, w2: str, _ph2: str) -> bool:
+    """
+    Decision 3A: Recognizes genuine ASR orthographic homophones ('morze' vs 'może',
+    'chleb' vs 'hleb', 'mórz' vs 'móż', 'phone' vs 'fone') while keeping spelling typos
+    ('helo' vs 'hello') and inflectional changes ('export' vs 'exported', 'ustawienia' vs
+    'ustawienie') as green typos.
+    """
+    if not w1 or not w2:
+        return False
+    n1 = _ortho_homophone_norm(w1)
+    n2 = _ortho_homophone_norm(w2)
+    return bool(n1 and n1 == n2)
+
+
 def calculate_similarity(s1: str, s2: str) -> float:
-    return difflib.SequenceMatcher(None, s1, s2).quick_ratio()
+    return damerau_levenshtein_similarity(s1, s2)
 
 
 def check_fuzzy_match(s1: str, s2: str, fuzzy_thresh: float = THRESH_LONG) -> bool:
-    """Textual + diacritic-folded + phonetic fuzzy match."""
+    """True Damerau-Levenshtein + morphological stem + phonetic fuzzy match (anagram-safe)."""
     c1 = super_clean(s1)
     c2 = super_clean(s2)
     if not c1 or not c2:
@@ -233,33 +346,213 @@ def check_fuzzy_match(s1: str, s2: str, fuzzy_thresh: float = THRESH_LONG) -> bo
     if c1 == c2:
         return True
 
-    # Diacritic-only difference (e.g. ASR slipped 'zrobic' vs 'zrobić')
     f1 = fold_diacritics_text(c1)
     f2 = fold_diacritics_text(c2)
     if f1 and f1 == f2:
         return True
 
-    sim = max(calculate_similarity(c1, c2), calculate_similarity(f1, f2))
-    length = max(len(c1), len(c2))
-    min_length = min(len(c1), len(c2))
-    if length > 0 and (min_length / length) < 0.4:
+    l1, l2 = len(f1), len(f2)
+    max_l = l1 if l1 >= l2 else l2
+    min_l = l2 if l1 >= l2 else l1
+    if max_l > 0 and (min_l / max_l) < 0.45:
         return False
 
+    # Reject short 2-3 letter transpositions/anagrams ('od' vs 'do', 'na' vs 'an')
+    if max_l <= 3:
+        return False
+
+    sim = damerau_levenshtein_similarity(f1, f2)
     thresh = fuzzy_thresh
-    if length < 4:
-        thresh = min(thresh, THRESH_SHORT)
-    elif length <= 7:
+    if max_l <= 7:
         thresh = min(thresh, THRESH_MID)
 
     if sim >= thresh:
         return True
 
-    if sim >= 0.50:
-        ph1 = simplified_metaphone(f1)
-        ph2 = simplified_metaphone(f2)
+    if is_inflection_or_stem_match(f1, f2):
+        return True
+
+    if sim >= 0.62:
+        ph1 = simplified_metaphone(c1)
+        ph2 = simplified_metaphone(c2)
         if ph1 and ph2 and ph1 == ph2:
             return True
 
+    return False
+
+
+# ==========================================
+# MULTILINGUAL NUMBER EXPANSION (num2words)
+# ==========================================
+
+def _detect_script_language(script_text: str, explicit_lang: Optional[str] = None) -> str:
+    """Resolves num2words language code from Whisper meta_language or lightweight Unicode heuristic."""
+    if explicit_lang:
+        code = str(explicit_lang).strip().lower().split("-")[0].split("_")[0]
+        if code in _NUM2WORDS_LANG_MAP:
+            return _NUM2WORDS_LANG_MAP[code]
+    if not script_text:
+        return "en"
+    sample = script_text[:4000]
+    if any(ch in sample for ch in "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ"):
+        return "pl"
+    if any(ch in sample for ch in "äöüßÄÖÜ"):
+        return "de"
+    if any(ch in sample for ch in "їєґЇЄҐ"):
+        return "uk"
+    if any("\u0400" <= ch <= "\u04ff" for ch in sample):
+        return "ru"
+    if any(ch in sample for ch in "çéèêëàâîïôùûÇ"):
+        return "fr"
+    if any(ch in sample for ch in "ñ¿¡"):
+        return "es"
+    return "en"
+
+
+def _num2words_tokens(val: Any, lang: str, to: str = "cardinal") -> List[str]:
+    if _num2words is None:
+        return []
+    try:
+        phrase = _num2words(val, lang=lang, to=to)
+    except Exception:
+        return []
+    # Split hyphens & whitespace into folded tokens (e.g. 'twenty-six' -> ['twenty', 'six'])
+    raw_toks = re.split(r"[\s\-]+", str(phrase).strip())
+    out = []
+    for rt in raw_toks:
+        f = fold_diacritics_text(re.sub(r"[^\w]", "", rt))
+        if f and f != "and":  # 'two thousand (and) twenty six' -> allow optional 'and'
+            out.append(f)
+    return out
+
+
+def _expand_numeric_script_token(raw_token: str, lang: str) -> List[List[str]]:
+    """
+    Expands a numeric script token ('2026', '50%', '15', '2500', '23,976', '23.976')
+    into candidate spoken token sequences (folded) for multi-word exact DP matching.
+    Returns [] for non-numeric tokens.
+    """
+    tok = unicodedata.normalize("NFKC", str(raw_token or "")).strip(".,?!:;\"'\u201e\u201d()[]{}")
+    m = _NUMERIC_TOKEN_RE.match(tok)
+    if not m:
+        return []
+
+    num_str = m.group("num")
+    suffix = (m.group("suffix") or "").lower()
+    has_pct = (suffix == "%")
+    is_decimal = ("." in num_str or "," in num_str)
+
+    langs_to_try = [lang]
+    if lang != "en":
+        langs_to_try.append("en")
+
+    variants: List[List[str]] = []
+    seen: Set[Tuple[str, ...]] = set()
+
+    def _add(seq: List[str]) -> None:
+        if not seq or len(seq) > 12:
+            return
+        t = tuple(seq)
+        if t not in seen:
+            seen.add(t)
+            variants.append(seq)
+
+    for cur_lang in langs_to_try:
+        if is_decimal:
+            norm_dec = num_str.replace(",", ".")
+            int_part_s, frac_part_s = norm_dec.split(".", 1)
+            try:
+                f_val = float(norm_dec)
+                int_val = int(int_part_s)
+            except ValueError:
+                continue
+
+            # 1. Standard num2words decimal reading ('dwadziescia trzy przecinek dziewiecset siedemdziesiat szesc')
+            full_dec = _num2words_tokens(f_val, cur_lang, "cardinal")
+            if full_dec:
+                _add(full_dec)
+                if has_pct:
+                    _add(full_dec + ["__PCT__"])
+
+            # 2. Digit-by-digit fractional reading ('dwadziescia trzy przecinek dziewiec siedem szesc')
+            int_toks = _num2words_tokens(int_val, cur_lang, "cardinal")
+            digit_toks: List[str] = []
+            for dch in frac_part_s:
+                if dch.isdigit():
+                    dt = _num2words_tokens(int(dch), cur_lang, "cardinal")
+                    if dt:
+                        digit_toks.extend(dt)
+            if int_toks and digit_toks:
+                _add(int_toks + ["__DEC__"] + digit_toks)
+                _add(int_toks + digit_toks)
+                if has_pct:
+                    _add(int_toks + ["__DEC__"] + digit_toks + ["__PCT__"])
+            # 3. Fractional read as integer ('23,976' -> int + sep + 976)
+            try:
+                frac_int_toks = _num2words_tokens(int(frac_part_s), cur_lang, "cardinal")
+                if int_toks and frac_int_toks:
+                    _add(int_toks + ["__DEC__"] + frac_int_toks)
+                    if has_pct:
+                        _add(int_toks + ["__DEC__"] + frac_int_toks + ["__PCT__"])
+            except ValueError:
+                pass
+        else:
+            try:
+                i_val = int(num_str)
+            except ValueError:
+                continue
+            if i_val > 999_999_999:
+                continue
+
+            card = _num2words_tokens(i_val, cur_lang, "cardinal")
+            if card:
+                _add(card)
+                if has_pct:
+                    _add(card + ["__PCT__"])
+                    # Also handle case where Whisper wrote '50' + 'procent' / 'percent'
+                    _add([num_str, "__PCT__"])
+
+            # Ordinal form (crucial for Polish/European years/dates: 'w 2026 roku' -> 'dwa tysiace dwudziestym szostym')
+            if 1 <= i_val <= 3000:
+                ord_toks = _num2words_tokens(i_val, cur_lang, "ordinal")
+                if ord_toks:
+                    _add(ord_toks)
+                # Polish/Slavic year reading often uses cardinal thousands + ordinal tens/units
+                if i_val >= 1900 and i_val <= 2099:
+                    year_toks = _num2words_tokens(i_val, cur_lang, "year")
+                    if year_toks:
+                        _add(year_toks)
+                    rem = i_val % 100
+                    base_th = i_val - rem
+                    if rem > 0:
+                        th_toks = _num2words_tokens(base_th, cur_lang, "cardinal")
+                        rem_ord = _num2words_tokens(rem, cur_lang, "ordinal")
+                        if th_toks and rem_ord:
+                            _add(th_toks + rem_ord)
+
+    return variants
+
+
+def _match_number_variant_word(variant_tok: str, trans_fold: str) -> bool:
+    """Matches one token of a num2words expansion against an inflected or digit-normalized spoken token."""
+    if not trans_fold:
+        return False
+    if variant_tok == "__PCT__":
+        return any(trans_fold.startswith(st) for st in _PERCENT_SPOKEN_STEMS)
+    if variant_tok == "__DEC__":
+        return any(trans_fold.startswith(st) for st in _DECIMAL_SEP_STEMS)
+    if variant_tok == trans_fold:
+        return True
+    # Also match small-number digit forms normalized by super_clean ('dwa' <-> '2', 'nine' <-> '9')
+    mapped_v = _FALLBACK_NUMBER_WORDS.get(variant_tok)
+    if mapped_v and mapped_v == trans_fold:
+        return True
+    # Inflected number words (e.g. Polish 'dwudziesty' <-> 'dwudziestym', 'szosty' <-> 'szostym', 'trzeci' <-> 'trzecim')
+    if len(variant_tok) >= 4 and len(trans_fold) >= 4:
+        if is_inflection_or_stem_match(variant_tok, trans_fold):
+            return True
+        if damerau_levenshtein_similarity(variant_tok, trans_fold) >= 0.72:
+            return True
     return False
 
 
@@ -287,25 +580,29 @@ def _is_manual_color_protected(word_item: Dict[str, Any]) -> bool:
 
 
 def _capture_head_metadata(words_data: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
-    """Captures project metadata stored on words_data[0] (meta_*, clips_info, proxy_video_path)."""
     if not words_data or not isinstance(words_data[0], dict):
         return {}
     head = words_data[0]
-    preserved: Dict[str, Any] = {}
-    for k, v in head.items():
-        if k.startswith("meta_") or k in ("clips_info", "proxy_video_path"):
-            preserved[k] = v
-    return preserved
+    return {
+        k: v for k, v in head.items()
+        if k.startswith("meta_") or k in ("clips_info", "proxy_video_path")
+    }
 
 
 def _restore_head_metadata(words_data: List[Dict[str, Any]], preserved: Dict[str, Any]) -> None:
-    """Ensures words_data[0] retains all project metadata after any list mutation."""
     if not preserved or not words_data or not isinstance(words_data[0], dict):
         return
     head = words_data[0]
     for k, v in preserved.items():
         if k not in head:
             head[k] = v
+
+
+def _ends_sentence_clean(raw_text: str) -> bool:
+    s = str(raw_text or "").strip().rstrip("\"'”»)]}")
+    if not s or s.endswith("...") or s.endswith("\u2026"):
+        return False
+    return s.endswith(_SENTENCE_END_PUNCT)
 
 
 # ==========================================
@@ -319,23 +616,17 @@ def _compute_anchor_band_bounds(
 ) -> Tuple[List[int], List[int]]:
     """
     Computes per-row [j_lo, j_hi] DP band bounds in O((S + T) log(S + T)) time.
-
-    Uses rare exact-match anchors + Longest Increasing Subsequence (LIS) to track
-    the real spoken trajectory through the script. This guarantees that:
-    - partial-script reads (e.g. recording Chapter 1 of a 3-chapter DOCX) stay inside the band,
-    - long mid-recording improvisations/digressions widen ONLY the local bridge row(s),
-    - total memory stays O(S * band_radius + T) instead of O(S * T).
+    Uses rare exact-match LIS anchors so partial-script reads and long digressions
+    stay connected in O(S * band_radius + T) RAM.
     """
     S = len(s_rev)
     T = len(t_rev)
     if S == 0 or T == 0:
         return [0] * (S + 1), [T] * (S + 1)
 
-    # Full band only for tiny documents (< 120K cells); use anchor-guided band for everything larger
     if S * T <= 120_000:
         return [0] * (S + 1), [T] * (S + 1)
 
-    # 1. Collect rare token positions (length >= 3, occurring <= 2 times in script, <= 3 in transcript)
     s_pos: Dict[str, List[int]] = defaultdict(list)
     for idx, tok in enumerate(s_rev, 1):
         if len(tok) >= 3:
@@ -357,7 +648,6 @@ def _compute_anchor_band_bounds(
             for tj in t_list:
                 pairs.append((si, tj))
 
-    # 2. Compute LIS on j (tie-breaking descending j for equal i so 1-to-1 monotonicity holds)
     anchors: List[Tuple[int, int]] = [(0, 0)]
     if pairs:
         pairs.sort(key=lambda x: (x[0], -x[1]))
@@ -383,12 +673,10 @@ def _compute_anchor_band_bounds(
             cur = prev_idx[cur]
         lis_rev.reverse()
 
-        # Filter isolated outlier anchors that violate local density (require >= 3 anchors total)
         if len(lis_rev) >= 3:
             anchors.extend(lis_rev)
     anchors.append((S, T))
 
-    # 3. Piecewise-linear monotone center j_center[i] for i = 0..S
     centers = [0] * (S + 1)
     seg_idx = 0
     num_anchors = len(anchors)
@@ -406,10 +694,8 @@ def _compute_anchor_band_bounds(
             c = centers[i - 1]
         centers[i] = max(0, min(T, c))
 
-    # 4. Build guaranteed-connected [j_lo[i], j_hi[i]] around [centers[i-1] .. centers[i]]
     j_lo = [0] * (S + 1)
     j_hi = [T] * (S + 1)
-    # Row 0 stays [0..T] (1 row costs only ~9 bytes * T -> <100 KB)
     j_lo[0] = 0
     j_hi[0] = T
     for i in range(1, S + 1):
@@ -428,24 +714,38 @@ def _compute_anchor_band_bounds(
 
 
 # ==========================================
-# COMPARE ENGINE (BANDED LINEAR ALIGNMENT)
+# COMPARE ENGINE V2 ("SIGNAL + SCRIPT")
 # ==========================================
 
 class CompareEngineBase:
-    def __init__(self, script_text: str, words_data: List[Dict[str, Any]], algo_settings: Optional[Dict[str, Any]] = None):
+    def __init__(
+        self,
+        script_text: str,
+        words_data: List[Dict[str, Any]],
+        algo_settings: Optional[Dict[str, Any]] = None,
+        audio_path: Optional[str] = None,
+        lang: Optional[str] = None,
+    ):
         _s = algo_settings or {}
         self.algo_settings = _s
         self.fuzzy_thresh = _s.get("algo_fuzzy_threshold", 80) / 100.0
         self.retake_lookahead = int(_s.get("algo_retake_lookahead", 80))
         self.distance_penalty = float(_s.get("algo_distance_penalty", 2.0))
         self.anchor_depth = int(_s.get("algo_anchor_depth", 3))
+        self.script_text = script_text or ""
 
         self.words_data = words_data
         self._head_meta = _capture_head_metadata(self.words_data)
         self._sanitize_numbers()
         _restore_head_metadata(self.words_data, self._head_meta)
 
-        self.script_tokens = tokenize_v5(script_text)
+        # Resolve audio path & language from arguments or words_data[0] metadata
+        resolved_audio = audio_path or self._head_meta.get("meta_audio_path")
+        self.audio_path = resolved_audio if (resolved_audio and os.path.isfile(str(resolved_audio))) else None
+        resolved_lang = lang or self._head_meta.get("meta_language")
+        self.lang = _detect_script_language(self.script_text, explicit_lang=resolved_lang)
+
+        self.script_tokens = tokenize_v5(self.script_text)
         self.script_map: Dict[str, List[int]] = defaultdict(list)
         for idx, word in enumerate(self.script_tokens):
             self.script_map[word].append(idx)
@@ -456,7 +756,6 @@ class CompareEngineBase:
         for idx, w in enumerate(self.words_data):
             if not isinstance(w, dict):
                 continue
-            # Clear stale alignment coordinates before running fresh comparison
             w.pop("script_word_idx", None)
             w.pop("_dp_script_index", None)
 
@@ -496,11 +795,114 @@ class CompareEngineBase:
         self.history_map: Dict[int, int] = {}
         self.trace_map: Dict[int, int] = {}
         self.missing_script_indices: List[int] = []
+        self._rel_db_by_t: List[float] = [0.0] * self.t_len
+        self._info_w: Dict[str, float] = {}
+        self._compute_corpus_idf()
+
+    def _compute_corpus_idf(self) -> None:
+        """
+        Pure information-theoretic Zipf + IDF weighting over script + transcript tokens.
+        Replaces hardcoded stop-word lists across all 99 Whisper languages.
+        """
+        all_folded: List[str] = []
+        for tok in self.script_tokens:
+            f = fold_diacritics_text(super_clean(tok))
+            if f:
+                all_folded.append(f)
+        for tok in self.trans_tokens:
+            f = fold_diacritics_text(super_clean(tok))
+            if f:
+                all_folded.append(f)
+
+        n = len(all_folded)
+        if n == 0:
+            return
+        counts = Counter(all_folded)
+        max_idf = math.log((n + 2.0) / 2.0)
+        for f, df in counts.items():
+            lf = len(f)
+            rel_freq = df / max(1, n)
+            idf = math.log((n + 2.0) / (df + 1.0))
+            idf_norm = (idf / max_idf) if max_idf > 1e-6 else 0.5
+            if lf <= 1:
+                len_w = 0.14
+            elif lf == 2:
+                len_w = 0.28
+            elif lf == 3:
+                len_w = 0.50
+            elif lf == 4:
+                len_w = 0.78
+            else:
+                len_w = 1.00
+            freq_pen = 0.35 if (df >= 3 and rel_freq >= 0.018 and lf <= 4) else (0.55 if (df >= 5 and rel_freq >= 0.022) else 1.0)
+            self._info_w[f] = len_w * (0.45 + 0.95 * idf_norm) * freq_pen
+
+    def _is_glue_token(self, folded: str) -> bool:
+        if not folded:
+            return True
+        if any(ch.isdigit() for ch in folded):
+            return False
+        w = self._info_w.get(folded, 0.8)
+        return w < 0.45
+
+    def _populate_acoustic_rel_db(self) -> None:
+        """
+        Computes O(1)-RAM per-word relative loudness (dB vs 60s rolling median voice level)
+        using Standalone v6.1's AcousticStreamReader. Gracefully no-ops when WAV is absent.
+        """
+        if not self.audio_path or self.t_len == 0:
+            return
+        try:
+            from engine.standalone_analyzer import AcousticStreamReader
+        except Exception:
+            return
+
+        with AcousticStreamReader(self.audio_path) as reader:
+            if not reader.available:
+                return
+            raw_db: List[Optional[float]] = [None] * self.t_len
+            times: List[float] = [0.0] * self.t_len
+            for k in range(self.t_len):
+                w = self.words_data[self.trans_indices[k]]
+                s_t = w.get("start")
+                e_t = w.get("end")
+                if s_t is not None and e_t is not None and float(e_t) > float(s_t) + 0.03:
+                    times[k] = float(s_t)
+                    raw_db[k] = reader.get_rms_db(float(s_t), float(e_t))
+
+            valid_all = [d for d in raw_db if d is not None and d > -65.0]
+            if not valid_all:
+                return
+            valid_all.sort()
+            global_med = valid_all[len(valid_all) // 2]
+
+            # Rolling 60-second baseline window
+            left = 0
+            right = 0
+            for k in range(self.t_len):
+                d = raw_db[k]
+                if d is None:
+                    self._rel_db_by_t[k] = 0.0
+                    continue
+                tk = times[k]
+                while left < k and (tk - times[left]) > 30.0:
+                    left += 1
+                while right < self.t_len and (times[right] - tk) <= 30.0:
+                    right += 1
+                win = [raw_db[idx] for idx in range(left, right) if raw_db[idx] is not None and raw_db[idx] > -65.0]
+                if len(win) >= 5:
+                    win.sort()
+                    base_db = win[len(win) // 2]
+                else:
+                    base_db = global_med
+                self._rel_db_by_t[k] = float(d - base_db)
 
     def _sanitize_numbers(self) -> None:
         """
-        Merges decimal numbers Whisper split into two/three tokens (e.g. `0` + `.5` -> `0.5`).
-        Protects locks, manual time/text edits, manual colors, silence, inaudible, and hallucinations.
+        Merges genuinely split decimal numbers (e.g. `0` + `.5` -> `0.5`, `23.` + `976` -> `23.976`).
+
+        INVARIANT (Compare v2): NEVER merge numbers across an ellipsis stutter (`1020... 1080`),
+        across a pause >= 0.25s, or when either word is locked/edited/manually colored.
         """
         if not self.words_data:
             return
@@ -522,6 +924,16 @@ class CompareEngineBase:
                 or word_item.get("manual_status") is not None
             )
 
+        def _has_ellipsis(txt: str) -> bool:
+            return ("..." in txt) or ("\u2026" in txt) or (".." in txt)
+
+        def _small_gap(w1: Dict[str, Any], w2: Dict[str, Any]) -> bool:
+            e1 = w1.get("end")
+            s2 = w2.get("start")
+            if e1 is None or s2 is None:
+                return True
+            return (float(s2) - float(e1)) < 0.25
+
         while i < len(self.words_data):
             w = self.words_data[i]
             if _is_protected_manual(w):
@@ -532,40 +944,44 @@ class CompareEngineBase:
             t1 = str(w.get("text", "")).strip()
             c1 = super_clean(t1)
 
-            if c1 and c1.isdigit() and i + 1 < len(self.words_data):
+            if c1 and c1.isdigit() and not _has_ellipsis(t1) and i + 1 < len(self.words_data):
                 next_w = self.words_data[i + 1]
-                if not _is_protected_manual(next_w):
+                if not _is_protected_manual(next_w) and _small_gap(w, next_w):
                     t2 = str(next_w.get("text", "")).strip()
                     c2 = super_clean(t2)
 
-                    if c2 and c2.isdigit() and len(t2) > 0 and t2[0] in ".,":
-                        merged = w.copy()
-                        merged["text"] = t1 + t2
-                        merged["end"] = next_w.get("end", w.get("end"))
-                        cleaned.append(merged)
-                        i += 2
-                        continue
+                    if not _has_ellipsis(t2):
+                        # Case 1: `0` and `.5`
+                        if c2 and c2.isdigit() and len(t2) > 1 and t2[0] in ".," and t2[1].isdigit():
+                            merged = w.copy()
+                            merged["text"] = t1 + t2
+                            merged["end"] = next_w.get("end", w.get("end"))
+                            cleaned.append(merged)
+                            i += 2
+                            continue
 
-                    if c2 and c2.isdigit() and len(t1) > 0 and t1[-1] in ".,":
-                        merged = w.copy()
-                        merged["text"] = t1 + t2
-                        merged["end"] = next_w.get("end", w.get("end"))
-                        cleaned.append(merged)
-                        i += 2
-                        continue
+                        # Case 3: `0.` and `5` (ONLY single trailing dot/comma, never `1020...`!)
+                        if c2 and c2.isdigit() and len(t1) > 1 and t1[-1] in ".," and t1[-2].isdigit():
+                            merged = w.copy()
+                            merged["text"] = t1 + t2
+                            merged["end"] = next_w.get("end", w.get("end"))
+                            cleaned.append(merged)
+                            i += 2
+                            continue
 
-                    if not c2 and len(t2) > 0 and t2[0] in ".," and i + 2 < len(self.words_data):
-                        next_next_w = self.words_data[i + 2]
-                        if not _is_protected_manual(next_next_w):
-                            t3 = str(next_next_w.get("text", "")).strip()
-                            c3 = super_clean(t3)
-                            if c3 and c3.isdigit():
-                                merged = w.copy()
-                                merged["text"] = t1 + t2 + t3
-                                merged["end"] = next_next_w.get("end", w.get("end"))
-                                cleaned.append(merged)
-                                i += 3
-                                continue
+                        # Case 2: `0` and `.` and `5`
+                        if not c2 and t2 in (".", ",") and i + 2 < len(self.words_data):
+                            next_next_w = self.words_data[i + 2]
+                            if not _is_protected_manual(next_next_w) and _small_gap(next_w, next_next_w):
+                                t3 = str(next_next_w.get("text", "")).strip()
+                                c3 = super_clean(t3)
+                                if c3 and c3.isdigit() and not _has_ellipsis(t3):
+                                    merged = w.copy()
+                                    merged["text"] = t1 + t2 + t3
+                                    merged["end"] = next_next_w.get("end", w.get("end"))
+                                    cleaned.append(merged)
+                                    i += 3
+                                    continue
 
             cleaned.append(w)
             i += 1
@@ -639,36 +1055,45 @@ class CompareEngineBase:
 
 
 class CompareEngine(CompareEngineBase):
-    def __init__(self, script_text: str, words_data: List[Dict[str, Any]], algo_settings: Optional[Dict[str, Any]] = None):
-        super().__init__(script_text, words_data, algo_settings)
+    def __init__(
+        self,
+        script_text: str,
+        words_data: List[Dict[str, Any]],
+        algo_settings: Optional[Dict[str, Any]] = None,
+        audio_path: Optional[str] = None,
+        lang: Optional[str] = None,
+    ):
+        super().__init__(script_text, words_data, algo_settings=algo_settings, audio_path=audio_path, lang=lang)
 
-    def run(self) -> AnalysisResult:
-        log_info(f"--- STARTING BANDED DP ALIGNMENT (Script: {self.s_len}, Trans: {self.t_len}) ---")
+    def _run_dp_slice(
+        self,
+        s_tokens_raw: Sequence[str],
+        t_tokens_raw: Sequence[str],
+        t_word_objs: Sequence[Dict[str, Any]],
+        t_rel_dbs: Sequence[float],
+    ) -> Tuple[List[Tuple[int, int, int]], List[int]]:
+        """
+        Runs anchor-guided banded Affine-Gap DP on a (script, transcript) slice.
+        Returns (match_pairs [(t_idx, s_idx, p_kind)], missing_script_indices).
+        p_kind: 0 = exact/homophone/number match (WHITE), 1 = fuzzy/inflection typo (GREEN).
+        """
+        S = len(s_tokens_raw)
+        T = len(t_tokens_raw)
+        if S == 0 or T == 0:
+            return [], list(range(S))
 
-        for j in range(self.t_len):
-            self.mark_range(j, j, "bad", is_auto=True)
-
-        if self.s_len == 0 or self.t_len == 0:
-            _restore_head_metadata(self.words_data, self._head_meta)
-            return AnalysisResult(self.words_data, missing_indices=self.missing_script_indices, alignment_mode="linear")
-
-        s_norm = [super_clean(w) for w in self.script_tokens]
-        t_norm = [super_clean(w) for w in self.trans_tokens]
-
+        s_norm = [super_clean(w) for w in s_tokens_raw]
+        t_norm = [super_clean(w) for w in t_tokens_raw]
         s_rev = s_norm[::-1]
         t_rev = t_norm[::-1]
+        s_raw_rev = list(s_tokens_raw)[::-1]
 
-        S = self.s_len
-        T = self.t_len
-
-        # Precompute folded strings, phonetic keys, and char-count multisets ONCE in O(S + T)
-        # so the banded DP inner loop does ZERO regexes and ZERO Unicode normalization.
-        def _build_token_cache(rev_tokens: Sequence[str]):
+        def _build_token_cache(rev_norm: Sequence[str]):
             cache = []
-            for w in rev_tokens:
+            for w in rev_norm:
                 f = fold_diacritics_text(w)
                 lw = len(f)
-                ph = simplified_metaphone(f) if lw >= 2 else ""
+                ph = simplified_metaphone(w) if lw >= 2 else ""
                 cnt: Dict[str, int] = {}
                 for ch in f:
                     cnt[ch] = cnt.get(ch, 0) + 1
@@ -677,6 +1102,33 @@ class CompareEngine(CompareEngineBase):
 
         s_cache = _build_token_cache(s_rev)
         t_cache = _build_token_cache(t_rev)
+
+        # Precompute spoken number variants ONLY for script tokens containing digits (O(#numbers))
+        s_num_variants: List[List[List[str]]] = [
+            _expand_numeric_script_token(raw_tok, self.lang) if any(ch.isdigit() for ch in raw_tok) else []
+            for raw_tok in s_raw_rev
+        ]
+
+        # Per-transcript-token quality bonus (Decision 4A: prefer full-voice, high-confidence takes over whispers/fragments)
+        t_qual_rev: List[float] = []
+        for idx_rev in range(T):
+            orig_t = T - 1 - idx_rev
+            w_obj = t_word_objs[orig_t]
+            prob = float(w_obj.get("prob", w_obj.get("probability", 1.0)) or 1.0)
+            rdb = float(t_rel_dbs[orig_t]) if orig_t < len(t_rel_dbs) else 0.0
+            raw_t = str(w_obj.get("text", "") or "").strip()
+            q_bonus = 0.0
+            if rdb <= -6.0:
+                q_bonus -= 2.2  # off-mic / under-breath penalty
+            elif prob >= 0.75:
+                q_bonus += 0.4
+            elif prob < 0.45:
+                q_bonus -= 0.5
+            # Slight penalty for trailing ellipsis stutter tokens ('or...', 'start...') so clean take wins
+            if raw_t.endswith("...") or raw_t.endswith("\u2026") or raw_t.endswith("-"):
+                q_bonus -= 1.8
+            t_qual_rev.append(q_bonus)
+
         fuzzy_thresh_val = self.fuzzy_thresh
 
         def _quick_ratio_counts(cnt1: Dict[str, int], l1: int, cnt2: Dict[str, int], l2: int) -> float:
@@ -693,43 +1145,74 @@ class CompareEngine(CompareEngineBase):
                         matches += c1 if c1 < c2 else c2
             return (2.0 * matches) / (l1 + l2)
 
-        def _check_fuzzy_precomp(
-            f1: str, l1: int, ph1: str, cnt1: Dict[str, int],
-            f2: str, l2: int, ph2: str, cnt2: Dict[str, int],
-        ) -> bool:
+        pair_memo: Dict[Tuple[str, str], int] = {}
+
+        def _classify_pair(
+            w1: str, f1: str, l1: int, ph1: str, cnt1: Dict[str, int],
+            w2: str, f2: str, l2: int, ph2: str, cnt2: Dict[str, int],
+        ) -> int:
+            """
+            Returns 2 for exact/diacritic/homophone match (WHITE),
+                    1 for true order-sensitive edit/stem typo match (GREEN),
+                    0 for mismatch.
+            """
             if not l1 or not l2:
-                return False
+                return 0
             if f1 == f2:
-                return True
+                return 2
             max_l = l1 if l1 >= l2 else l2
             min_l = l2 if l1 >= l2 else l1
-            if (min_l / max_l) < 0.4:
-                return False
-            sim = _quick_ratio_counts(cnt1, l1, cnt2, l2)
-            thresh = fuzzy_thresh_val
-            if max_l < 4:
-                if thresh > THRESH_SHORT:
-                    thresh = THRESH_SHORT
-            elif max_l <= 7:
-                if thresh > THRESH_MID:
-                    thresh = THRESH_MID
+            if (min_l / max_l) < 0.45:
+                return 0
+            # Reject 2-3 char transpositions/anagrams ('od' vs 'do')
+            if max_l <= 3:
+                return 0
+            # Fast upper-bound prune via character counts before memo/order-sensitive similarity
+            ub = _quick_ratio_counts(cnt1, l1, cnt2, l2)
+            if ub < 0.55:
+                return 0
+
+            key = (w1, w2)
+            cached = pair_memo.get(key)
+            if cached is not None:
+                return cached
+
+            # Decision 3A: True orthographic homophone (e.g. 'morze' vs 'może') -> WHITE exact match
+            if ph1 and ph1 == ph2 and is_true_homophone(w1, ph1, w2, ph2):
+                pair_memo[key] = 2
+                return 2
+
+            # Fast order-sensitive SequenceMatcher.ratio() (rejects anagrams like 'stali' vs 'liste' = 0.40)
+            sim = difflib.SequenceMatcher(None, f1, f2).ratio()
+            thresh = fuzzy_thresh_val if max_l > 7 else min(fuzzy_thresh_val, THRESH_MID)
             if sim >= thresh:
-                return True
-            if sim >= 0.50 and ph1 and ph1 == ph2:
-                return True
-            return False
+                pair_memo[key] = 1
+                return 1
+            if is_inflection_or_stem_match(f1, f2):
+                pair_memo[key] = 1
+                return 1
+            if sim >= 0.62 and ph1 and ph1 == ph2:
+                pair_memo[key] = 1
+                return 1
+            # Single-transposition Damerau-Levenshtein check only when lengths match and ratio is close
+            if l1 == l2 and sim >= 0.58 and damerau_levenshtein_similarity(f1, f2) >= thresh:
+                pair_memo[key] = 1
+                return 1
+
+            pair_memo[key] = 0
+            return 0
 
         fuzzy_combo_memo: Dict[Tuple[str, str], bool] = {}
 
         def _check_fuzzy_combo(f_target: str, l_target: int, ph_target: str, cnt_target: Dict[str, int], combo_f: str) -> bool:
             lc = len(combo_f)
-            if not lc or not l_target:
+            if not lc or not l_target or max(lc, l_target) <= 3:
                 return False
             if f_target == combo_f:
                 return True
             max_l = l_target if l_target >= lc else lc
             min_l = lc if l_target >= lc else l_target
-            if (min_l / max_l) < 0.4:
+            if (min_l / max_l) < 0.45:
                 return False
             key = (f_target, combo_f)
             cached = fuzzy_combo_memo.get(key)
@@ -738,33 +1221,26 @@ class CompareEngine(CompareEngineBase):
             cnt_c: Dict[str, int] = {}
             for ch in combo_f:
                 cnt_c[ch] = cnt_c.get(ch, 0) + 1
-            sim = _quick_ratio_counts(cnt_target, l_target, cnt_c, lc)
-            thresh = fuzzy_thresh_val
-            if max_l < 4:
-                if thresh > THRESH_SHORT:
-                    thresh = THRESH_SHORT
-            elif max_l <= 7:
-                if thresh > THRESH_MID:
-                    thresh = THRESH_MID
-            if sim >= thresh:
-                fuzzy_combo_memo[key] = True
-                return True
-            if sim >= 0.50 and ph_target and ph_target == simplified_metaphone(combo_f):
-                fuzzy_combo_memo[key] = True
-                return True
-            fuzzy_combo_memo[key] = False
-            return False
+            if _quick_ratio_counts(cnt_target, l_target, cnt_c, lc) < 0.52:
+                fuzzy_combo_memo[key] = False
+                return False
+            sim = damerau_levenshtein_similarity(f_target, combo_f)
+            thresh = fuzzy_thresh_val if max_l > 7 else min(fuzzy_thresh_val, THRESH_MID)
+            res = bool(
+                sim >= thresh
+                or is_inflection_or_stem_match(f_target, combo_f)
+                or (sim >= 0.62 and ph_target and ph_target == simplified_metaphone(combo_f))
+            )
+            fuzzy_combo_memo[key] = res
+            return res
 
-        # INVARIANT (Point 9): Anchor-guided banded DP storage (O(S * band) RAM, never O(S * T)).
-        band_radius = min(250, max(120, int(T * 0.12)))
+        band_radius = min(140, max(72, int(T * 0.06)))
         j_lo, j_hi = _compute_anchor_band_bounds(s_rev, t_rev, band_radius)
 
-        # Compact per-row typed arrays (9 bytes per in-band cell: 8-byte float64 + 1-byte uint8)
         dp_rows: List[array] = []
         ptr_rows: List[array] = []
 
-        # Row 0 (all j in 0..T)
-        row0_dp = array("d", (-1.0 * j for j in range(T + 1)))
+        row0_dp = array("d", (-0.5 * j for j in range(T + 1)))
         row0_ptr = array("B", (2 for _ in range(T + 1)))
         row0_ptr[0] = 0
         dp_rows.append(row0_dp)
@@ -798,8 +1274,12 @@ class CompareEngine(CompareEngineBase):
                 return ptr_rows[ri][rj - lo]
             return 0
 
+        # Tiny capped recency tie-breaker (prefers latest complete take without overriding complete vs aborted takes)
+        recency_scale = min(0.004, 1.5 / max(1, T))
+
         for i in range(1, S + 1):
             s_word, s_fold, s_len, s_first, s_last, s_ph, s_cnt = s_cache[i - 1]
+            num_vars = s_num_variants[i - 1]
             lo = j_lo[i]
             hi = j_hi[i]
             cur_dp = dp_rows[i]
@@ -823,14 +1303,39 @@ class CompareEngine(CompareEngineBase):
                 if s_word == t_word and s_word != "":
                     is_exact = True
                 else:
-                    if s_len > 3 and t_len > 3 and t_fold in s_fold:
+                    pair_cls = _classify_pair(s_word, s_fold, s_len, s_ph, s_cnt, t_word, t_fold, t_len, t_ph, t_cnt)
+                    if pair_cls == 2:
+                        is_exact = True
+                    elif pair_cls == 1:
                         is_fuzzy = True
                         base_is_fuzzy = True
-                    elif _check_fuzzy_precomp(s_fold, s_len, s_ph, s_cnt, t_fold, t_len, t_ph, t_cnt):
+                    elif s_len > 3 and t_len > 3 and (t_fold in s_fold) and (t_len / s_len) >= 0.55:
                         is_fuzzy = True
                         base_is_fuzzy = True
 
-                    if s_len > 3 and t_len < s_len:
+                    # Spoken multilingual number expansion (e.g. '2026' <-> 'dwa tysiace dwudziestym szostym', '50%' <-> 'piecdziesiat procent')
+                    if not is_exact and num_vars:
+                        best_num_k = -1
+                        for var_seq in num_vars:
+                            vlen = len(var_seq)
+                            if vlen == 0 or j - vlen < 0:
+                                continue
+                            # Check forward sequence: t_rev[j-1] is actual_t, t_rev[j-1-step] is actual_t + step
+                            if not _match_number_variant_word(var_seq[0], t_fold):
+                                continue
+                            ok_all = True
+                            for step in range(1, vlen):
+                                if not _match_number_variant_word(var_seq[step], t_cache[j - 1 - step][1]):
+                                    ok_all = False
+                                    break
+                            if ok_all and (vlen - 1) > best_num_k:
+                                best_num_k = vlen - 1
+                        if best_num_k >= 0:
+                            is_exact = True
+                            best_k_exact = best_num_k
+
+                    # Split-word transcript combo (e.g. 'da' + 'vinci' -> 'davinci', '/etc' + '/netplan' -> '/etc/netplan')
+                    if not is_exact and s_len > 3 and t_len < s_len:
                         if t_first == s_first or t_last == s_last or (t_len > 3 and t_fold in s_fold):
                             combo = t_word
                             combo_f = t_fold
@@ -842,7 +1347,7 @@ class CompareEngine(CompareEngineBase):
                                     combo_f = combo_f + nxt_f
                                     if len(combo_f) > s_len + 5:
                                         break
-                                    if s_word == combo:
+                                    if s_word == combo or s_fold == combo_f:
                                         is_exact = True
                                         best_k_exact = k
                                         break
@@ -850,6 +1355,7 @@ class CompareEngine(CompareEngineBase):
                                         is_fuzzy = True
                                         best_k_fuzzy = k
 
+                    # Merged transcript word vs split script words (e.g. 'badwords' vs 'bad' + 'words')
                     if not is_exact and t_len > 3 and s_len < t_len:
                         if s_first == t_first or s_last == t_last or (s_len > 3 and s_fold in t_fold):
                             combo_s = s_word
@@ -862,7 +1368,7 @@ class CompareEngine(CompareEngineBase):
                                     combo_sf = combo_sf + nxt_sf
                                     if len(combo_sf) > t_len + 5:
                                         break
-                                    if combo_s == t_word:
+                                    if combo_s == t_word or combo_sf == t_fold:
                                         is_exact = True
                                         best_s_exact = k
                                         break
@@ -870,10 +1376,20 @@ class CompareEngine(CompareEngineBase):
                                         is_fuzzy = True
                                         best_s_fuzzy = k
 
-                recency_bonus = (T - j) * 0.005
+                # INVARIANT (Compare v2): Affine-Gap penalty (higher gap-open cost, tiny gap-extend cost)
+                # prevents DP from puncturing long retakes with stray single glue words AND
+                # protects complete takes from being broken by aborted later fragments (Decision 4A).
+                if j - 1 >= lo:
+                    prev_left_ptr = cur_ptr[j - 1 - lo]
+                    skip_t_pen = 0.25 if prev_left_ptr == 2 else 1.8
+                    score_skip_t = cur_dp[j - 1 - lo] - skip_t_pen
+                else:
+                    score_skip_t = _NEG_INF
 
-                score_skip_t = (cur_dp[j - 1 - lo] - 0.5) if (j - 1 >= lo) else _NEG_INF
-                score_skip_s = (prev_dp[j - prev_lo] - 2.0) if (prev_lo <= j <= prev_hi) else _NEG_INF
+                if prev_lo <= j <= prev_hi:
+                    score_skip_s = prev_dp[j - prev_lo] - 2.0
+                else:
+                    score_skip_s = _NEG_INF
 
                 if not is_exact and not is_fuzzy:
                     if score_skip_t >= score_skip_s:
@@ -883,6 +1399,9 @@ class CompareEngine(CompareEngineBase):
                         cur_dp[j - lo] = score_skip_s
                         cur_ptr[j - lo] = 3
                     continue
+
+                recency_bonus = (T - j) * recency_scale
+                qual_bonus = t_qual_rev[j - 1]
 
                 if is_exact:
                     walk_i = i - 1 - best_s_exact
@@ -894,8 +1413,8 @@ class CompareEngine(CompareEngineBase):
                             wi -= 1
                         contiguity = 15.0 if _get_ptr(wi, walk_j) >= 10 else 0.0
                         score_exact = (
-                            base_prev + 10.0 + contiguity + recency_bonus
-                            + (best_k_exact * 2.0) + (best_s_exact * 2.0)
+                            base_prev + 10.0 + contiguity + recency_bonus + qual_bonus
+                            + (best_k_exact * 3.0) + (best_s_exact * 2.5)
                         )
                     else:
                         score_exact = _NEG_INF
@@ -912,7 +1431,7 @@ class CompareEngine(CompareEngineBase):
                             wi -= 1
                         contiguity = 15.0 if _get_ptr(wi, walk_j) >= 10 else 0.0
                         score_fuzzy = (
-                            base_prev + 5.0 + contiguity + recency_bonus
+                            base_prev + 5.5 + contiguity + recency_bonus + qual_bonus
                             + (best_k_fuzzy * 5.0) + (best_s_fuzzy * 5.0)
                         )
                     else:
@@ -925,11 +1444,18 @@ class CompareEngine(CompareEngineBase):
 
                 if score_exact > _NEG_INF * 0.5:
                     best_score = score_exact
-                    best_ptr = (30 + best_s_exact) if best_s_exact > 0 else (10 + best_k_exact)
+                    # Encode ptr in uint8: 10..29 exact multi-t (k<=19), 30..49 fuzzy multi-t, 50..69 exact multi-s, 70..89 fuzzy multi-s
+                    if best_s_exact > 0:
+                        best_ptr = 50 + min(19, best_s_exact)
+                    else:
+                        best_ptr = 10 + min(19, best_k_exact)
 
                 if score_fuzzy > best_score:
                     best_score = score_fuzzy
-                    best_ptr = (40 + best_s_fuzzy) if best_s_fuzzy > 0 else (20 + best_k_fuzzy)
+                    if best_s_fuzzy > 0:
+                        best_ptr = 70 + min(19, best_s_fuzzy)
+                    else:
+                        best_ptr = 30 + min(19, best_k_fuzzy)
 
                 if score_skip_t >= best_score:
                     best_score = score_skip_t
@@ -942,23 +1468,23 @@ class CompareEngine(CompareEngineBase):
                 cur_dp[j - lo] = best_score
                 cur_ptr[j - lo] = best_ptr
 
-        # Backtracking from (S, T) -> (0, 0)
+        # Backtrack (S, T) -> (0, 0)
         i = S
         j = T
         match_pairs: List[Tuple[int, int, int]] = []
+        missing_s: List[int] = []
 
         while i > 0 or j > 0:
             if i == 0:
                 j -= 1
                 continue
             if j == 0:
-                actual_s = S - i
-                self.missing_script_indices.append(actual_s)
+                missing_s.append(S - i)
                 i -= 1
                 continue
 
             p = _get_ptr(i, j)
-            if 10 <= p < 20:
+            if 10 <= p < 30:
                 k = p - 10
                 actual_s = S - i
                 for step in range(k + 1):
@@ -966,24 +1492,24 @@ class CompareEngine(CompareEngineBase):
                     match_pairs.append((actual_t, actual_s, 0))
                 i -= 1
                 j -= (k + 1)
-            elif 20 <= p < 30:
-                k = p - 20
+            elif 30 <= p < 50:
+                k = p - 30
                 actual_s = S - i
                 for step in range(k + 1):
                     actual_t = T - (j - step)
                     match_pairs.append((actual_t, actual_s, 1))
                 i -= 1
                 j -= (k + 1)
-            elif 30 <= p < 40:
-                k = p - 30
+            elif 50 <= p < 70:
+                k = p - 50
                 actual_t = T - j
                 for step in range(k + 1):
                     actual_s = S - (i - step)
                     match_pairs.append((actual_t, actual_s, 0))
                 i -= (k + 1)
                 j -= 1
-            elif p >= 40:
-                k = p - 40
+            elif 70 <= p < 90:
+                k = p - 70
                 actual_t = T - j
                 for step in range(k + 1):
                     actual_s = S - (i - step)
@@ -993,16 +1519,186 @@ class CompareEngine(CompareEngineBase):
             elif p == 2:
                 j -= 1
             elif p == 3:
-                actual_s = S - i
-                self.missing_script_indices.append(actual_s)
+                missing_s.append(S - i)
                 i -= 1
             else:
-                # Safety fallback if an unreachable cell is ever encountered
                 if j > 0:
                     j -= 1
                 else:
-                    self.missing_script_indices.append(S - i)
+                    missing_s.append(S - i)
                     i -= 1
+
+        missing_s.sort()
+        return match_pairs, missing_s
+
+    def _recover_out_of_order_blocks(self, match_pairs: List[Tuple[int, int, int]]) -> List[Tuple[int, int, int]]:
+        """
+        Decision 2A: Lightweight out-of-order paragraph/section recovery.
+        When a speaker reads an intact block (>= 4 words) out of sequence (e.g. records
+        Intro at the end or swaps Section 2 & 3), aligns that unmatched transcript span
+        against the matching missing script span instead of cutting the whole section red.
+        Runs in O(1) when everything already matched linearly.
+        """
+        if len(self.missing_script_indices) < 4 or self.t_len < 4:
+            return match_pairs
+
+        matched_t = {t_idx for t_idx, _s, _p in match_pairs}
+
+        # Collect contiguous unmatched transcript spans (>= 4 tokens)
+        t_spans: List[Tuple[int, int]] = []
+        k = 0
+        while k < self.t_len:
+            if k not in matched_t:
+                st = k
+                while k < self.t_len and k not in matched_t:
+                    k += 1
+                if (k - st) >= 4:
+                    t_spans.append((st, k))
+            else:
+                k += 1
+        if not t_spans:
+            return match_pairs
+
+        # Collect contiguous missing script spans (>= 4 tokens)
+        s_spans: List[Tuple[int, int]] = []
+        miss = sorted(set(self.missing_script_indices))
+        idx = 0
+        while idx < len(miss):
+            st_s = miss[idx]
+            prev_s = st_s
+            idx += 1
+            while idx < len(miss) and miss[idx] <= prev_s + 2:
+                prev_s = miss[idx]
+                idx += 1
+            en_s = prev_s + 1
+            if (en_s - st_s) >= 4:
+                s_spans.append((st_s, en_s))
+        if not s_spans:
+            return match_pairs
+
+        # Precompute folded token sets per span for fast overlap screening
+        s_sets = [
+            {fold_diacritics_text(super_clean(self.script_tokens[si])) for si in range(sa, sb) if super_clean(self.script_tokens[si])}
+            for sa, sb in s_spans
+        ]
+        t_sets = [
+            {fold_diacritics_text(super_clean(self.trans_tokens[ti])) for ti in range(ta, tb) if super_clean(self.trans_tokens[ti])}
+            for ta, tb in t_spans
+        ]
+
+        # Score candidate (t_span, s_span) pairs greedily by IDF-weighted overlap
+        candidates: List[Tuple[float, int, int]] = []
+        for ti_s, t_set in enumerate(t_sets):
+            if len(t_set) < 3:
+                continue
+            for si_s, s_set in enumerate(s_sets):
+                if len(s_set) < 3:
+                    continue
+                inter = t_set & s_set
+                if len(inter) < 4:
+                    continue
+                min_len = min(len(t_set), len(s_set))
+                cov = len(inter) / max(1, min_len)
+                if cov >= 0.55:
+                    w_score = sum(self._info_w.get(tok, 0.8) for tok in inter)
+                    candidates.append((w_score, ti_s, si_s))
+
+        if not candidates:
+            return match_pairs
+
+        candidates.sort(key=lambda x: x[0], reverse=True)
+        used_t_spans: Set[int] = set()
+        used_s_spans: Set[int] = set()
+        recovered_s: Set[int] = set()
+        extra_pairs: List[Tuple[int, int, int]] = []
+
+        for _score, ti_s, si_s in candidates:
+            if ti_s in used_t_spans or si_s in used_s_spans:
+                continue
+            ta, tb = t_spans[ti_s]
+            sa, sb = s_spans[si_s]
+
+            sub_s = self.script_tokens[sa:sb]
+            sub_t = self.trans_tokens[ta:tb]
+            sub_objs = [self.words_data[self.trans_indices[tk]] for tk in range(ta, tb)]
+            sub_dbs = self._rel_db_by_t[ta:tb]
+
+            sub_pairs, _sub_miss = self._run_dp_slice(sub_s, sub_t, sub_objs, sub_dbs)
+            # Require at least 4 aligned words covering >= 50% of the matched script block
+            if len(sub_pairs) >= 4 and (len({sp for _, sp, _ in sub_pairs}) / max(1, sb - sa)) >= 0.50:
+                used_t_spans.add(ti_s)
+                used_s_spans.add(si_s)
+                for loc_t, loc_s, p_val in sub_pairs:
+                    glob_t = ta + loc_t
+                    glob_s = sa + loc_s
+                    extra_pairs.append((glob_t, glob_s, p_val))
+                    recovered_s.add(glob_s)
+
+        if extra_pairs:
+            match_pairs = list(match_pairs) + extra_pairs
+            self.missing_script_indices = [s for s in self.missing_script_indices if s not in recovered_s]
+        return match_pairs
+
+    def _rescue_low_confidence_1to1_slips(self, match_pairs: List[Tuple[int, int, int]]) -> List[Tuple[int, int, int]]:
+        """
+        Rescues isolated 1-to-1 Whisper mishearings (low prob < 0.70) sandwiched between
+        two matched script neighbors (s-1, s+1) as green typos instead of red cuts.
+        """
+        if len(match_pairs) < 2:
+            return match_pairs
+        sorted_p = sorted(match_pairs, key=lambda x: x[0])
+        matched_t = {t for t, _, _ in sorted_p}
+        matched_s = {s for _, s, _ in sorted_p}
+        added: List[Tuple[int, int, int]] = []
+
+        for idx in range(len(sorted_p) - 1):
+            t1, s1, _ = sorted_p[idx]
+            t2, s2, _ = sorted_p[idx + 1]
+            if (t2 - t1) == 2 and (s2 - s1) == 2:
+                tm = t1 + 1
+                sm = s1 + 1
+                if tm in matched_t or sm in matched_s:
+                    continue
+                w_obj = self.words_data[self.trans_indices[tm]]
+                prob = float(w_obj.get("prob", w_obj.get("probability", 1.0)) or 1.0)
+                if prob >= 0.72:
+                    continue
+                f_t = fold_diacritics_text(super_clean(self.trans_tokens[tm]))
+                f_s = fold_diacritics_text(super_clean(self.script_tokens[sm]))
+                if f_t and f_s and (
+                    damerau_levenshtein_similarity(f_t, f_s) >= 0.50
+                    or simplified_metaphone(f_t) == simplified_metaphone(f_s)
+                ):
+                    added.append((tm, sm, 1))
+                    if sm in self.missing_script_indices:
+                        self.missing_script_indices.remove(sm)
+
+        if added:
+            return list(match_pairs) + added
+        return match_pairs
+
+    def run(self) -> AnalysisResult:
+        log_info(f"--- STARTING COMPARE V2 SIGNAL+SCRIPT (Script: {self.s_len}, Trans: {self.t_len}, Lang: {self.lang}) ---")
+
+        for j in range(self.t_len):
+            self.mark_range(j, j, "bad", is_auto=True)
+
+        if self.s_len == 0 or self.t_len == 0:
+            _restore_head_metadata(self.words_data, self._head_meta)
+            return AnalysisResult(self.words_data, missing_indices=self.missing_script_indices, alignment_mode="linear")
+
+        # Populate O(1)-RAM acoustic loudness baseline when WAV is available
+        self._populate_acoustic_rel_db()
+
+        t_word_objs = [self.words_data[self.trans_indices[k]] for k in range(self.t_len)]
+        match_pairs, self.missing_script_indices = self._run_dp_slice(
+            self.script_tokens, self.trans_tokens, t_word_objs, self._rel_db_by_t
+        )
+
+        # Decision 2A: Recover out-of-order intact paragraphs/blocks before retake classification
+        match_pairs = self._recover_out_of_order_blocks(match_pairs)
+        # Rescue 1-to-1 low-confidence Whisper slips sandwiched between matched neighbors
+        match_pairs = self._rescue_low_confidence_1to1_slips(match_pairs)
 
         for t_idx, s_idx, p in match_pairs:
             if p == 0:
@@ -1017,13 +1713,16 @@ class CompareEngine(CompareEngineBase):
         self._phase_h_smooth_statuses(match_pairs)
 
         # INVARIANT (Point 9): Persist clean non-underscore script_word_idx (plus _dp_script_index alias)
-        # BEFORE Phase G so .bws save/load, Undo snapshots, Side-by-Side, and future #8 modes share one contract.
+        # ONLY on matched words that remain kept/typo (never on words downgraded to bad/repeat).
         for t_idx, s_idx, _p in match_pairs:
             if 0 <= t_idx < self.t_len:
                 real_t_idx = self.trans_indices[t_idx]
                 if 0 <= real_t_idx < len(self.words_data):
-                    self.words_data[real_t_idx]["script_word_idx"] = s_idx
-                    self.words_data[real_t_idx]["_dp_script_index"] = s_idx
+                    w_obj = self.words_data[real_t_idx]
+                    eff = w_obj.get("algo_status") if _is_manual_color_protected(w_obj) else w_obj.get("status")
+                    if eff not in ("bad", "repeat"):
+                        w_obj["script_word_idx"] = s_idx
+                        w_obj["_dp_script_index"] = s_idx
 
         if self.algo_settings and self.algo_settings.get("run_phase_g", False):
             self._phase_g_merge_combos(match_pairs)
@@ -1035,17 +1734,59 @@ class CompareEngine(CompareEngineBase):
             alignment_mode="linear",
         )
 
+    def _split_gap_into_prosodic_subclauses(self, gap_indices: List[int]) -> List[List[int]]:
+        """
+        Splits a long unmatched gap into prosodic sub-clauses at sentence boundaries (./?/?!),
+        long pauses (>= 0.55s), or off-mic loudness shifts (<= -5.5 dB vs normal voice)
+        so failed retakes (BLUE) are cleanly separated from quiet under-breath asides (RED).
+        """
+        if len(gap_indices) < 4:
+            return [gap_indices]
+
+        clauses: List[List[int]] = []
+        cur: List[int] = []
+        for idx_pos, t_k in enumerate(gap_indices):
+            cur.append(t_k)
+            if idx_pos + 1 >= len(gap_indices):
+                continue
+            next_k = gap_indices[idx_pos + 1]
+            w_cur = self.words_data[self.trans_indices[t_k]]
+            w_nxt = self.words_data[self.trans_indices[next_k]]
+
+            raw_cur = str(w_cur.get("text", "") or "").strip()
+            e_cur = w_cur.get("end")
+            s_nxt = w_nxt.get("start")
+            pause_s = (float(s_nxt) - float(e_cur)) if (e_cur is not None and s_nxt is not None) else 0.0
+
+            db_cur = self._rel_db_by_t[t_k] if t_k < len(self._rel_db_by_t) else 0.0
+            db_nxt = self._rel_db_by_t[next_k] if next_k < len(self._rel_db_by_t) else 0.0
+            loudness_shift = abs(db_cur - db_nxt) >= 5.5 and (min(db_cur, db_nxt) <= -5.0)
+
+            if len(cur) >= 2 and (_ends_sentence_clean(raw_cur) or pause_s >= 0.65 or loudness_shift):
+                clauses.append(cur)
+                cur = []
+        if cur:
+            clauses.append(cur)
+        return clauses if clauses else [gap_indices]
+
     def _phase_f_retake_detection(self, match_pairs: List[Tuple[int, int, int]]) -> None:
         """
-        PHASE F: Post-DP retake detection & single-word short-noise suppression.
-        Respects non-normal manual_status overrides via mark_range and explicit guards.
+        PHASE F (Compare v2): Safe retake classification & short-word stutter protection.
+        - NEVER absorbs high-information matched words or crosses sentence/pause boundaries
+          (fixes false cutting of '1080 Ti.' and 'or when you' on demo.bws).
+        - Uses pure corpus IDF (zero hardcoded stop-word lists).
+        - Splits gaps into prosodic/acoustic sub-clauses so quiet under-breath asides stay
+          RED while preceding failed takes become BLUE.
+        - Protects short-word stutters ('or... or', 'w... w', 'prze-', 'th -th') from F.2 suppression.
         """
         if not match_pairs or self.t_len == 0:
             return
 
-        matched_t_indices = set()
-        for t_idx, _s_idx, _p in match_pairs:
+        matched_t_indices: Set[int] = set()
+        t_to_s: Dict[int, int] = {}
+        for t_idx, s_idx, _p in match_pairs:
             matched_t_indices.add(t_idx)
+            t_to_s[t_idx] = s_idx
         for k in range(self.t_len):
             real_idx = self.trans_indices[k]
             w = self.words_data[real_idx]
@@ -1054,7 +1795,7 @@ class CompareEngine(CompareEngineBase):
                 matched_t_indices.add(k)
 
         raw_gaps = []
-        current_gap = []
+        current_gap: List[int] = []
         for k in range(self.t_len):
             if k not in matched_t_indices:
                 current_gap.append(k)
@@ -1091,6 +1832,29 @@ class CompareEngine(CompareEngineBase):
             good_before.reverse()
             raw_gaps.append((current_gap[:], good_before, []))
 
+        # INVARIANT (Compare v2): Safe gap merging ONLY across <= 2 low-information glue tokens
+        # inside the same clause. NEVER swallow high-IDF content words, numbers, sentence endings,
+        # or words separated by >= 0.40s pauses (protects '1080 Ti.' and 'or when you').
+        def _is_safe_absorbable_bridge(bridge_indices: List[int]) -> bool:
+            if not bridge_indices or len(bridge_indices) > 2:
+                return False
+            for bi in bridge_indices:
+                w_b = self.words_data[self.trans_indices[bi]]
+                raw_b = str(w_b.get("text", "") or "").strip()
+                if _ends_sentence_clean(raw_b):
+                    return False
+                f_b = fold_diacritics_text(super_clean(self.trans_tokens[bi]))
+                if not self._is_glue_token(f_b):
+                    return False
+                # Never absorb a matched bridge separated by a clear pause from the next gap
+                if bi + 1 < self.t_len:
+                    w_nxt = self.words_data[self.trans_indices[bi + 1]]
+                    e_b = w_b.get("end")
+                    s_n = w_nxt.get("start")
+                    if e_b is not None and s_n is not None and (float(s_n) - float(e_b)) >= 0.40:
+                        return False
+            return True
+
         merged_gaps = []
         i = 0
         while i < len(raw_gaps):
@@ -1098,9 +1862,8 @@ class CompareEngine(CompareEngineBase):
             while i + 1 < len(raw_gaps):
                 next_gap_indices, _, next_good_after = raw_gaps[i + 1]
                 if gap_indices and next_gap_indices:
-                    bridge_size = next_gap_indices[0] - gap_indices[-1] - 1
-                    if bridge_size <= 3:
-                        bridge = list(range(gap_indices[-1] + 1, next_gap_indices[0]))
+                    bridge = list(range(gap_indices[-1] + 1, next_gap_indices[0]))
+                    if _is_safe_absorbable_bridge(bridge):
                         gap_indices = gap_indices + bridge + next_gap_indices
                         good_after = next_good_after
                         i += 1
@@ -1109,31 +1872,32 @@ class CompareEngine(CompareEngineBase):
             merged_gaps.append((gap_indices, good_before, good_after))
             i += 1
 
-        STOP_SET = MULTILINGUAL_STOP_WORDS
         FWD_OVERLAP_THRESHOLD = 0.55
         BWD_OVERLAP_THRESHOLD = 0.65
 
-        def get_words_from_indices(indices):
-            words = []
+        def get_folded_from_indices(indices: Sequence[int]) -> List[str]:
+            out = []
             for idx in indices:
                 if 0 <= idx < self.t_len:
-                    cleaned = super_clean(self.trans_tokens[idx])
-                    if cleaned:
-                        words.append(cleaned)
-            return words
+                    f = fold_diacritics_text(super_clean(self.trans_tokens[idx]))
+                    if f:
+                        out.append(f)
+            return out
 
-        def content_overlap_ratio(gap_words, ref_words, min_ratio_needed=0.0):
+        def content_overlap_ratio(gap_words: List[str], ref_words: List[str], min_ratio_needed: float = 0.0) -> Tuple[float, int]:
             if not gap_words or not ref_words:
                 return 0.0, 0
-            ref_content = {rw for rw in ref_words if len(rw) > 1 and rw not in STOP_SET}
+            ref_content = {rw for rw in ref_words if len(rw) > 1 and not self._is_glue_token(rw)}
+            if not ref_content:
+                ref_content = {rw for rw in ref_words if len(rw) > 1}
             if not ref_content:
                 return 0.0, 0
-            gap_unique = [gw for gw in set(gap_words) if len(gw) > 1 and gw not in STOP_SET]
+            gap_unique = [gw for gw in set(gap_words) if len(gw) > 1 and not self._is_glue_token(gw)]
+            if not gap_unique:
+                gap_unique = [gw for gw in set(gap_words) if len(gw) > 1]
             total_content = len(gap_unique)
             if total_content == 0:
                 return 0.0, 0
-            # Fast upper-bound prune: exact+fuzzy matches cannot exceed min(total_content, len(ref_content)*3)
-            # and for huge digressions (e.g. 500 words vs 25 ref words) overlap ratio cannot reach threshold.
             if min_ratio_needed > 0.0 and total_content > 60 and (len(ref_content) / total_content) < (min_ratio_needed * 0.5):
                 return 0.0, 0
             matched_content = 0
@@ -1147,7 +1911,7 @@ class CompareEngine(CompareEngineBase):
                             break
             return matched_content / max(1, total_content), matched_content
 
-        def prefix_match_count(gap_words, ref_words):
+        def prefix_match_count(gap_words: List[str], ref_words: List[str]) -> int:
             pm = 0
             for idx in range(min(len(gap_words), len(ref_words))):
                 if gap_words[idx] == ref_words[idx] or check_fuzzy_match(gap_words[idx], ref_words[idx], fuzzy_thresh=self.fuzzy_thresh):
@@ -1156,17 +1920,47 @@ class CompareEngine(CompareEngineBase):
                     break
             return pm
 
-        for gap_indices, good_before_idx, good_after_idx in merged_gaps:
-            if not gap_indices:
-                continue
-            gap_words = get_words_from_indices(gap_indices)
-            content_gap = [w for w in gap_words if len(w) > 1 and w not in STOP_SET]
-            if not content_gap:
-                continue
+        def _is_stutter_of_next(gap_idx: int) -> bool:
+            """True when an unmatched token stutters/truncates the immediately following token ('or... or', 'w... w', 'th -th -this', 'prze- przejdźmy')."""
+            if gap_idx + 1 >= self.t_len:
+                return False
+            w_cur = self.words_data[self.trans_indices[gap_idx]]
+            raw_cur = str(w_cur.get("text", "") or "").strip()
+            f_cur = fold_diacritics_text(super_clean(self.trans_tokens[gap_idx]))
+            f_nxt = fold_diacritics_text(super_clean(self.trans_tokens[gap_idx + 1]))
+            if not f_cur or not f_nxt:
+                return False
+            if f_cur == f_nxt:
+                return True
+            if (raw_cur.endswith("...") or raw_cur.endswith("\u2026") or raw_cur.endswith("-") or raw_cur.startswith("-")):
+                if f_nxt.startswith(f_cur) or (len(f_cur) >= 2 and f_cur.startswith(f_nxt[:2])):
+                    return True
+            return False
 
-            good_after_words = get_words_from_indices(good_after_idx)
-            good_before_words = get_words_from_indices(good_before_idx)
-            is_retake = False
+        def _classify_subclause_as_retake(
+            sub_indices: List[int],
+            good_before_words: List[str],
+            good_after_words: List[str],
+        ) -> bool:
+            if not sub_indices:
+                return False
+            # Short stutter run (1-3 words like 'th -th', 'or...', 'w...', 'prze-')
+            if len(sub_indices) <= 3 and any(_is_stutter_of_next(idx) for idx in sub_indices):
+                return True
+
+            gap_words = get_folded_from_indices(sub_indices)
+            if not gap_words:
+                return False
+
+            # Acoustic off-mic aside guard: a quiet under-breath clause with NO strong overlap
+            # against the next good take stays RED ('bad'), never promoted to BLUE retake.
+            sub_dbs = [self._rel_db_by_t[idx] for idx in sub_indices if idx < len(self._rel_db_by_t)]
+            is_quiet_aside = bool(sub_dbs) and (sum(sub_dbs) / len(sub_dbs)) <= -5.5
+
+            content_gap = [w for w in gap_words if len(w) > 1 and not self._is_glue_token(w)]
+            if not content_gap:
+                # All-glue gap (e.g. 'is, um' or 'to, to') -> retake only if exact prefix repeats good_after
+                return bool(good_after_words and prefix_match_count(gap_words, good_after_words) >= 2)
 
             if good_after_words:
                 fwd_ratio, fwd_matched = content_overlap_ratio(
@@ -1176,67 +1970,94 @@ class CompareEngine(CompareEngineBase):
                 unique_content = len(set(content_gap))
 
                 if fwd_ratio >= FWD_OVERLAP_THRESHOLD and fwd_matched >= 2:
-                    is_retake = True
+                    return True
                 if fwd_prefix >= 3:
-                    is_retake = True
-                if fwd_prefix >= 2 and unique_content <= 6:
-                    is_retake = True
-                if unique_content <= 2 and fwd_matched >= 1:
-                    is_retake = True
+                    return True
+                if fwd_prefix >= 2 and unique_content <= 6 and not is_quiet_aside:
+                    return True
+                if unique_content <= 2 and fwd_matched >= 1 and not is_quiet_aside:
+                    return True
 
-                # INVARIANT (Point 9): Bound trailing retake scan to the last 40 words of a gap
-                # so 500+ word off-script digressions stay O(1) instead of O(G^2) quadratic hang.
-                if not is_retake and len(gap_words) >= 4:
-                    after_content = [w for w in good_after_words if len(w) > 1 and w not in STOP_SET]
-                    if after_content:
-                        tail_scan_start = max(0, len(gap_words) - 40)
-                        for start_pos in range(tail_scan_start, len(gap_words) - 2):
-                            tail = gap_words[start_pos:]
-                            if prefix_match_count(tail, good_after_words) >= 2:
-                                is_retake = True
-                                break
-                            tail_content = [w for w in tail if len(w) > 1 and w not in STOP_SET]
-                            if len(tail_content) >= 2:
-                                tail_ratio, tail_matched = content_overlap_ratio(
-                                    tail, good_after_words, min_ratio_needed=0.60
+                # INVARIANT (Point 9): Bound trailing retake scan to last 40 words (O(1) on 500+ word digressions)
+                if len(gap_words) >= 4 and not is_quiet_aside:
+                    tail_scan_start = max(0, len(gap_words) - 40)
+                    for start_pos in range(tail_scan_start, len(gap_words) - 2):
+                        tail = gap_words[start_pos:]
+                        if prefix_match_count(tail, good_after_words) >= 2:
+                            return True
+                        tail_content = [w for w in tail if len(w) > 1 and not self._is_glue_token(w)]
+                        if len(tail_content) >= 2:
+                            tail_ratio, tail_matched = content_overlap_ratio(
+                                tail, good_after_words, min_ratio_needed=0.60
+                            )
+                            if tail_ratio >= 0.60 and tail_matched >= 2:
+                                tail_first_matches = tail[0] in good_after_words or any(
+                                    len(rw) > 1 and check_fuzzy_match(tail[0], rw, fuzzy_thresh=self.fuzzy_thresh)
+                                    for rw in good_after_words
                                 )
-                                if tail_ratio >= 0.60 and tail_matched >= 2:
-                                    tail_first_matches = tail[0] in good_after_words or any(
-                                        len(rw) > 1 and check_fuzzy_match(tail[0], rw, fuzzy_thresh=self.fuzzy_thresh)
-                                        for rw in good_after_words
-                                    )
-                                    if tail_first_matches:
-                                        is_retake = True
-                                        break
+                                if tail_first_matches:
+                                    return True
 
-            if not is_retake and good_before_words and len(content_gap) >= 4:
-                bwd_ratio, bwd_matched = content_overlap_ratio(
-                    gap_words, good_before_words, min_ratio_needed=BWD_OVERLAP_THRESHOLD
-                )
+            if good_before_words and not is_quiet_aside:
                 bwd_prefix = prefix_match_count(gap_words, good_before_words)
-                if bwd_ratio >= BWD_OVERLAP_THRESHOLD and bwd_matched >= 4:
-                    is_retake = True
-                if bwd_prefix >= 4:
-                    is_retake = True
+                if bwd_prefix >= 3:
+                    return True
+                if len(content_gap) >= 4:
+                    bwd_ratio, bwd_matched = content_overlap_ratio(
+                        gap_words, good_before_words, min_ratio_needed=BWD_OVERLAP_THRESHOLD
+                    )
+                    if bwd_ratio >= BWD_OVERLAP_THRESHOLD and bwd_matched >= 4:
+                        return True
 
-            if is_retake:
-                for idx in gap_indices:
-                    if 0 <= idx < self.t_len:
-                        self.mark_range(idx, idx, "repeat", is_auto=True)
-                        real_idx = self.trans_indices[idx]
-                        self.words_data[real_idx]["is_retake"] = True
+            return False
 
-        # Single-word noise suppression (never modifies protected manual colors)
+        for gap_indices, good_before_idx, good_after_idx in merged_gaps:
+            if not gap_indices:
+                continue
+            good_after_words = get_folded_from_indices(good_after_idx)
+            good_before_words = get_folded_from_indices(good_before_idx)
+
+            # Split long gaps at prosodic/acoustic boundaries so a failed take followed by a
+            # quiet aside ("Kurcze za szybko jeszcze raz.") gets BLUE on the take and RED on the aside.
+            subclauses = self._split_gap_into_prosodic_subclauses(gap_indices)
+            for sub in subclauses:
+                if _classify_subclause_as_retake(sub, good_before_words, good_after_words):
+                    for idx in sub:
+                        if 0 <= idx < self.t_len:
+                            self.mark_range(idx, idx, "repeat", is_auto=True)
+                            real_idx = self.trans_indices[idx]
+                            self.words_data[real_idx]["is_retake"] = True
+
+        # Single-word noise suppression (NEVER suppresses stutters, ellipsis/dash cutoffs, or protected manual colors!)
         for k in range(self.t_len):
             real_idx = self.trans_indices[k]
             w = self.words_data[real_idx]
             if _is_manual_color_protected(w):
                 continue
 
+            raw_txt = str(w.get("text", "") or "").strip()
+            # INVARIANT (Compare v2): Never suppress explicit short stutters ('or... or', 'w... w', 'prze-', 'th')
+            if (
+                raw_txt.endswith("...")
+                or raw_txt.endswith("\u2026")
+                or raw_txt.endswith("-")
+                or raw_txt.startswith("-")
+                or _is_stutter_of_next(k)
+            ):
+                if w.get("status") == "bad" and _is_stutter_of_next(k):
+                    self.mark_range(k, k, "repeat", is_auto=True)
+                    w["is_retake"] = True
+                continue
+            if k > 0:
+                f_cur = fold_diacritics_text(super_clean(self.trans_tokens[k]))
+                f_prv = fold_diacritics_text(super_clean(self.trans_tokens[k - 1]))
+                if f_cur and f_cur == f_prv:
+                    continue
+
             if w.get("status") == "repeat":
                 pass
             elif w.get("status") == "bad":
-                text_len = len(re.sub(r"[^\w]", "", str(w.get("text", ""))))
+                text_len = len(re.sub(r"[^\w]", "", raw_txt))
                 if text_len > 3 or w.get("is_filler"):
                     continue
             else:
@@ -1264,7 +2085,8 @@ class CompareEngine(CompareEngineBase):
     def _phase_h_smooth_statuses(self, match_pairs: List[Tuple[int, int, int]]) -> None:
         """
         Phase H: Downgrades 'repeat' blocks with zero fuzzy match against the nearby
-        script window to 'bad'. Never overwrites protected manual colors.
+        script window to 'bad'. Never overwrites protected manual colors or verified
+        prefix stutters ('th -th', 'or...').
         """
         real_idx_to_s = {self.trans_indices[t]: s for t, s, _p in match_pairs}
         words = self.words_data
@@ -1284,6 +2106,13 @@ class CompareEngine(CompareEngineBase):
                         break
                 end = i
 
+                # Preserve explicit short stutter cutoffs ('th -th', 'or...', 'w...', 'prze-')
+                block_raws = [str(words[j].get("text", "") or "").strip() for j in range(start, end)]
+                if len(block_raws) <= 3 and any(
+                    r.endswith(("...", "\u2026", "-")) or r.startswith("-") for r in block_raws
+                ):
+                    continue
+
                 nearest_s = -1
                 for fw in range(end, len(words)):
                     if fw in real_idx_to_s:
@@ -1300,11 +2129,15 @@ class CompareEngine(CompareEngineBase):
                 s_start = max(0, nearest_s - 15)
                 s_end = min(len(self.script_tokens), nearest_s + 15)
 
-                window_text = re.sub(r"[^\w\s]", "", " ".join(self.script_tokens[s_start:s_end]).lower())
-                block_text = re.sub(
-                    r"[^\w\s]",
-                    "",
-                    " ".join(str(words[j].get("text", "")) for j in range(start, end)).lower(),
+                window_text = fold_diacritics_text(
+                    re.sub(r"[^\w\s]", "", " ".join(self.script_tokens[s_start:s_end]).lower())
+                )
+                block_text = fold_diacritics_text(
+                    re.sub(
+                        r"[^\w\s]",
+                        "",
+                        " ".join(str(words[j].get("text", "")) for j in range(start, end)).lower(),
+                    )
                 )
 
                 has_match = False
@@ -1338,8 +2171,9 @@ class CompareEngine(CompareEngineBase):
     def _phase_g_merge_combos(self, match_pairs: List[Tuple[int, int, int]]) -> None:
         """
         Merges split technical/compound transcript tokens mapped to a single script word
-        and optionally snaps spelling to the script token. Never touches locked, edited,
-        or manually colored words, and never merges across pauses/stutters on normal prose.
+        (e.g. '/etc' + '/netplan' -> '/etc/netplan'). NEVER merges multi-word spoken numbers
+        ('dwa tysiace dwudziestym szostym' stays natural spoken tokens for word-level waveform
+        alignment!), and NEVER touches locked, edited, or manually colored words.
         """
         s_to_t: Dict[int, List[int]] = defaultdict(list)
         for t_idx, s_idx, _p in match_pairs:
@@ -1352,6 +2186,11 @@ class CompareEngine(CompareEngineBase):
             t_indices.sort()
 
             script_raw_chk = self.script_tokens[s_idx]
+            # INVARIANT (Compare v2): Never merge multi-word spoken number expansions ('2026', '50%', '23,976')
+            # into a single giant word token, so waveform word boundaries stay intact!
+            if _NUMERIC_TOKEN_RE.match(script_raw_chk) and len(t_indices) > 1:
+                continue
+
             is_tech_chk = bool(
                 re.search(r"[/.\\+\-_@#*]|\b[a-zA-Z]+[0-9]+|[0-9]+[a-zA-Z]+", script_raw_chk)
             )
@@ -1386,8 +2225,6 @@ class CompareEngine(CompareEngineBase):
             first_real = real_indices[0]
             last_real = real_indices[-1]
 
-            # INVARIANT (Points 8 & 9): Never merge or auto-correct locked, manually time/text-edited,
-            # or manually colored words.
             if any(
                 self.words_data[r].get("manual_locked_start")
                 or self.words_data[r].get("manual_locked_end")
@@ -1432,7 +2269,7 @@ class CompareEngine(CompareEngineBase):
                 s_fp = super_clean(script_raw)
                 c_fp = super_clean(combo_text)
                 if s_fp and c_fp:
-                    ratio = difflib.SequenceMatcher(None, s_fp, c_fp).ratio()
+                    ratio = damerau_levenshtein_similarity(s_fp, c_fp)
                     is_path = "/" in script_raw or "\\" in script_raw
                     if is_path:
                         if ratio >= 0.75:
@@ -1456,15 +2293,22 @@ def run_script_comparison(
     *,
     mode: str = "linear",
     algo_settings: Optional[Dict[str, Any]] = None,
+    audio_path: Optional[str] = None,
+    lang: Optional[str] = None,
 ) -> AnalysisResult:
     """
-    Canonical script-to-transcript comparison entry point.
+    Canonical script-to-transcript comparison entry point (Compare v2 "Signal + Script").
 
-    `mode="linear"` runs the banded linear CompareEngine. The explicit strategy
-    signature is intentionally kept clean so future non-linear / storyboard modes
-    (GitHub #8) can plug into the exact same contract without touching callers.
+    `mode="linear"` runs the anchor-guided banded Affine-Gap + WAV + out-of-order block
+    CompareEngine. The explicit strategy signature stays cleanly ready for future GitHub #8 modes.
     """
-    engine = CompareEngine(script_text, words_data, algo_settings=algo_settings)
+    engine = CompareEngine(
+        script_text,
+        words_data,
+        algo_settings=algo_settings,
+        audio_path=audio_path,
+        lang=lang,
+    )
     return engine.run()
 
 
@@ -1472,12 +2316,20 @@ def compare_script_to_transcript(
     script_text: str,
     words_data: List[Dict[str, Any]],
     algo_settings: Optional[Dict[str, Any]] = None,
+    audio_path: Optional[str] = None,
+    lang: Optional[str] = None,
 ) -> AnalysisResult:
-    return run_script_comparison(script_text, words_data, mode="linear", algo_settings=algo_settings)
+    return run_script_comparison(
+        script_text,
+        words_data,
+        mode="linear",
+        algo_settings=algo_settings,
+        audio_path=audio_path,
+        lang=lang,
+    )
 
 
 def calculate_script_missing_ranges(text_content: str, missing_indices: Sequence[int]) -> List[Tuple[int, int]]:
-    """Maps missing word indices to character ranges in raw script text."""
     if not missing_indices or not text_content:
         return []
     tokens_map = []
@@ -1498,11 +2350,6 @@ def calculate_script_missing_ranges(text_content: str, missing_indices: Sequence
 # ==========================================
 
 def _split_paragraph_into_sentences(para: str) -> List[str]:
-    """
-    Splits a single paragraph into sentences using Unicode uppercase detection
-    while avoiding false breaks after common abbreviations (np., ok., dr., etc.)
-    and short list numbers (1., 2.).
-    """
     if not para:
         return []
     tokens = para.split(" ")
@@ -1516,7 +2363,6 @@ def _split_paragraph_into_sentences(para: str) -> List[str]:
         nxt = tokens[idx + 1]
         if not nxt:
             continue
-        # Next token must start with an uppercase Unicode letter, digit, or opening quote + uppercase
         nxt_core = nxt.lstrip("\"'(\u201e\u201c\u00ab[")
         if not nxt_core or not (nxt_core[0].isupper() or nxt_core[0].isdigit()):
             continue
@@ -1526,16 +2372,14 @@ def _split_paragraph_into_sentences(para: str) -> List[str]:
             continue
         if stripped_end.endswith("...") or stripped_end.endswith("\u2026"):
             continue
-        if stripped_end[-1] not in (".", "!", "?", "\u3002", "\uff1f", "\uff01"):
+        if stripped_end[-1] not in _SENTENCE_END_PUNCT:
             continue
 
         low_tok = stripped_end.lower()
-        # Do not split on known abbreviations or numbered list items like "1." / "2."
         if low_tok in _ABBREV_ENDINGS:
             continue
         if stripped_end.endswith(".") and stripped_end[:-1].isdigit() and len(stripped_end) <= 4:
             continue
-        # Single-letter initial like "J." or "A."
         if stripped_end.endswith(".") and len(stripped_end) == 2 and stripped_end[0].isalpha():
             continue
 
@@ -1548,13 +2392,6 @@ def _split_paragraph_into_sentences(para: str) -> List[str]:
 
 
 def _script_lines_for_side_by_side(script_text: str) -> List[str]:
-    """
-    Splits the script into logical rows for Side-by-Side display:
-    - Preserves double newlines (paragraphs).
-    - Collapses single hard wraps inside a paragraph.
-    - Splits paragraphs into sentences with Unicode-aware abbreviation protection.
-    - Subdivides very long sentences at logical pauses (>= 12 words).
-    """
     if not script_text:
         return []
     text = unicodedata.normalize("NFKC", script_text).replace("\r\n", "\n").replace("\r", "\n")
@@ -1614,7 +2451,7 @@ def _tokens_from_words_data(words_data: Sequence[Dict[str, Any]]) -> List[Dict[s
     """
     Extracts displayable tokens for Side-by-Side alignment.
 
-    INVARIANT (Point 9, Decision 3A): Preserves [inaudible] / (...) tokens so they
+    INVARIANT (Point 9, Decision 3A): Preserves collapsed [inaudible] / (...) runs so they
     remain visible in Side-by-Side view and respect the 'Show inaudible fragments' toggle.
     """
     tokens: List[Dict[str, Any]] = []
@@ -1626,7 +2463,6 @@ def _tokens_from_words_data(words_data: Sequence[Dict[str, Any]]) -> List[Dict[s
             continue
         is_inaud = bool(w.get("is_inaudible") or w.get("type") == "inaudible")
         if is_inaud:
-            # Collapse contiguous inaudible runs into a single (...) token, matching normal view
             if prev_was_inaud:
                 continue
             prev_was_inaud = True
@@ -1706,12 +2542,10 @@ def build_side_by_side_alignment(script_text: str, words_data: Sequence[Dict[str
         if s_idx is None:
             s_idx = orig_word.get("_dp_script_index")
 
-        # Use algo_status when user manually painted a matched word so manual colors don't break alignment
         eff_status = orig_word.get("algo_status") if _is_manual_color_protected(orig_word) else t.get("status")
         if s_idx is not None and 0 <= s_idx < len(script_tokens) and eff_status not in ("bad", "repeat"):
             trans_line_map[ti] = script_tokens[s_idx]["line"]
 
-    # Identify short 'bad' blocks (<= 3 words) to keep inline instead of splitting into improv rows
     for ti in range(len(trans_tokens)):
         trans_tokens[ti]["is_inline_bad"] = False
 
@@ -1748,7 +2582,6 @@ def build_side_by_side_alignment(script_text: str, words_data: Sequence[Dict[str
         eff = ow.get("algo_status") if _is_manual_color_protected(ow) else tok.get("status")
         return eff == "repeat"
 
-    # Backward-fill attaches retakes, inline errors, and [inaudible] runs to the upcoming matched line
     last_matched_line = -1
     for ti in range(len(trans_tokens) - 1, -1, -1):
         tok = trans_tokens[ti]
@@ -1759,7 +2592,6 @@ def build_side_by_side_alignment(script_text: str, words_data: Sequence[Dict[str
         elif _is_attachable(tok) and last_matched_line != -1:
             trans_line_map[ti] = last_matched_line
 
-    # Forward-fill handles trailing retakes / [inaudible] at EOF
     last_matched_line = -1
     for ti, tok in enumerate(trans_tokens):
         if _is_pure_long_bad(tok):
@@ -1769,7 +2601,6 @@ def build_side_by_side_alignment(script_text: str, words_data: Sequence[Dict[str
         elif _is_attachable(tok) and trans_line_map[ti] == -1 and last_matched_line != -1:
             trans_line_map[ti] = last_matched_line
 
-    # Bridge-fill keeps isolated tokens between two chunks of the same line together
     for ti, tok in enumerate(trans_tokens):
         if trans_line_map[ti] != -1 or _is_pure_long_bad(tok):
             continue

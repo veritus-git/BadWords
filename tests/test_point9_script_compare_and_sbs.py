@@ -552,5 +552,150 @@ class TestPoint9GuiAndSideBySide(unittest.TestCase):
             self._cleanup_win(win)
 
 
+class TestPoint9CompareV2SignalAndScript(unittest.TestCase):
+    def test_10_compare_v2_multilingual_numbers_stutters_and_ellipsis_sanitize(self):
+        # Polish numbers (>10, years with ordinal declension, %, decimals) via num2words
+        pl_script = "W 2026 roku montaż jest 50% szybszy, trwa 15 minut i kosztuje 2500 złotych w 23,976 klatkach."
+        pl_spoken = (
+            "W dwa tysiące dwudziestym szóstym roku montaż jest pięćdziesiąt procent szybszy "
+            "trwa piętnaście minut i kosztuje dwa tysiące pięćset złotych w "
+            "dwadzieścia trzy przecinek dziewięć siedem sześć klatkach."
+        )
+        pl_words = [
+            {"id": i, "text": tok, "start": i * 0.3, "end": i * 0.3 + 0.25}
+            for i, tok in enumerate(pl_spoken.split())
+        ]
+        out_pl = algorithms.compare_script_to_transcript(pl_script, pl_words, algo_settings={"run_phase_g": True}, lang="pl")
+        # Every single spoken number word must stay KEPT (never red/blue cut!) and never collapsed into 1 token
+        self.assertEqual(len(out_pl), len(pl_words))
+        bad_pl = [w["text"] for w in out_pl if w.get("status") in ("bad", "repeat")]
+        self.assertEqual(bad_pl, [], f"Polish numbers wrongly cut: {bad_pl}")
+
+        # English numbers
+        en_script = "In 2026 the rough cut is 50% faster at 23.976 fps and saves 15 minutes."
+        en_spoken = "In twenty twenty six the rough cut is fifty percent faster at twenty three point nine seven six fps and saves fifteen minutes."
+        en_words = [{"id": i, "text": tok, "start": i * 0.3, "end": i * 0.3 + 0.25} for i, tok in enumerate(en_spoken.split())]
+        out_en = algorithms.compare_script_to_transcript(en_script, en_words, algo_settings={"run_phase_g": True}, lang="en")
+        self.assertEqual([w["text"] for w in out_en if w.get("status") in ("bad", "repeat")], [])
+
+        # Short stutter protection ('or... or', 'w... w') & ellipsis number guard ('1020... 1080 Ti.')
+        st_script = "Handling config.yaml on a GTX 1080 Ti. Send to San Francisco or Antigravity."
+        st_spoken = "Handling config.yaml on a GTX 1020... 1080 Ti. Send to San Francisco or... or Antigravity."
+        st_words = [{"id": i, "text": tok, "start": i * 0.35, "end": i * 0.35 + 0.3} for i, tok in enumerate(st_spoken.split())]
+        out_st = algorithms.compare_script_to_transcript(st_script, st_words, algo_settings={"run_phase_g": True}, lang="en")
+        by_txt = {w["text"]: w for w in out_st}
+        # '1020...' must NOT glue with '1080' into '1020...1080'
+        self.assertIn("1080", by_txt)
+        self.assertIn("Ti.", by_txt)
+        self.assertNotIn(by_txt["1080"].get("status"), ("bad", "repeat"))
+        self.assertNotIn(by_txt["Ti."].get("status"), ("bad", "repeat"))
+        self.assertEqual(by_txt["or..."].get("status"), "repeat")
+        self.assertNotIn(by_txt["or"].get("status"), ("bad", "repeat"))
+
+    def test_11_compare_v2_decisions_2a_3a_4a_and_anagram_rejection(self):
+        # Decision 2A: Swapped paragraph order recovers both sections cleanly
+        sw_script = "Wstęp: dzisiaj omawiamy kamerę Sony. Część druga: teraz testujemy mikrofon Rode na zewnątrz."
+        sw_spoken = "Część druga: teraz testujemy mikrofon Rode na zewnątrz. Wstęp: dzisiaj omawiamy kamerę Sony."
+        sw_words = [{"id": i, "text": tok, "start": i * 0.35, "end": i * 0.35 + 0.3} for i, tok in enumerate(sw_spoken.split())]
+        out_sw = algorithms.compare_script_to_transcript(sw_script, sw_words, lang="pl")
+        self.assertEqual([w["text"] for w in out_sw if w.get("status") in ("bad", "repeat")], [])
+        # Side-by-Side keeps both sections visible in spoken chronological order
+        sbs_sw = algorithms.build_side_by_side_alignment(sw_script, out_sw)
+        self.assertFalse(any(r.get("script_kind") == "missing" for r in sbs_sw))
+
+        # Decision 3A: True homophones (morze/może) -> WHITE; inflections (sprawdź/ustawienie) -> GREEN typo; anagram (stali/listę) -> RED bad
+        h_script = "Sprawdźmy ustawienia listy na morze."
+        h_spoken = "Sprawdź ustawienie stali na może."
+        h_words = [{"id": i, "text": tok, "start": i * 0.35, "end": i * 0.35 + 0.3} for i, tok in enumerate(h_spoken.split())]
+        out_h = algorithms.compare_script_to_transcript(h_script, h_words, lang="pl")
+        self.assertEqual(out_h[0].get("status"), "typo")   # Sprawdź vs Sprawdźmy
+        self.assertEqual(out_h[1].get("status"), "typo")   # ustawienie vs ustawienia
+        self.assertEqual(out_h[2].get("status"), "bad")    # stali vs listy (anagram rejected!)
+        self.assertIn(out_h[4].get("status"), (None, "normal"))  # może vs morze (homophone -> white)
+
+        # Decision 4A: Complete Take 1 protected against aborted Take 2 fragment
+        c_script = "Dzisiaj pokażę wam jak szybko zmontować cały materiał w DaVinci Resolve bez straty czasu."
+        c_spoken = c_script + " Dzisiaj pokażę wam jak..."
+        c_words = [{"id": i, "text": tok, "start": i * 0.35, "end": i * 0.35 + 0.3} for i, tok in enumerate(c_spoken.split())]
+        out_c = algorithms.compare_script_to_transcript(c_script, c_words, lang="pl")
+        for w in out_c[:14]:
+            self.assertIn(w.get("status"), (None, "normal"), f"Complete Take 1 word wrongly cut: {w}")
+        for w in out_c[14:]:
+            self.assertEqual(w.get("status"), "repeat", f"Aborted Take 2 word not marked repeat: {w}")
+
+    def test_12_compare_v2_acoustic_wav_quiet_aside_and_real_demo_bws(self):
+        import math, struct, wave
+
+        # 1. Synthetic WAV with full-voice takes (-6 dB) and quiet off-mic aside (-22 dB)
+        with tempfile.TemporaryDirectory() as tmp:
+            wav_p = os.path.join(tmp, "aside_test.wav")
+            sr = 16000
+            sc = "Najpierw przejdźmy do ustawień ścieżki dźwiękowej."
+            toks = [
+                ("Najpierw", 0.1, 0.45, 0.45),
+                ("prze-", 0.5, 0.75, 0.45),
+                ("przejdźmy", 0.8, 1.15, 0.45),
+                ("do", 1.2, 1.35, 0.45),
+                ("ustawień.", 1.4, 1.85, 0.45),
+                # Quiet off-mic aside (-16 dB lower amplitude)
+                ("Kurczę", 2.3, 2.65, 0.06),
+                ("za", 2.7, 2.85, 0.06),
+                ("szybko", 2.9, 3.25, 0.06),
+                ("jeszcze", 3.3, 3.65, 0.06),
+                ("raz.", 3.7, 4.05, 0.06),
+                # Clean keeper take at full voice
+                ("Najpierw", 4.6, 5.0, 0.45),
+                ("przejdźmy", 5.05, 5.5, 0.45),
+                ("do", 5.55, 5.7, 0.45),
+                ("ustawień", 5.75, 6.2, 0.45),
+                ("ścieżki", 6.25, 6.7, 0.45),
+                ("dźwiękowej.", 6.75, 7.3, 0.45),
+            ]
+            total_samples = int(7.6 * sr)
+            buf = [0] * total_samples
+            for _txt, s_t, e_t, amp in toks:
+                i0, i1 = int(s_t * sr), int(e_t * sr)
+                for k in range(i0, min(i1, total_samples)):
+                    buf[k] = int(amp * 30000 * math.sin(2 * math.pi * 220.0 * k / sr))
+            with wave.open(wav_p, "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(sr)
+                wf.writeframes(struct.pack(f"<{len(buf)}h", *buf))
+
+            words = [
+                {"id": i, "text": txt, "start": s_t, "end": e_t}
+                for i, (txt, s_t, e_t, _a) in enumerate(toks)
+            ]
+            out = algorithms.compare_script_to_transcript(sc, words, audio_path=wav_p, lang="pl")
+            # Failed retake -> BLUE ('repeat')
+            self.assertEqual(out[0].get("status"), "repeat")
+            self.assertEqual(out[2].get("status"), "repeat")
+            # Quiet under-breath aside -> RED ('bad')
+            self.assertEqual(out[5].get("status"), "bad")
+            self.assertEqual(out[9].get("status"), "bad")
+            # Final clean take -> WHITE (kept)
+            for w in out[10:]:
+                self.assertIn(w.get("status"), (None, "normal"))
+
+        # 2. Real demo.bws regression guard (0 critical flaws on real test_eng.ogg recording)
+        demo_bws = os.path.join(ROOT, ".dev_workspace", "mockup_assets", "demo.bws")
+        if os.path.isfile(demo_bws):
+            with zipfile.ZipFile(demo_bws, "r") as zf:
+                proj = json.loads(zf.read("project.json").decode("utf-8"))
+            out_demo = algorithms.compare_script_to_transcript(
+                proj["script_content"], copy.deepcopy(proj["words_data"]),
+                algo_settings={"run_phase_g": True}, lang="en",
+            )
+            # Good keeper words that previously got falsely cut MUST remain white
+            for idx_keep in (102, 103, 159, 160, 161, 162):
+                self.assertIn(
+                    out_demo[idx_keep].get("status"), (None, "normal"),
+                    f"Real demo.bws good keeper word wrongly cut: [{idx_keep}] {out_demo[idx_keep]}",
+                )
+            # Real stutter 'or...' MUST be caught as repeat
+            self.assertEqual(out_demo[135].get("status"), "repeat")
+
+
 if __name__ == "__main__":
     unittest.main()
