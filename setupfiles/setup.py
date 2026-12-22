@@ -103,6 +103,7 @@ parser.add_argument("--uninstall", action="store_true", help="Run complete unins
 parser.add_argument("--non-interactive", action="store_true", help="Run without prompts")
 parser.add_argument("--no-launch", action="store_true", help="Do not launch app at end")
 parser.add_argument("--skip-models", action="store_true", help="Skip pre-downloading default AI models")
+parser.add_argument("--no-native-launcher", action="store_true", help="Use signed pythonw.exe for Windows shortcuts instead of unsigned BadWords.exe (Smart App Control safe mode)")
 ARGS, _ = parser.parse_known_args()
 PLAT = ARGS.platform.lower()
 
@@ -2345,9 +2346,40 @@ def _unblock_tree_windows(dir_path):
         pass
 
 
+def _is_windows_smart_app_control_enabled():
+    """Returns True if Windows 11 Smart App Control is in Enforcement mode (VerifiedAndReputablePolicyState == 1)."""
+    if os.name != "nt":
+        return False
+    try:
+        import winreg
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            r"SYSTEM\CurrentControlSet\Control\CI\Policy",
+        ) as key:
+            val, _ = winreg.QueryValueEx(key, "VerifiedAndReputablePolicyState")
+            return int(val) == 1
+    except Exception:
+        return False
+
+
+def _should_use_native_windows_launcher():
+    """Returns False when unsigned BadWords.exe should be skipped (Smart App Control or --no-native-launcher)."""
+    if os.name != "nt":
+        return False
+    if getattr(ARGS, "no_native_launcher", False):
+        return False
+    if os.environ.get("BADWORDS_NO_NATIVE_LAUNCHER", "").strip().lower() in ("1", "true", "yes"):
+        return False
+    if _is_windows_smart_app_control_enabled():
+        return False
+    return True
+
+
 def _create_os_shortcuts(install_dir, create_desktop=True, create_menu=True):
     install_dir = os.path.abspath(install_dir)
     main_py = os.path.join(install_dir, "main.py")
+    if not os.path.isfile(main_py) and os.path.isfile(os.path.join(install_dir, "src", "main.py")):
+        main_py = os.path.join(install_dir, "src", "main.py")
     icon_ico = os.path.join(install_dir, "assets", "icons", "icon_default.ico")
     if not os.path.isfile(icon_ico):
         icon_ico = os.path.join(install_dir, "icons", "icon_default.ico")
@@ -2356,49 +2388,56 @@ def _create_os_shortcuts(install_dir, create_desktop=True, create_menu=True):
         icon_png = os.path.join(install_dir, "icons", "icon_default.png")
 
     if os.name == "nt":
+        # INVARIANT (Issue #22 / Smart App Control): When Smart App Control is enforced
+        # or --no-native-launcher is requested, skip unsigned BadWords.exe and point
+        # shortcuts directly to official signed venv\Scripts\pythonw.exe + main.py.
+        use_native_launcher = _should_use_native_windows_launcher()
         badwords_exe = os.path.join(install_dir, "BadWords.exe")
-        setup_cand = os.path.join(install_dir, "setupfiles", "windows", "BadWords.exe")
-        bootstrap_cand = os.path.join(os.environ.get("LOCALAPPDATA", ""), "BadWords-bootstrap", "BadWords.exe")
-        repo_cand = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "BadWords.exe")
-        local_cand = next((c for c in (setup_cand, repo_cand, bootstrap_cand) if os.path.isfile(c)), None)
-        if local_cand:
-            _unblock_file_windows(local_cand)
-            need_copy = not os.path.isfile(badwords_exe)
-            if not need_copy:
+        if use_native_launcher:
+            setup_cand = os.path.join(install_dir, "setupfiles", "windows", "BadWords.exe")
+            bootstrap_cand = os.path.join(os.environ.get("LOCALAPPDATA", ""), "BadWords-bootstrap", "BadWords.exe")
+            repo_cand = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "BadWords.exe")
+            local_cand = next((c for c in (setup_cand, repo_cand, bootstrap_cand) if os.path.isfile(c)), None)
+            if local_cand:
+                _unblock_file_windows(local_cand)
+                need_copy = not os.path.isfile(badwords_exe)
+                if not need_copy:
+                    try:
+                        need_copy = (
+                            os.path.getsize(local_cand) != os.path.getsize(badwords_exe)
+                            or os.path.getmtime(local_cand) > os.path.getmtime(badwords_exe)
+                        )
+                    except Exception:
+                        need_copy = False
+                if need_copy:
+                    try:
+                        shutil.copy2(local_cand, badwords_exe)
+                    except Exception:
+                        pass
+            elif not os.path.isfile(badwords_exe):
                 try:
-                    need_copy = (
-                        os.path.getsize(local_cand) != os.path.getsize(badwords_exe)
-                        or os.path.getmtime(local_cand) > os.path.getmtime(badwords_exe)
-                    )
-                except Exception:
-                    need_copy = False
-            if need_copy:
-                try:
-                    shutil.copy2(local_cand, badwords_exe)
+                    import urllib.request
+                    app_ver = _get_app_version(install_dir)
+                    urls = [
+                        "https://github.com/veritus-git/BadWords/releases/latest/download/BadWords.exe",
+                        f"https://github.com/veritus-git/BadWords/releases/download/v{app_ver}/BadWords.exe",
+                        f"https://github.com/veritus-git/BadWords/releases/download/{app_ver}/BadWords.exe",
+                    ]
+                    for url in urls:
+                        try:
+                            urllib.request.urlretrieve(url, badwords_exe)
+                            if os.path.isfile(badwords_exe) and os.path.getsize(badwords_exe) > 10000:
+                                break
+                            else:
+                                if os.path.isfile(badwords_exe): os.remove(badwords_exe)
+                        except Exception:
+                            if os.path.isfile(badwords_exe): os.remove(badwords_exe)
                 except Exception:
                     pass
-        elif not os.path.isfile(badwords_exe):
-            try:
-                import urllib.request
-                app_ver = _get_app_version(install_dir)
-                urls = [
-                    "https://github.com/veritus-git/BadWords/releases/latest/download/BadWords.exe",
-                    f"https://github.com/veritus-git/BadWords/releases/download/v{app_ver}/BadWords.exe",
-                    f"https://github.com/veritus-git/BadWords/releases/download/{app_ver}/BadWords.exe",
-                ]
-                for url in urls:
-                    try:
-                        urllib.request.urlretrieve(url, badwords_exe)
-                        if os.path.isfile(badwords_exe) and os.path.getsize(badwords_exe) > 10000:
-                            break
-                        else:
-                            if os.path.isfile(badwords_exe): os.remove(badwords_exe)
-                    except Exception:
-                        if os.path.isfile(badwords_exe): os.remove(badwords_exe)
-            except Exception:
-                pass
+        else:
+            log_info("Smart App Control safe mode: shortcuts configured via signed pythonw.exe (skipping unsigned BadWords.exe).")
 
-        if os.path.isfile(badwords_exe):
+        if use_native_launcher and os.path.isfile(badwords_exe):
             _unblock_file_windows(badwords_exe)
             target_path = badwords_exe
             args_str = ""
@@ -2687,17 +2726,20 @@ def _launch_badwords(install_dir):
             CREATE_NEW_PROCESS_GROUP = 0x00000200
             DETACHED_PROCESS = 0x00000008
             CREATE_NO_WINDOW = 0x08000000
-            if os.path.isfile(badwords_exe):
-                subprocess.Popen(
-                    [badwords_exe],
-                    cwd=install_dir,
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    creationflags=DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
-                    close_fds=True
-                )
-                return True
+            if _should_use_native_windows_launcher() and os.path.isfile(badwords_exe):
+                try:
+                    subprocess.Popen(
+                        [badwords_exe],
+                        cwd=install_dir,
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        creationflags=DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
+                        close_fds=True
+                    )
+                    return True
+                except OSError:
+                    pass
             pyw = os.path.join(install_dir, "venv", "Scripts", "pythonw.exe")
             main_py = os.path.join(install_dir, "main.py")
             if not os.path.isfile(main_py):

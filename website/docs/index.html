@@ -28,7 +28,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/assets/css/styles.css?v=202612092144" />
+  <link rel="stylesheet" href="/assets/css/styles.css?v=6d0f6e16c5" />
 
   <script type="application/ld+json">
   {
@@ -182,9 +182,11 @@
               </ul>
               <div class="docs-callout"><strong>Developer tip (Install a specific branch):</strong> On the 5-option setup menu screen (<code class="kbd">[1]</code>-<code class="kbd">[5]</code>), press <strong><code class="kbd">D</code></strong> on your keyboard to open the branch selector and download/install a specific branch directly from the GitHub repository.</div>
               <h3 id="installation-graphical-vs-terminal-setup-security-prompts">Graphical vs Terminal Setup &amp; Security Prompts</h3>
-              <p>Because BadWords is free and open-source without a paid commercial code-signing certificate, operating system filters can occasionally pause the graphical installer binary:</p>
+              <p>Because BadWords is free and open-source without a paid commercial code-signing certificate, operating system filters can occasionally flag the compiled <code class="kbd">.exe</code> binaries (<code class="kbd">badwords-setup-windows.exe</code> and <code class="kbd">BadWords.exe</code>):</p>
               <ul>
-              <li><strong>Windows 11 Smart App Control / SmartScreen:</strong> If Windows blocks the GUI binary, the bootstrapper detects the block automatically and launches the terminal version of the setup wizard instead, which provides 100% of the exact same options (<code class="kbd">[1]</code>-<code class="kbd">[5]</code>). If you downloaded <code class="kbd">.exe</code> manually and SmartScreen warns you, right-click the file -&gt; <strong>Properties</strong> -&gt; check <strong>Unblock</strong> -&gt; <strong>Apply</strong>.</li>
+              <li><strong>Windows 11 Smart App Control (On):</strong> Smart App Control blocks unsigned <code class="kbd">.exe</code> binaries even if you click <em>Unblock</em> in File Properties. Use the <strong>PowerShell setup option</strong> on the <a class="text-emerald font-semibold" href="/download">Download page</a> instead - the bootstrapper detects Smart App Control automatically, skips unsigned <code class="kbd">.exe</code> files, runs the identical terminal wizard (<code class="kbd">[1]</code>-<code class="kbd">[5]</code>) inside official signed Python 3.12, and configures Desktop and Start Menu shortcuts via signed <code class="kbd">pythonw.exe</code>.</li>
+              <li><strong>Windows SmartScreen:</strong> If you downloaded <code class="kbd">badwords-setup-windows.exe</code> manually and SmartScreen warns you, right-click the file -&gt; <strong>Properties</strong> -&gt; check <strong>Unblock</strong> -&gt; <strong>Apply</strong> (or click <strong>More info -&gt; Run anyway</strong>).</li>
+              <li><strong>Checksum &amp; Provenance Verification:</strong> Official release binaries are built automatically on GitHub Actions from the public repository. Verify file hashes against <code class="kbd">SHA256SUMS.txt</code> and GitHub build provenance attestations on the <a class="text-emerald font-semibold" href="https://github.com/veritus-git/BadWords/releases/latest" rel="noopener noreferrer" target="_blank">Releases page</a>.</li>
               <li><strong>macOS Gatekeeper:</strong> When launching a manually downloaded binary, clear the quarantine attribute first in Terminal (<code class="kbd">xattr -d com.apple.quarantine badwords-setup-macos &amp;&amp; chmod +x badwords-setup-macos &amp;&amp; ./badwords-setup-macos</code>).</li>
               <li><strong>Pre-downloading Models:</strong> Near the end of installation, the wizard pre-downloads the default <code class="kbd">large-v3</code> model and ONNX word aligner (~3.2 GB). You can click <strong>Skip (download later)</strong> if you are on a limited connection and let BadWords download them on your first analysis instead.</li>
               </ul>
@@ -844,6 +846,6 @@
       <div class="lightbox-frame"><img id="lightboxImg" src="" alt="" /></div>
     </div>
   </div>
-  <script src="/assets/js/main.js?v=202612092144" defer></script>
+  <script src="/assets/js/main.js?v=9e6aa3d390" defer></script>
 </body>
 </html>

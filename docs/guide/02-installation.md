@@ -30,8 +30,10 @@ Whether you are installing BadWords for the first time or re-running the setup t
 
 ## Graphical vs Terminal Setup & Security Prompts
 
-Because BadWords is free and open-source without a paid commercial code-signing certificate, operating system filters can occasionally pause the graphical installer binary:
+Because BadWords is free and open-source without a paid commercial code-signing certificate, operating system filters can occasionally flag the compiled `.exe` binaries (`badwords-setup-windows.exe` and `BadWords.exe`):
 
-- **Windows 11 Smart App Control / SmartScreen:** If Windows blocks the GUI binary, the bootstrapper detects the block automatically and launches the terminal version of the setup wizard instead, which provides 100% of the exact same options (`[1]`-`[5]`). If you downloaded `.exe` manually and SmartScreen warns you, right-click the file -> **Properties** -> check **Unblock** -> **Apply**.
+- **Windows 11 Smart App Control (On):** Smart App Control blocks unsigned `.exe` binaries even if you click *Unblock* in File Properties. Use the **PowerShell setup option** on the [Download page](https://badwords.dev/download) instead - the bootstrapper detects Smart App Control automatically, skips unsigned `.exe` files, runs the identical terminal wizard (`[1]`-`[5]`) inside official signed Python 3.12, and configures Desktop and Start Menu shortcuts via signed `pythonw.exe`.
+- **Windows SmartScreen:** If you downloaded `badwords-setup-windows.exe` manually and SmartScreen warns you, right-click the file -> **Properties** -> check **Unblock** -> **Apply** (or click **More info -> Run anyway**).
+- **Checksum & Provenance Verification:** Official release binaries are built automatically on GitHub Actions from the public repository. Verify file hashes against `SHA256SUMS.txt` and GitHub build provenance attestations on the [Releases page](https://github.com/veritus-git/BadWords/releases/latest).
 - **macOS Gatekeeper:** When launching a manually downloaded binary, clear the quarantine attribute first in Terminal (`xattr -d com.apple.quarantine badwords-setup-macos && chmod +x badwords-setup-macos && ./badwords-setup-macos`).
 - **Pre-downloading Models:** Near the end of installation, the wizard pre-downloads the default `large-v3` model and ONNX word aligner (~3.2 GB). You can click **Skip (download later)** if you are on a limited connection and let BadWords download them on your first analysis instead.

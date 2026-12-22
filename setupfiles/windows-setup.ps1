@@ -38,8 +38,23 @@ $BW_TMP     = Join-Path ([System.IO.Path]::GetTempPath()) ("bw_bs_" + [System.Gu
 New-Item -ItemType Directory -Path $CacheDir -Force | Out-Null
 New-Item -ItemType Directory -Path $BW_TMP -Force | Out-Null
 
+# -- Helper: Detect Windows 11 Smart App Control (Enforcement) -
+function Test-SmartAppControlEnabled {
+    try {
+        $regPath = "HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy"
+        if (Test-Path $regPath) {
+            $props = Get-ItemProperty -Path $regPath -Name "VerifiedAndReputablePolicyState" -ErrorAction SilentlyContinue
+            if ($null -ne $props -and $props.VerifiedAndReputablePolicyState -eq 1) {
+                return $true
+            }
+        }
+    } catch {}
+    return $false
+}
+
 # -- Helper: Run Rich Terminal Python Fallback -----------------
-function Invoke-PythonFallback($ReasonText = "") {
+function Invoke-PythonFallback($ReasonText = "", $SkipNativeLauncher = $false) {
+    $UseSafeLauncher = $SkipNativeLauncher -or (Test-SmartAppControlEnabled)
     Write-Host ""
     Write-Host "========================================================================" -ForegroundColor Cyan
     Write-Host " [!] Windows Compatibility & Security Notice:" -ForegroundColor Yellow
@@ -48,6 +63,9 @@ function Invoke-PythonFallback($ReasonText = "") {
     } else {
         Write-Host "     The graphical installer binary could not start on this PC" -ForegroundColor White
         Write-Host "     (blocked by Smart App Control/SmartScreen or missing VC++ runtime)." -ForegroundColor White
+    }
+    if ($UseSafeLauncher) {
+        Write-Host "     Shortcuts will use official signed Python (pythonw.exe) instead of unsigned BadWords.exe." -ForegroundColor Gray
     }
     Write-Host "========================================================================" -ForegroundColor Cyan
     Write-Host " How would you like to proceed?" -ForegroundColor White
@@ -189,6 +207,9 @@ function Invoke-PythonFallback($ReasonText = "") {
         if ($LocalRepo -and (Test-Path $LocalSetup)) {
             $PyArg += " --local-repo `"$LocalRepo`""
         }
+        if ($UseSafeLauncher) {
+            $PyArg += " --no-native-launcher"
+        }
         $CmdLine = "set PYTHONPATH=$PkgDir&& `"$EmbedPyExe`" $PyArg"
         $CmdArgs = "/c title BadWords Setup && mode con cols=88 lines=30 && $CmdLine"
 
@@ -263,7 +284,7 @@ function Start-NativeExecutable($exePath, $arguments) {
                                 if ($errLine) { $errDetail = " ($errLine)" }
                             } catch {}
                         }
-                        Invoke-PythonFallback "The graphical installer exited immediately with error code $($p.ExitCode)$errDetail."
+                        Invoke-PythonFallback "The graphical installer exited immediately with error code $($p.ExitCode)$errDetail." $true
                         return
                     }
                     exit 0
@@ -275,13 +296,19 @@ function Start-NativeExecutable($exePath, $arguments) {
             exit 0
         }
     } catch {
-        Invoke-PythonFallback
+        Invoke-PythonFallback "" $true
     }
 }
 
-# 0. Force fallback check (for testing or explicitly requested CLI mode)
-if ($env:BADWORDS_FORCE_FALLBACK -or ($args -and ($args -contains "--fallback" -or $args -contains "--cli"))) {
-    Invoke-PythonFallback
+# 0. Smart App Control & Force fallback check (skip unsigned .exe when SAC is enforced)
+if (Test-SmartAppControlEnabled) {
+    Invoke-PythonFallback "Windows Smart App Control is enabled on this PC, which blocks unsigned .exe binaries." $true
+}
+if ($env:BADWORDS_FORCE_FALLBACK -or ($args -and ($args -contains "--fallback" -or $args -contains "--no-native-launcher"))) {
+    Invoke-PythonFallback "" $true
+}
+if ($args -and ($args -contains "--cli")) {
+    Invoke-PythonFallback "" (Test-SmartAppControlEnabled)
 }
 
 # 1. Try local compiled or placed binary first (if inside repo clone or working dir)

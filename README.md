@@ -87,14 +87,16 @@ BadWords uses a unified cross-platform setup wizard built in Rust that installs 
 > The same installer also provides **Repair (`2`)**, **Move (`3`)**, **Reset (`4`)**, and **Uninstall (`5`)**. See [Installation & Setup Options](docs/guide/02-installation.md) for details on all 5 modes.
 
 > [!NOTE]
-> ### Security Notice (Windows SAC & macOS Gatekeeper)
-> BadWords is free and open-source without an expensive commercial code-signing certificate, so security filters like **Windows 11 Smart App Control** or **macOS Gatekeeper** may flag the newly compiled graphical binary.
+> ### Security Notice (Windows Smart App Control, SmartScreen & macOS Gatekeeper)
+> BadWords is free and open-source without an expensive commercial code-signing certificate, so security filters like **Windows 11 Smart App Control**, **Windows SmartScreen**, or **macOS Gatekeeper** may flag the compiled `.exe` binaries (`badwords-setup-windows.exe` / `BadWords.exe`).
 >
-> If that happens, the setup script **automatically detects the block and gives you an option to run the Terminal Setup (option 1)**:
+> - **Windows 11 Smart App Control (On):** Right-clicking -> *Unblock* does **not** bypass Smart App Control. Use the **PowerShell command** below instead - it detects Smart App Control automatically, skips unsigned `.exe` binaries, runs the identical Terminal Setup via official signed Python 3.12, and creates Desktop/Start Menu shortcuts using signed `pythonw.exe`:
 >
 > <p align="center">
 >   <img src="repo/sac_notice.png" alt="Security Fallback Notice" width="70%">
 > </p>
+>
+> - **Checksum & Provenance Verification:** Release binaries are built directly on GitHub Actions from this public repository, with official **`SHA256SUMS.txt`** checksums and GitHub build provenance attestations published alongside releases.
 
 ### <img src="repo/icons/terminal.svg" alt="Terminal Setup" width="24" height="24" valign="text-bottom"> Fallback: Terminal Setup
 
@@ -131,7 +133,7 @@ curl -fsSL "https://badwords.dev/raw/linux" | bash
 ### <img src="repo/icons/package.svg" alt="Option 2" width="24" height="24" valign="text-bottom"> Option 2: Direct Installer Download
 
 Download the standalone binary from the [Releases page](https://github.com/veritus-git/BadWords/releases/latest) (or [badwords.dev/download](https://badwords.dev/download)):
-* **Windows:** Run `badwords-setup-windows.exe` (if SmartScreen warns: right-click -> **Properties** -> **Unblock** -> **Apply**).
+* **Windows:** Run `badwords-setup-windows.exe` (if SmartScreen warns: right-click -> **Properties** -> **Unblock** -> **Apply**; if **Smart App Control** blocks it, use the PowerShell command in Option 1 above instead). You can verify binary hashes against `SHA256SUMS.txt` on the Releases page.
 * **macOS:** Run `xattr -d com.apple.quarantine badwords-setup-macos && chmod +x badwords-setup-macos && ./badwords-setup-macos`.
 * **Linux:** Run `chmod +x badwords-setup-linux && ./badwords-setup-linux`.
 
