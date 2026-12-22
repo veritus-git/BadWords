@@ -624,7 +624,13 @@ def _expand_numeric_script_token(raw_token: str, lang: str) -> List[List[str]]:
 
 
 def _match_number_variant_word(variant_tok: str, trans_fold: str) -> bool:
-    """Matches one token of a num2words expansion against an inflected or digit-normalized spoken token."""
+    """
+    Matches one token of a num2words expansion against an inflected or digit-normalized spoken token.
+    Handles Slavic/European case inflections (e.g. Polish `sto` <-> `stu`, `dwa` <-> `dwóch`/`dwie`,
+    `pięć` <-> `pięciu`, `siedem` <-> `siedmiu`, `osiem` <-> `ośmiu`, `dwieście` <-> `dwustu`,
+    `dwudziesty` <-> `dwudziestym`) without matching compound numerals (`osiem` != `osiemset`,
+    `pięć` != `pięćdziesiąt`) or unrelated words (`pięć` != `pies`, `sto` != `start`).
+    """
     if not trans_fold:
         return False
     if variant_tok == "__PCT__":
@@ -637,12 +643,41 @@ def _match_number_variant_word(variant_tok: str, trans_fold: str) -> bool:
     mapped_v = _FALLBACK_NUMBER_WORDS.get(variant_tok)
     if mapped_v and mapped_v == trans_fold:
         return True
-    # Inflected number words (e.g. Polish 'dwudziesty' <-> 'dwudziestym', 'szosty' <-> 'szostym', 'trzeci' <-> 'trzecim')
-    if len(variant_tok) >= 4 and len(trans_fold) >= 4:
-        if is_inflection_or_stem_match(variant_tok, trans_fold):
+
+    lv, lt = len(variant_tok), len(trans_fold)
+    max_l = lv if lv >= lt else lt
+    min_l = lt if lv >= lt else lv
+    if min_l < 3 or (min_l / max_l) < 0.55:
+        return False
+
+    cv = re.sub(r"[aeiouy]", "", variant_tok)
+    ct = re.sub(r"[aeiouy]", "", trans_fold)
+    cpl = common_prefix_len(variant_tok, trans_fold)
+
+    # 1. Inflected longer number words (e.g. 'dwudziesty' <-> 'dwudziestym', 'szosty' <-> 'szostym')
+    # Guarded by consonant count delta <= 1 so compound numbers ('osiem' vs 'osiemset') never collide.
+    if min_l >= 5:
+        if is_inflection_or_stem_match(variant_tok, trans_fold) and abs(len(cv) - len(ct)) <= 1:
             return True
-        if damerau_levenshtein_similarity(variant_tok, trans_fold) >= 0.72:
+        if damerau_levenshtein_similarity(variant_tok, trans_fold) >= 0.72 and abs(len(cv) - len(ct)) <= 1:
             return True
+    elif lv >= 4 and lt >= 4:
+        if is_inflection_or_stem_match(variant_tok, trans_fold) and abs(len(cv) - len(ct)) <= 1:
+            return True
+
+    # 2. Pure vowel-change / short case-inflection match: same starting prefix (>= 2) AND
+    # identical consonant skeleton (catches 'sto'<->'stu', 'dwa'<->'dwie', 'piec'<->'pieciu',
+    # 'siedem'<->'siedmiu', 'osiem'<->'osmiu' while rejecting 'sto'<->'start' and 'piec'<->'pies').
+    if cpl >= 2 and cv and cv == ct and abs(lv - lt) <= 2:
+        return True
+
+    # 3. Slavic oblique case suffixes ('-ch' on 'dwa'<->'dwoch', ordinal stem 'dwusetny'<->'dwustu')
+    if cpl >= 2 and cv and len(cv) >= 2:
+        if ct == cv + "ch" and abs(lv - lt) <= 2:
+            return True
+        if cpl >= 4 and (cv.startswith(ct) or ct.startswith(cv)) and abs(len(cv) - len(ct)) <= 1 and len(ct) >= 4:
+            return True
+
     return False
 
 

@@ -707,14 +707,25 @@ class TestPoint9CompareV2SignalAndScript(unittest.TestCase):
         self.assertEqual([w["text"] for w in out_en if w.get("status") in ("bad", "repeat")], [])
         self.assertEqual(out_en.missing_indices, [])
 
-        pl_rev_script = "W dwa tysiące dwudziestym szóstym roku mamy pięćdziesiąt procent oraz piętnaście filmów."
+        pl_rev_script = "W dwa tysiące dwudziestym szóstym roku mamy pięćdziesiąt procent oraz piętnaście filmów na poziomie niemal stu procent i dwóch tysięcy ujęć."
         pl_rev_words = [
             {"id": i, "text": tok, "start": i * 0.3, "end": i * 0.3 + 0.25}
-            for i, tok in enumerate(["W", "2026", "roku", "mamy", "50%", "oraz", "15", "filmów."])
+            for i, tok in enumerate(["W", "2026", "roku", "mamy", "50%", "oraz", "15", "filmów", "na", "poziomie", "niemal", "100%.", "i", "2000", "ujęć."])
         ]
         out_pl = algorithms.compare_script_to_transcript(pl_rev_script, pl_rev_words, algo_settings={"run_phase_g": True}, lang="pl")
         self.assertEqual([w["text"] for w in out_pl if w.get("status") in ("bad", "repeat")], [])
         self.assertEqual(out_pl.missing_indices, [])
+
+        # Polish inflected numeral negative guards (must NOT match unrelated words or compound numerals)
+        from engine.script_compare import _match_number_variant_word
+        self.assertTrue(_match_number_variant_word("sto", "stu"))
+        self.assertTrue(_match_number_variant_word("piec", "pieciu"))
+        self.assertTrue(_match_number_variant_word("siedem", "siedmiu"))
+        self.assertTrue(_match_number_variant_word("osiem", "osmiu"))
+        self.assertTrue(_match_number_variant_word("dwa", "dwoch"))
+        self.assertFalse(_match_number_variant_word("piec", "pies"))
+        self.assertFalse(_match_number_variant_word("osiem", "osiemset"))
+        self.assertFalse(_match_number_variant_word("sto", "start"))
 
         # 2. CJK space-less Japanese preserves all 9 word boundaries (zero giant merges)
         ja_script = "今日はDaVinci Resolveの使い方を紹介します。"
