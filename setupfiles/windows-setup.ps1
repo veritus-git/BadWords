@@ -175,7 +175,14 @@ function Invoke-PythonFallback($ReasonText = "", $SkipNativeLauncher = $false) {
                     $SetupRefs += $SetupTargetTag
                 }
             }
-            $SetupRefs += "main"
+            if ($UseSafeLauncher) {
+                # Prefer latest setup.py from main in Smart App Control safe mode so even
+                # existing releases (e.g. 4.2.3) get --no-native-launcher Desktop/Start Menu
+                # shortcuts via signed pythonw.exe while still installing --version <tag>.
+                $SetupRefs = @("main") + ($SetupRefs | Where-Object { $_ -ne "main" })
+            } else {
+                $SetupRefs += "main"
+            }
 
             foreach ($ref in $SetupRefs) {
                 $ghUrl = "https://raw.githubusercontent.com/$RepoOwner/$RepoName/$ref/setupfiles/setup.py"

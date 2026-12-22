@@ -1499,10 +1499,31 @@ def ensure_linux_local_bin_entry(install_dir: str, local_bin_dir: str = None) ->
         return False
 
 
+def _is_windows_smart_app_control_enabled() -> bool:
+    """Returns True if Windows 11 Smart App Control is enforced (VerifiedAndReputablePolicyState == 1)."""
+    if os.name != "nt":
+        return False
+    if os.environ.get("BADWORDS_NO_NATIVE_LAUNCHER", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    try:
+        import winreg
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            r"SYSTEM\CurrentControlSet\Control\CI\Policy",
+        ) as key:
+            val, _ = winreg.QueryValueEx(key, "VerifiedAndReputablePolicyState")
+            return int(val) == 1
+    except Exception:
+        return False
+
+
 def refresh_os_launchers_and_shortcuts(install_dir, rel_tag: str = ""):
     info("Refreshing native launchers and system shortcuts...")
     if os.name == "nt":
-        ensure_windows_launcher_exe(install_dir, rel_tag=rel_tag)
+        if _is_windows_smart_app_control_enabled():
+            info("Smart App Control detected: skipping unsigned BadWords.exe refresh.")
+        else:
+            ensure_windows_launcher_exe(install_dir, rel_tag=rel_tag)
     try:
         sys.path.insert(0, install_dir)
         sys.path.insert(0, os.path.join(install_dir, "setupfiles"))

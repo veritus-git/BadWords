@@ -94,6 +94,8 @@ class TestIssue22WindowsBootstrapSmartAppControl(unittest.TestCase):
             dl_idx,
             "Smart App Control check must precede downloading/launching badwords-setup-windows.exe",
         )
+        # In safe mode, prefer main's setup.py (with --version <tag> --no-native-launcher)
+        self.assertIn('$SetupRefs = @("main")', txt)
 
 
 class TestIssue22SetupPySmartAppControlSafeMode(unittest.TestCase):
@@ -241,6 +243,19 @@ class TestIssue22SetupPySmartAppControlSafeMode(unittest.TestCase):
             self.assertEqual(len(launched2), 2)
             self.assertTrue(launched2[0][0].endswith("BadWords.exe"))
             self.assertTrue(launched2[1][0].endswith("pythonw.exe"))
+
+    def test_updater_skips_badwords_exe_download_under_sac(self):
+        path = ROOT / "setupfiles" / "updater.py"
+        spec = importlib.util.spec_from_file_location("bw_updater_issue22", str(path))
+        upd = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(upd)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(upd.os, "name", "nt"), \
+                 patch.object(upd, "_is_windows_smart_app_control_enabled", return_value=True), \
+                 patch.object(upd, "ensure_windows_launcher_exe", side_effect=AssertionError("Must not download BadWords.exe under SAC")):
+                upd.refresh_os_launchers_and_shortcuts(tmp, rel_tag="4.2.3")
+            self.assertFalse((Path(tmp) / "BadWords.exe").exists())
 
 
 class TestIssue22DocsAndWebsiteConsistency(unittest.TestCase):
