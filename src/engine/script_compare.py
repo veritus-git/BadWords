@@ -6,22 +6,25 @@
 
 """
 MODULE: script_compare.py
-ROLE: Core Engine (Compare v2 "Signal + Script" Alignment & Side-by-Side View Model)
+ROLE: Core Engine (Compare v2.5 "Signal + Script" Alignment & Side-by-Side View Model)
 DESCRIPTION:
-Language-agnostic, memory-safe script-to-transcript alignment engine (v2) combining:
+Language-agnostic, memory-safe script-to-transcript alignment engine (v2.5) combining:
   1. True Damerau-Levenshtein edit distance (eliminating bag-of-chars anagram false positives)
      + universal morphological stem + multilingual phonetic equivalence (Decision 3A)
-  2. Multilingual spoken-number/year/decimal/percent expansion via `num2words` (supporting
-     inflected Polish/European number words without hardcoded 0-10 tables)
-  3. Anchor-guided banded DP (O(S * band) RAM) with Affine-Gap penalties (preventing retake
+  2. Bidirectional (symmetric) multilingual spoken-number/year/decimal/percent expansion via
+     `num2words` (script digits <-> spoken words AND spoken script words <-> Whisper digits)
+  3. Unicode CJK script-boundary tokenization (Japanese/Chinese without spaces, zero dictionaries)
+  4. Anchor-guided banded DP (O(S * band) RAM) with Affine-Gap penalties (preventing retake
      puncturing and protecting complete takes against aborted later fragments, Decision 4A)
-  4. Streaming O(1)-RAM WAV acoustic sidecar (`AcousticStreamReader` from Standalone v6.1) +
+  5. Layered phonetic-stream gap refiner (rescues split phonetic brand/tech names like
+     `Nginx` <-> `Engine X`, `CTranslate2` <-> `see translate two`, `PySide6` <-> `Pie Side 6`
+     only inside leftover bounded gaps, with zero regression risk on Pass 1 matches)
+  6. Local adjacent word-swap guard (`szybki i prosty` -> `prosty i szybki` marked green typo
+     instead of red cut) + bracketed director-cue (`[B-ROLL]`, `[PAUZA]`) filtering (Decision 2A)
+  7. Streaming O(1)-RAM WAV acoustic sidecar (`AcousticStreamReader` from Standalone v6.1) +
      Whisper word confidence (`prob`) for quiet off-mic aside separation and slip rescue
-  5. Pure information-theoretic Zipf/IDF weighting (zero hardcoded stop-word lists in core logic)
-  6. Protected short-word stutter detection (`or... or`, `w... w`, `prze-`, `th -th`)
-  7. Lightweight out-of-order paragraph/block recovery (Decision 2A, keeping GitHub #8 open)
-  8. Strict protection of manual colors (Decision 1A), locks, inline edits, [inaudible],
-     hallucinations, and words_data[0] project metadata.
+  8. Pure information-theoretic Zipf/IDF weighting, protected short-word stutters, lightweight
+     out-of-order paragraph recovery, and strict protection of manual colors/locks/edits/[inaudible].
 """
 
 from __future__ import annotations
@@ -121,6 +124,101 @@ _NUMERIC_TOKEN_RE = re.compile(
     r"^(?P<prefix>[$€£¥])?(?P<num>\d+(?:[.,]\d+)?)(?P<suffix>%|°|st|nd|rd|th|r)?$",
     re.IGNORECASE,
 )
+# Bounded bracketed director cues in scripts (e.g. [B-ROLL: ...], [PAUZA 2s], [MUZYKA]).
+# Capped to single-line <= 160 chars so an unclosed '[' can never swallow the rest of a script.
+_DIRECTOR_CUE_RE = re.compile(r"\[[^\[\]\n]{1,160}\]")
+_CJK_PUNCT_STRIP = "\u3000\u3001\u3002\uff0c\uff0e\uff01\uff1f\uff1a\uff1b\u300c\u300d\u300e\u300f\u3010\u3011\uff08\uff09"
+_EDGE_STRIP_ALL = _EDGE_STRIP_CHARS + _CJK_PUNCT_STRIP
+
+
+def _is_cjk_char(ch: str) -> bool:
+    """True for Han/Hiragana/Katakana characters in space-less East Asian scripts."""
+    cp = ord(ch)
+    return (
+        0x4E00 <= cp <= 0x9FFF
+        or 0x3400 <= cp <= 0x4DBF
+        or 0x3040 <= cp <= 0x309F
+        or 0x30A0 <= cp <= 0x30FF
+        or 0xF900 <= cp <= 0xFAFF
+    )
+
+
+def _has_cjk(text: str) -> bool:
+    return any(_is_cjk_char(ch) for ch in (text or ""))
+
+
+def _mask_director_cues(text: str) -> str:
+    """Replaces balanced `[...]` director cues with equal-length spaces, preserving char offsets."""
+    if not text or "[" not in text:
+        return text or ""
+    return _DIRECTOR_CUE_RE.sub(lambda m: " " * len(m.group(0)), text)
+
+
+def _is_director_cue_only_line(line: str) -> bool:
+    """True when a script row contains `[...]` director notes and zero spoken words outside brackets."""
+    if not line or "[" not in line:
+        return False
+    if not _DIRECTOR_CUE_RE.search(line):
+        return False
+    remainder = _DIRECTOR_CUE_RE.sub(" ", line)
+    return not bool(re.search(r"\w", remainder))
+
+
+def _iter_alignment_tokens(text: str, strip_director_cues: bool = True) -> List[Tuple[str, int, int]]:
+    """
+    Canonical script tokenizer returning `(token_lower, start_idx, end_idx)` tuples.
+    INVARIANT (Compare v2.5): Shared across `tokenize_v5`, `calculate_script_missing_ranges`,
+    and `build_side_by_side_alignment` so script_word_idx aligns 1-to-1 everywhere.
+    - Masks `[...]` director cues without shifting character offsets.
+    - Splits space-less CJK (Japanese/Chinese) runs into per-character units while keeping
+      contiguous Latin/digit tokens intact (`今日はDaVinci` -> `今`, `日`, `は`, `davinci`).
+    """
+    if not text:
+        return []
+    work = _mask_director_cues(text) if strip_director_cues else text
+    out: List[Tuple[str, int, int]] = []
+    for m in re.finditer(r"\S+", work):
+        raw = m.group(0)
+        b_start = m.start()
+        b_end = m.end()
+        # Trim leading edge punctuation while advancing char offset
+        l_idx = 0
+        r_idx = len(raw)
+        while l_idx < r_idx and raw[l_idx] in _EDGE_STRIP_ALL:
+            l_idx += 1
+        while r_idx > l_idx and raw[r_idx - 1] in _EDGE_STRIP_ALL:
+            r_idx -= 1
+        if l_idx >= r_idx:
+            continue
+        core = raw[l_idx:r_idx]
+        c_start = b_start + l_idx
+        c_end = b_start + r_idx
+
+        if not _has_cjk(core):
+            out.append((core.lower(), c_start, c_end))
+            continue
+
+        # CJK-aware split: emit each CJK char individually and keep non-CJK runs contiguous
+        i = 0
+        n_core = len(core)
+        while i < n_core:
+            ch = core[i]
+            if _is_cjk_char(ch):
+                out.append((ch, c_start + i, c_start + i + 1))
+                i += 1
+            elif ch in _EDGE_STRIP_ALL:
+                i += 1
+            else:
+                j = i
+                while j < n_core and not _is_cjk_char(core[j]) and core[j] not in _CJK_PUNCT_STRIP:
+                    j += 1
+                sub = core[i:j].strip(_EDGE_STRIP_ALL)
+                if sub:
+                    sub_off = core.find(sub, i, j)
+                    s_pos = c_start + (sub_off if sub_off >= 0 else i)
+                    out.append((sub.lower(), s_pos, s_pos + len(sub)))
+                i = j
+    return out
 
 
 def fold_diacritics_text(text: str) -> str:
@@ -157,7 +255,7 @@ def super_clean(text: Any) -> str:
     s = unicodedata.normalize("NFKC", str(text)).strip().lower()
     # INVARIANT (Compare v2): Strip leading/trailing punctuation and stutter dashes BEFORE symbol mapping
     # so '-this,' -> 'this' and 'prze-' -> 'prze' instead of turning '-' into 'minus'.
-    s = s.strip(_EDGE_STRIP_CHARS)
+    s = s.strip(_EDGE_STRIP_ALL)
     if not s:
         return ""
     for sym, word in _INTERNAL_SYMBOL_MAP.items():
@@ -169,24 +267,16 @@ def super_clean(text: Any) -> str:
 
 def tokenize_v5(text: str) -> List[str]:
     """
-    Tokenization v5.2 (Unicode-safe):
+    Tokenization v5.3 (Unicode, CJK & Director-Cue safe):
     1. NFKC normalization + lowercase.
-    2. Split on whitespace.
-    3. Strip edge punctuation (including Polish quotes, guillemets, dashes, ellipsis)
-       while preserving internal punctuation (192.168.0.1, wi-fi, don't, /etc/netplan, 50%, 23,976).
+    2. Masks `[...]` director cues (e.g. `[B-ROLL]`, `[PAUZA 2s]`) so they never distort alignment.
+    3. Splits CJK space-less runs cleanly into character units while keeping Latin/digit words intact.
+    4. Strips edge punctuation while preserving internal tech punctuation (`192.168.0.1`, `50%`, `23,976`).
     """
     if not text:
         return []
-    text = unicodedata.normalize("NFKC", text)
-    text = re.sub(r"\s+", " ", text)
-    # Keep trailing '%' and internal symbols while stripping surrounding punctuation
-    strip_no_pct = _EDGE_STRIP_CHARS
-    clean_tokens: List[str] = []
-    for raw in text.lower().split():
-        stripped = raw.strip(strip_no_pct)
-        if stripped:
-            clean_tokens.append(stripped)
-    return clean_tokens
+    norm = unicodedata.normalize("NFKC", text)
+    return [tok for tok, _s, _e in _iter_alignment_tokens(norm, strip_director_cues=True)]
 
 
 def compute_script_hash(script_text: str) -> str:
@@ -785,7 +875,7 @@ class CompareEngineBase:
                 w["algo_status"] = None
                 w["overlay_suppressed"] = False
 
-            clean = unicodedata.normalize("NFKC", str(w.get("text", ""))).strip(_EDGE_STRIP_CHARS).lower()
+            clean = unicodedata.normalize("NFKC", str(w.get("text", ""))).strip(_EDGE_STRIP_ALL).lower()
             if clean:
                 self.trans_tokens.append(clean)
                 self.trans_indices.append(idx)
@@ -1087,6 +1177,7 @@ class CompareEngine(CompareEngineBase):
         s_rev = s_norm[::-1]
         t_rev = t_norm[::-1]
         s_raw_rev = list(s_tokens_raw)[::-1]
+        t_raw_rev = list(t_tokens_raw)[::-1]
 
         def _build_token_cache(rev_norm: Sequence[str]):
             cache = []
@@ -1097,16 +1188,23 @@ class CompareEngine(CompareEngineBase):
                 cnt: Dict[str, int] = {}
                 for ch in f:
                     cnt[ch] = cnt.get(ch, 0) + 1
-                cache.append((w, f, lw, f[0] if lw else "", f[-1] if lw else "", ph, cnt))
+                is_cjk = _has_cjk(w)
+                cache.append((w, f, lw, f[0] if lw else "", f[-1] if lw else "", ph, cnt, is_cjk))
             return cache
 
         s_cache = _build_token_cache(s_rev)
         t_cache = _build_token_cache(t_rev)
 
-        # Precompute spoken number variants ONLY for script tokens containing digits (O(#numbers))
+        # Precompute spoken number variants BIDIRECTIONALLY (Compare v2.5):
+        # 1) Script digits -> spoken transcript words ('2026' <-> 'dwa tysiace dwudziestym szostym')
+        # 2) Whisper digits -> spoken script words ('w dwa tysiace dwudziestym szostym' <-> '2026', '23.976', '50%')
         s_num_variants: List[List[List[str]]] = [
             _expand_numeric_script_token(raw_tok, self.lang) if any(ch.isdigit() for ch in raw_tok) else []
             for raw_tok in s_raw_rev
+        ]
+        t_num_variants: List[List[List[str]]] = [
+            _expand_numeric_script_token(raw_tok, self.lang) if any(ch.isdigit() for ch in raw_tok) else []
+            for raw_tok in t_raw_rev
         ]
 
         # Per-transcript-token quality bonus (Decision 4A: prefer full-voice, high-confidence takes over whispers/fragments)
@@ -1253,7 +1351,10 @@ class CompareEngine(CompareEngineBase):
             r_dp = array("d", (_NEG_INF for _ in range(width)))
             r_ptr = array("B", (0 for _ in range(width)))
             if lo == 0:
-                r_dp[0] = -5.0 * i
+                # INVARIANT (Compare v2.5): Keep trailing-script-skip penalty (-2.0) symmetric
+                # with interior score_skip_s (-2.0) so the final spoken word before an unread
+                # trailing paragraph is never sacrificed to avoid a steeper j=0 penalty.
+                r_dp[0] = -2.0 * i
                 r_ptr[0] = 3
             dp_rows.append(r_dp)
             ptr_rows.append(r_ptr)
@@ -1278,7 +1379,7 @@ class CompareEngine(CompareEngineBase):
         recency_scale = min(0.004, 1.5 / max(1, T))
 
         for i in range(1, S + 1):
-            s_word, s_fold, s_len, s_first, s_last, s_ph, s_cnt = s_cache[i - 1]
+            s_word, s_fold, s_len, s_first, s_last, s_ph, s_cnt, s_is_cjk = s_cache[i - 1]
             num_vars = s_num_variants[i - 1]
             lo = j_lo[i]
             hi = j_hi[i]
@@ -1290,7 +1391,8 @@ class CompareEngine(CompareEngineBase):
 
             j_start = max(1, lo)
             for j in range(j_start, hi + 1):
-                t_word, t_fold, t_len, t_first, t_last, t_ph, t_cnt = t_cache[j - 1]
+                t_word, t_fold, t_len, t_first, t_last, t_ph, t_cnt, t_is_cjk = t_cache[j - 1]
+                t_num_vars = t_num_variants[j - 1]
 
                 is_exact = False
                 is_fuzzy = False
@@ -1313,7 +1415,7 @@ class CompareEngine(CompareEngineBase):
                         is_fuzzy = True
                         base_is_fuzzy = True
 
-                    # Spoken multilingual number expansion (e.g. '2026' <-> 'dwa tysiace dwudziestym szostym', '50%' <-> 'piecdziesiat procent')
+                    # Spoken multilingual number expansion (script digits -> spoken transcript words)
                     if not is_exact and num_vars:
                         best_num_k = -1
                         for var_seq in num_vars:
@@ -1334,8 +1436,28 @@ class CompareEngine(CompareEngineBase):
                             is_exact = True
                             best_k_exact = best_num_k
 
-                    # Split-word transcript combo (e.g. 'da' + 'vinci' -> 'davinci', '/etc' + '/netplan' -> '/etc/netplan')
-                    if not is_exact and s_len > 3 and t_len < s_len:
+                    # Reverse spoken multilingual number expansion (Compare v2.5: spoken script words -> Whisper digits)
+                    if not is_exact and t_num_vars:
+                        best_num_s = -1
+                        for var_seq in t_num_vars:
+                            vlen = len(var_seq)
+                            if vlen == 0 or i - vlen < 0:
+                                continue
+                            if not _match_number_variant_word(var_seq[0], s_fold):
+                                continue
+                            ok_all = True
+                            for step in range(1, vlen):
+                                if not _match_number_variant_word(var_seq[step], s_cache[i - 1 - step][1]):
+                                    ok_all = False
+                                    break
+                            if ok_all and (vlen - 1) > best_num_s:
+                                best_num_s = vlen - 1
+                        if best_num_s >= 0:
+                            is_exact = True
+                            best_s_exact = best_num_s
+
+                    # Split-word transcript combo (e.g. 'da' + 'vinci' -> 'davinci', '/etc' + '/netplan' -> '/etc/netplan', or CJK chars)
+                    if not is_exact and (s_len > 3 or (s_is_cjk and s_len >= 2)) and t_len < s_len:
                         if t_first == s_first or t_last == s_last or (t_len > 3 and t_fold in s_fold):
                             combo = t_word
                             combo_f = t_fold
@@ -1351,12 +1473,12 @@ class CompareEngine(CompareEngineBase):
                                         is_exact = True
                                         best_k_exact = k
                                         break
-                                    elif not base_is_fuzzy and len(combo_f) >= min_combo_l and _check_fuzzy_combo(s_fold, s_len, s_ph, s_cnt, combo_f):
+                                    elif not s_is_cjk and not base_is_fuzzy and len(combo_f) >= min_combo_l and _check_fuzzy_combo(s_fold, s_len, s_ph, s_cnt, combo_f):
                                         is_fuzzy = True
                                         best_k_fuzzy = k
 
-                    # Merged transcript word vs split script words (e.g. 'badwords' vs 'bad' + 'words')
-                    if not is_exact and t_len > 3 and s_len < t_len:
+                    # Merged transcript word vs split script words (e.g. 'badwords' vs 'bad' + 'words', or CJK '使い方' vs '使'+'い'+'方')
+                    if not is_exact and (t_len > 3 or (t_is_cjk and t_len >= 2)) and s_len < t_len:
                         if s_first == t_first or s_last == t_last or (s_len > 3 and s_fold in t_fold):
                             combo_s = s_word
                             combo_sf = s_fold
@@ -1372,7 +1494,7 @@ class CompareEngine(CompareEngineBase):
                                         is_exact = True
                                         best_s_exact = k
                                         break
-                                    elif not base_is_fuzzy and len(combo_sf) >= min_combo_sl and _check_fuzzy_combo(t_fold, t_len, t_ph, t_cnt, combo_sf):
+                                    elif not t_is_cjk and not base_is_fuzzy and len(combo_sf) >= min_combo_sl and _check_fuzzy_combo(t_fold, t_len, t_ph, t_cnt, combo_sf):
                                         is_fuzzy = True
                                         best_s_fuzzy = k
 
@@ -1639,6 +1761,281 @@ class CompareEngine(CompareEngineBase):
             self.missing_script_indices = [s for s in self.missing_script_indices if s not in recovered_s]
         return match_pairs
 
+    def _phonetic_stream_skeleton(self, text: str) -> str:
+        """
+        Language-agnostic phonetic sound-stream skeleton (zero word dictionaries).
+        Maps universal Latin/Slavic/European spelling variants into a compact consonant+digit
+        sound stream so split brand/tech names align across spaces (`Nginx` <-> `Engine X`,
+        `PySide6` <-> `Pie Side 6`, `CTranslate2` <-> `see translate two`).
+        """
+        s = fold_diacritics_text(text)
+        s = re.sub(r"[^a-z0-9]", "", s)
+        if not s:
+            return ""
+        s = s.replace("ph", "f").replace("ck", "k").replace("qu", "k").replace("ch", "h")
+        s = s.replace("rz", "z").replace("sh", "S").replace("sz", "S").replace("sch", "S")
+        s = s.replace("cz", "C").replace("tion", "Sn").replace("sion", "Sn")
+        s = s.replace("x", "ks").replace("w", "v")
+        s = re.sub(r"c(?=[eiy])", "s", s)
+        s = s.replace("c", "k")
+        s = re.sub(r"g(?=[eiy])", "j", s)
+        s = re.sub(r"(.)\1+", r"\1", s)
+        skel = re.sub(r"[aeiouy]", "", s)
+        skel = re.sub(r"(.)\1+", r"\1", skel)
+        return skel
+
+    def _expand_embedded_digits_variants(self, raw_tokens: Sequence[str]) -> List[str]:
+        """Generates concatenated raw + spoken-digit variants for alphanumeric brand tokens (e.g. `CTranslate2` -> `ctranslatetwo`)."""
+        base = "".join(super_clean(t) for t in raw_tokens if super_clean(t))
+        if not base:
+            return []
+        variants = [base]
+        if any(ch.isdigit() for ch in base) and _num2words is not None:
+            def _sub_num(m: re.Match) -> str:
+                try:
+                    val = int(m.group(0))
+                    if val <= 9999:
+                        toks = _num2words_tokens(val, self.lang, "cardinal")
+                        if toks:
+                            return "".join(toks)
+                except Exception:
+                    pass
+                return m.group(0)
+
+            expanded_lang = re.sub(r"\d+", _sub_num, base)
+            if expanded_lang and expanded_lang not in variants:
+                variants.append(expanded_lang)
+            if self.lang != "en":
+                def _sub_num_en(m: re.Match) -> str:
+                    try:
+                        val = int(m.group(0))
+                        if val <= 9999:
+                            toks = _num2words_tokens(val, "en", "cardinal")
+                            if toks:
+                                return "".join(toks)
+                    except Exception:
+                        pass
+                    return m.group(0)
+
+                expanded_en = re.sub(r"\d+", _sub_num_en, base)
+                if expanded_en and expanded_en not in variants:
+                    variants.append(expanded_en)
+        return variants
+
+    def _extract_canonical_digits(self, raw_tokens: Sequence[str]) -> str:
+        """Extracts digits (including small spoken digits normalized by super_clean) for contradiction guarding."""
+        parts = []
+        for t in raw_tokens:
+            c = super_clean(t)
+            if c:
+                parts.extend(re.findall(r"\d+", c))
+        return "".join(parts)
+
+    def _refine_phonetic_stream_gaps(self, match_pairs: List[Tuple[int, int, int]]) -> List[Tuple[int, int, int]]:
+        """
+        INVARIANT (Compare v2.5 - Layered Cascade): Runs ONLY inside bounded leftover gaps
+        (1..8 unmatched transcript tokens vs 1..8 missing script tokens) between Pass 1 anchors.
+        Never touches already-matched Pass 1 words. Rescues split phonetic brand/tech names
+        (`Nginx` <-> `Engine X`, `CTranslate2` <-> `see translate two`, `PySide6` <-> `Pie Side 6`)
+        while blocking digit contradictions (`100` vs `500`, `PySide5` vs `PySide6`).
+        """
+        if not match_pairs or not self.missing_script_indices:
+            return match_pairs
+
+        # Sort unique anchors by t_idx (keep monotonically increasing s_idx pairs)
+        by_t: Dict[int, int] = {}
+        for t_idx, s_idx, _p in match_pairs:
+            if t_idx not in by_t or s_idx < by_t[t_idx]:
+                by_t[t_idx] = s_idx
+        anchors = sorted(by_t.items())
+
+        # Build bounded gap intervals [(t_lo, t_hi, s_lo, s_hi)]
+        gap_windows: List[Tuple[int, int, int, int]] = []
+        # Leading gap
+        if anchors:
+            t0, s0 = anchors[0]
+            if 0 < t0 <= 8 and 0 < s0 <= 8:
+                gap_windows.append((0, t0, 0, s0))
+            for idx in range(len(anchors) - 1):
+                ta, sa = anchors[idx]
+                tb, sb = anchors[idx + 1]
+                if tb > ta + 1 and sb > sa + 1:
+                    if (tb - ta - 1) <= 8 and (sb - sa - 1) <= 8:
+                        gap_windows.append((ta + 1, tb, sa + 1, sb))
+            tl, sl = anchors[-1]
+            if 0 < (self.t_len - 1 - tl) <= 8 and 0 < (self.s_len - 1 - sl) <= 8:
+                gap_windows.append((tl + 1, self.t_len, sl + 1, self.s_len))
+
+        if not gap_windows:
+            return match_pairs
+
+        matched_t = {t for t, _, _ in match_pairs}
+        matched_s = {s for _, s, _ in match_pairs}
+        added: List[Tuple[int, int, int]] = []
+        rescued_s: Set[int] = set()
+
+        for t_lo, t_hi, s_lo, s_hi in gap_windows:
+            t_gap = [t for t in range(t_lo, t_hi) if t not in matched_t]
+            s_gap = [s for s in range(s_lo, s_hi) if s not in matched_s]
+            if not t_gap or not s_gap:
+                continue
+
+            # Greedily match contiguous script sub-spans (preferring 1 script token vs 1..4 transcript tokens)
+            ti = 0
+            si = 0
+            while si < len(s_gap) and ti < len(t_gap):
+                s_idx = s_gap[si]
+                s_raw = self.script_tokens[s_idx]
+                s_vars = self._expand_embedded_digits_variants([s_raw])
+                s_skels = [self._phonetic_stream_skeleton(v) for v in s_vars if self._phonetic_stream_skeleton(v)]
+                s_digs = self._extract_canonical_digits([s_raw])
+
+                best_span = 0
+                best_sim = 0.0
+                if s_skels and max(len(sk) for sk in s_skels) >= 3:
+                    max_take = min(4, len(t_gap) - ti)
+                    for span_len in range(1, max_take + 1):
+                        t_slice_idx = t_gap[ti:ti + span_len]
+                        t_raws = [self.trans_tokens[tk] for tk in t_slice_idx]
+                        t_digs = self._extract_canonical_digits(t_raws)
+                        # Strict digit contradiction guard ('PySide5' vs 'Pie Side 6' or '100' vs '500')
+                        if s_digs and t_digs and s_digs != t_digs:
+                            continue
+                        t_vars = self._expand_embedded_digits_variants(t_raws)
+                        t_skels = [self._phonetic_stream_skeleton(v) for v in t_vars if self._phonetic_stream_skeleton(v)]
+                        for s_sk in s_skels:
+                            for t_sk in t_skels:
+                                if not s_sk or not t_sk:
+                                    continue
+                                mn, mx = (len(s_sk), len(t_sk)) if len(s_sk) <= len(t_sk) else (len(t_sk), len(s_sk))
+                                if (mn / mx) < 0.55:
+                                    continue
+                                sim = damerau_levenshtein_similarity(s_sk, t_sk)
+                                # Exact phonetic match bonus; require >= 0.78 for multi-word rescue (or 0.75 with >= 5 skeleton chars)
+                                min_req = 0.75 if mx >= 5 else 0.80
+                                if sim >= min_req and sim > best_sim:
+                                    best_sim = sim
+                                    best_span = span_len
+
+                if best_span > 0:
+                    p_kind = 0 if (best_span == 1 and fold_diacritics_text(super_clean(s_raw)) == fold_diacritics_text(super_clean(self.trans_tokens[t_gap[ti]]))) else 1
+                    for off in range(best_span):
+                        tk = t_gap[ti + off]
+                        added.append((tk, s_idx, p_kind))
+                        matched_t.add(tk)
+                    matched_s.add(s_idx)
+                    rescued_s.add(s_idx)
+                    ti += best_span
+                    si += 1
+                else:
+                    si += 1
+
+        if added:
+            self.missing_script_indices = [s for s in self.missing_script_indices if s not in rescued_s]
+            return list(match_pairs) + added
+        return match_pairs
+
+    def _rescue_local_word_swaps(self, match_pairs: List[Tuple[int, int, int]]) -> List[Tuple[int, int, int]]:
+        """
+        INVARIANT (Compare v2.5): Detects local 2..4-word adjacent transpositions
+        (e.g. script `szybki i prosty` vs spoken `prosty i szybki`) and marks the swapped
+        words GREEN (`typo`) instead of cutting one half RED (`bad`) or gluing a false combo.
+        Only fires when the local window's folded word multiset is a 100% exact permutation.
+        """
+        if not self.missing_script_indices or self.t_len < 2 or self.s_len < 2:
+            return match_pairs
+
+        # Map current matches
+        t_to_pairs: Dict[int, List[Tuple[int, int, int]]] = defaultdict(list)
+        s_to_pairs: Dict[int, List[Tuple[int, int, int]]] = defaultdict(list)
+        for pair in match_pairs:
+            t_to_pairs[pair[0]].append(pair)
+            s_to_pairs[pair[1]].append(pair)
+
+        # Build monotonic anchor list of confident exact matches (p == 0),
+        # grouping multi-script exact matches like '50%' -> [s_lo..s_hi] into (t, s_lo, s_hi)
+        # so adjacent swaps right after '50%' or '2026' still see a crisp boundary anchor.
+        exact_by_t: Dict[int, List[int]] = defaultdict(list)
+        for t, s, p in match_pairs:
+            if p == 0:
+                exact_by_t[t].append(s)
+
+        monotonic_anchors: List[Tuple[int, int, int]] = []
+        last_s_hi = -1
+        for t in sorted(exact_by_t.keys()):
+            s_lo = min(exact_by_t[t])
+            s_hi = max(exact_by_t[t])
+            if s_lo > last_s_hi:
+                monotonic_anchors.append((t, s_lo, s_hi))
+                last_s_hi = s_hi
+
+        # Sentinel bookends: each entry is (t, s_lo, s_hi)
+        bookends = [(-1, -1, -1)] + monotonic_anchors + [(self.t_len, self.s_len, self.s_len)]
+
+        new_pairs = list(match_pairs)
+        rescued_s: Set[int] = set()
+        modified = False
+
+        # Check both direct gaps (step=1) and single-anchor-bridged gaps (step=2,
+        # e.g. when Pass 1 matched one swapped word 'szybszy' as p=0 leaving 'prosty i'
+        # unmatched on the left and 'i prosty' missing on the right).
+        consumed_bookends: Set[int] = set()
+        for step in (1, 2):
+            for idx in range(len(bookends) - step):
+                if idx in consumed_bookends or (idx + step) in consumed_bookends:
+                    continue
+                ta, _sa_lo, sa_hi = bookends[idx]
+                tb, sb_lo, _sb_hi = bookends[idx + step]
+                t_span = list(range(ta + 1, tb))
+                s_span = list(range(sa_hi + 1, sb_lo))
+                if not (2 <= len(t_span) <= 4 and len(t_span) == len(s_span)):
+                    continue
+                # Only act if at least one transcript token is unmatched OR one script token is missing
+                if all(t in t_to_pairs for t in t_span) and all(s in s_to_pairs for s in s_span):
+                    continue
+
+                t_folds = [fold_diacritics_text(super_clean(self.trans_tokens[t])) for t in t_span]
+                s_folds = [fold_diacritics_text(super_clean(self.script_tokens[s])) for s in s_span]
+                if not all(t_folds) or not all(s_folds):
+                    continue
+                # Require exact multiset permutation (zero risk of matching unrelated words!)
+                if Counter(t_folds) != Counter(s_folds):
+                    continue
+
+                # Replace any partial/glued/crossed pairs inside this window with clean 1-to-1 permutation pairs
+                t_set = set(t_span)
+                s_set = set(s_span)
+                new_pairs = [p for p in new_pairs if p[0] not in t_set and p[1] not in s_set]
+
+                used_s_local: Set[int] = set()
+                for loc_i, tk in enumerate(t_span):
+                    tf = t_folds[loc_i]
+                    if s_folds[loc_i] == tf and s_span[loc_i] not in used_s_local:
+                        sk = s_span[loc_i]
+                        used_s_local.add(sk)
+                        new_pairs.append((tk, sk, 0))
+                        rescued_s.add(sk)
+                    else:
+                        for loc_j, sk in enumerate(s_span):
+                            if sk not in used_s_local and s_folds[loc_j] == tf:
+                                used_s_local.add(sk)
+                                new_pairs.append((tk, sk, 1))
+                                rescued_s.add(sk)
+                                break
+                for mid in range(idx + 1, idx + step):
+                    consumed_bookends.add(mid)
+                # Refresh maps so step=2 does not double-process an already-resolved step=1 window
+                for tk in t_span:
+                    t_to_pairs[tk] = [(tk, tk, 1)]
+                for sk in s_span:
+                    s_to_pairs[sk] = [(sk, sk, 1)]
+                modified = True
+
+        if modified:
+            self.missing_script_indices = [s for s in self.missing_script_indices if s not in rescued_s]
+            return new_pairs
+        return match_pairs
+
     def _rescue_low_confidence_1to1_slips(self, match_pairs: List[Tuple[int, int, int]]) -> List[Tuple[int, int, int]]:
         """
         Rescues isolated 1-to-1 Whisper mishearings (low prob < 0.70) sandwiched between
@@ -1678,7 +2075,7 @@ class CompareEngine(CompareEngineBase):
         return match_pairs
 
     def run(self) -> AnalysisResult:
-        log_info(f"--- STARTING COMPARE V2 SIGNAL+SCRIPT (Script: {self.s_len}, Trans: {self.t_len}, Lang: {self.lang}) ---")
+        log_info(f"--- STARTING COMPARE V2.5 SIGNAL+SCRIPT (Script: {self.s_len}, Trans: {self.t_len}, Lang: {self.lang}) ---")
 
         for j in range(self.t_len):
             self.mark_range(j, j, "bad", is_auto=True)
@@ -1697,6 +2094,10 @@ class CompareEngine(CompareEngineBase):
 
         # Decision 2A: Recover out-of-order intact paragraphs/blocks before retake classification
         match_pairs = self._recover_out_of_order_blocks(match_pairs)
+        # Compare v2.5: Rescue local 2..4-word transpositions ('prosty i szybki' -> green typo)
+        match_pairs = self._rescue_local_word_swaps(match_pairs)
+        # Compare v2.5: Layered phonetic-stream refiner ONLY inside leftover bounded gaps
+        match_pairs = self._refine_phonetic_stream_gaps(match_pairs)
         # Rescue 1-to-1 low-confidence Whisper slips sandwiched between matched neighbors
         match_pairs = self._rescue_low_confidence_1to1_slips(match_pairs)
 
@@ -2058,7 +2459,9 @@ class CompareEngine(CompareEngineBase):
                 pass
             elif w.get("status") == "bad":
                 text_len = len(re.sub(r"[^\w]", "", raw_txt))
-                if text_len > 3 or w.get("is_filler"):
+                # INVARIANT (Compare v2.5): Never suppress unmatched numeric/digit tokens
+                # (e.g. wrong version '6' vs 'PySide5', wrong year/price) as short-word noise!
+                if text_len > 3 or w.get("is_filler") or any(ch.isdigit() for ch in raw_txt):
                     continue
             else:
                 continue
@@ -2189,6 +2592,10 @@ class CompareEngine(CompareEngineBase):
             # INVARIANT (Compare v2): Never merge multi-word spoken number expansions ('2026', '50%', '23,976')
             # into a single giant word token, so waveform word boundaries stay intact!
             if _NUMERIC_TOKEN_RE.match(script_raw_chk) and len(t_indices) > 1:
+                continue
+            # INVARIANT (Compare v2.5): Never merge CJK tokens into a single block so Japanese/Chinese
+            # per-word timestamps and waveform cuts stay intact.
+            if _has_cjk(script_raw_chk) or any(_has_cjk(self.trans_tokens[t]) for t in t_indices):
                 continue
 
             is_tech_chk = bool(
@@ -2332,16 +2739,12 @@ def compare_script_to_transcript(
 def calculate_script_missing_ranges(text_content: str, missing_indices: Sequence[int]) -> List[Tuple[int, int]]:
     if not missing_indices or not text_content:
         return []
-    tokens_map = []
-    for m in re.finditer(r"\S+", text_content):
-        clean = m.group().strip(_EDGE_STRIP_CHARS)
-        if clean:
-            tokens_map.append(m)
+    tokens_map = _iter_alignment_tokens(text_content, strip_director_cues=True)
     ranges = []
     for idx in missing_indices:
         if 0 <= idx < len(tokens_map):
-            m = tokens_map[idx]
-            ranges.append((m.start(), m.end()))
+            _tok, st, en = tokens_map[idx]
+            ranges.append((st, en))
     return ranges
 
 
@@ -2395,12 +2798,35 @@ def _script_lines_for_side_by_side(script_text: str) -> List[str]:
     if not script_text:
         return []
     text = unicodedata.normalize("NFKC", script_text).replace("\r\n", "\n").replace("\r", "\n")
-    paragraphs = re.split(r"\n\s*\n", text)
+
+    # Separate standalone bracketed director-cue lines (e.g. `[B-ROLL: ...]`, `[PAUZA 2s]`)
+    # even when only separated by a single newline so they get clean muted rows in Side-by-Side.
+    blocks: List[Tuple[bool, str]] = []
+    cur_lines: List[str] = []
+    for raw_line in text.split("\n"):
+        stripped = raw_line.strip()
+        if not stripped:
+            if cur_lines:
+                blocks.append((False, " ".join(cur_lines)))
+                cur_lines = []
+        elif _is_director_cue_only_line(stripped):
+            if cur_lines:
+                blocks.append((False, " ".join(cur_lines)))
+                cur_lines = []
+            blocks.append((True, stripped))
+        else:
+            cur_lines.append(stripped)
+    if cur_lines:
+        blocks.append((False, " ".join(cur_lines)))
+
     final_rows: List[str] = []
 
-    for para in paragraphs:
+    for is_cue_block, para in blocks:
         para = re.sub(r"\s+", " ", para).strip()
         if not para:
+            continue
+        if is_cue_block:
+            final_rows.append(para)
             continue
 
         for sentence in _split_paragraph_into_sentences(para):
@@ -2522,14 +2948,17 @@ def build_side_by_side_alignment(script_text: str, words_data: Sequence[Dict[str
         return []
 
     script_tokens = []
+    director_note_lines: Set[int] = set()
     for line_idx, line in enumerate(script_lines):
-        for match in re.finditer(r"\S+", line):
-            raw = match.group(0)
-            clean = super_clean(raw)
+        if _is_director_cue_only_line(line):
+            director_note_lines.add(line_idx)
+            continue
+        for tok, _st, _en in _iter_alignment_tokens(line, strip_director_cues=True):
+            clean = super_clean(tok)
             if clean:
-                script_tokens.append({"text": raw, "clean": clean, "line": line_idx})
+                script_tokens.append({"text": tok, "clean": clean, "line": line_idx})
 
-    if not script_tokens and not trans_tokens:
+    if not script_tokens and not trans_tokens and not director_note_lines:
         return []
 
     trans_line_map = [-1] * len(trans_tokens)
@@ -2645,13 +3074,22 @@ def build_side_by_side_alignment(script_text: str, words_data: Sequence[Dict[str
         if line_idx is not None and line_idx != -1:
             for sl in range(line_idx):
                 if sl not in emitted_script_lines and sl not in used_script_lines:
-                    final_rows.append({
-                        "script_text": script_lines[sl],
-                        "transcript_tokens": [],
-                        "transcript_text": "",
-                        "script_kind": "missing",
-                        "transcript_kind": "missing_gap",
-                    })
+                    if sl in director_note_lines:
+                        final_rows.append({
+                            "script_text": script_lines[sl],
+                            "transcript_tokens": [],
+                            "transcript_text": "",
+                            "script_kind": "director_note",
+                            "transcript_kind": "director_note",
+                        })
+                    else:
+                        final_rows.append({
+                            "script_text": script_lines[sl],
+                            "transcript_tokens": [],
+                            "transcript_text": "",
+                            "script_kind": "missing",
+                            "transcript_kind": "missing_gap",
+                        })
                     emitted_script_lines.add(sl)
 
         if line_idx is None or line_idx == -1:
@@ -2681,13 +3119,22 @@ def build_side_by_side_alignment(script_text: str, words_data: Sequence[Dict[str
 
     for sl in range(len(script_lines)):
         if sl not in emitted_script_lines:
-            final_rows.append({
-                "script_text": script_lines[sl],
-                "transcript_tokens": [],
-                "transcript_text": "",
-                "script_kind": "missing",
-                "transcript_kind": "missing_gap",
-            })
+            if sl in director_note_lines:
+                final_rows.append({
+                    "script_text": script_lines[sl],
+                    "transcript_tokens": [],
+                    "transcript_text": "",
+                    "script_kind": "director_note",
+                    "transcript_kind": "director_note",
+                })
+            else:
+                final_rows.append({
+                    "script_text": script_lines[sl],
+                    "transcript_tokens": [],
+                    "transcript_text": "",
+                    "script_kind": "missing",
+                    "transcript_kind": "missing_gap",
+                })
 
     def is_clean_normal(r: Dict[str, Any]) -> bool:
         if r.get("script_kind") != "normal":

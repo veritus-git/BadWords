@@ -696,6 +696,98 @@ class TestPoint9CompareV2SignalAndScript(unittest.TestCase):
             # Real stutter 'or...' MUST be caught as repeat
             self.assertEqual(out_demo[135].get("status"), "repeat")
 
+    def test_13_compare_v25_bidirectional_numbers_cjk_phonetics_and_swaps(self):
+        # 1. Reverse numbers (script = spoken words, Whisper = digits) in EN and PL
+        en_rev_script = "In twenty twenty six we reached fifty percent and twenty three point nine seven six frames."
+        en_rev_words = [
+            {"id": i, "text": tok, "start": i * 0.3, "end": i * 0.3 + 0.25}
+            for i, tok in enumerate(["In", "2026", "we", "reached", "50%", "and", "23.976", "frames."])
+        ]
+        out_en = algorithms.compare_script_to_transcript(en_rev_script, en_rev_words, algo_settings={"run_phase_g": True}, lang="en")
+        self.assertEqual([w["text"] for w in out_en if w.get("status") in ("bad", "repeat")], [])
+        self.assertEqual(out_en.missing_indices, [])
+
+        pl_rev_script = "W dwa tysiące dwudziestym szóstym roku mamy pięćdziesiąt procent oraz piętnaście filmów."
+        pl_rev_words = [
+            {"id": i, "text": tok, "start": i * 0.3, "end": i * 0.3 + 0.25}
+            for i, tok in enumerate(["W", "2026", "roku", "mamy", "50%", "oraz", "15", "filmów."])
+        ]
+        out_pl = algorithms.compare_script_to_transcript(pl_rev_script, pl_rev_words, algo_settings={"run_phase_g": True}, lang="pl")
+        self.assertEqual([w["text"] for w in out_pl if w.get("status") in ("bad", "repeat")], [])
+        self.assertEqual(out_pl.missing_indices, [])
+
+        # 2. CJK space-less Japanese preserves all 9 word boundaries (zero giant merges)
+        ja_script = "今日はDaVinci Resolveの使い方を紹介します。"
+        ja_toks = ["今日", "は", "DaVinci", "Resolve", "の", "使い方", "を", "紹介", "します。"]
+        ja_words = [{"id": i, "text": tok, "start": i * 0.3, "end": i * 0.3 + 0.25} for i, tok in enumerate(ja_toks)]
+        out_ja = algorithms.compare_script_to_transcript(ja_script, ja_words, algo_settings={"run_phase_g": True}, lang="ja")
+        self.assertEqual(len(out_ja), len(ja_toks))
+        self.assertEqual([w["text"] for w in out_ja if w.get("status") in ("bad", "repeat")], [])
+        self.assertEqual(out_ja.missing_indices, [])
+
+        # 3. Phonetic-stream gap refiner rescues split brands ('Nginx' <-> 'Engine X', 'PySide6' <-> 'Pie Side 6')
+        br_script = "We run Nginx, PostgreSQL, CTranslate2 and PySide6 daily."
+        br_toks = ["We", "run", "Engine", "X,", "Post", "gres", "Q", "L,", "see", "translate", "two", "and", "Pie", "Side", "6", "daily."]
+        br_words = [{"id": i, "text": tok, "start": i * 0.3, "end": i * 0.3 + 0.25} for i, tok in enumerate(br_toks)]
+        out_br = algorithms.compare_script_to_transcript(br_script, br_words, algo_settings={"run_phase_g": True}, lang="en")
+        self.assertEqual([w["text"] for w in out_br if w.get("status") in ("bad", "repeat")], [])
+        self.assertEqual(out_br.missing_indices, [])
+
+        # 4. Digit contradiction guard: wrong version ('PySide5' vs 'Pie Side 6') MUST keep wrong digit RED
+        dg_script = "We install PySide5 right now."
+        dg_words = [
+            {"id": i, "text": tok, "start": i * 0.3, "end": i * 0.3 + 0.25}
+            for i, tok in enumerate(["We", "install", "Pie", "Side", "6", "right", "now."])
+        ]
+        out_dg = algorithms.compare_script_to_transcript(dg_script, dg_words, algo_settings={"run_phase_g": True}, lang="en")
+        digit_w = next(w for w in out_dg if w["text"] == "6")
+        self.assertEqual(digit_w.get("status"), "bad", "Wrong version digit '6' vs 'PySide5' must stay RED!")
+
+        # 5. Local adjacent word-swap ('szybki i prosty' -> 'prosty i szybki', also right after multi-word '50%')
+        sw_script = "Mamy pięćdziesiąt procent szybszy i prosty sposób na montaż."
+        sw_words = [
+            {"id": i, "text": tok, "start": i * 0.3, "end": i * 0.3 + 0.25}
+            for i, tok in enumerate(["Mamy", "50%", "prosty", "i", "szybszy", "sposób", "na", "montaż."])
+        ]
+        out_sw = algorithms.compare_script_to_transcript(sw_script, sw_words, algo_settings={"run_phase_g": True}, lang="pl")
+        self.assertEqual([w["text"] for w in out_sw if w.get("status") in ("bad", "repeat")], [])
+        self.assertEqual(out_sw.missing_indices, [])
+        by_txt = {w["text"]: w.get("status") for w in out_sw}
+        self.assertEqual(by_txt["prosty"], "typo")
+        self.assertEqual(by_txt["szybszy"], "typo")
+        self.assertIn(by_txt["i"], (None, "normal"))
+
+    def test_14_compare_v25_director_cues_alignment_and_sbs_rendering(self):
+        # Decision 2A: Bracketed director cues ([B-ROLL], [PAUZA 2s], [MUZYKA]) excluded from missing warnings
+        # and rendered as muted `director_note` rows / inline cues in Side-by-Side.
+        script = (
+            "[B-ROLL: zbliżenie na kamerę]\n"
+            "Witajcie [PAUZA 2s] w dzisiejszym odcinku.\n"
+            "[MUZYKA: cichy podkład]\n"
+            "Zaczynamy od ustawień."
+        )
+        words = [
+            {"id": i, "text": tok, "start": i * 0.4, "end": i * 0.4 + 0.3}
+            for i, tok in enumerate(["Witajcie", "w", "dzisiejszym", "odcinku.", "Zaczynamy", "od", "ustawień."])
+        ]
+        out = algorithms.compare_script_to_transcript(script, words, algo_settings={"run_phase_g": True}, lang="pl")
+        self.assertEqual(out.missing_indices, [])
+        self.assertEqual(algorithms.calculate_script_missing_ranges(script, out.missing_indices), [])
+        self.assertEqual([w["text"] for w in out if w.get("status") in ("bad", "repeat")], [])
+
+        sbs = algorithms.build_side_by_side_alignment(script, out)
+        kinds = [r["script_kind"] for r in sbs]
+        self.assertNotIn("missing", kinds, "Director cues must never appear as yellow missing rows!")
+        self.assertEqual(kinds.count("director_note"), 2)
+        self.assertEqual(kinds.count("normal"), 2)
+
+        # Verify actual missing spoken words after a director cue still get exact character offsets in script_panel!
+        partial_words = words[:4]  # omitted 'Zaczynamy od ustawień.'
+        out_partial = algorithms.compare_script_to_transcript(script, partial_words, algo_settings={"run_phase_g": True}, lang="pl")
+        miss_ranges = algorithms.calculate_script_missing_ranges(script, out_partial.missing_indices)
+        highlighted_words = [script[a:b] for a, b in miss_ranges]
+        self.assertEqual(highlighted_words, ["Zaczynamy", "od", "ustawień"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -12,3 +12,4 @@ This folder contains lightweight technical documentation covering BadWords's int
 ## Contents
 
 1. [Architecture & Data Flow Overview](01-architecture-and-data-flow.md) - Three-zone architecture, ASR v2 pipeline, in-RAM timeline engine, and DaVinci Resolve Bridge IPC.
+2. [Future Architecture Note: Optional Local Semantic Vector Engine (ONNX INT8)](02-future-semantic-onnx-engine.md) - Future standalone roadmap item (outside `ROADMAP_CEMENTING.md`) with 5-model CPU benchmarks, 5 BadWords use cases, and mandatory safety guardrails.

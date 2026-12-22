@@ -639,6 +639,10 @@ class TranscriptionCanvas(QWidget):
             ts_base_w = ts_metrics.horizontalAdvance(sample_ts)
             default_script_start_x = margin_x + ts_base_w + half_margin
             default_script_w = (self.width() // 2 - margin_x) - default_script_start_x
+
+            cue_font = QFont(active_font)
+            cue_font.setItalic(True)
+            cue_metrics = QFontMetrics(cue_font)
             
             show_inaudible = True
             if hasattr(self.main_window, 'tgl_show_inaudible'):
@@ -771,8 +775,24 @@ class TranscriptionCanvas(QWidget):
                 effective_script_w = max(config.S(40), script_w)
                 
                 script_words = script_text.split()
+                # INVARIANT (Compare v2.5, Decision 2A): Track inline `[...]` director cues
+                # (e.g. `[B-ROLL: ...]`, `[PAUZA 2s]`) so they render muted grey italic in Side-by-Side
+                # without yellow missing highlights, while keeping spoken words bright.
+                in_cue_bracket = False
                 for w_text in script_words:
-                    w_w = metrics.horizontalAdvance(w_text)
+                    starts_cue = ("[" in w_text)
+                    ends_cue = ("]" in w_text)
+                    is_cue_word = (script_kind == "director_note") or in_cue_bracket or starts_cue
+                    if starts_cue and not ends_cue:
+                        in_cue_bracket = True
+                    elif ends_cue:
+                        in_cue_bracket = False
+
+                    if is_cue_word:
+                        # Measure with italic metrics + small side overhang padding so slanted glyphs never clip
+                        w_w = max(cue_metrics.horizontalAdvance(w_text), cue_metrics.boundingRect(w_text).width()) + config.S(4)
+                    else:
+                        w_w = metrics.horizontalAdvance(w_text)
                     if sx + w_w > script_start_x + effective_script_w and sx > script_start_x:
                         sx = script_start_x
                         script_y += line_height
@@ -782,7 +802,7 @@ class TranscriptionCanvas(QWidget):
                         '_display_text': w_text,
                         '_rect': QRect(sx, script_y, w_w, metrics.height() + line_vpad),
                         'is_script_word': True,
-                        'script_kind': script_kind
+                        'script_kind': "director_note" if is_cue_word else script_kind
                     })
                     sx += w_w + space_w
                     
@@ -1230,14 +1250,24 @@ class TranscriptionCanvas(QWidget):
             
             if w.get('is_script_word') or w.get('is_script_placeholder'):
                 script_kind = w.get('script_kind')
-                if script_kind == "improv_gap":
+                if script_kind == "director_note":
+                    p.setPen(QColor("#7f848d"))
+                    cue_font = QFont(active_font)
+                    cue_font.setItalic(True)
+                    p.setFont(cue_font)
+                elif script_kind == "improv_gap":
                     p.setPen(QColor("#9a9a9a"))
+                    p.setFont(active_font)
                 elif script_kind == "missing":
                     p.setPen(QColor(config.FG_COLOR))
+                    p.setFont(active_font)
                 else:
                     p.setPen(QColor(config.FG_COLOR))
+                    p.setFont(active_font)
                     
                 p.drawText(w['_rect'], Qt.AlignCenter, w.get('_display_text', w.get('text', '')))
+                if script_kind == "director_note":
+                    p.setFont(active_font)
                 if alpha < 1.0:
                     p.setOpacity(1.0)
                 continue
