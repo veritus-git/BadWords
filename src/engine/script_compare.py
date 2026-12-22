@@ -1242,25 +1242,36 @@ class CompareEngine(CompareEngineBase):
             for raw_tok in t_raw_rev
         ]
 
-        # Per-transcript-token quality bonus (Decision 4A: prefer full-voice, high-confidence takes over whispers/fragments)
+        # Per-transcript-token quality adjustment & sentence/pause boundary flags:
+        # INVARIANT (Compare v2.5):
+        # 1. Never add a noisy Whisper `prob >= 0.75` bonus (causes Take 1 to beat final Take 2).
+        # 2. Penalize off-mic whispers and truncated ellipsis/dash cutoffs ('line...', 'file...').
+        # 3. Track sentence endings (., ?, !) and >= 0.65s pauses BEFORE each word so DP awards
+        #    full +15.0 contiguity INSIDE a sentence (preventing Franken-splices like Take 1 start +
+        #    Take 2 tail), but reduced +4.0 contiguity across sentence/pause boundaries so cutting a
+        #    failed Take 1 right after the previous sentence's period is never penalized!
         t_qual_rev: List[float] = []
+        t_break_after_rev: List[bool] = []
         for idx_rev in range(T):
             orig_t = T - 1 - idx_rev
             w_obj = t_word_objs[orig_t]
-            prob = float(w_obj.get("prob", w_obj.get("probability", 1.0)) or 1.0)
             rdb = float(t_rel_dbs[orig_t]) if orig_t < len(t_rel_dbs) else 0.0
             raw_t = str(w_obj.get("text", "") or "").strip()
             q_bonus = 0.0
             if rdb <= -6.0:
                 q_bonus -= 2.2  # off-mic / under-breath penalty
-            elif prob >= 0.75:
-                q_bonus += 0.4
-            elif prob < 0.45:
-                q_bonus -= 0.5
-            # Slight penalty for trailing ellipsis stutter tokens ('or...', 'start...') so clean take wins
             if raw_t.endswith("...") or raw_t.endswith("\u2026") or raw_t.endswith("-"):
-                q_bonus -= 1.8
+                q_bonus -= 2.5
             t_qual_rev.append(q_bonus)
+
+            has_break = _ends_sentence_clean(raw_t)
+            if not has_break and orig_t + 1 < T:
+                nxt_obj = t_word_objs[orig_t + 1]
+                e_cur = w_obj.get("end")
+                s_nxt = nxt_obj.get("start")
+                if e_cur is not None and s_nxt is not None and (float(s_nxt) - float(e_cur)) >= 0.65:
+                    has_break = True
+            t_break_after_rev.append(has_break)
 
         fuzzy_thresh_val = self.fuzzy_thresh
 
@@ -1410,8 +1421,10 @@ class CompareEngine(CompareEngineBase):
                 return ptr_rows[ri][rj - lo]
             return 0
 
-        # Tiny capped recency tie-breaker (prefers latest complete take without overriding complete vs aborted takes)
-        recency_scale = min(0.004, 1.5 / max(1, T))
+        # INVARIANT (Compare v2.5): Strong recency preference so the FINAL complete take always
+        # beats earlier duplicate takes (even across 1-state affine gap-open), while still letting
+        # a complete Take 1 easily beat a short aborted Take 2 fragment (Decision 4A).
+        recency_scale = min(0.10, 120.0 / max(1, T))
 
         for i in range(1, S + 1):
             s_word, s_fold, s_len, s_first, s_last, s_ph, s_cnt, s_is_cjk = s_cache[i - 1]
@@ -1431,11 +1444,18 @@ class CompareEngine(CompareEngineBase):
 
                 is_exact = False
                 is_fuzzy = False
+                is_swap2 = False
                 best_k_exact = 0
                 best_k_fuzzy = 0
                 best_s_exact = 0
                 best_s_fuzzy = 0
                 base_is_fuzzy = False
+
+                # Check 2-word adjacent transposition ('it will' <-> 'will it', 'szybszy prosty' <-> 'prosty szybszy')
+                # directly inside DP so a clean final take with one swapped word-pair beats an earlier aborted take!
+                if i >= 2 and j >= 2 and s_fold and t_fold and s_fold != t_fold:
+                    if s_fold == t_cache[j - 2][1] and s_cache[i - 2][1] == t_fold:
+                        is_swap2 = True
 
                 if s_word == t_word and s_word != "":
                     is_exact = True
@@ -1533,12 +1553,12 @@ class CompareEngine(CompareEngineBase):
                                         is_fuzzy = True
                                         best_s_fuzzy = k
 
-                # INVARIANT (Compare v2): Affine-Gap penalty (higher gap-open cost, tiny gap-extend cost)
-                # prevents DP from puncturing long retakes with stray single glue words AND
-                # protects complete takes from being broken by aborted later fragments (Decision 4A).
+                # INVARIANT (Compare v2.5): Balanced Affine-Gap penalty (0.70 gap-open, 0.25 gap-extend)
+                # prevents puncturing long retakes while letting a later complete Take 2 cleanly beat
+                # an earlier duplicate Take 1 in single-state DP.
                 if j - 1 >= lo:
                     prev_left_ptr = cur_ptr[j - 1 - lo]
-                    skip_t_pen = 0.25 if prev_left_ptr == 2 else 1.8
+                    skip_t_pen = 0.25 if prev_left_ptr == 2 else 0.70
                     score_skip_t = cur_dp[j - 1 - lo] - skip_t_pen
                 else:
                     score_skip_t = _NEG_INF
@@ -1548,7 +1568,7 @@ class CompareEngine(CompareEngineBase):
                 else:
                     score_skip_s = _NEG_INF
 
-                if not is_exact and not is_fuzzy:
+                if not is_exact and not is_fuzzy and not is_swap2:
                     if score_skip_t >= score_skip_s:
                         cur_dp[j - lo] = score_skip_t
                         cur_ptr[j - lo] = 2
@@ -1559,6 +1579,10 @@ class CompareEngine(CompareEngineBase):
 
                 recency_bonus = (T - j) * recency_scale
                 qual_bonus = t_qual_rev[j - 1]
+                # Contiguity is full (+15.0) inside a continuous sentence, and lighter (+4.0) across
+                # a sentence-ending period or >=0.65s pause so DP prefers cutting a failed Take 1 cleanly
+                # at the sentence boundary instead of Franken-splicing Take 1 start + Take 2 tail.
+                contig_val = 4.0 if t_break_after_rev[j - 1] else 15.0
 
                 if is_exact:
                     walk_i = i - 1 - best_s_exact
@@ -1568,7 +1592,7 @@ class CompareEngine(CompareEngineBase):
                         wi = walk_i
                         while wi > 0 and _get_ptr(wi, walk_j) == 3:
                             wi -= 1
-                        contiguity = 15.0 if _get_ptr(wi, walk_j) >= 10 else 0.0
+                        contiguity = contig_val if _get_ptr(wi, walk_j) >= 10 else 0.0
                         score_exact = (
                             base_prev + 10.0 + contiguity + recency_bonus + qual_bonus
                             + (best_k_exact * 3.0) + (best_s_exact * 2.5)
@@ -1586,7 +1610,7 @@ class CompareEngine(CompareEngineBase):
                         wi = walk_i
                         while wi > 0 and _get_ptr(wi, walk_j) == 3:
                             wi -= 1
-                        contiguity = 15.0 if _get_ptr(wi, walk_j) >= 10 else 0.0
+                        contiguity = contig_val if _get_ptr(wi, walk_j) >= 10 else 0.0
                         score_fuzzy = (
                             base_prev + 5.5 + contiguity + recency_bonus + qual_bonus
                             + (best_k_fuzzy * 5.0) + (best_s_fuzzy * 5.0)
@@ -1596,12 +1620,29 @@ class CompareEngine(CompareEngineBase):
                 else:
                     score_fuzzy = _NEG_INF
 
+                if is_swap2:
+                    base_prev_sw = _get_dp(i - 2, j - 2)
+                    if base_prev_sw > _NEG_INF * 0.5:
+                        wi = i - 2
+                        while wi > 0 and _get_ptr(wi, j - 2) == 3:
+                            wi -= 1
+                        contig_sw = contig_val if _get_ptr(wi, j - 2) >= 10 else 0.0
+                        # Matches 2 swapped words (both green typo, keeping sentence contiguous without Franken-splicing)
+                        score_swap2 = (
+                            base_prev_sw + 14.0 + contig_sw + 12.0
+                            + (2.0 * recency_bonus) + qual_bonus + t_qual_rev[j - 2]
+                        )
+                    else:
+                        score_swap2 = _NEG_INF
+                else:
+                    score_swap2 = _NEG_INF
+
                 best_score = _NEG_INF
                 best_ptr = 2 if score_skip_t >= score_skip_s else 3
 
                 if score_exact > _NEG_INF * 0.5:
                     best_score = score_exact
-                    # Encode ptr in uint8: 10..29 exact multi-t (k<=19), 30..49 fuzzy multi-t, 50..69 exact multi-s, 70..89 fuzzy multi-s
+                    # Encode ptr in uint8: 10..29 exact multi-t (k<=19), 30..49 fuzzy multi-t, 50..69 exact multi-s, 70..89 fuzzy multi-s, 90 swap2
                     if best_s_exact > 0:
                         best_ptr = 50 + min(19, best_s_exact)
                     else:
@@ -1613,6 +1654,10 @@ class CompareEngine(CompareEngineBase):
                         best_ptr = 70 + min(19, best_s_fuzzy)
                     else:
                         best_ptr = 30 + min(19, best_k_fuzzy)
+
+                if score_swap2 > best_score:
+                    best_score = score_swap2
+                    best_ptr = 90
 
                 if score_skip_t >= best_score:
                     best_score = score_skip_t
@@ -1673,6 +1718,15 @@ class CompareEngine(CompareEngineBase):
                     match_pairs.append((actual_t, actual_s, 1))
                 i -= (k + 1)
                 j -= 1
+            elif p == 90:
+                actual_s0 = S - i
+                actual_s1 = S - (i - 1)
+                actual_t0 = T - j
+                actual_t1 = T - (j - 1)
+                match_pairs.append((actual_t0, actual_s1, 1))
+                match_pairs.append((actual_t1, actual_s0, 1))
+                i -= 2
+                j -= 2
             elif p == 2:
                 j -= 1
             elif p == 3:
@@ -2246,8 +2300,10 @@ class CompareEngine(CompareEngineBase):
                     good_before.reverse()
 
                     good_after = []
-                    skip_budget = 3
-                    for j in range(k, min(k + 40, self.t_len)):
+                    # Allow scanning past earlier sibling failed takes (e.g. Take 1 -> Take 2 -> Final Take 3)
+                    # while remaining strictly O(1) bounded to at most 60 tokens ahead.
+                    skip_budget = 25
+                    for j in range(k, min(k + 60, self.t_len)):
                         if j in matched_t_indices:
                             good_after.append(j)
                             if len(good_after) >= 25:
@@ -2438,11 +2494,11 @@ class CompareEngine(CompareEngineBase):
                 bwd_prefix = prefix_match_count(gap_words, good_before_words)
                 if bwd_prefix >= 3:
                     return True
-                if len(content_gap) >= 4:
+                if len(content_gap) >= 2:
                     bwd_ratio, bwd_matched = content_overlap_ratio(
                         gap_words, good_before_words, min_ratio_needed=BWD_OVERLAP_THRESHOLD
                     )
-                    if bwd_ratio >= BWD_OVERLAP_THRESHOLD and bwd_matched >= 4:
+                    if bwd_ratio >= BWD_OVERLAP_THRESHOLD and bwd_matched >= 2:
                         return True
 
             return False

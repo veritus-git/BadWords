@@ -1062,6 +1062,19 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                         self.text_canvas.sbs_rows = _alg.build_side_by_side_alignment(editor_script_txt, words_data)
                     elif sbs_rows is not None:
                         self.text_canvas.sbs_rows = sbs_rows
+                    for _w_name in (
+                        'text_script', 'btn_import_script', 'btn_clear_script',
+                        'btn_analyze_compare', 'btn_analyze_standalone', 'btn_side_by_side_compare',
+                    ):
+                        _w_obj = getattr(self, _w_name, None)
+                        if _w_obj is not None:
+                            _w_obj.hide()
+                    if hasattr(self, 'sbs_active_card'):
+                        self.sbs_active_card.show()
+                    if hasattr(self, '_sbs_panel_spacer'):
+                        self._sbs_panel_spacer.show()
+                    if hasattr(self, 'btn_exit_sbs_text'):
+                        self.btn_exit_sbs_text.show()
                 self.text_canvas.invalidate_font_cache()
                 self.text_canvas._calculate_layout()
                 self.text_canvas.update()
@@ -2065,6 +2078,10 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         self.btn_analyze_standalone.hide()
         self.btn_side_by_side_compare.hide()
 
+        if hasattr(self, 'sbs_active_card'):
+            self.sbs_active_card.show()
+        if hasattr(self, '_sbs_panel_spacer'):
+            self._sbs_panel_spacer.show()
         self.btn_exit_sbs_text.show()
 
         for widget in self.findChildren(SidebarButton):
@@ -2147,6 +2164,10 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             self.text_canvas._calculate_layout()
             self.text_canvas.update()
         
+        if hasattr(self, 'sbs_active_card'):
+            self.sbs_active_card.hide()
+        if hasattr(self, '_sbs_panel_spacer'):
+            self._sbs_panel_spacer.hide()
         if hasattr(self, 'btn_exit_sbs_text'):
             self.btn_exit_sbs_text.hide()
 
@@ -3885,6 +3906,9 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             self._fs_settings = settings
 
             from PySide6.QtCore import QThread as _QThread
+            reset_fn = getattr(self.engine, 'reset_analysis_cancel', None)
+            if callable(reset_fn):
+                reset_fn()
             self._analysis_worker = AnalysisWorker(self.engine, 'run_fast_silence_pipeline', settings)
             self._analysis_worker.progress.connect(self._on_analysis_progress)
             self._analysis_worker.status.connect(self._on_analysis_status)
@@ -5470,6 +5494,9 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             }
 
             # Start AnalysisWorker immediately so progress updates begin without waiting for media probes
+            reset_fn = getattr(self.engine, 'reset_analysis_cancel', None)
+            if callable(reset_fn):
+                reset_fn()
             self._analysis_worker = AnalysisWorker(self.engine, 'run_analysis_pipeline', settings)
             self._analysis_worker.progress.connect(self._on_analysis_progress)
             self._analysis_worker.status.connect(self._on_analysis_status)

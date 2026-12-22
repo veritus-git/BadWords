@@ -799,6 +799,89 @@ class TestPoint9CompareV2SignalAndScript(unittest.TestCase):
         highlighted_words = [script[a:b] for a, b in miss_ranges]
         self.assertEqual(highlighted_words, ["Zaczynamy", "od", "ustawień"])
 
+    def test_15_latest_take_preference_cancel_reanalyze_and_hint_ai_cleanup(self):
+        # 1. Duplicate full takes where Take 2 has slightly lower Whisper prob MUST still keep Take 2 (not Take 1!)
+        dup_script = "Yes, cat. They live even inside Linux. So, how do we copy this?"
+        dup_toks = [
+            ("Yes,", 0.99), ("cat.", 0.99), ("They...", 0.94),
+            ("They", 0.75), ("live", 0.98), ("even", 0.96), ("inside", 0.99), ("Linux.", 0.95),
+            ("They", 0.60), ("live", 1.00), ("even", 0.99), ("inside", 1.00), ("Linux.", 0.98),
+            ("So,", 0.96), ("how", 0.99), ("do", 0.98),
+            ("So,", 0.95), ("how", 0.99), ("do", 0.99), ("we", 0.99), ("copy", 0.98), ("this?", 0.99),
+        ]
+        dup_words = [
+            {"id": i, "text": txt, "start": i * 0.4, "end": i * 0.4 + 0.3, "prob": pr}
+            for i, (txt, pr) in enumerate(dup_toks)
+        ]
+        out_dup = algorithms.compare_script_to_transcript(dup_script, dup_words, algo_settings={"run_phase_g": True}, lang="en")
+        # Take 1 (indices 3..7) -> BLUE repeat; Take 2 (indices 8..12) -> WHITE kept!
+        for k in range(3, 8):
+            self.assertEqual(out_dup[k].get("status"), "repeat", f"Take 1 word {out_dup[k]} should be repeat")
+        for k in range(8, 13):
+            self.assertIn(out_dup[k].get("status"), (None, "normal"), f"Final Take 2 word {out_dup[k]} should be kept")
+
+        # 2. Aborted Take 1 vs Final Take 2 containing a 2-word swap ('it will' -> 'will it') MUST keep Take 2 cleanly
+        sw_script = "As I took it apart, I was honestly curious how well it will perform after a simple repaste."
+        sw_toks = (
+            "As I took it apart, I was honestly curious how well it will perform. "
+            "I was honestly curious how well will it perform after a simple repaste."
+        ).split()
+        sw_words = [
+            {"id": i, "text": tok, "start": i * 0.35 + (1.5 if i >= 14 else 0.0), "end": i * 0.35 + (1.5 if i >= 14 else 0.0) + 0.28, "prob": 0.95}
+            for i, tok in enumerate(sw_toks)
+        ]
+        out_sw = algorithms.compare_script_to_transcript(sw_script, sw_words, algo_settings={"run_phase_g": True}, lang="en")
+        # Take 1 (indices 5..13) MUST be BLUE repeat, Take 2 (indices 14..) MUST have zero red/blue cuts!
+        for k in range(5, 14):
+            self.assertEqual(out_sw[k].get("status"), "repeat", f"Aborted Take 1 word {out_sw[k]} should be repeat")
+        for k in range(14, len(out_sw)):
+            self.assertNotIn(out_sw[k].get("status"), ("bad", "repeat"), f"Final Take 2 word {out_sw[k]} wrongly cut")
+
+        # 3. Cancel -> Re-analyze regression: AnalysisWorker MUST clear stale engine cancel flag and run!
+        from handlers.analysis_worker import AnalysisWorker
+
+        class _FakeEngine:
+            def __init__(self):
+                self._cancelled = True  # Stale flag left over from a prior Cancel!
+                self.ran = False
+                self.last_pipeline_error = None
+                self.last_transcription_error = ""
+
+            def _is_analysis_cancelled(self):
+                return self._cancelled
+
+            def reset_analysis_cancel(self):
+                self._cancelled = False
+
+            def request_cancel_analysis(self):
+                self._cancelled = True
+
+            def run_analysis_pipeline(self, settings, callback_status=None, callback_progress=None, callback_chunk=None):
+                self.ran = True
+                return ([{"id": 0, "text": "ok", "start": 0.0, "end": 0.5}], [])
+
+        fake_eng = _FakeEngine()
+        worker = AnalysisWorker(fake_eng, "run_analysis_pipeline", {})
+        got_ok = []
+        worker.finished_ok.connect(lambda w, s: got_ok.append((w, s)))
+        worker.run()  # Synchronous run in unit test
+        self.assertTrue(fake_eng.ran, "AnalysisWorker exited silently without resetting stale engine cancel flag!")
+        self.assertFalse(fake_eng._is_analysis_cancelled())
+        self.assertEqual(len(got_ok), 1)
+
+        # 4. Zero AI mentions in all 20 processing hint keys across all 11 locales + sbs_active_* keys present
+        import re as _re
+        i18n_dir = os.path.join(SRC_DIR, "i18n")
+        for fname in sorted(f for f in os.listdir(i18n_dir) if f.endswith(".json")):
+            with open(os.path.join(i18n_dir, fname), "r", encoding="utf-8") as f:
+                d = json.load(f)
+            self.assertTrue(d.get("sbs_active_title", "").strip(), f"Missing sbs_active_title in {fname}")
+            self.assertTrue(d.get("sbs_active_desc", "").strip(), f"Missing sbs_active_desc in {fname}")
+            for k in [f"first_run_hint_{i}" for i in range(1, 11)] + [f"analysis_hint_{i}" for i in range(1, 11)]:
+                val = d[k]
+                self.assertFalse(_re.search(r"\b(ai|ia|ki|ии|ші)\b", val, _re.IGNORECASE), f"AI mention in {fname}:{k}: {val}")
+                self.assertNotIn("AI", val, f"AI substring in {fname}:{k}: {val}")
+
 
 if __name__ == "__main__":
     unittest.main()

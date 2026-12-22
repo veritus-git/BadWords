@@ -51,7 +51,25 @@ def build_processing_view(win) -> QWidget:
     bar_row.addStretch(1)
     layout.addLayout(bar_row)
 
-    layout.addSpacing(config.S(14))
+    layout.addSpacing(config.S(16))
+    win.lbl_first_run_hint = QLabel("", page)
+    win.lbl_first_run_hint.setAlignment(Qt.AlignCenter)
+    win.lbl_first_run_hint.setWordWrap(True)
+    win.lbl_first_run_hint.setMinimumHeight(config.S(24))
+    win.lbl_first_run_hint.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
+    win.lbl_first_run_hint.setStyleSheet(
+        f"color: #666666; font-size: {config.FS_PX(10)}px; font-style: italic;"
+        f" font-family: '{config.UI_FONT_NAME}'; background: transparent; padding: 0 {config.S(20)}px;"
+    )
+    
+    win._hint_opacity = QGraphicsOpacityEffect(win.lbl_first_run_hint)
+    win._hint_opacity.setOpacity(0.0)
+    win.lbl_first_run_hint.setGraphicsEffect(win._hint_opacity)
+    win.lbl_first_run_hint.hide()
+    layout.addWidget(win.lbl_first_run_hint)
+
+    # INVARIANT: Cancel button sits BELOW the rotating processing insights (PO UX standard).
+    layout.addSpacing(config.S(18))
     win.btn_cancel_analysis = QPushButton(win.txt("btn_cancel", "Cancel"), page)
     win.btn_cancel_analysis.setObjectName("btn_cancel_analysis")
     win.btn_cancel_analysis.setCursor(Qt.PointingHandCursor)
@@ -62,7 +80,7 @@ def build_processing_view(win) -> QWidget:
             color: #7e7e7e;
             border: 1px solid #2b2b2b;
             border-radius: {config.S(5)}px;
-            padding: {config.S(3)}px {config.S(13)}px;
+            padding: {config.S(4)}px {config.S(16)}px;
             font-size: {config.FS_PX(9.5)}px;
             font-weight: 500;
             font-family: '{config.UI_FONT_NAME}';
@@ -86,22 +104,6 @@ def build_processing_view(win) -> QWidget:
     cancel_row.addWidget(win.btn_cancel_analysis)
     cancel_row.addStretch(1)
     layout.addLayout(cancel_row)
-
-    layout.addSpacing(config.S(16))
-    win.lbl_first_run_hint = QLabel("", page)
-    win.lbl_first_run_hint.setAlignment(Qt.AlignCenter)
-    win.lbl_first_run_hint.setWordWrap(True)
-    win.lbl_first_run_hint.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
-    win.lbl_first_run_hint.setStyleSheet(
-        f"color: #666666; font-size: {config.FS_PX(10)}px; font-style: italic;"
-        f" font-family: '{config.UI_FONT_NAME}'; background: transparent; padding: 0 {config.S(20)}px;"
-    )
-    
-    win._hint_opacity = QGraphicsOpacityEffect(win.lbl_first_run_hint)
-    win._hint_opacity.setOpacity(0.0)
-    win.lbl_first_run_hint.setGraphicsEffect(win._hint_opacity)
-    win.lbl_first_run_hint.hide()
-    layout.addWidget(win.lbl_first_run_hint)
     layout.addStretch(1)
 
     return page

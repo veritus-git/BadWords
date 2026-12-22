@@ -177,12 +177,80 @@ def build_script_panel(win) -> QFrame:
     """)
     l_script_analysis.addWidget(win.btn_side_by_side_compare)
     
-    win.btn_exit_sbs_text = QPushButton(win.txt("btn_return_normal"))
+    # Clean Side-by-Side active state card (shown instead of script controls while SBS is open)
+    from PySide6.QtWidgets import QSizePolicy
+    from gui.widgets.labels import QLabel
+    win.sbs_active_card = QFrame()
+    win.sbs_active_card.setObjectName("SbsActiveCard")
+    win.sbs_active_card.setAttribute(Qt.WA_StyledBackground, True)
+    win.sbs_active_card.setStyleSheet(f"""
+        QFrame#SbsActiveCard {{
+            background-color: #262b28;
+            border: 1px solid #354a3e;
+            border-radius: {config.S(6)}px;
+        }}
+        QFrame#SbsActiveCard QLabel {{
+            background: transparent;
+            border: none;
+        }}
+    """)
+    sbs_card_lay = QVBoxLayout(win.sbs_active_card)
+    sbs_card_lay.setContentsMargins(config.S(12), config.S(12), config.S(12), config.S(12))
+    sbs_card_lay.setSpacing(config.S(8))
+
+    lbl_sbs_title = QLabel(win.txt("sbs_active_title", "Side-by-Side View Active"))
+    lbl_sbs_title.setWordWrap(True)
+    lbl_sbs_title.setStyleSheet(
+        f"color: #6fe39c; font-weight: bold; font-family: '{config.UI_FONT_NAME}'; font-size: {config.FS_PX(10)}px;"
+    )
+    sbs_card_lay.addWidget(lbl_sbs_title)
+
+    lbl_sbs_desc = QLabel(
+        win.txt(
+            "sbs_active_desc",
+            "Script on the left, your recording on the right. Click any timestamp to jump, or right-click a word to edit.",
+        )
+    )
+    lbl_sbs_desc.setWordWrap(True)
+    lbl_sbs_desc.setStyleSheet(
+        f"color: #a8b0ab; font-family: '{config.UI_FONT_NAME}'; font-size: {config.FS_PX(9)}px; line-height: 1.35;"
+    )
+    sbs_card_lay.addWidget(lbl_sbs_desc)
+    sbs_card_lay.addSpacing(config.S(4))
+
+    win.btn_exit_sbs_text = QPushButton(win.txt("btn_return_normal", "Return to Normal View"))
+    win.btn_exit_sbs_text.setObjectName("BtnExitSbs")
     win.btn_exit_sbs_text.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_exit_sbs_text.setStyleSheet(f"QPushButton {{ background: transparent; color: #888888; border: none; padding: {config.S(8)}px; font-size: {config.FS_PX(10)}px; }} QPushButton:hover {{ color: #ffffff; }}")
+    win.btn_exit_sbs_text.setFixedHeight(config.S(34))
+    win.btn_exit_sbs_text.setStyleSheet(f"""
+        QPushButton#BtnExitSbs {{
+            background-color: #2d4236;
+            color: #ffffff;
+            border: 1px solid #3f6650;
+            border-radius: {config.S(4)}px;
+            padding: {config.S(6)}px {config.S(10)}px;
+            font-weight: bold;
+            font-family: '{config.UI_FONT_NAME}';
+            font-size: {config.FS_PX(9.5)}px;
+        }}
+        QPushButton#BtnExitSbs:hover {{
+            background-color: #365242;
+            border-color: #528468;
+        }}
+        QPushButton#BtnExitSbs:pressed {{
+            background-color: #24362c;
+        }}
+    """)
     win.btn_exit_sbs_text.clicked.connect(win._exit_side_by_side)
-    win.btn_exit_sbs_text.hide()
-    l_script_analysis.addWidget(win.btn_exit_sbs_text)
+    sbs_card_lay.addWidget(win.btn_exit_sbs_text)
+    win.sbs_active_card.hide()
+    l_script_analysis.addWidget(win.sbs_active_card)
+
+    # Expanding bottom filler shown ONLY in Side-by-Side mode so sbs_active_card stays pinned cleanly at top
+    win._sbs_panel_spacer = QWidget()
+    win._sbs_panel_spacer.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Expanding)
+    win._sbs_panel_spacer.hide()
+    l_script_analysis.addWidget(win._sbs_panel_spacer)
     
     win._analyze_color_anim = QVariantAnimation(win)
     win._analyze_color_anim.setDuration(250)

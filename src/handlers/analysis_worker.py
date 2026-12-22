@@ -133,13 +133,19 @@ class AnalysisWorker(QThread):
         return False
 
     def run(self):
-        if self._is_cancelled_anywhere():
+        # INVARIANT (Cancel -> Re-Analyze): Check ONLY this new worker's own cancel flag
+        # BEFORE calling reset_analysis_cancel(). Checking self.engine._is_analysis_cancelled()
+        # before resetting caused every subsequent Analyze click after a Cancel to exit
+        # silently on line 1 without launching any subprocess!
+        if self._is_cancelled or self.isInterruptionRequested():
             return
         captured_tb = ""
         try:
             reset_fn = getattr(self.engine, "reset_analysis_cancel", None)
             if callable(reset_fn):
                 reset_fn()
+            if self._is_cancelled or self.isInterruptionRequested():
+                return
             if hasattr(self.engine, "last_pipeline_error"):
                 self.engine.last_pipeline_error = None
             func = getattr(self.engine, self.pipeline_func_name)
