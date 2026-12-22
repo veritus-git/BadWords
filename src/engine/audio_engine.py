@@ -1841,12 +1841,12 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     compare_result = self.run_compare_in_subprocess(
                         expected_script, words_data, algo_settings=algo_settings_copy
                     )
-                    words_data = compare_result
+                    words_data = self._enforce_hallucination_status(compare_result)
                     
                     # Generate SBS cache immediately
                     try:
                         sbs_rows = algorithms.build_side_by_side_alignment(expected_script, words_data)
-                        curr_hash = " ".join(algorithms.super_clean(w) for w in expected_script.split() if algorithms.super_clean(w))
+                        curr_hash = algorithms.compute_script_hash(expected_script)
                         self.sbs_cache = {
                             "hash": curr_hash,
                             "rows": sbs_rows
@@ -1893,42 +1893,6 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             self.last_pipeline_error = (e, traceback.format_exc())
             log_error(f"Pipeline Critical Error: {traceback.format_exc()}")
             return None, None
-    def _extract_hotwords(self, text):
-        """
-        Silnik Regex (V14) do wyciagania hotwords.
-        Skupia sie na twardych anomaliach strukturalnych.
-        """
-        import re
-        hard_hotwords = set()
-        
-        # 1. Alfanumeryczne (np. 1080Ti, Mk8, P0300, enp3s0, i9-13900K, mRNA-1273)
-        hard_hotwords.update(re.findall(r'\b(?:[A-Za-z]+[0-9]+[A-Za-z0-9-]*|[0-9]+[A-Za-z]+[A-Za-z0-9-]*)\b', text))
-        
-        # 2. System paths and URLs (e.g. /etc/netplan, /usr/share/doc)
-        hard_hotwords.update(re.findall(r'(?<!\w)(?:/[a-zA-Z0-9_.-]+)+', text))
-        
-        # 3. Pliki, domeny, adresy (np. config.yaml, Node.js, example.com)
-        hard_hotwords.update(re.findall(r'\b[\w-]+\.(?:yaml|yml|txt|conf|exe|sh|json|xml|csv|log|py|js|cjs|cpp|h|com|org|net|io|pl)\b', text))
-        
-        # 4. CamelCase (np. AliExpress, TailwindCSS, MacBook)
-        hard_hotwords.update(re.findall(r'\b[A-Za-z]*[a-z][A-Z][A-Za-z]*\b', text))
-        
-        # 5. Special character clusters (e.g. 50-cloud-init, ctrl+k, C++, C#)
-        hard_hotwords.update(re.findall(r'(?<![\w/])[a-zA-Z0-9_]+[-+*/#]+[a-zA-Z0-9_]*(?![\w/])', text))
-        
-        # 6. IPv4, IPv6 oraz adresy MAC
-        hard_hotwords.update(re.findall(r'\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b', text)) # IPv4
-        hard_hotwords.update(re.findall(r'\b(?:[A-Fa-f0-9]{1,4}:){7}[A-Fa-f0-9]{1,4}\b', text)) # IPv6
-        hard_hotwords.update(re.findall(r'\b(?:[0-9A-Fa-f]{2}[:-]){5}(?:[0-9A-Fa-f]{2})\b', text)) # MAC
-
-        final_list = []
-        for w in hard_hotwords:
-            w_clean = w.strip('.,!?"\'()[]{}:;')
-            if not w_clean.isnumeric() and len(w_clean) > 1:
-                final_list.append(w_clean)
-                
-        return sorted(list(set(final_list)), key=str.casefold)
-
 
     def _run_chunk_passes(
         self,
@@ -3225,18 +3189,42 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             
         return processed_words, count
 
-    def run_compare_in_subprocess(self, script_text, words_data, algo_settings=None):
+    def cancel_compare_subprocess(self):
+        """Terminates any active script-comparison subprocess cleanly (e.g. on app close)."""
+        proc = getattr(self, "_active_compare_proc", None)
+        if proc is not None:
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=2.0)
+                    except Exception:
+                        proc.kill()
+            except Exception:
+                pass
+            self._active_compare_proc = None
+
+    def run_compare_in_subprocess(self, script_text, words_data, algo_settings=None, mode="linear"):
+        """
+        Runs script comparison via the permanent `engine/script_compare_runner.py` module
+        with a UTF-8 JSON config file (never generating executable temp .py scripts).
+        """
         import time
         import subprocess
-        
-        unique_name = f"compare_{int(time.time() * 1000)}"
+        from engine.script_compare import AnalysisResult
+
+        self.last_compare_error = ""
+        unique_name = f"compare_{os.getpid()}_{int(time.time() * 1000)}"
         output_dir = self.os_doc.get_temp_folder()
         os.makedirs(output_dir, exist_ok=True)
-        
-        input_json_path = os.path.join(output_dir, f"{unique_name}_in.json")
+
+        cfg_json_path = os.path.join(output_dir, f"{unique_name}_cfg.json")
         output_json_path = os.path.join(output_dir, f"{unique_name}_out.json")
-        runner_script_path = os.path.join(output_dir, f"{unique_name}_runner.py")
-        
+        # INVARIANT (Point 9): Always execute permanent src/engine/script_compare_runner.py (never write temp .py scripts).
+        runner_module_path = os.path.abspath(
+            os.path.join(os.path.dirname(__file__), "script_compare_runner.py")
+        )
+
         clean_words = []
         for w in words_data:
             clean_w = {}
@@ -3244,108 +3232,107 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 if isinstance(v, (str, int, float, bool, type(None), list, dict)):
                     clean_w[k] = v
             clean_words.append(clean_w)
-            
-        with open(input_json_path, "w", encoding="utf-8") as f:
-            json.dump({
-                "script_text": script_text,
-                "words_data": clean_words,
-                "algo_settings": algo_settings or {}
-            }, f)
-            
-        script_content = f"""
-import sys
-import json
-import os
 
-src_dir = {repr(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))}
-if src_dir not in sys.path:
-    sys.path.insert(0, src_dir)
+        with open(cfg_json_path, "w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "script_text": script_text,
+                    "words_data": clean_words,
+                    "algo_settings": algo_settings or {},
+                    "mode": mode,
+                    "output_json_path": output_json_path,
+                },
+                f,
+                ensure_ascii=False,
+            )
 
-try:
-    import algorithms
-    with open({repr(input_json_path)}, 'r', encoding='utf-8') as f:
-        data = json.load(f)
-        
-    result_words = algorithms.compare_script_to_transcript(
-        data.get('script_text', ''), 
-        data.get('words_data', []), 
-        algo_settings=data.get('algo_settings')
-    )
-    
-    with open({repr(output_json_path)}, 'w', encoding='utf-8') as f:
-        json.dump(result_words, f)
-except Exception as e:
-    import traceback
-    traceback.print_exc()
-    sys.exit(1)
-"""
-        with open(runner_script_path, "w", encoding="utf-8") as f:
-            f.write(script_content)
-            
         python_exec = self._get_python_executable()
         env = os.environ.copy()
         env["PYTHONUTF8"] = "1"
-        cmd = [python_exec, runner_script_path]
-        
-        log_info(f"Running CompareEngine in subprocess... Script: {runner_script_path}")
+        cmd = [python_exec, runner_module_path, "--config", cfg_json_path]
+
+        log_info(f"Running CompareEngine via permanent runner: {runner_module_path}")
+        proc = None
         try:
-            process = subprocess.Popen(
+            proc = subprocess.Popen(
                 cmd,
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
-                encoding='utf-8',
-                errors='replace',
-                universal_newlines=True,
+                encoding="utf-8",
+                errors="replace",
                 env=env,
-                **self.os_doc.get_subprocess_kwargs()
+                **self.os_doc.get_subprocess_kwargs(),
             )
-            
-            stdout, _ = process.communicate()
-            
-            if process.returncode != 0:
-                log_error(f"Compare subprocess failed:\\n{stdout}")
+            self._active_compare_proc = proc
+            stdout, _ = proc.communicate()
+
+            if proc.returncode != 0:
+                err_detail = ""
+                for ln in (stdout or "").splitlines():
+                    if ln.startswith("COMPARE_ERROR:"):
+                        err_detail = ln.split("COMPARE_ERROR:", 1)[1].strip()
+                self.last_compare_error = err_detail or f"exit_code={proc.returncode}"
+                log_error(f"Compare subprocess failed:\n{stdout}")
                 return words_data
-                
+
             if not os.path.exists(output_json_path):
+                self.last_compare_error = "missing_output"
                 log_error("Compare subprocess finished but output json not found.")
                 return words_data
-                
-            with open(output_json_path, 'r', encoding='utf-8') as f:
-                result_words = json.load(f)
-                
-            return result_words
+
+            with open(output_json_path, "r", encoding="utf-8") as f:
+                payload = json.load(f)
+
+            if isinstance(payload, dict):
+                out_words = payload.get("words_data", words_data)
+                missing_idx = payload.get("missing_indices", [])
+                align_mode = payload.get("alignment_mode", mode)
+                return AnalysisResult(out_words, missing_indices=missing_idx, alignment_mode=align_mode)
+            return AnalysisResult(payload)
         except Exception as e:
+            self.last_compare_error = str(e)
             log_error(f"Error launching compare subprocess: {e}")
             return words_data
         finally:
-            try: os.remove(input_json_path)
-            except: pass
-            try: os.remove(output_json_path)
-            except: pass
-            try: os.remove(runner_script_path)
-            except: pass
+            if getattr(self, "_active_compare_proc", None) is proc:
+                self._active_compare_proc = None
+            try:
+                os.remove(cfg_json_path)
+            except Exception:
+                pass
+            try:
+                os.remove(output_json_path)
+            except Exception:
+                pass
 
     def run_comparison_analysis(self, script_text, words_data):
         prefs = self.os_doc.get_all_prefs()
-        algo_settings = {k: prefs[k] for k in ('algo_fuzzy_threshold', 'algo_retake_lookahead', 'algo_distance_penalty', 'algo_anchor_depth') if k in prefs}
-        
-        # v9.6 FORCE HYBRID FUSION ENGINE (V6)
-        # which causes aggressive false positive "blue" retakes. We force V6 to ensure accurate results.
-        
-        # Multiprocessing in PyInstaller without freeze_support() causes a fatal crash.
-        # However, blocking the GUI thread (GIL) during DP loop causes freezing.
-        # We now offload it completely to a separate process via subprocess to guarantee fluid UI.
-        result_words = self.run_compare_in_subprocess(script_text, words_data, algo_settings=algo_settings)
-            
+        algo_settings = {
+            k: prefs[k]
+            for k in (
+                "algo_fuzzy_threshold",
+                "algo_retake_lookahead",
+                "algo_distance_penalty",
+                "algo_anchor_depth",
+            )
+            if k in prefs
+        }
+        # INVARIANT (Point 9, Decision 2A): Both post-transcription auto-compare and manual
+        # Analyze (Compare) enable Phase G technical token merging (protecting locks/edits/manual colors).
+        algo_settings["run_phase_g"] = True
+
+        result_words = self.run_compare_in_subprocess(
+            script_text, words_data, algo_settings=algo_settings
+        )
+
         final_words = algorithms.absorb_inaudible_into_repeats(result_words)
-        # FIX: Force hallucination status after script comparison analysis
         final_words = self._enforce_hallucination_status(final_words)
-        
-        # Re-index IDs to prevent UI selection desync after word deletion
+
         for i, w in enumerate(final_words):
-            w['id'] = i
-            
+            w["id"] = i
+
         return final_words
 
     # ==========================================

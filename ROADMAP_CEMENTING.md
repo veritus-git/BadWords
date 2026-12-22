@@ -23,7 +23,7 @@
 - [x] **Punkt 6** - Wykrywanie sprzętu AI (CUDA / Vulkan / Apple Silicon MLX / CPU) i bezpieczny powrót na procesor *(✅ ZAKOŃCZONO 2026-12-17 -> `docs/CEMENTED.md` Sekcja 14)*
 - [x] **Punkt 7** - Pobieranie modeli AI, silnik ASR v2 (`whisper.cpp`/CUDA/MLX + ONNX) i strumieniowanie słów na żywo *(✅ ZAKOŃCZONO 2026-12-17 -> `docs/CEMENTED.md` Sekcja 15)*
 - [x] **Punkt 8** - Wykrywanie powtórek, słów-wypełniaczy, fragmentów niezrozumiałych i ochrona ręcznych oznaczeń/kłódek *(✅ ZAKOŃCZONO 2026-12-18 -> `docs/CEMENTED.md` Sekcja 16)*
-- [ ] **Punkt 9** - `[WYMAGA ADAPTACJI]` Wczytywanie scenariuszy (DOCX/PDF/TXT), porównanie ze scenariuszem i widok obok siebie (Side-by-Side) z ochroną edycji słów
+- [x] **Punkt 9** - Wczytywanie scenariuszy (DOCX/PDF/TXT), porównanie ze scenariuszem i widok obok siebie (Side-by-Side) z ochroną edycji słów *(✅ ZAKOŃCZONO 2026-12-22 -> `docs/CEMENTED.md` Sekcja 17)*
 - [ ] **Punkt 10A** - `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (cz. 1): statystyki cięć, legenda kolorów, podgląd przekreśleń, eksport tekstu i spójność z nową osią NLE
 - [ ] **Punkt 10B** - `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (cz. 2): paski boczne, skróty klawiszowe (w tym oś NLE i edycja słów inline), obsługa zdarzeń i przyciski markerów
 - [ ] **Punkt 10C** - `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (cz. 3): zadania w tle (`whisper-server`, ONNX, proxy, fala), aktualizacje, komunikaty statusu i zamykanie
@@ -46,7 +46,7 @@
 ## Przegląd etapów
 
 1. **Etap 1 (v4.1): Fundamenty, start aplikacji i spójność systemowa** - punkty 1-4 *(ukończono: 4/4 ✅)*
-2. **Etap 2 (v4.2): Dźwięk, transkrypcja AI i analiza tekstu** - punkty 5-9 *(ukończono: 4/5)*
+2. **Etap 2 (v4.2): Dźwięk, transkrypcja AI i analiza tekstu** - punkty 5-9 *(ukończono: 5/5 ✅)*
 3. **Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień** - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 0/9)*
 4. **Etap 4 (v4.4): DaVinci Resolve, montaż osi czasu, eksport i zapis projektów** - punkty 16-19 *(ukończono: 0/4)*
 5. **Etap 5 (v4.5): Instalator, aktualizacje, zgłaszanie błędów i sprzątanie** - punkty 20-22 *(ukończono: 0/3)*
@@ -384,14 +384,18 @@ Po mojej akceptacji i wdrożeniu: rozbuduj testy w tests/ (run_tests.py) z prawd
 
 ---
 
-### 9. `[WYMAGA ADAPTACJI]` Wczytywanie scenariuszy (DOCX/PDF/TXT), porównanie ze scenariuszem i widok obok siebie (Side-by-Side)
+### 9. ✅ [ZAKOŃCZONO 2026-12-22] Wczytywanie scenariuszy (DOCX/PDF/TXT), porównanie ze scenariuszem i widok obok siebie (Side-by-Side)
 
-- **Status po 4.2.0:** `[WYMAGA ADAPTACJI]` - Po wejściu edycji słów i kłódek `CompareEngine` (`_sanitize_numbers`, Phase G) musi bezwzględnie chronić słowa edytowane/zablokowane przez użytkownika, zachowywać brązowe `[inaudible]`, nie tracić metadanych `words_data[0]` i nie wycinać `_is_hallucination`. Regresja czyszczenia kolorów w Compare została naprawiona w Sesji `S3`.
-- **Co obejmuje:** Wczytywanie scenariuszy z dysku lub wklejanie tekstu w panelu bocznym, wyciąganie specjalistycznych słów-kluczy ze scenariusza jako podpowiedzi dla ASR v2, silnik porównujący nagrane słowa ze scenariuszem oraz okno/widok porównania linijka po linijce (Side-by-Side) ze skokiem do odpowiedniego miejsca na osi.
-- **Dlaczego to ważne:** Porównywanie ze scenariuszem to jeden z największych wyróżników BadWords. W praktyce duże scenariusze lub nietypowo sformatowane pliki PDF/DOCX potrafią gubić polskie znaki, mylić dopasowanie przy długich dygresjach lub rozsynchronizować widok Side-by-Side względem głównego tekstu.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak - bardzo ważne dla przyszłości.** Silnik porównywania i budowanie widoku Side-by-Side są bardzo długie i ściśle powiązane z uruchamianiem skryptu pomocniczego z wnętrza silnika audio. Warto je wydzielić w czytelny sposób z myślą o otwartym zgłoszeniu **GitHub `#8`** (przyszła rozbudowa o nieliniowe dopasowanie scenariusza i pracę z wywiadami), ale **w tym etapie nie wdrażamy nowych funkcji z `#8`** - jedynie porządkujemy obecne porównywanie liniowe tak, by w przyszłości dało się łatwo dołożyć nowe tryby.
+> **Status:** ✅ **ZAKOŃCZONO I ZACEMENTOWANO (2026-12-22)**
+> **Co zostało naprawione dla użytkownika:**
+> - **Niezawodny czytnik plików scenariusza (`src/engine/script_reader.py`, Decyzja 4A):** pliki `.docx` zachowują podział na akapity, nie rozrywają słów podzielonych w XML Worda (np. „przepraszam”, „Wrocław”) i pomijają usunięte ślady zmian; pliki `.pdf` normalizują polskie znaki/ligatury (`ﬁlm` -> `film`), sklejają słowa przenoszone myślnikiem na końcu wiersza oraz wykrywają PDF-y zaszyfrowane hasłem i zeskanowane obrazy bez tekstu; pliki `.txt` obsługują UTF-8 (z/bez BOM), UTF-16 oraz polskie kodowanie Windows (CP1250/CP1252/CP1251). Błędne pliki pokazują zrozumiałe okno ostrzeżenia w języku użytkownika bez niszczenia tekstu w polu scenariusza, a wklejanie przez `setPlainText` chroni dopiski typu `<B-roll>` / `<pauza>`.
+> - **Wielojęzyczne podpowiedzi trudnych słów i przełącznik ekranu powitalnego (Decyzja 6A):** podpowiedzi dla ASR v2 rozpoznają teraz polskie i międzynarodowe nazwy własne z diakrytykami (`Wrocław`, `Łódź`, `Gdańsk`, `München`, `Élysée`, `Київ`), usunięto martwy duplikat z silnika audio, a wyłączenie przełącznika pracy ze scenariuszem na ekranie powitalnym gwarantuje, że ukryty tekst nie uruchamia po cichu porównania ani nie miesza podpowiedzi (z zachowaniem tekstu w panelu edytora).
+> - **Szybki, bezpieczny pamięciowo silnik porównania i stały moduł tła (`src/engine/script_compare.py`, `src/engine/script_compare_runner.py`, Decyzje 1A, 2A):** zastąpiono pełną podwójną macierz `O(S*T)` korytarzem sterowanym kotwicami (`O(S*band)` RAM) i usunięto kwadratowe zacinanie na długich dygresjach (500+ słów improwizacji oraz nagrywanie jednego rozdziału z dużego DOCX działają w ~1 s bez zalewania końcówki na czerwono). Zastąpiono tymczasowy skrypt generowany w locie stałym modułem uruchamianym bezpiecznie w tle (z czystym przerywaniem przy zamykaniu aplikacji), ujednolicono scalanie słów technicznych w obu ścieżkach porównania oraz zabezpieczono ręczne kolory użytkownika (przy zachowaniu ponownej oceny słów po Gumce), kłódki, edycje inline, `[inaudible]`, halucynacje i metadane `words_data[0]`. Wydzielono czysty kontrakt dopasowania gotowy pod przyszły tryb nieliniowy ze zgłoszenia GitHub `#8` (bez zamykania `#8`).
+> - **Dopracowany widok Obok siebie (Side-by-Side, Decyzja 3A):** utrwalono indeks dopasowania w zapisach `.bws`, przywrócono zwinięte fragmenty `(...)` z bezstratnym przełącznikiem ich widoczności, naprawiono zawijanie lewej kolumny przy długich znacznikach czasu (zero nachodzenia na środek), dodano klikalne znaczniki czasu `[01:23]` przeskakujące głowicę, odblokowano menu PPM z żywym odświeżaniem wierszy po edycji/usunięciu/Cofnij/Ponów, naprawiono styl przycisku po wpisaniu tekstu oraz zdjęto etykietę `(BETA)` we wszystkich 11 językach (789 kluczy).
+> **Gdzie opisano szczegóły i testy:** `docs/CEMENTED.md` (Sekcja 17), `docs/DEV_STATE.md`, testy regresyjne na realnych plikach DOCX/PDF/TXT i widoku Qt w `tests/test_point9_script_compare_and_sbs.py`.
 
-**Prompt do wklejenia:**
+<details>
+<summary>Archiwalny prompt zrealizowanego punktu 9 (punkt zamknięty - nie uruchamiaj ponownie)</summary>
 ```text
 Przeanalizuj punkt 9 planu cementowania (przekalibrowany po ASR v2 i stabilizacji S3): Obsługa plików scenariusza (DOCX/PDF/TXT), podpowiedzi trudnych słów dla ASR v2, algorytm porównania ze scenariuszem (z ochroną kłódek, edycji słów i `[inaudible]`) oraz widok porównania obok siebie (Side-by-Side).
 
@@ -412,6 +416,8 @@ ZASADY PRACY:
 
 Po mojej akceptacji i wdrożeniu: napisz testy regresyjne (tests/ + run_tests.py) na realnych plikach DOCX/PDF/TXT z polskimi znakami, jeśli zmienisz widok Side-by-Side/panel scenariusza - wygeneruj i obejrzyj zrzuty ekranu, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 9 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 ```
+
+</details>
 
 ---
 

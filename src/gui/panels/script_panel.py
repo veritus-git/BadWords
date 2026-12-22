@@ -189,7 +189,17 @@ def build_script_panel(win) -> QFrame:
     win._analyze_color_anim.setEasingCurve(QEasingCurve.InOutQuad)
 
     def update_btn_style(color):
-        style = f"QPushButton {{ background-color: {color.name()}; border: 1px solid #111; border-radius: {config.S(4)}px; color: #fff; font-weight: bold; padding: {config.S(8)}px; }}"
+        # INVARIANT (Point 9): Preserve font family, scaled font size, hover, and disabled styling
+        # across the compare-button color animation.
+        hover_bg = "#1ed760" if win.btn_analyze_compare.isEnabled() else color.name()
+        style = (
+            f"QPushButton {{ background-color: {color.name()}; border: 1px solid #111; "
+            f"border-radius: {config.S(4)}px; color: #ffffff; font-weight: bold; "
+            f"font-family: '{config.UI_FONT_NAME}'; font-size: {config.FS_PX(10.5)}px; "
+            f"padding: {config.S(8)}px; }} "
+            f"QPushButton:hover {{ background-color: {hover_bg}; }} "
+            f"QPushButton:disabled {{ background-color: #2a2a2a; border-color: #222; color: #555555; }}"
+        )
         win.btn_analyze_compare.setStyleSheet(style)
         
     win._analyze_color_anim.valueChanged.connect(update_btn_style)

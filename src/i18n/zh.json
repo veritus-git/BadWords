@@ -5,7 +5,7 @@
     "tt_reset_to_default": "恢复默认值",
     "btn_analyze": "分析",
     "btn_analyze_compare": "分析（对照）",
-    "btn_side_by_side_compare": "并排对照视图（BETA）",
+    "btn_side_by_side_compare": "并排对照视图",
     "btn_return_normal": "返回默认视图",
     "lbl_just_a_second": "请稍候…",
     "btn_analyze_standalone": "独立分析",
@@ -778,5 +778,14 @@
     "tt_standalone_sensitivity": "控制无脚本模式标记重录、口吃和未完成片段的严格程度。保守模式最适合播客和自由聊天；均衡模式适合大多数视频；激进模式可在配音录制中捕捉更多重复。",
     "opt_sens_conservative": "保守",
     "opt_sens_balanced": "均衡",
-    "opt_sens_aggressive": "激进"
+    "opt_sens_aggressive": "激进",
+    "dlg_import_script_title": "导入脚本",
+    "dlg_import_script_filter": "脚本文件 (*.txt *.docx *.pdf);;所有文件 (*)",
+    "msg_script_import_encrypted": "此文件受密码保护或已加密，无法导入。请保存一份未加密的副本后重试。",
+    "msg_script_import_empty_pdf": "此 PDF 不包含可选文字（可能是扫描图片）。请导出包含文字的版本，或手动粘贴脚本。",
+    "msg_script_import_empty_file": "所选脚本文件为空。",
+    "msg_script_import_encoding": "无法解码此文件的字符编码。请将其保存为 UTF-8 格式后重试。",
+    "msg_script_import_missing_pypdf": "缺少 PDF 导入组件 (pypdf)。请运行修复或手动粘贴脚本文本。",
+    "msg_script_import_corrupt": "无法读取所选脚本文件。请确认它是有效的 .txt、.docx 或 .pdf 文档。",
+    "msg_script_compare_failed": "脚本对比未能完成。您现有的标记已安全保留。"
 }

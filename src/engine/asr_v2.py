@@ -115,10 +115,14 @@ def extract_hotwords_v2(text: str, max_chars: int = 480) -> str:
     """
     Extracts hard structural technical tokens (paths, filenames, shortcuts,
     alphanumeric model codes, IP/MAC addresses, CamelCase identifiers) FIRST,
-    followed by acronyms (>= 4 chars) and same-line proper nouns.
+    followed by acronyms (>= 4 chars) and same-line Unicode proper nouns
+    (including Polish/European/Cyrillic diacritics like Wroclaw, Lodz, Munchen).
     """
     if not text or not text.strip():
         return ""
+
+    # INVARIANT (Point 9): Normalize NFKC so PDF decomposed diacritics/ligatures match cleanly.
+    text = unicodedata.normalize("NFKC", text)
 
     hard_tech: List[str] = []
     soft_names: List[str] = []
@@ -140,24 +144,64 @@ def extract_hotwords_v2(text: str, max_chars: int = 480) -> str:
     # Acronyms require >= 4 chars so short tokens (TAB/IP/OK) never trigger loops
     hard_tech.extend(re.findall(r"\b[A-Z]{4,}[0-9]*\b", text))
 
-    # Multi-word capitalized phrases on the same line only (never cross newlines)
-    for m in re.finditer(
-        r"\b([A-Z][A-Za-z0-9]+(?:[ \t]+(?:[A-Z][A-Za-z0-9]*|[0-9]+[A-Za-z]*)){1,3})\b",
-        text,
-    ):
-        phrase = m.group(1).strip()
-        first_tok = phrase.split()[0]
-        if first_tok not in _STOPWORDS_CAP:
-            soft_names.append(phrase)
-    for m in re.finditer(r"(?<![.!?:\n][ \t])(?<![\n^])\b([A-Z][a-z]{2,}[A-Za-z0-9]*)\b", text):
-        tok = m.group(1)
-        if tok not in _STOPWORDS_CAP:
-            soft_names.append(tok)
+    # INVARIANT (Point 9): Unicode-aware proper-noun extraction (same-line phrases +
+    # mid-sentence capitalized names across Polish, German, French, Cyrillic, etc.).
+    _EDGE_PUNCT = ".,!?\"'\u201e\u201d\u201c\u2018\u2019\u00ab\u00bb()[]{}:;\u2014\u2013-"
+    _SENT_END = (".", "!", "?", ":", "\u2026")
+
+    def _is_cap_name_tok(tok: str) -> bool:
+        if len(tok) < 2 or not tok[0].isupper():
+            return False
+        return any(ch.islower() for ch in tok[1:])
+
+    for line in text.splitlines():
+        raw_parts = line.split()
+        if not raw_parts:
+            continue
+        cleaned_parts = [p.strip(_EDGE_PUNCT) for p in raw_parts]
+        # 1. Multi-word capitalized phrases on the same line (2-4 tokens)
+        idx = 0
+        n_parts = len(raw_parts)
+        while idx < n_parts:
+            tok = cleaned_parts[idx]
+            if _is_cap_name_tok(tok) and tok not in _STOPWORDS_CAP:
+                phrase_toks = [tok]
+                end_i = idx
+                # Do not chain across sentence-ending punctuation
+                if not raw_parts[idx].rstrip("\"'”»)]}").endswith(_SENT_END):
+                    j = idx + 1
+                    while j < n_parts and len(phrase_toks) < 4:
+                        nxt = cleaned_parts[j]
+                        if not nxt:
+                            break
+                        if (nxt[0].isupper() and any(ch.isalpha() for ch in nxt)) or (nxt[0].isdigit() and any(ch.isalnum() for ch in nxt)):
+                            phrase_toks.append(nxt)
+                            end_i = j
+                            if raw_parts[j].rstrip("\"'”»)]}").endswith(_SENT_END):
+                                break
+                            j += 1
+                        else:
+                            break
+                if len(phrase_toks) >= 2:
+                    soft_names.append(" ".join(phrase_toks))
+                    idx = end_i + 1
+                    continue
+            idx += 1
+
+        # 2. Mid-sentence single capitalized Unicode proper nouns (len >= 3)
+        for idx, tok in enumerate(cleaned_parts):
+            if idx == 0:
+                continue
+            prev_raw = raw_parts[idx - 1].rstrip("\"'”»)]}")
+            if prev_raw.endswith(_SENT_END):
+                continue
+            if len(tok) >= 3 and _is_cap_name_tok(tok) and tok not in _STOPWORDS_CAP:
+                soft_names.append(tok)
 
     def _dedup_sort(raw_items: List[str], seen_lower: set) -> List[str]:
         out_list: List[str] = []
         for raw in raw_items:
-            item = raw.strip(".,!?\"'()[]{}:;-")
+            item = raw.strip(_EDGE_PUNCT)
             if len(item) < 2 or item.isnumeric():
                 continue
             low = item.lower()

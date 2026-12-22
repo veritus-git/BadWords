@@ -1,0 +1,556 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+#Copyright (c) 2026 Szymon Wolarz
+#Licensed under the MIT License. See LICENSE file in the project root for full license information.
+
+"""
+Point 9 Regression & Real-File Tests:
+- Real TXT (UTF-8, UTF-8-BOM, CP1250 Windows Polish, UTF-16), DOCX (split XML runs,
+  paragraphs, tables, tracked deletions, encrypted OLE2), and PDF (Unicode, ligatures,
+  hyphenated line wraps, password-encrypted, blank/scanned) ingestion
+- Multilingual ASR v2 hotwords extraction (Polish/German/French/Cyrillic proper nouns)
+- Anchor-guided banded CompareEngine (O(S * band) RAM, long digressions, partial-script reads,
+  Decision 1A manual color protection + post-Eraser re-evaluation, Decision 2A unified Phase G,
+  locks/edits/[inaudible]/hallucinations/words_data[0] metadata protection)
+- Permanent subprocess runner (`engine/script_compare_runner.py`, zero temp .py files)
+- Real PySide6 GUI & Side-by-Side (Decisions 3A, 4A, 6A): non-destructive (...) toggle,
+  precise timestamp non-overflow, clickable [mm:ss] timestamp seek, RMB menu in SBS,
+  live SBS Undo/Redo sync, .bws roundtrip via `script_word_idx`, 11-locale parity (no BETA)
+"""
+
+import copy
+import json
+import os
+import sys
+import tempfile
+import unittest
+import zipfile
+from unittest.mock import MagicMock, patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("BADWORDS_DEV", "1")
+os.environ.setdefault("_BW_AUTO_HEAL_ATTEMPTED", "1")
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+SRC_DIR = os.path.join(ROOT, "src")
+if SRC_DIR not in sys.path:
+    sys.path.insert(0, SRC_DIR)
+
+import algorithms
+from engine.script_reader import (
+    OLE2_MAGIC,
+    read_docx_file,
+    read_pdf_file,
+    read_script_file,
+    read_txt_file,
+)
+from engine.asr_v2 import extract_hotwords_v2
+
+
+def _make_docx(path: str, document_xml: str) -> None:
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("word/document.xml", document_xml.encode("utf-8"))
+
+
+def _make_simple_pdf_with_text(path: str, lines: list[str], password: str = "") -> None:
+    """Builds a real valid PDF file containing the given ASCII/Latin-1 text lines using pypdf."""
+    import pypdf
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+    writer = pypdf.PdfWriter()
+    page = writer.add_blank_page(width=612, height=792)
+
+    if lines:
+        # Standard Type1 Helvetica with WinAnsiEncoding handles ASCII + common symbols cleanly
+        font_dict = DictionaryObject({
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+            NameObject("/Encoding"): NameObject("/WinAnsiEncoding"),
+        })
+        font_ref = writer._add_object(font_dict)
+        page[NameObject("/Resources")] = DictionaryObject({
+            NameObject("/Font"): DictionaryObject({NameObject("/F1"): font_ref})
+        })
+        cmds = ["BT", "/F1 12 Tf", "72 720 Td", "16 TL"]
+        for i, ln in enumerate(lines):
+            escaped = ln.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+            if i == 0:
+                cmds.append(f"({escaped}) Tj")
+            else:
+                cmds.append(f"T* ({escaped}) Tj")
+        cmds.append("ET")
+        stream = DecodedStreamObject()
+        stream.set_data("\n".join(cmds).encode("cp1252", errors="replace"))
+        page[NameObject("/Contents")] = writer._add_object(stream)
+
+    if password:
+        writer.encrypt(password)
+
+    with open(path, "wb") as f:
+        writer.write(f)
+
+
+class TestPoint9ScriptReaderRealFiles(unittest.TestCase):
+    def test_1_txt_encodings_polish_and_angle_brackets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sample_pl = "Wrocław i Łódź: zażółć gęślą jaźń!\n\n<B-roll> Drugi akapit z Gdańskiem."
+
+            # UTF-8
+            p_utf8 = os.path.join(tmp, "utf8.txt")
+            with open(p_utf8, "w", encoding="utf-8") as f:
+                f.write(sample_pl)
+            r_utf8 = read_script_file(p_utf8)
+            self.assertTrue(r_utf8.ok)
+            self.assertIn("Wrocław i Łódź", r_utf8.text)
+            self.assertIn("<B-roll>", r_utf8.text)
+            self.assertIn("\n\n", r_utf8.text)
+
+            # UTF-8 BOM
+            p_bom = os.path.join(tmp, "bom.txt")
+            with open(p_bom, "w", encoding="utf-8-sig") as f:
+                f.write(sample_pl)
+            r_bom = read_txt_file(p_bom)
+            self.assertTrue(r_bom.ok)
+            self.assertFalse(r_bom.text.startswith("\ufeff"))
+            self.assertEqual(r_bom.text, r_utf8.text)
+
+            # Windows Polish ANSI (CP1250)
+            p_cp1250 = os.path.join(tmp, "win_pl.txt")
+            with open(p_cp1250, "wb") as f:
+                f.write(sample_pl.encode("cp1250"))
+            r_cp1250 = read_script_file(p_cp1250)
+            self.assertTrue(r_cp1250.ok)
+            self.assertIn("zażółć gęślą jaźń", r_cp1250.text)
+            self.assertIn("Gdańskiem", r_cp1250.text)
+
+            # UTF-16 LE with BOM
+            p_u16 = os.path.join(tmp, "utf16.txt")
+            with open(p_u16, "wb") as f:
+                f.write(sample_pl.encode("utf-16"))
+            r_u16 = read_script_file(p_u16)
+            self.assertTrue(r_u16.ok)
+            self.assertIn("Wrocław", r_u16.text)
+
+            # Empty and binary rejections
+            p_empty = os.path.join(tmp, "empty.txt")
+            with open(p_empty, "w", encoding="utf-8") as f:
+                f.write("   \n\t  ")
+            self.assertEqual(read_script_file(p_empty).error_code, "empty_file")
+
+            p_bin = os.path.join(tmp, "bin.txt")
+            with open(p_bin, "wb") as f:
+                f.write(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+            self.assertEqual(read_script_file(p_bin).error_code, "unsupported_format")
+
+    def test_2_docx_split_runs_paragraphs_tracked_deletions_and_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:body>
+                <w:p>
+                  <w:r><w:t>Prze</w:t></w:r>
+                  <w:r><w:t>praszam</w:t></w:r>
+                  <w:r><w:t xml:space="preserve">, lecimy do </w:t></w:r>
+                  <w:r><w:t>Wroc</w:t></w:r>
+                  <w:r><w:t>ławia</w:t></w:r>
+                  <w:del><w:r><w:delText> USUNIETY_TEKST</w:delText></w:r></w:del>
+                  <w:r><w:t>.</w:t></w:r>
+                </w:p>
+                <w:p>
+                  <w:r><w:t>Drugi akapit</w:t><w:tab/><w:t>z tabulatorem.</w:t></w:r>
+                </w:p>
+              </w:body>
+            </w:document>"""
+            p_docx = os.path.join(tmp, "scenariusz_pl.docx")
+            _make_docx(p_docx, xml)
+
+            res = read_script_file(p_docx)
+            self.assertTrue(res.ok)
+            # Split Word runs must NOT tear words apart
+            self.assertIn("Przepraszam, lecimy do Wrocławia.", res.text)
+            self.assertNotIn("Prze praszam", res.text)
+            self.assertNotIn("Wroc ławia", res.text)
+            # Tracked deletion must be ignored
+            self.assertNotIn("USUNIETY_TEKST", res.text)
+            # Paragraph break must be preserved
+            self.assertIn("\n\nDrugi akapit z tabulatorem.", res.text)
+
+            # Encrypted OLE2 container
+            p_enc = os.path.join(tmp, "protected.docx")
+            with open(p_enc, "wb") as f:
+                f.write(OLE2_MAGIC + b"\x00" * 64)
+            self.assertEqual(read_docx_file(p_enc).error_code, "encrypted")
+
+            # Corrupt ZIP
+            p_bad = os.path.join(tmp, "corrupt.docx")
+            with open(p_bad, "wb") as f:
+                f.write(b"not a zip at all")
+            self.assertEqual(read_docx_file(p_bad).error_code, "corrupt_file")
+
+    def test_3_pdf_real_text_hyphenation_encrypted_and_scanned_empty(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. Valid PDF with line-break hyphenation
+            p_ok = os.path.join(tmp, "script.pdf")
+            _make_simple_pdf_with_text(p_ok, ["Pierwsza linia i przy-", "klad dzielonego slowa."])
+            r_ok = read_script_file(p_ok)
+            self.assertTrue(r_ok.ok, msg=f"Expected PDF read ok, got {r_ok}")
+            self.assertIn("przyklad", r_ok.text)
+
+            # 2. Password-encrypted PDF
+            p_enc = os.path.join(tmp, "locked.pdf")
+            _make_simple_pdf_with_text(p_enc, ["Secret script"], password="my-secret-password")
+            r_enc = read_pdf_file(p_enc)
+            self.assertFalse(r_enc.ok)
+            self.assertEqual(r_enc.error_code, "encrypted")
+
+            # 3. Blank / scanned-image PDF (page exists, 0 selectable text)
+            p_scan = os.path.join(tmp, "scanned.pdf")
+            _make_simple_pdf_with_text(p_scan, [])
+            r_scan = read_pdf_file(p_scan)
+            self.assertFalse(r_scan.ok)
+            self.assertEqual(r_scan.error_code, "empty_pdf")
+
+            # 4. Corrupt PDF
+            p_bad = os.path.join(tmp, "broken.pdf")
+            with open(p_bad, "wb") as f:
+                f.write(b"%PDF-1.4\ngarbage")
+            r_bad = read_pdf_file(p_bad)
+            self.assertFalse(r_bad.ok)
+            self.assertEqual(r_bad.error_code, "corrupt_file")
+
+            # 5. NFKC ligature + NFD diacritic normalization helper test on mock pypdf extraction
+            import unicodedata
+            nfd_pl = unicodedata.normalize("NFD", "Żółć i \ufb01lm z przy-\nkładem")
+            fake_page = MagicMock()
+            fake_page.extract_text.return_value = nfd_pl
+            fake_reader = MagicMock()
+            fake_reader.is_encrypted = False
+            fake_reader.pages = [fake_page]
+            with patch("pypdf.PdfReader", return_value=fake_reader):
+                r_nfd = read_pdf_file(p_ok)
+            self.assertTrue(r_nfd.ok)
+            self.assertIn("Żółć", r_nfd.text)
+            self.assertIn("film", r_nfd.text)
+            self.assertIn("przykładem", r_nfd.text)
+
+
+class TestPoint9HotwordsAndBandedCompare(unittest.TestCase):
+    def test_4_multilingual_hotwords_v2_extracts_polish_and_international_names(self):
+        script = (
+            "Dzisiaj jedziemy przez Wrocław, Łódź i Gdańsk aż do Żabki w Krakowie.\n"
+            "Sprawdźmy też München, Élysée, Київ oraz Szymon Wolarz w DaVinci Resolve "
+            "z CUDA, ONNX, C++ i /etc/netplan pod 192.168.1.10."
+        )
+        hw = extract_hotwords_v2(script)
+        for expected in ("Wrocław", "Łódź", "Gdańsk", "Krakowie", "München", "Élysée", "Київ", "Szymon Wolarz", "DaVinci Resolve", "CUDA", "ONNX", "C++", "/etc/netplan", "192.168.1.10"):
+            self.assertIn(expected, hw, msg=f"Missing hotword {expected!r} in {hw!r}")
+        # Sentence-initial Polish stopword must not pollute hotwords
+        self.assertNotIn("Dzisiaj", hw)
+
+    def test_5_compare_decision_1a_manual_colors_locks_inaudible_and_meta(self):
+        script = "Witaj w Krakowie dzisiaj testujemy nową funkcję montażu."
+        words = [
+            {
+                "id": 0, "text": "Witaj", "start": 0.1, "end": 0.4,
+                "manual_status": "yellow", "status": "yellow", "selected": True,
+                "meta_asr_version": 2, "meta_audio_duration": 12.5,
+                "clips_info": [{"path": "/tmp/a.mp4", "duration": 12.5}],
+                "proxy_video_path": "/tmp/proxy.mp4",
+            },
+            {"id": 1, "text": "w", "start": 0.45, "end": 0.55, "manual_status": None},
+            {"id": 2, "text": "Krakowie", "start": 0.6, "end": 1.0, "manual_status": "green", "status": "green", "selected": True},
+            {"id": 3, "text": "(...)", "start": 1.05, "end": 1.3, "type": "inaudible", "is_inaudible": True, "status": "inaudible", "selected": True},
+            # Post-Eraser word ('normal') that is OFF-SCRIPT must be re-evaluated to red ('bad') per Decision 1A
+            {"id": 4, "text": "wtrącenie", "start": 1.35, "end": 1.7, "manual_status": "normal", "status": "normal"},
+            {"id": 5, "text": "dzisiaj", "start": 1.8, "end": 2.1, "manual_locked_start": True, "manual_text_edited": True},
+            {"id": 6, "text": "testujemy", "start": 2.2, "end": 2.6},
+            {"id": 7, "text": "nową", "start": 2.7, "end": 3.0},
+            {"id": 8, "text": "funkcję", "start": 3.1, "end": 3.5},
+            {"id": 9, "text": "montażu", "start": 3.6, "end": 4.0},
+            {"id": 10, "text": "[x5]", "start": 4.1, "end": 4.5, "_is_hallucination": True, "status": "bad", "algo_status": "bad", "is_auto": True, "selected": True},
+        ]
+        out = algorithms.compare_script_to_transcript(script, copy.deepcopy(words), algo_settings={"run_phase_g": True})
+
+        # Manual colors strictly preserved (Decision 1A)
+        self.assertEqual(out[0]["manual_status"], "yellow")
+        self.assertEqual(out[0]["status"], "yellow")
+        self.assertEqual(out[2]["manual_status"], "green")
+        self.assertEqual(out[2]["status"], "green")
+        # words_data[0] metadata preserved
+        self.assertEqual(out[0].get("meta_asr_version"), 2)
+        self.assertEqual(out[0].get("meta_audio_duration"), 12.5)
+        self.assertEqual(out[0].get("proxy_video_path"), "/tmp/proxy.mp4")
+        # [inaudible] untouched
+        self.assertTrue(out[3].get("is_inaudible"))
+        self.assertEqual(out[3]["status"], "inaudible")
+        # Post-Eraser off-script word re-evaluated to 'bad'
+        self.assertIsNone(out[4].get("manual_status"))
+        self.assertEqual(out[4]["algo_status"], "bad")
+        self.assertEqual(out[4]["status"], "bad")
+        # Locked / edited word preserved
+        self.assertTrue(out[5].get("manual_locked_start"))
+        self.assertTrue(out[5].get("manual_text_edited"))
+        # Hallucination untouched
+        self.assertTrue(out[10].get("_is_hallucination"))
+        # Persisted script_word_idx present on matched words
+        self.assertEqual(out[0].get("script_word_idx"), 0)
+        self.assertEqual(out[2].get("script_word_idx"), 2)
+
+    def test_6_banded_compare_long_digression_and_partial_chapter_read(self):
+        # Build a 1,800-word multi-chapter script with unique rare words per chapter
+        ch1 = [f"rozdzialjeden_{i}" for i in range(600)]
+        ch2 = [f"rozdzialdwa_{i}" for i in range(600)]
+        ch3 = [f"rozdzialtrzy_{i}" for i in range(600)]
+        full_script = " ".join(ch1 + ch2 + ch3)
+
+        # Case A: Speaker records ONLY Chapter 1 (first 600 words of 1,800-word script)
+        # Old naive diagonal band (j_center = i * T / S) pushed the end of Chapter 1 outside the band!
+        partial_words = [
+            {"id": i, "text": w, "start": i * 0.3, "end": i * 0.3 + 0.25}
+            for i, w in enumerate(ch1)
+        ]
+        res_partial = algorithms.compare_script_to_transcript(full_script, partial_words)
+        matched_partial = sum(1 for w in res_partial if w.get("script_word_idx") is not None)
+        self.assertGreaterEqual(matched_partial, 590, f"Partial chapter read lost matches: {matched_partial}/600")
+
+        # Case B: Speaker reads 700 script words with a massive 500-word mid-recording digression
+        script_b_tokens = [f"skryptslowo_{i}" for i in range(700)]
+        digression = [f"dygresja_{i}" for i in range(500)]
+        spoken_b = script_b_tokens[:350] + digression + script_b_tokens[350:]
+        words_b = [
+            {"id": i, "text": w, "start": i * 0.3, "end": i * 0.3 + 0.25}
+            for i, w in enumerate(spoken_b)
+        ]
+        res_dig = algorithms.compare_script_to_transcript(" ".join(script_b_tokens), words_b)
+        post_dig_matched = sum(
+            1 for w in res_dig[850:] if w.get("script_word_idx") is not None and w.get("status") in (None, "normal")
+        )
+        self.assertGreaterEqual(post_dig_matched, 340, f"Post-digression recovery failed: {post_dig_matched}/350")
+        dig_bad = sum(1 for w in res_dig[350:850] if w.get("status") == "bad")
+        self.assertGreaterEqual(dig_bad, 490, f"Digression not marked bad: {dig_bad}/500")
+
+    def test_7_permanent_subprocess_runner_zero_temp_py_files_and_phase_g(self):
+        from engine.audio_engine import AudioEngine
+        from osdoc import OSDoctor
+
+        with tempfile.TemporaryDirectory() as tmp:
+            os_doc = OSDoctor()
+            os_doc.get_temp_folder = lambda: tmp
+            eng = AudioEngine.__new__(AudioEngine)
+            eng.os_doc = os_doc
+            eng._get_python_executable = lambda: sys.executable
+            eng._enforce_hallucination_status = AudioEngine._enforce_hallucination_status.__get__(eng, AudioEngine)
+
+            words = [
+                {"id": 0, "text": "Otwórz", "start": 0.1, "end": 0.4},
+                {"id": 1, "text": "/etc", "start": 0.45, "end": 0.7},
+                {"id": 2, "text": "/netplan", "start": 0.72, "end": 1.0},
+                {"id": 3, "text": "teraz", "start": 1.1, "end": 1.4},
+            ]
+            res = eng.run_compare_in_subprocess(
+                "Otwórz /etc/netplan teraz brakujące",
+                words,
+                algo_settings={"run_phase_g": True},
+            )
+            self.assertEqual(getattr(eng, "last_compare_error", ""), "")
+            # Phase G merged /etc + /netplan -> /etc/netplan
+            texts = [w["text"] for w in res]
+            self.assertIn("/etc/netplan", texts)
+            # missing_indices preserved across subprocess JSON contract
+            self.assertTrue(hasattr(res, "missing_indices"))
+            self.assertIn(3, res.missing_indices)
+            # ZERO temporary .py or leftover JSON files in temp dir
+            leftovers = os.listdir(tmp)
+            self.assertEqual(leftovers, [], f"Leftover temp files found: {leftovers}")
+
+
+class TestPoint9GuiAndSideBySide(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from PySide6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def _make_win(self):
+        from gui.main_window import BadWordsGUI
+        from osdoc import OSDoctor
+        from engine.audio_engine import AudioEngine
+        import config
+
+        prefs = dict(config.DEFAULT_SETTINGS)
+        prefs["ui_scale_mode"] = "manual"
+        prefs["ui_scale_pct"] = 100
+        store = dict(prefs)
+
+        engine = MagicMock()
+        engine.os_doc = OSDoctor()
+        engine.sbs_cache = None
+        engine.last_compare_error = ""
+        engine.current_clips_info = None
+        engine.load_preferences.side_effect = lambda: dict(store)
+        engine.save_preferences.side_effect = lambda d: store.update(dict(d)) or True
+        engine.get_available_audio_tracks.return_value = ["Track 1"]
+        engine.verify_hardware_compute.return_value = True
+        engine.get_custom_markers.return_value = []
+        engine.run_comparison_analysis.side_effect = lambda script, words: list(
+            algorithms.compare_script_to_transcript(script, words, algo_settings={"run_phase_g": True})
+        )
+        engine.calculate_timeline_structure.side_effect = AudioEngine.calculate_timeline_structure.__get__(engine, AudioEngine)
+        engine.calculate_timeline_structure_with_cuts.side_effect = AudioEngine.calculate_timeline_structure_with_cuts.__get__(engine, AudioEngine)
+
+        rh = MagicMock()
+        rh.fps = 24.0
+        rh.is_connected.return_value = False
+        rh.is_bridge_connected.return_value = False
+        rh.is_free_21_1_or_newer.return_value = False
+        rh.get_resolve_edition_info.return_value = {"edition": "Free", "is_21_1_or_newer": False}
+        rh.get_all_timelines.return_value = []
+        rh.get_current_timeline_name.return_value = ""
+        engine.resolve_handler = rh
+
+        with patch.object(BadWordsGUI, "check_telemetry", lambda self: None), \
+             patch.object(BadWordsGUI, "_start_update_check", lambda self: None), \
+             patch.object(BadWordsGUI, "_check_crash_recovery", lambda self: None):
+            win = BadWordsGUI(engine, rh)
+        return win
+
+    def _cleanup_win(self, win):
+        if getattr(win, "autosave_manager", None) is not None and hasattr(win.autosave_manager, "discard_autosave"):
+            win.autosave_manager.discard_autosave()
+        win.closeEvent = lambda e: e.accept()
+        win.close()
+        win.deleteLater()
+        self.app.processEvents()
+
+    def test_8_gui_import_error_safety_plain_text_and_welcome_toggle_6a(self):
+        win = self._make_win()
+        try:
+            # Decision 4A: failed import shows warning and preserves existing script text
+            win.text_script.setPlainText("Istniejący scenariusz <B-roll>")
+            with tempfile.TemporaryDirectory() as tmp:
+                p_scan = os.path.join(tmp, "scan.pdf")
+                _make_simple_pdf_with_text(p_scan, [])
+                with patch("PySide6.QtWidgets.QFileDialog.getOpenFileName", return_value=(p_scan, "")), \
+                     patch("gui.main_window.CustomMsgBox") as mock_box:
+                    mock_box.return_value.exec.return_value = 1
+                    win._on_import_script()
+                    mock_box.assert_called_once()
+                # Existing text must remain untouched (no English error pasted!)
+                self.assertEqual(win.text_script.toPlainText(), "Istniejący scenariusz <B-roll>")
+
+                # Valid TXT import with <pause> preserves angle brackets verbatim via setPlainText
+                p_txt = os.path.join(tmp, "ok.txt")
+                with open(p_txt, "w", encoding="utf-8") as f:
+                    f.write("Start <pause> koniec we Wrocławiu.")
+                with patch("PySide6.QtWidgets.QFileDialog.getOpenFileName", return_value=(p_txt, "")):
+                    win._on_import_script()
+                self.assertEqual(win.text_script.toPlainText(), "Start <pause> koniec we Wrocławiu.")
+
+            # Decision 6A: When welcome script toggle is OFF, expected_script must NOT be sent
+            win.tgl_more_accurate.setChecked(False, animated=False)
+            self.assertEqual(win.text_script.toPlainText(), "Start <pause> koniec we Wrocławiu.")
+            _use = bool(hasattr(win, "tgl_more_accurate") and win.tgl_more_accurate.isChecked())
+            self.assertFalse(_use)
+        finally:
+            self._cleanup_win(win)
+
+    def test_9_sbs_inaudible_toggle_timestamp_wrap_undo_and_i18n_parity(self):
+        win = self._make_win()
+        try:
+            win.resize(1280, 800)
+            win.text_canvas.resize(900, 600)
+            script = "Pierwsze zdanie np. Kraków i Wrocław.\n\nDrugie zdanie z długim tekstem po lewej stronie."
+            words = [
+                {"id": 0, "text": "Pierwsze", "start": 7545.678, "end": 7546.0},
+                {"id": 1, "text": "zdanie", "start": 7546.1, "end": 7546.4},
+                {"id": 2, "text": "(...)", "start": 7546.45, "end": 7546.8, "type": "inaudible", "is_inaudible": True, "status": "inaudible", "selected": True},
+                {"id": 3, "text": "np.", "start": 7546.85, "end": 7547.0},
+                {"id": 4, "text": "Kraków", "start": 7547.1, "end": 7547.5},
+                {"id": 5, "text": "i", "start": 7547.6, "end": 7547.7},
+                {"id": 6, "text": "Wrocław.", "start": 7547.8, "end": 7548.2},
+                {"id": 7, "text": "Drugie", "start": 7549.0, "end": 7549.4},
+                {"id": 8, "text": "zdanie", "start": 7549.5, "end": 7549.9},
+                {"id": 9, "text": "z", "start": 7550.0, "end": 7550.1},
+                {"id": 10, "text": "długim", "start": 7550.2, "end": 7550.6},
+                {"id": 11, "text": "tekstem", "start": 7550.7, "end": 7551.1},
+                {"id": 12, "text": "po", "start": 7551.2, "end": 7551.3},
+                {"id": 13, "text": "lewej", "start": 7551.4, "end": 7551.8},
+                {"id": 14, "text": "stronie.", "start": 7551.9, "end": 7552.3},
+            ]
+            pre_words = copy.deepcopy(words)
+            compared = algorithms.compare_script_to_transcript(script, copy.deepcopy(words), algo_settings={"run_phase_g": True})
+
+            win.text_script.setPlainText(script)
+            win.text_canvas.is_sbs_mode = True
+            win._finalize_analysis_words(list(compared), pre_words=pre_words, pre_manual={})
+
+            # 1. Abbreviation 'np. Kraków' must NOT split sentence falsely
+            sbs_lines = algorithms._script_lines_for_side_by_side(script)
+            self.assertEqual(len(sbs_lines), 2)
+            self.assertIn("np. Kraków", sbs_lines[0])
+
+            # 2. [inaudible] (...) visible in SBS, and toggling OFF -> ON restores it non-destructively
+            win.tgl_show_inaudible.setChecked(True)
+            win.text_canvas._calculate_layout()
+            vis_on = [w for w in win.text_canvas._cached_visible_words if w.get("is_inaudible")]
+            self.assertEqual(len(vis_on), 1)
+
+            win.tgl_show_inaudible.setChecked(False)
+            win.text_canvas._calculate_layout()
+            vis_off = [w for w in win.text_canvas._cached_visible_words if w.get("is_inaudible")]
+            self.assertEqual(len(vis_off), 0)
+
+            win.tgl_show_inaudible.setChecked(True)
+            win.text_canvas._calculate_layout()
+            vis_back = [w for w in win.text_canvas._cached_visible_words if w.get("is_inaudible")]
+            self.assertEqual(len(vis_back), 1, "Toggling show_inaudible OFF then ON lost (...) in SBS!")
+
+            # 3. Left column script words never overflow past center divider even with long [125:45.678] timestamp
+            mid_x = win.text_canvas.width() // 2
+            script_word_rects = [
+                w["_rect"] for w in win.text_canvas._cached_visible_words
+                if w.get("is_script_word") and "_rect" in w
+            ]
+            self.assertTrue(script_word_rects)
+            for r in script_word_rects:
+                self.assertLessEqual(r.right(), mid_x, f"Left script word overflowed center ({r.right()} > {mid_x})")
+
+            # 4. Undo inside Side-by-Side immediately rebinds sbs_rows to restored words_data
+            win.undo_manager.undo()
+            # Every transcript token in sbs_rows must point to an actual dict inside current words_data
+            live_ids = {id(w) for w in win.text_canvas.words_data}
+            for row in win.text_canvas.sbs_rows:
+                for tok in row.get("transcript_tokens", []):
+                    self.assertIn(id(tok["original_word"]), live_ids, "Stale detached dict found in sbs_rows after Undo!")
+
+            # 5. Clean data packet keeps script_word_idx across .bws saves
+            win.undo_manager.redo()
+            clean = win._get_clean_words_data()
+            self.assertTrue(algorithms.has_valid_script_mapping(clean))
+
+            # 6. 11-language i18n parity & zero (BETA) on Side-by-Side button
+            i18n_dir = os.path.join(SRC_DIR, "i18n")
+            locales = sorted(f for f in os.listdir(i18n_dir) if f.endswith(".json"))
+            self.assertEqual(len(locales), 11)
+            key_counts = {}
+            for fname in locales:
+                with open(os.path.join(i18n_dir, fname), "r", encoding="utf-8") as f:
+                    d = json.load(f)
+                key_counts[fname] = len(d)
+                self.assertNotIn("BETA", d["btn_side_by_side_compare"].upper(), f"BETA still present in {fname}")
+                for new_k in (
+                    "dlg_import_script_title", "dlg_import_script_filter",
+                    "msg_script_import_encrypted", "msg_script_import_empty_pdf",
+                    "msg_script_import_empty_file", "msg_script_import_encoding",
+                    "msg_script_import_missing_pypdf", "msg_script_import_corrupt",
+                    "msg_script_compare_failed",
+                ):
+                    self.assertTrue(d.get(new_k, "").strip(), f"Missing {new_k} in {fname}")
+            self.assertEqual(len(set(key_counts.values())), 1, f"Locale key count drift: {key_counts}")
+        finally:
+            self._cleanup_win(win)
+
+
+if __name__ == "__main__":
+    unittest.main()

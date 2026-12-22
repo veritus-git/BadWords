@@ -5,7 +5,7 @@
     "tt_reset_to_default": "Restablecer a valores por defecto",
     "btn_analyze": "Analizar",
     "btn_analyze_compare": "Analizar (Comparar)",
-    "btn_side_by_side_compare": "Vista Side-by-Side (BETA)",
+    "btn_side_by_side_compare": "Vista Side-by-Side",
     "btn_return_normal": "Volver a la vista predeterminada",
     "lbl_just_a_second": "Un segundo...",
     "btn_analyze_standalone": "Analizar (Sin guion)",
@@ -778,5 +778,14 @@
     "tt_standalone_sensitivity": "Controla con qué rigor el modo sin guion marca repeticiones, tartamudeos y fragmentos incompletos. Conservadora es la más segura para podcasts y charlas; Equilibrada sirve para la mayoría de los vídeos; Agresiva detecta más repeticiones en locuciones.",
     "opt_sens_conservative": "Conservadora",
     "opt_sens_balanced": "Equilibrada",
-    "opt_sens_aggressive": "Agresiva"
+    "opt_sens_aggressive": "Agresiva",
+    "dlg_import_script_title": "Importar guion",
+    "dlg_import_script_filter": "Archivos de guion (*.txt *.docx *.pdf);;Todos los archivos (*)",
+    "msg_script_import_encrypted": "Este archivo está protegido con contraseña o cifrado y no se puede importar. Guarda una copia sin protección e inténtalo de nuevo.",
+    "msg_script_import_empty_pdf": "Este PDF no contiene texto seleccionable (parece una imagen escaneada). Expórtalo con texto o pega el guion manualmente.",
+    "msg_script_import_empty_file": "El archivo de guion seleccionado está vacío.",
+    "msg_script_import_encoding": "No se pudo decodificar la codificación de texto de este archivo. Guárdalo como UTF-8 e inténtalo de nuevo.",
+    "msg_script_import_missing_pypdf": "Falta el componente de importación de PDF (pypdf). Ejecuta la reparación o pega el texto del guion manualmente.",
+    "msg_script_import_corrupt": "No se pudo leer el archivo de guion seleccionado. Comprueba que sea un documento .txt, .docx o .pdf válido.",
+    "msg_script_compare_failed": "No se pudo completar la comparación con el guion. Tus marcas anteriores se mantuvieron intactas."
 }

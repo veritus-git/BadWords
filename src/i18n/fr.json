@@ -5,7 +5,7 @@
     "tt_reset_to_default": "Réinitialiser par défaut",
     "btn_analyze": "Analyser",
     "btn_analyze_compare": "Analyser (Comparer)",
-    "btn_side_by_side_compare": "Vue Side-by-Side (BETA)",
+    "btn_side_by_side_compare": "Vue Side-by-Side",
     "btn_return_normal": "Retour à la vue par défaut",
     "lbl_just_a_second": "Un instant...",
     "btn_analyze_standalone": "Analyser (Sans script)",
@@ -778,5 +778,14 @@
     "tt_standalone_sensitivity": "Définit la rigueur du mode sans script pour marquer les reprises, bégaiements et fragments inachevés. Prudente est idéale pour les podcasts et discussions libres; Équilibrée convient à la plupart des vidéos; Agressive repère davantage de reprises en voix off.",
     "opt_sens_conservative": "Prudente",
     "opt_sens_balanced": "Équilibrée",
-    "opt_sens_aggressive": "Agressive"
+    "opt_sens_aggressive": "Agressive",
+    "dlg_import_script_title": "Importer un script",
+    "dlg_import_script_filter": "Fichiers de script (*.txt *.docx *.pdf);;Tous les fichiers (*)",
+    "msg_script_import_encrypted": "Ce fichier est protégé par mot de passe ou chiffré et ne peut pas être importé. Enregistrez une copie non protégée et réessayez.",
+    "msg_script_import_empty_pdf": "Ce PDF ne contient aucun texte sélectionnable (il semble s'agir d'une image numérisée). Exportez-le avec du texte ou collez le script manuellement.",
+    "msg_script_import_empty_file": "Le fichier de script sélectionné est vide.",
+    "msg_script_import_encoding": "Impossible de décoder l'encodage de ce fichier. Enregistrez-le en UTF-8 et réessayez.",
+    "msg_script_import_missing_pypdf": "Le composant d'importation PDF (pypdf) est manquant. Lancez la réparation ou collez le texte du script manuellement.",
+    "msg_script_import_corrupt": "Impossible de lire le fichier de script sélectionné. Vérifiez qu'il s'agit d'un document .txt, .docx ou .pdf valide.",
+    "msg_script_compare_failed": "La comparaison avec le script n'a pas pu aboutir. Vos marquages existants ont été conservés."
 }

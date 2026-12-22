@@ -5,7 +5,7 @@
     "tt_reset_to_default": "Auf Standard zurücksetzen",
     "btn_analyze": "Analysieren",
     "btn_analyze_compare": "Analysieren (Vergleichen)",
-    "btn_side_by_side_compare": "Side-by-Side Ansicht (BETA)",
+    "btn_side_by_side_compare": "Side-by-Side-Ansicht",
     "btn_return_normal": "Zurück zur Standardansicht",
     "lbl_just_a_second": "Einen Moment...",
     "btn_analyze_standalone": "Analysieren (Ohne Skript)",
@@ -778,5 +778,14 @@
     "tt_standalone_sensitivity": "Steuert, wie streng der Modus ohne Skript Wiederholungen, Stottern und abgebrochene Fragmente markiert. Vorsichtig ist am sichersten für Podcasts und freie Gespräche; Ausgewogen passt für die meisten Videos; Aggressiv erkennt mehr Wiederholungen bei eingesprochenen Texten.",
     "opt_sens_conservative": "Vorsichtig",
     "opt_sens_balanced": "Ausgewogen",
-    "opt_sens_aggressive": "Aggressiv"
+    "opt_sens_aggressive": "Aggressiv",
+    "dlg_import_script_title": "Skript importieren",
+    "dlg_import_script_filter": "Skriptdateien (*.txt *.docx *.pdf);;Alle Dateien (*)",
+    "msg_script_import_encrypted": "Diese Datei ist passwortgeschützt oder verschlüsselt und kann nicht importiert werden. Speichere eine ungeschützte Kopie und versuche es erneut.",
+    "msg_script_import_empty_pdf": "Diese PDF-Datei enthält keinen auswählbaren Text (sie wirkt wie ein Scan). Bitte exportiere sie mit Text oder füge das Skript manuell ein.",
+    "msg_script_import_empty_file": "Die ausgewählte Skriptdatei ist leer.",
+    "msg_script_import_encoding": "Die Zeichenkodierung dieser Datei konnte nicht gelesen werden. Bitte speichere sie als UTF-8 und versuche es erneut.",
+    "msg_script_import_missing_pypdf": "Die PDF-Importkomponente (pypdf) fehlt. Führe die Reparatur aus oder füge das Skript manuell ein.",
+    "msg_script_import_corrupt": "Die ausgewählte Skriptdatei konnte nicht gelesen werden. Prüfe, ob es sich um eine gültige .txt-, .docx- oder .pdf-Datei handelt.",
+    "msg_script_compare_failed": "Der Skriptvergleich konnte nicht abgeschlossen werden. Deine bisherigen Markierungen blieben erhalten."
 }

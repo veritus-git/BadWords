@@ -5,7 +5,7 @@
     "tt_reset_to_default": "Ripristina predefiniti",
     "btn_analyze": "Analizza",
     "btn_analyze_compare": "Analizza (Confronta)",
-    "btn_side_by_side_compare": "Vista Side-by-Side (BETA)",
+    "btn_side_by_side_compare": "Vista Side-by-Side",
     "btn_return_normal": "Torna alla vista predefinita",
     "lbl_just_a_second": "Un secondo...",
     "btn_analyze_standalone": "Analizza (Senza script)",
@@ -778,5 +778,14 @@
     "tt_standalone_sensitivity": "Controlla quanto severamente la modalità senza script evidenzia ripetizioni, balbettii e frammenti interrotti. Prudente è la più sicura per podcast e chiacchierate; Bilanciata va bene per la maggior parte dei video; Aggressiva cattura più ripetizioni nei voiceover.",
     "opt_sens_conservative": "Prudente",
     "opt_sens_balanced": "Bilanciata",
-    "opt_sens_aggressive": "Aggressiva"
+    "opt_sens_aggressive": "Aggressiva",
+    "dlg_import_script_title": "Importa script",
+    "dlg_import_script_filter": "File di script (*.txt *.docx *.pdf);;Tutti i file (*)",
+    "msg_script_import_encrypted": "Questo file è protetto da password o crittografato e non può essere importato. Salva una copia non protetta e riprova.",
+    "msg_script_import_empty_pdf": "Questo PDF non contiene testo selezionabile (sembra un'immagine scansionata). Esportalo con testo o incolla lo script manualmente.",
+    "msg_script_import_empty_file": "Il file di script selezionato è vuoto.",
+    "msg_script_import_encoding": "Impossibile decodificare la codifica di questo file. Salvalo in UTF-8 e riprova.",
+    "msg_script_import_missing_pypdf": "Manca il componente di importazione PDF (pypdf). Esegui Ripara o incolla il testo dello script manualmente.",
+    "msg_script_import_corrupt": "Impossibile leggere il file di script selezionato. Verifica che sia un documento .txt, .docx o .pdf valido.",
+    "msg_script_compare_failed": "Impossibile completare il confronto con lo script. Le tue marcature esistenti sono rimaste intatte."
 }

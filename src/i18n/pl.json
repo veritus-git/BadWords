@@ -5,7 +5,7 @@
     "tt_reset_to_default": "Przywróć domyślne",
     "btn_analyze": "Analizuj",
     "btn_analyze_compare": "Analizuj (Porównaj)",
-    "btn_side_by_side_compare": "Widok Side-by-Side (BETA)",
+    "btn_side_by_side_compare": "Widok Side-by-Side",
     "btn_return_normal": "Wróć do domyślnego widoku",
     "lbl_just_a_second": "Momencik...",
     "btn_analyze_standalone": "Analizuj (Bez scenariusza)",
@@ -778,5 +778,14 @@
     "tt_standalone_sensitivity": "Określa, jak stanowczo tryb bez scenariusza oznacza powtórki, zacięcia i urwane fragmenty. Ostrożna jest najbezpieczniejsza do podcastów i luźnych rozmów; Zbalansowana pasuje do większości filmów; Agresywna wyłapuje więcej powtórek przy nagraniach lektorskich.",
     "opt_sens_conservative": "Ostrożna",
     "opt_sens_balanced": "Zbalansowana",
-    "opt_sens_aggressive": "Agresywna"
+    "opt_sens_aggressive": "Agresywna",
+    "dlg_import_script_title": "Importuj scenariusz",
+    "dlg_import_script_filter": "Pliki scenariusza (*.txt *.docx *.pdf);;Wszystkie pliki (*)",
+    "msg_script_import_encrypted": "Ten plik jest chroniony hasłem lub zaszyfrowany i nie można go zaimportować. Zapisz niezabezpieczoną kopię i spróbuj ponownie.",
+    "msg_script_import_empty_pdf": "Ten plik PDF nie zawiera warstwy tekstu (wygląda na skan lub obraz). Wyeksportuj go z tekstem albo wklej scenariusz ręcznie.",
+    "msg_script_import_empty_file": "Wybrany plik scenariusza jest pusty.",
+    "msg_script_import_encoding": "Nie udało się odczytać kodowania znaków w tym pliku. Zapisz go jako UTF-8 i spróbuj ponownie.",
+    "msg_script_import_missing_pypdf": "Brakuje składnika do odczytu PDF (pypdf). Uruchom Naprawę lub wklej tekst scenariusza ręcznie.",
+    "msg_script_import_corrupt": "Nie udało się odczytać wybranego pliku scenariusza. Sprawdź, czy to poprawny plik .txt, .docx lub .pdf.",
+    "msg_script_compare_failed": "Nie udało się ukończyć porównania ze scenariuszem. Twoje dotychczasowe oznaczenia pozostały bezpieczne."
 }

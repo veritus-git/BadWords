@@ -5,7 +5,7 @@
     "tt_reset_to_default": "Reset to Default",
     "btn_analyze": "Analyze",
     "btn_analyze_compare": "Analyze (Compare)",
-    "btn_side_by_side_compare": "Side-by-Side View (BETA)",
+    "btn_side_by_side_compare": "Side-by-Side View",
     "btn_return_normal": "Go back to default view",
     "lbl_just_a_second": "Just a second...",
     "btn_analyze_standalone": "Analyze (Standalone)",
@@ -778,5 +778,14 @@
     "tt_standalone_sensitivity": "Controls how strictly Standalone mode (without a script) marks retakes, stutters, and unfinished fragments. Conservative is safest for podcasts and casual talks; Balanced fits most videos; Aggressive catches more repeats on scripted voiceovers.",
     "opt_sens_conservative": "Conservative",
     "opt_sens_balanced": "Balanced",
-    "opt_sens_aggressive": "Aggressive"
+    "opt_sens_aggressive": "Aggressive",
+    "dlg_import_script_title": "Import Script",
+    "dlg_import_script_filter": "Script Files (*.txt *.docx *.pdf);;All Files (*)",
+    "msg_script_import_encrypted": "This file is password-protected or encrypted and cannot be imported. Save an unprotected copy and try again.",
+    "msg_script_import_empty_pdf": "This PDF contains no selectable text (it looks like a scanned image). Please export it with text or paste the script manually.",
+    "msg_script_import_empty_file": "The selected script file is empty.",
+    "msg_script_import_encoding": "Could not decode text encoding in this file. Please save it as UTF-8 and try again.",
+    "msg_script_import_missing_pypdf": "PDF import component (pypdf) is missing. Run Repair or paste the script text manually.",
+    "msg_script_import_corrupt": "Could not read the selected script file. Check that it is a valid .txt, .docx, or .pdf document.",
+    "msg_script_compare_failed": "Script comparison could not finish. Your existing markings were kept safe."
 }

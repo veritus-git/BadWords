@@ -5,7 +5,7 @@
     "tt_reset_to_default": "Herstellen naar standaard",
     "btn_analyze": "Analyseren",
     "btn_analyze_compare": "Analyseren (Vergelijken)",
-    "btn_side_by_side_compare": "Side-by-Side Weergave (BETA)",
+    "btn_side_by_side_compare": "Side-by-Side-weergave",
     "btn_return_normal": "Terug naar standaardweergave",
     "lbl_just_a_second": "Een ogenblikje...",
     "btn_analyze_standalone": "Analyseren (Zonder script)",
@@ -778,5 +778,14 @@
     "tt_standalone_sensitivity": "Bepaalt hoe streng de modus zonder script herhalingen, haperingen en afgebroken fragmenten markeert. Voorzichtig is het veiligst voor podcasts en vrije gesprekken; Gebalanceerd past bij de meeste video's; Agressief pakt meer herhalingen bij voice-overs.",
     "opt_sens_conservative": "Voorzichtig",
     "opt_sens_balanced": "Gebalanceerd",
-    "opt_sens_aggressive": "Agressief"
+    "opt_sens_aggressive": "Agressief",
+    "dlg_import_script_title": "Script importeren",
+    "dlg_import_script_filter": "Scriptbestanden (*.txt *.docx *.pdf);;Alle bestanden (*)",
+    "msg_script_import_encrypted": "Dit bestand is beveiligd met een wachtwoord of versleuteld en kan niet worden geïmporteerd. Sla een onbeveiligde kopie op en probeer het opnieuw.",
+    "msg_script_import_empty_pdf": "Deze PDF bevat geen selecteerbare tekst (het lijkt een gescande afbeelding). Exporteer het bestand met tekst of plak het script handmatig.",
+    "msg_script_import_empty_file": "Het geselecteerde scriptbestand is leeg.",
+    "msg_script_import_encoding": "Kan de tekencodering van dit bestand niet lezen. Sla het op als UTF-8 en probeer het opnieuw.",
+    "msg_script_import_missing_pypdf": "Het PDF-importonderdeel (pypdf) ontbreekt. Voer Herstellen uit of plak de scripttekst handmatig.",
+    "msg_script_import_corrupt": "Kan het geselecteerde scriptbestand niet lezen. Controleer of het een geldig .txt-, .docx- of .pdf-document is.",
+    "msg_script_compare_failed": "De scriptvergelijking kon niet worden voltooid. Je bestaande markeringen zijn behouden."
 }

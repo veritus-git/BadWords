@@ -647,16 +647,22 @@ class TranscriptionCanvas(QWidget):
             for idx, row in enumerate(self.sbs_rows):
                 script_text = row.get("script_text", "")
                 
-                trans_toks = row.get("transcript_tokens", [])
+                raw_trans_toks = row.get("transcript_tokens", [])
                 
+                # INVARIANT (Point 9, Decision 3A): Filter inaudible tokens non-destructively
+                # during layout (never mutating row['transcript_tokens']) so toggling
+                # 'Show inaudible fragments' OFF and back ON restores (...) reliably.
                 if not show_inaudible:
-                    filtered_toks = []
-                    for tok in trans_toks:
-                        w = tok.get("original_word", {})
-                        if not (w.get('is_inaudible') or w.get('type') == 'inaudible'):
-                            filtered_toks.append(tok)
-                    trans_toks = filtered_toks
-                    row["transcript_tokens"] = trans_toks # Update the row itself for rendering
+                    trans_toks = [
+                        tok for tok in raw_trans_toks
+                        if not (
+                            tok.get("is_inaudible")
+                            or tok.get("original_word", {}).get('is_inaudible')
+                            or tok.get("original_word", {}).get('type') == 'inaudible'
+                        )
+                    ]
+                else:
+                    trans_toks = raw_trans_toks
                     
                 if not script_text.strip() and not trans_toks:
                     continue
@@ -760,11 +766,14 @@ class TranscriptionCanvas(QWidget):
                 script_kind = row.get("script_kind")
                 script_y = row_start_y
                 sx = script_start_x
+                # INVARIANT (Point 9): Wrap left script column to actual remaining width `script_w`
+                # (never `default_script_w`) so precise/long timestamps never push text across the center divider.
+                effective_script_w = max(config.S(40), script_w)
                 
                 script_words = script_text.split()
                 for w_text in script_words:
                     w_w = metrics.horizontalAdvance(w_text)
-                    if sx + w_w > script_start_x + default_script_w and sx > script_start_x:
+                    if sx + w_w > script_start_x + effective_script_w and sx > script_start_x:
                         sx = script_start_x
                         script_y += line_height
                         
@@ -784,7 +793,7 @@ class TranscriptionCanvas(QWidget):
                 row_h = max(transcript_h, script_h, line_height)
                 
                 if script_kind in ("missing", "improv_gap"):
-                    bg_rect = QRect(script_start_x - half_margin, row_start_y, default_script_w + margin_x, row_h)
+                    bg_rect = QRect(script_start_x - half_margin, row_start_y, effective_script_w + margin_x, row_h)
                     visible_words.insert(0, {
                         'is_script_bg': True,
                         'script_kind': script_kind,
@@ -2326,6 +2335,57 @@ class TranscriptionCanvas(QWidget):
         menu = self.build_word_context_menu(word_obj)
         menu.exec(global_pos)
 
+    def _jump_to_word_playhead(self, w: dict) -> None:
+        """Seeks audio preview and waveform playhead to the given word dict (shared by Ctrl+Click and SBS timestamp click)."""
+        start_time = float(w.get('start', 0.0) or 0.0)
+        is_assembled = bool(
+            hasattr(self.main_window, '_current_chapter_idx') and self.main_window._current_chapter_idx > 0
+        )
+        if 'anchor_start' in w:
+            audio_ts = float(w['anchor_start'])
+        else:
+            prefs = {}
+            fps = 24.0
+            if hasattr(self.main_window, 'engine') and self.main_window.engine:
+                prefs = self.main_window.engine.load_preferences() or {}
+                if getattr(self.main_window.engine, 'resolve_handler', None):
+                    fps = getattr(self.main_window.engine.resolve_handler, 'fps', 24.0)
+            words_list = getattr(self, 'words_data', None) or []
+            head_meta = words_list[0] if words_list and isinstance(words_list[0], dict) else {}
+            is_v2 = (
+                head_meta.get('meta_asr_version') == 2
+                or head_meta.get('meta_exp_align') in (
+                    'wav2vec2_onnx_int8', 'mms_fa_onnx_int8', 'whisper_fallback_133ms'
+                )
+            )
+            offset_s = 0.0 if is_v2 else prefs.get('offset', 0.133)
+            offset_f = int(round(offset_s * fps))
+            w_start_f = int(round(start_time * fps)) + offset_f
+            audio_ts = max(0.0, w_start_f / fps)
+
+        idx = -1
+        try:
+            idx = self.words_data.index(w)
+        except Exception:
+            wid = w.get('id')
+            if isinstance(wid, int) and 0 <= wid < len(self.words_data):
+                idx = wid
+
+        ap = getattr(self.main_window, 'audio_preview', None)
+        if is_assembled and ap is not None:
+            if hasattr(ap, 'resume_follow'):
+                ap.resume_follow()
+            audio_ts = ap._original_to_audio_time(audio_ts)
+            ap.set_position_ms(int(audio_ts * 1000), force_word_idx=idx)
+        elif ap is not None and ap.is_preview_active():
+            if hasattr(ap, 'resume_follow'):
+                ap.resume_follow()
+            ap.set_position_ms(int(audio_ts * 1000), force_word_idx=idx)
+
+        if hasattr(self.main_window, '_jump_playhead'):
+            from PySide6.QtCore import QTimer
+            QTimer.singleShot(0, lambda t=audio_ts: self.main_window._jump_playhead(t))
+
     def mouseDoubleClickEvent(self, event):
         # 2A: LMB double-click does NOT open inline word editing (avoids accidental eraser/marker flashes).
         # Word editing, splitting, locating, and deletion live cleanly in the RMB context menu.
@@ -2425,15 +2485,25 @@ class TranscriptionCanvas(QWidget):
                         break
                 return  # Block painting if jump shortcut was used
 
-        # 2A: Pure RMB opens the word context menu immediately (never starts selection)
-        if event.button() == Qt.RightButton:
-            if not getattr(self, 'is_sbs_mode', False):
-                hit_w = self._hit_word_strict(event.pos())
-                if hit_w is not None and hit_w.get('type') != 'silence':
-                    g_pos = event.globalPosition().toPoint() if hasattr(event, 'globalPosition') else event.globalPos()
-                    self._open_word_context_menu(hit_w, g_pos)
+        # INVARIANT (Point 9, Decision 3A): Clicking a left-column timestamp [01:23] in
+        # Side-by-Side mode seeks the audio preview and waveform playhead to that row.
+        if event.button() == Qt.LeftButton and active_mods == Qt.KeyboardModifier.NoModifier and getattr(self, 'is_sbs_mode', False):
+            for w in self._cached_visible_words:
+                ts_rect = w.get('_ts_rect')
+                if ts_rect and ts_rect.adjusted(-4, -2, 4, 2).contains(event.pos()):
+                    self._jump_to_word_playhead(w)
                     event.accept()
                     return
+
+        # 2A / Point 9 Decision 3A: Pure RMB opens the word context menu immediately
+        # in both normal view and Side-by-Side view (edits/splits/deletes rebuild SBS rows cleanly).
+        if event.button() == Qt.RightButton:
+            hit_w = self._hit_word_strict(event.pos())
+            if hit_w is not None and hit_w.get('type') != 'silence':
+                g_pos = event.globalPosition().toPoint() if hasattr(event, 'globalPosition') else event.globalPos()
+                self._open_word_context_menu(hit_w, g_pos)
+                event.accept()
+                return
             return
 
         # Prevent dual-button conflict while dragging

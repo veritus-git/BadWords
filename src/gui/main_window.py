@@ -920,7 +920,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                     w.pop(k, None)
             sbs_mode = getattr(old_canvas, 'is_sbs_mode', False) if old_canvas else False
             sbs_rows = getattr(old_canvas, 'sbs_rows', None) if old_canvas else None
-            sbs_hash = getattr(old_canvas, '_sbs_last_script_hash', None) if old_canvas else None
+            sbs_hash = getattr(self, '_sbs_last_script_hash', None)
 
             scroll_ratio = 0.0
             if hasattr(self, 'scroll_area') and self.scroll_area:
@@ -1054,10 +1054,14 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
             if words_data and hasattr(self, 'text_canvas'):
                 self.text_canvas.words_data = words_data
-                if sbs_mode and sbs_rows is not None:
+                self._sbs_last_script_hash = sbs_hash
+                if sbs_mode:
+                    import algorithms as _alg
                     self.text_canvas.is_sbs_mode = True
-                    self.text_canvas.sbs_rows = sbs_rows
-                    self.text_canvas._sbs_last_script_hash = sbs_hash
+                    if editor_script_txt.strip():
+                        self.text_canvas.sbs_rows = _alg.build_side_by_side_alignment(editor_script_txt, words_data)
+                    elif sbs_rows is not None:
+                        self.text_canvas.sbs_rows = sbs_rows
                 self.text_canvas.invalidate_font_cache()
                 self.text_canvas._calculate_layout()
                 self.text_canvas.update()
@@ -1456,12 +1460,12 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         if hasattr(self, 'welcome_script_edit') and hasattr(self, 'text_script'):
             def sync_scripts(source, target):
                 if source.toPlainText() != target.toPlainText():
-                    target.setText(source.toPlainText())
+                    target.setPlainText(source.toPlainText())
             
             self.welcome_script_edit.textChanged.connect(lambda: sync_scripts(self.welcome_script_edit, self.text_script))
             self.text_script.textChanged.connect(lambda: sync_scripts(self.text_script, self.welcome_script_edit))
             if self.text_script.toPlainText():
-                self.welcome_script_edit.setText(self.text_script.toPlainText())
+                self.welcome_script_edit.setPlainText(self.text_script.toPlainText())
 
 
         # Splitter layout for panels and stack
@@ -1893,28 +1897,57 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
     def _on_import_script(self):
         from PySide6.QtWidgets import QFileDialog
-        import algorithms
-        
+        from engine.script_reader import read_script_file
+
         file_path, _ = QFileDialog.getOpenFileName(
-            self, "Import Script", "", 
-            "Text/Word/PDF Files (*.txt *.docx *.pdf);;All Files (*)"
+            self,
+            self.txt("dlg_import_script_title", "Import Script"),
+            "",
+            self.txt("dlg_import_script_filter", "Script Files (*.txt *.docx *.pdf);;All Files (*)"),
         )
-        if not file_path: return
-        
-        ext = file_path.split('.')[-1].lower()
-        content = ""
-        
-        if ext == 'txt':
-            with open(file_path, 'r', encoding='utf-8') as f:
-                content = f.read()
-        elif ext == 'docx':
-            if hasattr(algorithms, 'read_docx_text'):
-                content = algorithms.read_docx_text(file_path)
-        elif ext == 'pdf':
-            if hasattr(algorithms, 'read_pdf_text'):
-                content = algorithms.read_pdf_text(file_path)
-            
-        self.text_script.setText(content)
+        if not file_path:
+            return
+
+        res = read_script_file(file_path)
+        if not res.ok:
+            # INVARIANT (Point 9, Decision 4A): Never paste English error strings into text_script;
+            # display a localized warning dialog and preserve existing script content unchanged.
+            err_map = {
+                "encrypted": self.txt(
+                    "msg_script_import_encrypted",
+                    "This file is password-protected or encrypted and cannot be imported. Save an unprotected copy and try again.",
+                ),
+                "empty_pdf": self.txt(
+                    "msg_script_import_empty_pdf",
+                    "This PDF contains no selectable text (it looks like a scanned image). Please export it with text or paste the script manually.",
+                ),
+                "empty_file": self.txt(
+                    "msg_script_import_empty_file",
+                    "The selected script file is empty.",
+                ),
+                "encoding_error": self.txt(
+                    "msg_script_import_encoding",
+                    "Could not decode text encoding in this file. Please save it as UTF-8 and try again.",
+                ),
+                "missing_pypdf": self.txt(
+                    "msg_script_import_missing_pypdf",
+                    "PDF import component (pypdf) is missing. Run Repair or paste the script text manually.",
+                ),
+            }
+            msg = err_map.get(
+                res.error_code,
+                self.txt(
+                    "msg_script_import_corrupt",
+                    "Could not read the selected script file. Check that it is a valid .txt, .docx, or .pdf document.",
+                ),
+            )
+            dlg = CustomMsgBox(self, self.txt("msg_warning"), msg, self.txt("btn_ok"))
+            dlg.exec()
+            return
+
+        # INVARIANT (Point 9): Always use setPlainText() so bracketed script notes like <pause> or <B-roll>
+        # are never misinterpreted or stripped as HTML tags.
+        self.text_script.setPlainText(res.text)
 
     def _on_clear_script(self):
         self.text_script.clear()
@@ -1938,6 +1971,11 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             self._refresh_cut_preview()
 
     def _on_analyze_compare(self):
+        if getattr(self, '_analyze_thread', None) is not None and self._analyze_thread.isRunning():
+            return
+        if getattr(self, '_sbs_thread', None) is not None and self._sbs_thread.isRunning():
+            return
+
         script_text = self.text_script.toPlainText().strip()
         if not script_text:
             dlg = CustomMsgBox(self, self.txt("msg_warning"), self.txt("msg_please_import_or_paste_a"), self.txt("btn_ok"))
@@ -1954,20 +1992,33 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             self.sbs_loading_bar.set_value(-1)
 
         import copy
+        import algorithms
+        curr_script_hash = algorithms.compute_script_hash(script_text)
         pre_words = copy.deepcopy(self.text_canvas.words_data)
         pre_manual = copy.deepcopy(getattr(self.text_canvas, 'manual_edits', {}))
         work_words = copy.deepcopy(self.text_canvas.words_data)
             
-        def _finish_analyze(updated_words):
+        def _finish_analyze(updated_words, err_msg):
+            self._analyze_thread = None
+            if err_msg:
+                self._show_transcript_view()
+                dlg = CustomMsgBox(
+                    self,
+                    self.txt("msg_warning"),
+                    self.txt("msg_script_compare_failed", "Script comparison could not finish. Your existing markings were kept safe."),
+                    self.txt("btn_ok"),
+                )
+                dlg.exec()
+                return
+            self._sbs_last_script_hash = curr_script_hash
             self._finalize_analysis_words(updated_words, pre_words=pre_words, pre_manual=pre_manual)
             self._show_transcript_view()
-            self._analyze_thread = None
             QTimer.singleShot(150, lambda: self.editor_view_stack.setCurrentIndex(0))
             
         from PySide6.QtCore import QThread, Signal as _Signal
         
         class _AnalyzeThread(QThread):
-            finished_ok = _Signal(list)
+            finished_ok = _Signal(list, str)
             
             def __init__(self, engine, script_text, current_words):
                 super().__init__()
@@ -1977,13 +2028,19 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 
             def run(self):
                 updated_words = self.engine.run_comparison_analysis(self.script_text, self.current_words)
-                self.finished_ok.emit(updated_words)
+                err_msg = str(getattr(self.engine, 'last_compare_error', '') or '')
+                self.finished_ok.emit(list(updated_words), err_msg)
                 
         self._analyze_thread = _AnalyzeThread(self.engine, script_text, work_words)
         self._analyze_thread.finished_ok.connect(_finish_analyze)
         self._analyze_thread.start()
 
     def _on_side_by_side_compare(self):
+        if getattr(self, '_sbs_thread', None) is not None and self._sbs_thread.isRunning():
+            return
+        if getattr(self, '_analyze_thread', None) is not None and self._analyze_thread.isRunning():
+            return
+
         if getattr(self, '_is_sbs_active', False):
             self._exit_side_by_side()
             return
@@ -2022,40 +2079,39 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             self.sbs_loading_bar.set_value(-1)
 
         import algorithms
-        curr_script_hash = " ".join(algorithms.super_clean(w) for w in script_text.split() if algorithms.super_clean(w))
+        curr_script_hash = algorithms.compute_script_hash(script_text)
 
         import copy
         pre_words = copy.deepcopy(self.text_canvas.words_data)
         pre_manual = copy.deepcopy(getattr(self.text_canvas, 'manual_edits', {}))
 
-        def _finish_sbs(rows, updated_words):
-            for w in (updated_words or []):
-                if isinstance(w, dict) and not (w.get('is_inaudible') or w.get('type') == 'inaudible'):
-                    self._calculate_visual_layer(w)
-            if pre_words and hasattr(self, 'undo_manager') and self.undo_manager:
-                self.undo_manager.push({
-                    "type": "snapshot",
-                    "changes": True,
-                    "words_data": pre_words,
-                    "manual_edits": pre_manual or {},
-                })
-            self.text_canvas.words_data = updated_words
-            self._sbs_last_script_hash = curr_script_hash
-            
-            self.text_canvas.is_sbs_mode = True
-            self.text_canvas.sbs_rows = rows
-            self.text_canvas._calculate_layout()
-            self.text_canvas.update()
-            
+        def _finish_sbs(updated_words, err_msg):
             self._sbs_thread = None
-            if hasattr(self, '_refresh_cut_preview'):
-                self._refresh_cut_preview()
+            if err_msg:
+                self._exit_side_by_side()
+                self._show_transcript_view()
+                dlg = CustomMsgBox(
+                    self,
+                    self.txt("msg_warning"),
+                    self.txt("msg_script_compare_failed", "Script comparison could not finish. Your existing markings were kept safe."),
+                    self.txt("btn_ok"),
+                )
+                dlg.exec()
+                return
+            self._sbs_last_script_hash = curr_script_hash
+            self.text_canvas.is_sbs_mode = True
+            # Route through _finalize_analysis_words so Undo snapshot, segment rebuild,
+            # SBS row binding, waveform timeline, cut preview, and autosave all stay 100% consistent.
+            self._finalize_analysis_words(updated_words, pre_words=pre_words, pre_manual=pre_manual)
             if hasattr(self, 'sbs_loading_bar'):
                 self.sbs_loading_bar.set_value(100)
             QTimer.singleShot(150, lambda: self.editor_view_stack.setCurrentIndex(0))
 
-        if getattr(self, '_sbs_last_script_hash', None) == curr_script_hash:
-            # Core script words haven't changed! Skip the heavy comparison analysis.
+        # Fast-path cache ONLY when script hash matches AND words_data carries valid script_word_idx mappings.
+        if (
+            getattr(self, '_sbs_last_script_hash', None) == curr_script_hash
+            and algorithms.has_valid_script_mapping(self.text_canvas.words_data)
+        ):
             self.text_canvas.is_sbs_mode = True
             self.text_canvas.sbs_rows = algorithms.build_side_by_side_alignment(script_text, self.text_canvas.words_data)
             self.text_canvas._calculate_layout()
@@ -2067,7 +2123,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             from PySide6.QtCore import QThread, Signal as _Signal
             
             class _SBSThread(QThread):
-                finished_ok = _Signal(object, object)
+                finished_ok = _Signal(object, str)
                 
                 def __init__(self, engine, script_text, current_words):
                     super().__init__()
@@ -2076,10 +2132,9 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                     self.current_words = current_words
                     
                 def run(self):
-                    import algorithms
                     updated_words = self.engine.run_comparison_analysis(self.script_text, self.current_words)
-                    rows = algorithms.build_side_by_side_alignment(self.script_text, updated_words)
-                    self.finished_ok.emit(rows, updated_words)
+                    err_msg = str(getattr(self.engine, 'last_compare_error', '') or '')
+                    self.finished_ok.emit(list(updated_words), err_msg)
 
             self._sbs_thread = _SBSThread(self.engine, script_text, copy.deepcopy(self.text_canvas.words_data))
             self._sbs_thread.finished_ok.connect(_finish_sbs)
@@ -2087,23 +2142,26 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
     def _exit_side_by_side(self):
         self._is_sbs_active = False
-        self.text_canvas.is_sbs_mode = False
-        self.text_canvas._calculate_layout()
-        self.text_canvas.update()
+        if hasattr(self, 'text_canvas') and self.text_canvas is not None:
+            self.text_canvas.is_sbs_mode = False
+            self.text_canvas._calculate_layout()
+            self.text_canvas.update()
         
-        self.btn_exit_sbs_text.hide()
+        if hasattr(self, 'btn_exit_sbs_text'):
+            self.btn_exit_sbs_text.hide()
 
-        self.text_script.show()
-        self.btn_import_script.show()
-        self.btn_clear_script.show()
-        self.btn_analyze_compare.show()
-        self.btn_analyze_standalone.show()
-        self.btn_side_by_side_compare.show()
+        for _w_name in (
+            'text_script', 'btn_import_script', 'btn_clear_script',
+            'btn_analyze_compare', 'btn_analyze_standalone', 'btn_side_by_side_compare',
+        ):
+            _w_obj = getattr(self, _w_name, None)
+            if _w_obj is not None:
+                _w_obj.show()
 
         # Restore left panel
-        if getattr(self, '_sbs_left_was_visible', False):
+        if getattr(self, '_sbs_left_was_visible', False) and hasattr(self, '_panel_left'):
             self._panel_left.show()
-            if hasattr(self, '_sbs_left_sizes'):
+            if hasattr(self, '_sbs_left_sizes') and hasattr(self, '_main_h_splitter'):
                 self._main_h_splitter.setSizes(self._sbs_left_sizes)
 
     def _on_cut_now_clicked(self, color_name):
@@ -2825,6 +2883,10 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         if clear_undo and getattr(self, 'undo_manager', None) is not None:
             self.undo_manager.clear()
 
+        if getattr(self, '_is_sbs_active', False):
+            self._exit_side_by_side()
+        self._sbs_last_script_hash = None
+
     def _apply_imported_project(self, state: dict, meta: dict):
         try:
             if hasattr(self, 'bar_processing'):
@@ -3057,7 +3119,11 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
             # Restore Script
             if hasattr(self, 'text_script') and 'script_content' in state:
-                self.text_script.setText(state['script_content'])
+                self.text_script.setPlainText(state['script_content'] or '')
+                if not sbs_cache and state.get('script_content') and state.get('words_data'):
+                    import algorithms as _alg
+                    if _alg.has_valid_script_mapping(state['words_data']):
+                        self._sbs_last_script_hash = _alg.compute_script_hash(state['script_content'])
 
             # Load Words Data
             if hasattr(self, 'text_canvas'):
@@ -3200,6 +3266,15 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         chapters = getattr(self, '_chapters', None) or []
         if 0 <= ch_idx < len(chapters):
             chapters[ch_idx]['words'] = self._get_clean_words_data()
+
+        # INVARIANT (Point 9, Decision 3A): Rebuild live Side-by-Side rows whenever
+        # words_data topology changes (Undo/Redo snapshot, inline edit, split, delete, Compare)
+        # so SBS view never paints stale detached word dictionaries.
+        if getattr(self.text_canvas, 'is_sbs_mode', False):
+            import algorithms as _alg
+            _cur_script = self.text_script.toPlainText().strip() if hasattr(self, 'text_script') else ""
+            if _cur_script:
+                self.text_canvas.sbs_rows = _alg.build_side_by_side_alignment(_cur_script, words)
 
         if hasattr(self.text_canvas, 'recalculate_layout'):
             self.text_canvas.recalculate_layout()
@@ -5360,7 +5435,15 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 if _auto_fillers_on
                 else []
             )
-            _expected_script_txt = self.text_script.toPlainText() if hasattr(self, 'text_script') else ""
+            # INVARIANT (Point 9, Decision 6A): Only send expected_script into ASR v2 hotwords
+            # and post-transcription auto-compare when the Welcome script toggle is ON;
+            # keep hidden text intact in the editor script panel for optional manual Compare later.
+            _use_welcome_script = bool(hasattr(self, 'tgl_more_accurate') and self.tgl_more_accurate.isChecked())
+            _expected_script_txt = (
+                self.text_script.toPlainText()
+                if (_use_welcome_script and hasattr(self, 'text_script'))
+                else ""
+            )
 
             # INVARIANT: Never block the GUI thread with synchronous Resolve Bridge RPCs when Analyze starts.
             track_indices = [] if is_file_source else self._track_names_to_indices(
@@ -7398,6 +7481,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                     ('_timeline_worker', ('data_ready', 'finished')),
                     ('_track_worker', ('done', 'finished')),
                     ('_standalone_worker', ('done', 'finished')),
+                    ('_analyze_thread', ('finished_ok', 'finished')),
+                    ('_sbs_thread', ('finished_ok', 'finished')),
                 ):
                     _w_obj = getattr(self, _w_attr, None)
                     if _w_obj is not None:
@@ -7408,6 +7493,12 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                                     _sig_obj.disconnect()
                                 except Exception:
                                     pass
+
+            if getattr(self, 'engine', None) is not None and hasattr(self.engine, 'cancel_compare_subprocess'):
+                try:
+                    self.engine.cancel_compare_subprocess()
+                except Exception:
+                    pass
 
             # Cleanly cancel and join background QThreads so Qt never aborts on teardown (0xC0000409 / SIGABRT)
             # INVARIANT: _ref_worker must be joined BEFORE _timeline_worker.

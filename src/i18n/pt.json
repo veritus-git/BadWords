@@ -5,7 +5,7 @@
     "tt_reset_to_default": "Redefinir para o padrão",
     "btn_analyze": "Analisar",
     "btn_analyze_compare": "Analisar (Comparar)",
-    "btn_side_by_side_compare": "Vista Side-by-Side (BETA)",
+    "btn_side_by_side_compare": "Vista Side-by-Side",
     "btn_return_normal": "Voltar à vista predefinida",
     "lbl_just_a_second": "Um momento...",
     "btn_analyze_standalone": "Analisar (Sem script)",
@@ -778,5 +778,14 @@
     "tt_standalone_sensitivity": "Controla o rigor do modo sem script para marcar repetições, gaguejos e fragmentos inacabados. Conservadora é mais segura para podcasts e conversas livres; Equilibrada funciona para a maioria dos vídeos; Agressiva captura mais repetições em locuções.",
     "opt_sens_conservative": "Conservadora",
     "opt_sens_balanced": "Equilibrada",
-    "opt_sens_aggressive": "Agressiva"
+    "opt_sens_aggressive": "Agressiva",
+    "dlg_import_script_title": "Importar guião",
+    "dlg_import_script_filter": "Ficheiros de guião (*.txt *.docx *.pdf);;Todos os ficheiros (*)",
+    "msg_script_import_encrypted": "Este ficheiro está protegido por palavra-passe ou encriptado e não pode ser importado. Guarde uma cópia desprotegida e tente novamente.",
+    "msg_script_import_empty_pdf": "Este PDF não contém texto selecionável (parece uma imagem digitalizada). Exporte-o com texto ou cole o guião manualmente.",
+    "msg_script_import_empty_file": "O ficheiro de guião selecionado está vazio.",
+    "msg_script_import_encoding": "Não foi possível descodificar o formato de texto deste ficheiro. Guarde-o como UTF-8 e tente novamente.",
+    "msg_script_import_missing_pypdf": "Falta o componente de importação de PDF (pypdf). Execute a Reparação ou cole o texto do guião manualmente.",
+    "msg_script_import_corrupt": "Não foi possível ler o ficheiro de guião selecionado. Verifique se é um documento .txt, .docx ou .pdf válido.",
+    "msg_script_compare_failed": "Não foi possível concluir a comparação com o guião. As suas marcações existentes foram preservadas."
 }
