@@ -40,7 +40,7 @@ jobs:
             os_name: Windows x86_64
             binary_name: badwords-installer.exe
             target_env: windows
-          - os: macos-latest
+          - os: macos-15
             os_name: macOS Universal
             binary_name: badwords-installer
             target_env: macos
@@ -223,7 +223,7 @@ jobs:
             os_name: Linux x86_64
           - os: windows-latest
             os_name: Windows x86_64
-          - os: macos-latest
+          - os: macos-15
             os_name: macOS Universal
 
     runs-on: ${{ matrix.os }}

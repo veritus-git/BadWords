@@ -38,7 +38,7 @@ jobs:
             target: x86_64-pc-windows-msvc
             binary_name: badwords-installer.exe
             output_name: badwords-setup-windows.exe
-          - os: macos-latest
+          - os: macos-15
             os_name: macOS Universal
             target: aarch64-apple-darwin
             binary_name: badwords-installer
