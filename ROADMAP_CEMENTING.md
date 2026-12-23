@@ -55,6 +55,7 @@
 
 ## Powiązane zgłoszenia z GitHuba (stan bieżący)
 
+- **Otwarte zgłoszenie `#23`** (*błąd analizy po 10 minutach przy 2 długich plikach ~7h na osi czasu w DaVinci Resolve Studio - sztywny 600s timeout na natywnym `render_audio()` przy 64% postępu + brak wieloplikowego Direct Audio FFmpeg; pełny raport w `raport/notes/2026-12-23_032_issue_23_resolve_long_render_timeout/`*) -> wpięte bezpośrednio do **Punktu 16** (oraz do szybkiej poprawki przed kolejnym wydaniem).
 - **Otwarte zgłoszenie `#20`** (*lagowanie aplikacji przy filmach trwających ponad 3-5 godzin za każdym razem, gdy słowo jest zaznaczane na czerwono*) → wpięte bezpośrednio do **Punktu 12B** (oraz powiązane z **Punktem 10A** i **14**).
 - **Otwarte zgłoszenie `#8`** (*propozycja nowej dużej funkcji: nieliniowe dopasowanie scenariusza i obsługa pracy z AI przy wywiadach*) → uwzględnione jako kontekst przyszłego rozwoju przy porządkowaniu „pod spodem” w **Punkcie 9** (nie wdrażamy tej nowej funkcji podczas cementowania i nie zamykamy zgłoszenia `#8`).
 - **Zamknięte zgłoszenia do weryfikacji, czy nic nie wróciło (`#19`, `#18`, `#7`, `#5`, `#3`)** → wplecione w odpowiednie punkty (`1` [zweryfikowano i zamknięto w Punkcie 1], `6`, `7`, `16`, `20`), aby upewnić się, że dawne poprawki są kompletne i zabezpieczone testami.
