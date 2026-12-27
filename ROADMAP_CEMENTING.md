@@ -2,54 +2,53 @@
 
 > **Cel dokumentu:** Uporządkowanie, dopracowanie i zabezpieczenie **obecnie istniejących** funkcji BadWords tak, aby działały niezawodnie na Windowsie, Linuksie i macOS oraz nie psuły się przy kolejnych zmianach.
 >
-> **Jak z tego korzystać:** Wybierasz jeden otwarty punkt (`[ ]`) na jedną sesję, kopiujesz gotowy **Prompt do wklejenia** do nowej rozmowy z AI i idziesz zrobić herbatę.
-> - Agent najpierw **tylko analizuje** obszar (z uwzględnieniem **aktualnej dokumentacji DaVinci Resolve 21.1+ i ograniczeń wersji Free**) i przedstawia raport oparty na **konkretnych, życiowych przypadkach od strony użytkownika** (bez suchych haseł i żargonu) wraz z pytaniami decyzyjnymi.
-> - Dopiero po Twoich odpowiedziach wdraża zmiany, **testuje mechanizmy na żywo** (nie tylko na makietach), sprawdza automatycznie wszystko, co dotyczy Windowsa 11 lub czystego Linuksa w lokalnych wirtualkach (`badwords-win11`, `badwords-linux-kde`), przygotowuje **krótką instrukcję krok po kroku po polsku** dla testów ręcznych/wizualnych lub z programem zewnętrznym, robi i ogląda **zrzuty ekranu** zmian widocznych dla użytkownika, wpisuje pełną dokumentację do `docs/CEMENTED.md`, aktualizuje `docs/DEV_STATE.md`, dopisuje krótkie hasło w `.agents/rules/architecture.md` (Sekcja 3) **oraz odhacza zakończony punkt tutaj (`[x]` + `✅ ZAKOŃCZONO`)**.
-> - Gdy podczas rozmowy wskażesz jakąś uwagę albo brakujący krok, agent automatycznie zapisuje tę lekcję w `.agents/rules/lessons_and_standards.md`, abyś w kolejnych sesjach nie musiał prosić o to samo.
+> **Jak z tego korzystać:** Wybierasz jeden otwarty punkt (`[ ]`) z klikalnej checklisty poniżej i w nowej rozmowie z AI piszesz po prostu `Zrób Punkt XX z ROADMAP_CEMENTING.md` (albo wklejasz gotowy **Prompt do wklejenia**) i idziesz zrobić herbatę.
+> - **Domyślny tryb autonomiczny (`autonomous-delivery`)**: Główny Agent (**Gemini Neon High**) najpierw robi głęboki audyt tylko do odczytu (z uwzględnieniem **aktualnej dokumentacji DaVinci Resolve 21.1+ i ograniczeń wersji Free**), w ~95% przypadków sam podejmuje najbezpieczniejsze decyzje techniczne (pyta Cię w tickecie na Discordzie przez `discord_ask_po` **tylko w ostateczności**), a potem układa plan i przekazuje wdrożenie do subagenta w czystym kontekście (**Gemini Hydrogen Medium/High**).
+> - **Chłodna, niezależna weryfikacja**: Po wdrożeniu startuje zupełnie nowy, sceptyczny Weryfikator w czystym kontekście (**Gemini Hydrogen High** dla zwykłego UI/narzędzi lub **Gemini Neon High** dla Strefy Czerwonej/Żółtej, rdzenia, wątków, Resolve i instalatora/updatera) w pętli poprawek (maks. 3 rundy, próg `>= 8.5/10`, zero błędów P0/P1).
+> - **Domknięcie i ticket na Discordzie**: Po zaliczeniu weryfikacji agent cementuje moduł (`docs/CEMENTED.md`, `docs/DEV_STATE.md`, krótkie hasło w `.agents/rules/architecture.md` Sekcja 3 `< 4 000` znaków, odhacza `[x]` + `✅ ZAKOŃCZONO` tutaj), zakłada/aktualizuje osobny kanał-ticket na Discordzie z raportem, zrzutami UI i uczciwą listą luk oraz podaje Ci **dokładną checklistę manualną po polsku** (krok po kroku).
+> - Gdy podczas rozmowy wskażesz jakąś uwagę albo brakujący krok, agent automatycznie zapisuje tę lekcję w `docs/PO_STANDARDS.md` / `.agents/rules/lessons_and_standards.md`, abyś w kolejnych sesjach nie musiał prosić o to samo.
 
 ---
 
 ## Postęp prac (Checklista punktów 1-22)
 
-> **Ważne (aktywny krok przed wznowieniem punktów 5-22):** Zanim przejdziemy do dalszego cementowania poniżej, zamykamy pełną stabilizację nowego silnika i osi NLE według planu [docs/STABILIZATION_420_PLAN.md](docs/STABILIZATION_420_PLAN.md) (`S0 -> S1A -> S1B -> S2 -> S3 -> S4 -> S5 -> S6A -> S6B -> S8`). Poniższa lista punktów 5-22 została przekalibrowana po wejściu ASR v2 i nowej osi NLE.
->
-> *Poniższa lista pozwala od razu sprawdzić, co zostało już w pełni zamknięte i zabezpieczone, a co czeka na swoją sesję.*
+> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1 i 2 (Punkty 1-9) są w pełni zamknięte; kolejny otwarty krok to [**Punkt 10A**](#punkt-10a).*
 
-- [x] **Punkt 1** - Start aplikacji, dobór środowiska Pythona i „samoleczenie” przy uruchomieniu *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 6)*
-- [x] **Punkt 2** - Rozdzielenie trybu roboczego (DEV) od wersji dla użytkownika oraz porządek w plikach danych *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 8)*
-- [x] **Punkt 3** - Okno bez ramki, własny pasek tytułu, tryb „Zawsze na wierzchu” i płynność animacji między systemami *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 4)*
-- [x] **Punkt 4** - Spójność języków, brak emoji i tekstów na sztywno, wygląd paska postępu i skalowanie interfejsu *(✅ ZAKOŃCZONO 2026-11-25 → `docs/CEMENTED.md` Sekcja 10)*
-- [x] **Punkt 5** - Wyciąganie dźwięku z wideo/osi, wyszukiwanie FFmpeg i osobny tor wykrywania ciszy P10/P85 *(✅ ZAKOŃCZONO 2026-12-17 -> `docs/CEMENTED.md` Sekcja 13)*
-- [x] **Punkt 6** - Wykrywanie sprzętu AI (CUDA / Vulkan / Apple Silicon MLX / CPU) i bezpieczny powrót na procesor *(✅ ZAKOŃCZONO 2026-12-17 -> `docs/CEMENTED.md` Sekcja 14)*
-- [x] **Punkt 7** - Pobieranie modeli AI, silnik ASR v2 (`whisper.cpp`/CUDA/MLX + ONNX) i strumieniowanie słów na żywo *(✅ ZAKOŃCZONO 2026-12-17 -> `docs/CEMENTED.md` Sekcja 15)*
-- [x] **Punkt 8** - Wykrywanie powtórek, słów-wypełniaczy, fragmentów niezrozumiałych i ochrona ręcznych oznaczeń/kłódek *(✅ ZAKOŃCZONO 2026-12-18 -> `docs/CEMENTED.md` Sekcja 16)*
-- [x] **Punkt 9** - Wczytywanie scenariuszy (DOCX/PDF/TXT), porównanie ze scenariuszem i widok obok siebie (Side-by-Side) z ochroną edycji słów *(✅ ZAKOŃCZONO 2026-12-22 -> `docs/CEMENTED.md` Sekcja 17)*
-- [ ] **Punkt 10A** - `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (cz. 1): statystyki cięć, legenda kolorów, podgląd przekreśleń, eksport tekstu i spójność z nową osią NLE
-- [ ] **Punkt 10B** - `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (cz. 2): paski boczne, skróty klawiszowe (w tym oś NLE i edycja słów inline), obsługa zdarzeń i przyciski markerów
-- [ ] **Punkt 10C** - `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (cz. 3): zadania w tle (`whisper-server`, ONNX, proxy, fala), aktualizacje, komunikaty statusu i zamykanie
-- [ ] **Punkt 11** - `[WYMAGA ADAPTACJI]` Ekran powitalny: przełączanie źródła, kolejka plików lokalnych, wybór ścieżek (Free 21.1+) i Szybka Cisza (bez selektora modelu)
-- [ ] **Punkt 12A** - `[WYMAGA ADAPTACJI]` Płótno transkrypcji: zaznaczanie, przekreślenia, wyszukiwarka, edycja inline/podział słów i Cofnij/Ponów
-- [ ] **Punkt 12B** - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Wydajność edycji i przeliczania cięć na wielogodzinnych nagraniach (zgłoszenie GitHub `#20`)
-- [ ] **Punkt 13** - `[WYMAGA ADAPTACJI]` Dolny odtwarzacz audio/wideo (`QVideoSink`, seekbar czasu końcowego, hotplug audio), omijanie cięć i głośność
-- [ ] **Punkt 14** - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Oś NLE wykresu fali (kłódki, granice słów, ręczna cisza), podgląd wideo 360p (proxy) i suwaki ciszy na żywo
-- [ ] **Punkt 15** - `[WYMAGA ADAPTACJI]` Okno Ustawień (AI Engine, urządzenie audio, skróty NLE, kanał Beta) i biblioteka własnych kontrolek interfejsu
-- [ ] **Punkt 16** - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Łączność z DaVinci Resolve, mostek Lua dla Free 21.1+ i praca całkowicie bez Resolve
-- [ ] **Punkt 17** - `[WYMAGA ADAPTACJI]` Dokładność klatkowa i montaż osi czasu w DaVinci Resolve (XML 2.0 Stereo vs natywny DRT, `0.0s` ASR v2 i nadpisania ciszy)
-- [ ] **Punkt 18** - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Eksport dla innych programów montażowych w trybie niezależnym (XML, FCPXML 1.8, OTIO, EDL, auto-konwersja audio i cięcie pliku)
-- [ ] **Punkt 19** - `[WYMAGA ADAPTACJI]` Zapis projektu (`.bws` z polami ASR v2 i kłódkami), autozapis, odzyskiwanie po awarii i okno niezapisanych zmian
-- [ ] **Punkt 20** - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Nowoczesny instalator (ASR v2, pre-download, VC++ >= 14.40, macOS), launchery i porządek ze starym `setup.py`
-- [ ] **Punkt 21** - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Jedna, spójna ścieżka aktualizacji aplikacji (w tym domknięcie po Beta/Pre-release z S6B) i usunięcie powielonych skryptów
-- [ ] **Punkt 22** - `[BEZ ZMIAN]` Telemetria, zgłaszanie błędów z logami oraz automatyczne testy i kontrola wydań CI (z dopięciem testów ASR v2)
+- [x] [**Punkt 1**](#punkt-1) - Start aplikacji, dobór środowiska Pythona i „samoleczenie” przy uruchomieniu *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 6)*
+- [x] [**Punkt 2**](#punkt-2) - Rozdzielenie trybu roboczego (DEV) od wersji dla użytkownika oraz porządek w plikach danych *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 8)*
+- [x] [**Punkt 3**](#punkt-3) - Okno bez ramki, własny pasek tytułu, tryb „Zawsze na wierzchu” i płynność animacji między systemami *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 4)*
+- [x] [**Punkt 4**](#punkt-4) - Spójność języków, brak emoji i tekstów na sztywno, wygląd paska postępu i skalowanie interfejsu *(✅ ZAKOŃCZONO 2026-11-25 → `docs/CEMENTED.md` Sekcja 10)*
+- [x] [**Punkt 5**](#punkt-5) - Wyciąganie dźwięku z wideo/osi, wyszukiwanie FFmpeg i osobny tor wykrywania ciszy P10/P85 *(✅ ZAKOŃCZONO 2026-12-17 -> `docs/CEMENTED.md` Sekcja 13)*
+- [x] [**Punkt 6**](#punkt-6) - Wykrywanie sprzętu AI (CUDA / Vulkan / Apple Silicon MLX / CPU) i bezpieczny powrót na procesor *(✅ ZAKOŃCZONO 2026-12-17 -> `docs/CEMENTED.md` Sekcja 14)*
+- [x] [**Punkt 7**](#punkt-7) - Pobieranie modeli AI, silnik ASR v2 (`whisper.cpp`/CUDA/MLX + ONNX) i strumieniowanie słów na żywo *(✅ ZAKOŃCZONO 2026-12-17 -> `docs/CEMENTED.md` Sekcja 15)*
+- [x] [**Punkt 8**](#punkt-8) - Wykrywanie powtórek, słów-wypełniaczy, fragmentów niezrozumiałych i ochrona ręcznych oznaczeń/kłódek *(✅ ZAKOŃCZONO 2026-12-18 -> `docs/CEMENTED.md` Sekcja 16)*
+- [x] [**Punkt 9**](#punkt-9) - Wczytywanie scenariuszy (DOCX/PDF/TXT), porównanie ze scenariuszem i widok obok siebie (Side-by-Side) z ochroną edycji słów *(✅ ZAKOŃCZONO 2026-12-22 -> `docs/CEMENTED.md` Sekcja 17)*
+- [ ] [**Punkt 10A**](#punkt-10a) - `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (cz. 1): statystyki cięć, legenda kolorów, podgląd przekreśleń, eksport tekstu i spójność z nową osią NLE
+- [ ] [**Punkt 10B**](#punkt-10b) - `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (cz. 2): paski boczne, skróty klawiszowe (w tym oś NLE i edycja słów inline), obsługa zdarzeń i przyciski markerów
+- [ ] [**Punkt 10C**](#punkt-10c) - `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (cz. 3): zadania w tle (`whisper-server`, ONNX, proxy, fala), aktualizacje, komunikaty statusu i zamykanie
+- [ ] [**Punkt 11**](#punkt-11) - `[WYMAGA ADAPTACJI]` Ekran powitalny: przełączanie źródła, kolejka plików lokalnych, wybór ścieżek (Free 21.1+) i Szybka Cisza (bez selektora modelu)
+- [ ] [**Punkt 12A**](#punkt-12a) - `[WYMAGA ADAPTACJI]` Płótno transkrypcji: zaznaczanie, przekreślenia, wyszukiwarka, edycja inline/podział słów i Cofnij/Ponów
+- [ ] [**Punkt 12B**](#punkt-12b) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Wydajność edycji i przeliczania cięć na wielogodzinnych nagraniach (zgłoszenie GitHub `#20`)
+- [ ] [**Punkt 13**](#punkt-13) - `[WYMAGA ADAPTACJI]` Dolny odtwarzacz audio/wideo (`QVideoSink`, seekbar czasu końcowego, hotplug audio), omijanie cięć i głośność
+- [ ] [**Punkt 14**](#punkt-14) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Oś NLE wykresu fali (kłódki, granice słów, ręczna cisza), podgląd wideo 360p (proxy) i suwaki ciszy na żywo
+- [ ] [**Punkt 15**](#punkt-15) - `[WYMAGA ADAPTACJI]` Okno Ustawień (AI Engine, urządzenie audio, skróty NLE, kanał Beta) i biblioteka własnych kontrolek interfejsu
+- [ ] [**Punkt 16**](#punkt-16) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Łączność z DaVinci Resolve, mostek Lua dla Free 21.1+ i praca całkowicie bez Resolve
+- [ ] [**Punkt 17**](#punkt-17) - `[WYMAGA ADAPTACJI]` Dokładność klatkowa i montaż osi czasu w DaVinci Resolve (XML 2.0 Stereo vs natywny DRT, `0.0s` ASR v2 i nadpisania ciszy)
+- [ ] [**Punkt 18**](#punkt-18) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Eksport dla innych programów montażowych w trybie niezależnym (XML, FCPXML 1.8, OTIO, EDL, auto-konwersja audio i cięcie pliku)
+- [ ] [**Punkt 19**](#punkt-19) - `[WYMAGA ADAPTACJI]` Zapis projektu (`.bws` z polami ASR v2 i kłódkami), autozapis, odzyskiwanie po awarii i okno niezapisanych zmian
+- [ ] [**Punkt 20**](#punkt-20) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Nowoczesny instalator (ASR v2, pre-download, VC++ >= 14.40, macOS), launchery i porządek ze starym `setup.py`
+- [ ] [**Punkt 21**](#punkt-21) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Jedna, spójna ścieżka aktualizacji aplikacji (w tym domknięcie po Beta/Pre-release z S6B) i usunięcie powielonych skryptów
+- [ ] [**Punkt 22**](#punkt-22) - `[BEZ ZMIAN]` Telemetria, zgłaszanie błędów z logami oraz automatyczne testy i kontrola wydań CI (z dopięciem testów ASR v2)
 
 ---
 
 ## Przegląd etapów
 
-1. **Etap 1 (v4.1): Fundamenty, start aplikacji i spójność systemowa** - punkty 1-4 *(ukończono: 4/4 ✅)*
-2. **Etap 2 (v4.2): Dźwięk, transkrypcja AI i analiza tekstu** - punkty 5-9 *(ukończono: 5/5 ✅)*
-3. **Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień** - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 0/9)*
-4. **Etap 4 (v4.4): DaVinci Resolve, montaż osi czasu, eksport i zapis projektów** - punkty 16-19 *(ukończono: 0/4)*
-5. **Etap 5 (v4.5): Instalator, aktualizacje, zgłaszanie błędów i sprzątanie** - punkty 20-22 *(ukończono: 0/3)*
+1. [**Etap 1 (v4.1): Fundamenty, start aplikacji i spójność systemowa**](#etap-1) - punkty 1-4 *(ukończono: 4/4 ✅)*
+2. [**Etap 2 (v4.2): Dźwięk, transkrypcja AI i analiza tekstu**](#etap-2) - punkty 5-9 *(ukończono: 5/5 ✅)*
+3. [**Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień**](#etap-3) - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 0/9)*
+4. [**Etap 4 (v4.4): DaVinci Resolve, montaż osi czasu, eksport i zapis projektów**](#etap-4) - punkty 16-19 *(ukończono: 0/4)*
+5. [**Etap 5 (v4.5): Instalator, aktualizacje, zgłaszanie błędów i sprzątanie**](#etap-5) - punkty 20-22 *(ukończono: 0/3)*
 
 ---
 
@@ -62,11 +61,15 @@
 
 ---
 
+<a id="etap-1"></a>
+
 ## Etap 1 (v4.1): Fundamenty, start aplikacji i spójność systemowa
 
 > Najbardziej kruche elementy, od których zależy to, czy aplikacja w ogóle się uruchomi, nie pomiesza danych roboczych z plikami programu i będzie wyglądać oraz zachowywać się poprawnie na każdym systemie.
 
 ---
+
+<a id="punkt-1"></a>
 
 ### 1. ✅ [ZAKOŃCZONO 2026-11-23] Start aplikacji, dobór środowiska Pythona i „samoleczenie” przy uruchomieniu
 
@@ -109,6 +112,8 @@ Po mojej akceptacji i wdrożeniu zmian pamiętaj o:
 
 ---
 
+<a id="punkt-2"></a>
+
 ### 2. ✅ [ZAKOŃCZONO 2026-11-23] Rozdzielenie trybu roboczego (DEV) od wersji dla użytkownika oraz porządek w plikach danych
 
 > **Status:** ✅ **ZAKOŃCZONO I ZACEMENTOWANO (2026-11-23)**
@@ -147,6 +152,8 @@ Po mojej akceptacji i wdrożeniu: napisz testy ochronne (w tests/ i uruchom run_
 </details>
 
 ---
+
+<a id="punkt-3"></a>
 
 ### 3. ✅ [ZAKOŃCZONO 2026-11-24] Okno bez ramki, własny pasek tytułu, tryb „Zawsze na wierzchu” i płynność animacji między systemami
 
@@ -188,6 +195,8 @@ Po mojej akceptacji i wdrożeniu: napisz testy i zweryfikuj na żywo działanie 
 
 ---
 
+<a id="punkt-4"></a>
+
 ### 4. ✅ [ZAKOŃCZONO 2026-11-25] Spójność języków, brak emoji i tekstów na sztywno, wygląd paska postępu i skalowanie interfejsu
 
 > **Status:** ✅ **ZAKOŃCZONO I ZACEMENTOWANO (2026-11-25)**
@@ -228,11 +237,15 @@ Po mojej akceptacji i wdrożeniu: uruchom testy regresyjne i wizualne (tests/ + 
 
 ---
 
+<a id="etap-2"></a>
+
 ## Etap 2 (v4.2): Dźwięk, transkrypcja AI i analiza tekstu
 
 > Serce sztucznej inteligencji i obliczeń w BadWords: przygotowanie dźwięku, bezpieczne wykorzystanie karty graficznej lub procesora, rozpoznawanie mowy oraz porównywanie ze scenariuszem i wykrywanie powtórek.
 
 ---
+
+<a id="punkt-5"></a>
 
 ### 5. ✅ [ZAKOŃCZONO 2026-12-17] Wyciąganie dźwięku z wideo/osi, wyszukiwanie FFmpeg i osobny tor wykrywania ciszy P10/P85
 
@@ -272,6 +285,8 @@ Po mojej akceptacji i wdrożeniu: napisz testy blokujące regresję (tests/ + ru
 
 ---
 
+<a id="punkt-6"></a>
+
 ### 6. ✅ [ZAKOŃCZONO 2026-12-17] Wykrywanie sprzętu AI (CUDA / Vulkan / Apple Silicon MLX / CPU) i bezpieczny powrót na procesor
 
 > **Status:** ✅ **ZAKOŃCZONO I ZACEMENTOWANO (2026-12-17)**
@@ -309,6 +324,8 @@ Po mojej akceptacji i wdrożeniu: rozbuduj testy w tests/ (uruchom run_tests.py)
 </details>
 
 ---
+
+<a id="punkt-7"></a>
 
 ### 7. ✅ [ZAKOŃCZONO 2026-12-17] Pobieranie modeli AI, silnik ASR v2 i strumieniowanie słów na żywo
 
@@ -349,6 +366,8 @@ Po mojej akceptacji i wdrożeniu: napisz testy blokujące regresję (tests/ + ru
 
 ---
 
+<a id="punkt-8"></a>
+
 ### 8. ✅ [ZAKOŃCZONO 2026-12-18] Wykrywanie powtórek, słów-wypełniaczy, fragmentów niezrozumiałych i ochrona ręcznych oznaczeń/kłódek
 
 > **Status:** ✅ **ZAKOŃCZONO I ZACEMENTOWANO (2026-12-18)**
@@ -384,6 +403,8 @@ Po mojej akceptacji i wdrożeniu: rozbuduj testy w tests/ (run_tests.py) z prawd
 </details>
 
 ---
+
+<a id="punkt-9"></a>
 
 ### 9. ✅ [ZAKOŃCZONO 2026-12-22] Wczytywanie scenariuszy (DOCX/PDF/TXT), porównanie ze scenariuszem i widok obok siebie (Side-by-Side)
 
@@ -422,11 +443,15 @@ Po mojej akceptacji i wdrożeniu: napisz testy regresyjne (tests/ + run_tests.py
 
 ---
 
+<a id="etap-3"></a>
+
 ## Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień
 
 > Warstwa wizualna i codzienna wygoda montażu: bezpieczne odchudzenie głównego okna w 3 małych krokach, stabilny odtwarzacz z podglądem wideo i suwakami ciszy na żywo, szybki edytor tekstu (w tym rozwiązanie problemu zacinania na wielogodzinnych filmach z `#20`) oraz czyste ustawienia.
 
 ---
+
+<a id="punkt-10a"></a>
 
 ### 10A. `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (część 1): statystyki cięć, legenda kolorów, podgląd przekreśleń i eksport tekstu
 
@@ -437,26 +462,28 @@ Po mojej akceptacji i wdrożeniu: napisz testy regresyjne (tests/ + run_tests.py
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 10A planu cementowania (przekalibrowany po ASR v2, nowej osi NLE i stabilizacji S2/S3): Wydzielenie z głównego okna przeliczania statystyk, legendy kolorów, podglądu przekreśleń cięć i eksportu tekstu (bez zmiany działania dla użytkownika).
+Zrealizuj autonomicznie (workflow autonomous-delivery) punkt 10A planu cementowania (przekalibrowany po ASR v2, nowej osi NLE i stabilizacji S2/S3): Wydzielenie z głównego okna przeliczania statystyk, legendy kolorów, podglądu przekreśleń cięć i eksportu tekstu (bez zmiany działania dla użytkownika).
 
-ZASADY PRACY:
-1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
-2. Przeanalizuj dokładnie tylko ten fragment projektu:
+TRYB PRACY (domyślny workflow autonomous-delivery):
+1. AUDYT (Główny Agent - Gemini Neon High, tylko do odczytu): Przeanalizuj dokładnie tylko ten fragment projektu:
    - metody statystyk, legendy kolorów, podglądu cięć, `_finalize_analysis_words`, `_calculate_visual_layer`, wycinania koloru i eksportu/kopiowania tekstu w src/gui/main_window.py
    - src/gui/panels/colors_panel.py oraz src/gui/panels/assembly_panel.py (z zachowaniem ukrywania opcji Resolve-only w trybie plikowym)
    - styk z nową osią NLE w src/gui/components/waveform_timeline.py (`meta_silence_overrides`, `meta_asr_version == 2`)
    - otwarte zgłoszenie GitHub #20 (`gh issue view 20`) - sprawdź, co w przeliczaniu statystyk i legendy przy każdym kliknięciu słowa nadal dokłada się do lagów na nagraniach 3-5+ godzinnych.
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej elementami w pozostałych częściach projektu (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Sprawdź, gdzie statystyki i legenda są wywoływane z zewnątrz (np. panel ciszy, płótno transkrypcji, wykres fali, cofanie zmian, montaż) i jak zachowują się na długich projektach.
-4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
-   (A) Co wygląda dziwnie lub podejrzanie (co ciężkiego wykonuje się dziś niepotrzebnie w oknie głównym przy pojedynczym kliknięciu słowa lub przesunięciu granicy ciszy)?
-   (B) Co obecnie może się psuć z perspektywy użytkownika (konkretne sytuacje na 4-godzinnym filmie, w panelu ciszy, legendzie i eksporcie czystego tekstu)?
-   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji opisz jasno, co zmienia się dla użytkownika w licznikach, legendzie i eksporcie tekstu.
-
-Po mojej akceptacji i wdrożeniu: napisz testy dla liczników, legendy i eksportu tekstu (tests/ + run_tests.py + kontrola GUI), zweryfikuj na żywo spójność liczników przy klikaniu i cofaniu zmian, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 10A jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+2. WERYFIKACJA SYSTEMOWA I KRAWĘDZIOWA: Sprawdź, gdzie statystyki i legenda są wywoływane z zewnątrz (np. panel ciszy, płótno transkrypcji, wykres fali, cofanie zmian, montaż) i jak zachowują się na długich projektach.
+3. AUTONOMIA I ESKALACJA: W ~95% standardowych decyzji wybierz samodzielnie najbezpieczniejsze rozwiązanie zgodne z zasadami BadWords i przejdź od razu do wdrożenia. Zatrzymaj się i zapytaj PO (przez narzędzie MCP `discord_ask_po` w otwartym tickecie na Discordzie) TYLKO w ostateczności (ryzyko utraty kompatybilności wstecznej / danych użytkownika, usuwanie działającego obejścia bez zamiennika lub skrajnie różne wizje UX).
+4. WDROŻENIE + CHŁODNA WERYFIKACJA (pętla jakości, maks. 3 rundy):
+   - Przekaż konkretny plan wdrożeniowy do subagenta w czystym kontekście (`invoke_subagent`, dobierz `Gemini Hydrogen (Medium)` dla prostych zmian lub `Gemini Hydrogen (High)` dla złożonych).
+   - Po wdrożeniu ZAWSZE uruchom zupełnie nowego, chłodnego i sceptycznego Weryfikatora w czystym kontekście (model: Gemini Hydrogen (High) (lub Gemini Neon High, jeśli zmiany mocniej dotkną przeliczania cięć w Strefie Żółtej)) - ma szukać regresji i luk, porównywać PRZED vs PO (nie oceniać > 6/10 na pojedynczym pliku demo) i dopuścić zmianę dopiero przy ocenie >= 8.5/10 i zerze błędów P0/P1.
+5. DOMKNIĘCIE, CEMENTOWANIE I RAPORT (czat + ticket na Discordzie przez `discord_notify_po`):
+- napisz testy dla liczników, legendy i eksportu tekstu (tests/ + run_tests.py + kontrola GUI), zweryfikuj na żywo spójność liczników przy klikaniu i cofaniu zmian, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 10A jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+- Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
 
 ---
+
+<a id="punkt-10b"></a>
 
 ### 10B. `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (część 2): paski boczne, skróty klawiszowe, obsługa zdarzeń i przyciski markerów
 
@@ -467,25 +494,27 @@ Po mojej akceptacji i wdrożeniu: napisz testy dla liczników, legendy i eksport
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 10B planu cementowania (przekalibrowany po nowej osi NLE i stabilizacji S2/S3): Wydzielenie z głównego okna zarządzania paskami bocznymi, przełączania ekranów, przycisków markerów i skrótów klawiszowych (w tym skrótów NLE i izolacji podczas pisania w InlineWordEditBox).
+Zrealizuj autonomicznie (workflow autonomous-delivery) punkt 10B planu cementowania (przekalibrowany po nowej osi NLE i stabilizacji S2/S3): Wydzielenie z głównego okna zarządzania paskami bocznymi, przełączania ekranów, przycisków markerów i skrótów klawiszowych (w tym skrótów NLE i izolacji podczas pisania w InlineWordEditBox).
 
-ZASADY PRACY:
-1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
-2. Przeanalizuj dokładnie tylko ten fragment projektu:
+TRYB PRACY (domyślny workflow autonomous-delivery):
+1. AUDYT (Główny Agent - Gemini Neon High, tylko do odczytu): Przeanalizuj dokładnie tylko ten fragment projektu:
    - metody pasków bocznych, przełączania aktywności, przycisków markerów, skrótów klawiszowych (w tym skrótów osi NLE), filtrowania zdarzeń oraz przełączania stron w src/gui/main_window.py
    - src/gui/panels/main_workspace_panel.py, src/gui/views/editor_view.py, src/gui/views/processing_view.py
    - src/gui/dialogs/overlay.py (styk z globalnym przechwytywaniem kliknięć, InlineWordEditBox i opóźnieniem dymków)
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej elementami w pozostałych częściach projektu (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Sprawdź spójność na Windows, Linux i macOS (skróty klawiszowe podczas pisania w InlineWordEditBox, wyszukiwarce, polu scenariusza lub Ustawieniach, brak aktywności skrótów edytora na ekranie powitalnym, zapamiętywanie układu pasków bocznych).
-4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
-   (A) Co wygląda dziwnie lub podejrzanie (jakie ręczne sztuczki przechwytujące klawisze i kliknięcia siedzą dziś w oknie głównym - co przestałoby działać na ekranie, gdyby je usunąć)?
-   (B) Co obecnie może się psuć w codziennej pracy (konkretne scenariusze z pisaniem w edytorze słowa, wyszukiwarce, paskami bocznymi i skrótami NLE)?
-   (C) Ponumerowana lista pytań decyzyjnych do mnie - dla każdego pytania wskaż dokładnie, jak skróty i paski mają reagować przy pisaniu i w oknach pomocniczych.
-
-Po mojej akceptacji i wdrożeniu: napisz testy (tests/ + run_tests.py + kontrola GUI), przetestuj na żywo zdarzenia klawiszy i zapamiętywanie układu paneli w oknie Qt, zrób zrzuty ekranu układu edytora z paskami i sam je obejrzyj, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 10B jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+2. WERYFIKACJA SYSTEMOWA I KRAWĘDZIOWA: Sprawdź spójność na Windows, Linux i macOS (skróty klawiszowe podczas pisania w InlineWordEditBox, wyszukiwarce, polu scenariusza lub Ustawieniach, brak aktywności skrótów edytora na ekranie powitalnym, zapamiętywanie układu pasków bocznych).
+3. AUTONOMIA I ESKALACJA: W ~95% standardowych decyzji wybierz samodzielnie najbezpieczniejsze rozwiązanie zgodne z zasadami BadWords i przejdź od razu do wdrożenia. Zatrzymaj się i zapytaj PO (przez narzędzie MCP `discord_ask_po` w otwartym tickecie na Discordzie) TYLKO w ostateczności (ryzyko utraty kompatybilności wstecznej / danych użytkownika, usuwanie działającego obejścia bez zamiennika lub skrajnie różne wizje UX).
+4. WDROŻENIE + CHŁODNA WERYFIKACJA (pętla jakości, maks. 3 rundy):
+   - Przekaż konkretny plan wdrożeniowy do subagenta w czystym kontekście (`invoke_subagent`, dobierz `Gemini Hydrogen (Medium)` dla prostych zmian lub `Gemini Hydrogen (High)` dla złożonych).
+   - Po wdrożeniu ZAWSZE uruchom zupełnie nowego, chłodnego i sceptycznego Weryfikatora w czystym kontekście (model: Gemini Hydrogen (High)) - ma szukać regresji i luk, porównywać PRZED vs PO (nie oceniać > 6/10 na pojedynczym pliku demo) i dopuścić zmianę dopiero przy ocenie >= 8.5/10 i zerze błędów P0/P1.
+5. DOMKNIĘCIE, CEMENTOWANIE I RAPORT (czat + ticket na Discordzie przez `discord_notify_po`):
+- napisz testy (tests/ + run_tests.py + kontrola GUI), przetestuj na żywo zdarzenia klawiszy i zapamiętywanie układu paneli w oknie Qt, zrób zrzuty ekranu układu edytora z paskami i sam je obejrzyj, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 10B jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+- Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
 
 ---
+
+<a id="punkt-10c"></a>
 
 ### 10C. `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (część 3): zadania w tle, sprawdzanie aktualizacji, komunikaty statusu i zamykanie
 
@@ -496,25 +525,27 @@ Po mojej akceptacji i wdrożeniu: napisz testy (tests/ + run_tests.py + kontrola
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 10C planu cementowania (przekalibrowany po ASR v2 i stabilizacji S1A/S3/S5): Wydzielenie z głównego okna obsługi zadań w tle (ASR v2, Szybka Cisza, non-blocking proxy Resolve, wczytywanie .bws), górnych komunikatów statusu, uruchamiania sprawdzeń po starcie oraz bezpiecznego zamykania aplikacji.
+Zrealizuj autonomicznie (workflow autonomous-delivery) punkt 10C planu cementowania (przekalibrowany po ASR v2 i stabilizacji S1A/S3/S5): Wydzielenie z głównego okna obsługi zadań w tle (ASR v2, Szybka Cisza, non-blocking proxy Resolve, wczytywanie .bws), górnych komunikatów statusu, uruchamiania sprawdzeń po starcie oraz bezpiecznego zamykania aplikacji.
 
-ZASADY PRACY:
-1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
-2. Przeanalizuj dokładnie tylko ten fragment projektu:
+TRYB PRACY (domyślny workflow autonomous-delivery):
+1. AUDYT (Główny Agent - Gemini Neon High, tylko do odczytu): Przeanalizuj dokładnie tylko ten fragment projektu:
    - metody uruchamiania, anulowania i zakończenia analizy, Szybkiej Ciszy, proxy w tle, wczytywania projektu w tle, komunikatów statusu, sprawdzania aktualizacji/telemetrii oraz zamykania (`closeEvent`) w src/gui/main_window.py
    - src/handlers/analysis_worker.py
    - src/gui/components/top_status_island.py
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej elementami w pozostałych częściach projektu (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Sprawdź spójność między Windows, Linux i macOS (zamykanie okna podczas trwającej transkrypcji `whisper-server`/ONNX lub budowania podglądu wideo 360p, zdejmowanie blokady edytora po błędzie, kolejność okienek po starcie).
-4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
-   (A) Co wygląda dziwnie lub podejrzanie (jakie obejścia przy przełączaniu zadań w tle, blokowaniu edycji czy okienkach po starcie tu siedzą)?
-   (B) Co obecnie może się psuć z perspektywy użytkownika (zamykanie w trakcie analizy lub proxy, wyszarzony edytor po błędzie, nakładanie się komunikatów na górnej wyspie)?
-   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji opisz jasno zachowanie na ekranie.
-
-Po mojej akceptacji i wdrożeniu: napisz testy (tests/ + run_tests.py + kontrola GUI), przetestuj na żywo cykl startu/anulowania/zamykania wątków w tle oraz wygeneruj i obejrzyj zrzuty ekranu górnej wyspy statusu, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 10C jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+2. WERYFIKACJA SYSTEMOWA I KRAWĘDZIOWA: Sprawdź spójność między Windows, Linux i macOS (zamykanie okna podczas trwającej transkrypcji `whisper-server`/ONNX lub budowania podglądu wideo 360p, zdejmowanie blokady edytora po błędzie, kolejność okienek po starcie).
+3. AUTONOMIA I ESKALACJA: W ~95% standardowych decyzji wybierz samodzielnie najbezpieczniejsze rozwiązanie zgodne z zasadami BadWords i przejdź od razu do wdrożenia. Zatrzymaj się i zapytaj PO (przez narzędzie MCP `discord_ask_po` w otwartym tickecie na Discordzie) TYLKO w ostateczności (ryzyko utraty kompatybilności wstecznej / danych użytkownika, usuwanie działającego obejścia bez zamiennika lub skrajnie różne wizje UX).
+4. WDROŻENIE + CHŁODNA WERYFIKACJA (pętla jakości, maks. 3 rundy):
+   - Przekaż konkretny plan wdrożeniowy do subagenta w czystym kontekście (`invoke_subagent`, dobierz `Gemini Hydrogen (Medium)` dla prostych zmian lub `Gemini Hydrogen (High)` dla złożonych).
+   - Po wdrożeniu ZAWSZE uruchom zupełnie nowego, chłodnego i sceptycznego Weryfikatora w czystym kontekście (model: Gemini Neon (High) (zarządzanie wątkami, procesami w tle i bezpieczne zamykanie)) - ma szukać regresji i luk, porównywać PRZED vs PO (nie oceniać > 6/10 na pojedynczym pliku demo) i dopuścić zmianę dopiero przy ocenie >= 8.5/10 i zerze błędów P0/P1.
+5. DOMKNIĘCIE, CEMENTOWANIE I RAPORT (czat + ticket na Discordzie przez `discord_notify_po`):
+- napisz testy (tests/ + run_tests.py + kontrola GUI), przetestuj na żywo cykl startu/anulowania/zamykania wątków w tle oraz wygeneruj i obejrzyj zrzuty ekranu górnej wyspy statusu, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 10C jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+- Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
 
 ---
+
+<a id="punkt-11"></a>
 
 ### 11. `[WYMAGA ADAPTACJI]` Ekran powitalny: przełączanie źródła, kolejka plików lokalnych, wybór ścieżek i Szybka Cisza
 
@@ -525,26 +556,28 @@ Po mojej akceptacji i wdrożeniu: napisz testy (tests/ + run_tests.py + kontrola
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 11 planu cementowania (przekalibrowany po usunięciu selektora modelu z Welcome i stabilizacji S3/S5): Ekran powitalny, wybór źródła (Plik lokalny vs Resolve), strefa upuszczania wielu plików, szuflada wyboru ścieżek oraz funkcja Szybka Cisza.
+Zrealizuj autonomicznie (workflow autonomous-delivery) punkt 11 planu cementowania (przekalibrowany po usunięciu selektora modelu z Welcome i stabilizacji S3/S5): Ekran powitalny, wybór źródła (Plik lokalny vs Resolve), strefa upuszczania wielu plików, szuflada wyboru ścieżek oraz funkcja Szybka Cisza.
 
-ZASADY PRACY:
-1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
-2. Przeanalizuj dokładnie te pliki:
+TRYB PRACY (domyślny workflow autonomous-delivery):
+1. AUDYT (Główny Agent - Gemini Neon High, tylko do odczytu): Przeanalizuj dokładnie te pliki:
    - src/gui/views/welcome_view.py (bez przywracania selektora modelu AI - niezmiennik Sekcji 12)
    - src/gui/widgets/file_drop_zone.py
    - src/gui/components/track_options_drawer.py
    - obsługa ekranu powitalnego, wyboru osi/ścieżek i Szybkiej Ciszy w src/gui/main_window.py i src/engine/audio_engine.py
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej plikami w pozostałych częściach projektu (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Sprawdź spójność między Windows, Linux i macOS (przeciąganie plików, aktualne zasady DaVinci Resolve 21.1+ - wersja Free wyłącznie przez mostek Lua, zachowanie bez zainstalowanego Resolve, ścisła izolacja trybu plikowego, płynność animacji zwijania i rozwijania przy skali 75%-200%).
-4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
-   (A) Co wygląda dziwnie lub podejrzanie (obejścia przy animacji szuflady ścieżek, rozpoznawaniu otwartego Resolve Free 21.1+ / Studio czy kolejce plików)?
-   (B) Co obecnie może się psuć z punktu widzenia użytkownika (darmowe Resolve 21.1+ bez mostka, nieobsługiwane pliki w kolejce, zmiana kolejności, Szybka Cisza)?
-   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji opisz jasno reakcję na ekranie.
-
-Po mojej akceptacji i wdrożeniu: napisz testy (tests/ + run_tests.py), przetestuj na żywo przełączanie trybów i animację szuflady w oknie Qt, wygeneruj zrzuty ekranu obu trybów ekranu powitalnego i szuflady ścieżek i sam je obejrzyj, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 11 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+2. WERYFIKACJA SYSTEMOWA I KRAWĘDZIOWA: Sprawdź spójność między Windows, Linux i macOS (przeciąganie plików, aktualne zasady DaVinci Resolve 21.1+ - wersja Free wyłącznie przez mostek Lua, zachowanie bez zainstalowanego Resolve, ścisła izolacja trybu plikowego, płynność animacji zwijania i rozwijania przy skali 75%-200%).
+3. AUTONOMIA I ESKALACJA: W ~95% standardowych decyzji wybierz samodzielnie najbezpieczniejsze rozwiązanie zgodne z zasadami BadWords i przejdź od razu do wdrożenia. Zatrzymaj się i zapytaj PO (przez narzędzie MCP `discord_ask_po` w otwartym tickecie na Discordzie) TYLKO w ostateczności (ryzyko utraty kompatybilności wstecznej / danych użytkownika, usuwanie działającego obejścia bez zamiennika lub skrajnie różne wizje UX).
+4. WDROŻENIE + CHŁODNA WERYFIKACJA (pętla jakości, maks. 3 rundy):
+   - Przekaż konkretny plan wdrożeniowy do subagenta w czystym kontekście (`invoke_subagent`, dobierz `Gemini Hydrogen (Medium)` dla prostych zmian lub `Gemini Hydrogen (High)` dla złożonych).
+   - Po wdrożeniu ZAWSZE uruchom zupełnie nowego, chłodnego i sceptycznego Weryfikatora w czystym kontekście (model: Gemini Hydrogen (High)) - ma szukać regresji i luk, porównywać PRZED vs PO (nie oceniać > 6/10 na pojedynczym pliku demo) i dopuścić zmianę dopiero przy ocenie >= 8.5/10 i zerze błędów P0/P1.
+5. DOMKNIĘCIE, CEMENTOWANIE I RAPORT (czat + ticket na Discordzie przez `discord_notify_po`):
+- napisz testy (tests/ + run_tests.py), przetestuj na żywo przełączanie trybów i animację szuflady w oknie Qt, wygeneruj zrzuty ekranu obu trybów ekranu powitalnego i szuflady ścieżek i sam je obejrzyj, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 11 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+- Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
 
 ---
+
+<a id="punkt-12a"></a>
 
 ### 12A. `[WYMAGA ADAPTACJI]` Płótno transkrypcji: zaznaczanie, przekreślenia, wyszukiwarka, edycja inline/podział słów i Cofnij/Ponów
 
@@ -555,11 +588,10 @@ Po mojej akceptacji i wdrożeniu: napisz testy (tests/ + run_tests.py), przetest
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 12A planu cementowania (przekalibrowany po wejściu edycji słów inline i stabilizacji S3): Płótno transkrypcji, tryby zaznaczania myszą, menu PPM < 5px, edycja inline / podział / usuwanie słów, przekreślenia cięć, wyszukiwarka w tekście, własne markery oraz Cofnij/Ponów.
+Zrealizuj autonomicznie (workflow autonomous-delivery) punkt 12A planu cementowania (przekalibrowany po wejściu edycji słów inline i stabilizacji S3): Płótno transkrypcji, tryby zaznaczania myszą, menu PPM < 5px, edycja inline / podział / usuwanie słów, przekreślenia cięć, wyszukiwarka w tekście, własne markery oraz Cofnij/Ponów.
 
-ZASADY PRACY:
-1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
-2. Przeanalizuj dokładnie te pliki:
+TRYB PRACY (domyślny workflow autonomous-delivery):
+1. AUDYT (Główny Agent - Gemini Neon High, tylko do odczytu): Przeanalizuj dokładnie te pliki:
    - src/gui/components/transcription_canvas.py
    - src/gui/components/search_overlay.py (zachowaj zacementowany 300ms debouncing z Sekcji 11)
    - src/handlers/undo_manager.py
@@ -567,16 +599,19 @@ ZASADY PRACY:
    - src/gui/dialogs/overlay.py (globalny filtr kliknięć, InlineWordEditBox i opóźnienie dymków)
    - połączenie edytora z legendą i skrótami w src/gui/main_window.py
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej plikami w pozostałych częściach projektu (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Sprawdź spójność na Windows, Linux i macOS (różnice Ctrl vs Cmd, szybkie przewijanie, klikanie podczas strumieniowania na żywo, skalowanie 75%-200% w InlineWordEditBox, spójność Undo po każdej operacji).
-4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
-   (A) Co wygląda dziwnie lub podejrzanie (jakie obejścia siedzą w rysowaniu przekreśleń, edycji inline, menu PPM czy układaniu słów i co popsulibyśmy usuwając je bez planu)?
-   (B) Co obecnie może się psuć z perspektywy użytkownika (szybkie malowanie, Undo/Redo po podziale/usunięciu, klikanie podczas strumieniowania, wyszukiwarka)?
-   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji wskaż wprost, jak rysuje się i zaznacza tekst pod kursorem użytkownika.
-
-Po mojej akceptacji i wdrożeniu: napisz testy regresyjne (tests/ + run_tests.py), przetestuj na żywo operacje zaznaczania, edycji inline, szukania i Cofnij/Ponów w uruchomionym płótnie Qt, wygeneruj zrzuty ekranu edytora (w tym ramki, przekreśleń, edycji inline, wyszukiwarki i markerów) i sam je obejrzyj, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 12A jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+2. WERYFIKACJA SYSTEMOWA I KRAWĘDZIOWA: Sprawdź spójność na Windows, Linux i macOS (różnice Ctrl vs Cmd, szybkie przewijanie, klikanie podczas strumieniowania na żywo, skalowanie 75%-200% w InlineWordEditBox, spójność Undo po każdej operacji).
+3. AUTONOMIA I ESKALACJA: W ~95% standardowych decyzji wybierz samodzielnie najbezpieczniejsze rozwiązanie zgodne z zasadami BadWords i przejdź od razu do wdrożenia. Zatrzymaj się i zapytaj PO (przez narzędzie MCP `discord_ask_po` w otwartym tickecie na Discordzie) TYLKO w ostateczności (ryzyko utraty kompatybilności wstecznej / danych użytkownika, usuwanie działającego obejścia bez zamiennika lub skrajnie różne wizje UX).
+4. WDROŻENIE + CHŁODNA WERYFIKACJA (pętla jakości, maks. 3 rundy):
+   - Przekaż konkretny plan wdrożeniowy do subagenta w czystym kontekście (`invoke_subagent`, dobierz `Gemini Hydrogen (Medium)` dla prostych zmian lub `Gemini Hydrogen (High)` dla złożonych).
+   - Po wdrożeniu ZAWSZE uruchom zupełnie nowego, chłodnego i sceptycznego Weryfikatora w czystym kontekście (model: Gemini Hydrogen (High)) - ma szukać regresji i luk, porównywać PRZED vs PO (nie oceniać > 6/10 na pojedynczym pliku demo) i dopuścić zmianę dopiero przy ocenie >= 8.5/10 i zerze błędów P0/P1.
+5. DOMKNIĘCIE, CEMENTOWANIE I RAPORT (czat + ticket na Discordzie przez `discord_notify_po`):
+- napisz testy regresyjne (tests/ + run_tests.py), przetestuj na żywo operacje zaznaczania, edycji inline, szukania i Cofnij/Ponów w uruchomionym płótnie Qt, wygeneruj zrzuty ekranu edytora (w tym ramki, przekreśleń, edycji inline, wyszukiwarki i markerów) i sam je obejrzyj, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 12A jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+- Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
 
 ---
+
+<a id="punkt-12b"></a>
 
 ### 12B. `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Wydajność edycji i przeliczania cięć na wielogodzinnych nagraniach (zgłoszenie GitHub `#20`)
 
@@ -587,31 +622,32 @@ Po mojej akceptacji i wdrożeniu: napisz testy regresyjne (tests/ + run_tests.py
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 12B planu cementowania (przekalibrowany po stabilizacji S2 i wydzieleniu 10A): Wydajność zaznaczania i malowania słów oraz przeliczania podglądu cięć przy wielogodzinnych nagraniach (otwarte zgłoszenie GitHub #20).
+Zrealizuj autonomicznie (workflow autonomous-delivery) punkt 12B planu cementowania (przekalibrowany po stabilizacji S2 i wydzieleniu 10A): Wydajność zaznaczania i malowania słów oraz przeliczania podglądu cięć przy wielogodzinnych nagraniach (otwarte zgłoszenie GitHub #20).
 
-ZASADY PRACY:
-1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
-2. Najpierw przeczytaj dokładnie zgłoszenie GitHub #20 (`gh issue view 20`), a potem prześledź cały łańcuch zdarzeń od kliknięcia / pomalowania słowa na czerwono aż po koniec odświeżenia ekranu w tych plikach:
+TRYB PRACY (domyślny workflow autonomous-delivery):
+1. AUDYT (Główny Agent - Gemini Neon High, tylko do odczytu): Najpierw przeczytaj dokładnie zgłoszenie GitHub #20 (`gh issue view 20`), a potem prześledź cały łańcuch zdarzeń od kliknięcia / pomalowania słowa na czerwono aż po koniec odświeżenia ekranu w tych plikach:
    - src/gui/components/transcription_canvas.py (przeliczanie układu i odświeżanie po zmianie koloru słowa)
    - wywołania odświeżania podglądu cięć, statystyk i legendy kolorów w src/gui/main_window.py (lub wydzielonym module z Punktu 10A)
    - src/engine/audio_engine.py (przeliczanie cięć osi czasu wywoływane w trakcie edycji)
    - src/gui/components/waveform_timeline.py oraz src/gui/components/audio_preview.py (uwzględniając optymalizacje z S2)
    - src/handlers/autosave_manager.py (czy przy każdym słowie nie kopiuje się w pamięci dziesiątek tysięcy słów)
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku w tym łańcuchu reakcji (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Zmierz realnie (na żywo w pamięci / oknie Qt na wygenerowanym 5-godzinnym projekcie z ~45 000 słów) czas reakcji dla 1 godziny vs 5 godzin na pojedyncze zaznaczenie i szybkie malowanie myszą.
-4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
-   (A) Co w tym łańcuchu odświeżania nadal jest ciężkie po optymalizacjach S2 (dlaczego przy kliknięciu jednego słowa program wykonuje pracę jak dla całego 5-godzinnego filmu)?
-   (B) Co dokładnie odczuwa użytkownik ze zgłoszenia #20 (konkretne czasy w ms na 5-godzinnym podcaście przy kliknięciu, malowaniu pędzlem i cofaniu)?
-   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji podaj odczuwalną dla użytkownika różnicę.
-
-Po mojej akceptacji i wdrożeniu:
+2. WERYFIKACJA SYSTEMOWA I KRAWĘDZIOWA: Zmierz realnie (na żywo w pamięci / oknie Qt na wygenerowanym 5-godzinnym projekcie z ~45 000 słów) czas reakcji dla 1 godziny vs 5 godzin na pojedyncze zaznaczenie i szybkie malowanie myszą.
+3. AUTONOMIA I ESKALACJA: W ~95% standardowych decyzji wybierz samodzielnie najbezpieczniejsze rozwiązanie zgodne z zasadami BadWords i przejdź od razu do wdrożenia. Zatrzymaj się i zapytaj PO (przez narzędzie MCP `discord_ask_po` w otwartym tickecie na Discordzie) TYLKO w ostateczności (ryzyko utraty kompatybilności wstecznej / danych użytkownika, usuwanie działającego obejścia bez zamiennika lub skrajnie różne wizje UX).
+4. WDROŻENIE + CHŁODNA WERYFIKACJA (pętla jakości, maks. 3 rundy):
+   - Przekaż konkretny plan wdrożeniowy do subagenta w czystym kontekście (`invoke_subagent`, dobierz `Gemini Hydrogen (Medium)` dla prostych zmian lub `Gemini Hydrogen (High)` dla złożonych).
+   - Po wdrożeniu ZAWSZE uruchom zupełnie nowego, chłodnego i sceptycznego Weryfikatora w czystym kontekście (model: Gemini Neon (High) (krytyczna wydajność na wielogodzinnych nagraniach i przeliczanie cięć w Strefie Żółtej)) - ma szukać regresji i luk, porównywać PRZED vs PO (nie oceniać > 6/10 na pojedynczym pliku demo) i dopuścić zmianę dopiero przy ocenie >= 8.5/10 i zerze błędów P0/P1.
+5. DOMKNIĘCIE, CEMENTOWANIE I RAPORT (czat + ticket na Discordzie przez `discord_notify_po`):
 - napisz i uruchom realny test wydajnościowy na żywo na zestawie słów odpowiadającym 5 godzinom mowy (zmierz dokładny czas przed i po) oraz uruchom run_tests.py,
 - wygeneruj zrzuty ekranu i obejrzyj je samodzielnie, aby potwierdzić, że przekreślenia, legenda i wykres fali odświeżają się bezbłędnie,
 - zamknij zgłoszenie #20 na GitHubie przez `gh issue close 20` z krótkim podaniem przyczyny i naprawy,
 - wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 12B jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+- Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
 
 ---
+
+<a id="punkt-13"></a>
 
 ### 13. `[WYMAGA ADAPTACJI]` Dolny odtwarzacz audio/wideo (`QVideoSink`, seekbar czasu końcowego, hotplug audio), omijanie cięć i głośność
 
@@ -622,11 +658,10 @@ Po mojej akceptacji i wdrożeniu:
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 13 planu cementowania (przekalibrowany po przebudowie doku 4.2.0 i stabilizacji S2): Dolny odtwarzacz audio/wideo (QVideoSink, seekbar czasu końcowego, hotplug QMediaDevices, miękkie Keep centered), automatyczne omijanie cięć na żywo, głośność między systemami oraz dogrywanie brakującego audio.
+Zrealizuj autonomicznie (workflow autonomous-delivery) punkt 13 planu cementowania (przekalibrowany po przebudowie doku 4.2.0 i stabilizacji S2): Dolny odtwarzacz audio/wideo (QVideoSink, seekbar czasu końcowego, hotplug QMediaDevices, miękkie Keep centered), automatyczne omijanie cięć na żywo, głośność między systemami oraz dogrywanie brakującego audio.
 
-ZASADY PRACY:
-1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
-2. Przeanalizuj dokładnie te pliki:
+TRYB PRACY (domyślny workflow autonomous-delivery):
+1. AUDYT (Główny Agent - Gemini Neon High, tylko do odczytu): Przeanalizuj dokładnie te pliki:
    - src/gui/components/audio_preview.py
    - src/gui/components/video_preview.py (pure-Qt QVideoSink + QPainter)
    - src/gui/widgets/sliders.py
@@ -634,16 +669,19 @@ ZASADY PRACY:
    - powiązania odtwarzacza z edytorem i oknem głównym w src/gui/main_window.py
    - docs/CEMENTED.md (Sekcja 12) i raport/raport.md.
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej plikami w pozostałych częściach projektu (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Sprawdź spójność między Windows, Linux i macOS (hotplug słuchawek/głośników, regulacja głośności na Linuksie, płynność przeskoku nad wieloma krótkimi wycięciami bez trzasków, synchronizacja czasu końcowego i karaoke przy 1.5x/2x, skok głowicy na osi DaVinci Resolve przez mostek Lua Free 21.1+ vs Studio, zachowanie symetrii doku w 75%-200%).
-4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
-   (A) Co wygląda dziwnie lub podejrzanie (jakie obejścia dla głośności na Linuksie, wyciszania trzasków, hotpluga czy dogrywania brakującego audio tu siedzą)?
-   (B) Co obecnie może się psuć w oczach użytkownika (konkretne scenariusze z odtwarzaniem 1.5x/2x, przełączaniem słuchawek, końcem nagrania, brakiem audio w starym projekcie)?
-   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji opisz, co użytkownik usłyszy i zobaczy.
-
-Po mojej akceptacji i wdrożeniu: napisz testy dla przedziałów pomijania i czasu (tests/ + run_tests.py), przetestuj na żywo sterowanie dolnym odtwarzaczem i logikę omijania cięć, wygeneruj i obejrzyj zrzuty ekranu odtwarzacza (zwinięty/rozwinięty/podgląd wideo), wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 13 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+2. WERYFIKACJA SYSTEMOWA I KRAWĘDZIOWA: Sprawdź spójność między Windows, Linux i macOS (hotplug słuchawek/głośników, regulacja głośności na Linuksie, płynność przeskoku nad wieloma krótkimi wycięciami bez trzasków, synchronizacja czasu końcowego i karaoke przy 1.5x/2x, skok głowicy na osi DaVinci Resolve przez mostek Lua Free 21.1+ vs Studio, zachowanie symetrii doku w 75%-200%).
+3. AUTONOMIA I ESKALACJA: W ~95% standardowych decyzji wybierz samodzielnie najbezpieczniejsze rozwiązanie zgodne z zasadami BadWords i przejdź od razu do wdrożenia. Zatrzymaj się i zapytaj PO (przez narzędzie MCP `discord_ask_po` w otwartym tickecie na Discordzie) TYLKO w ostateczności (ryzyko utraty kompatybilności wstecznej / danych użytkownika, usuwanie działającego obejścia bez zamiennika lub skrajnie różne wizje UX).
+4. WDROŻENIE + CHŁODNA WERYFIKACJA (pętla jakości, maks. 3 rundy):
+   - Przekaż konkretny plan wdrożeniowy do subagenta w czystym kontekście (`invoke_subagent`, dobierz `Gemini Hydrogen (Medium)` dla prostych zmian lub `Gemini Hydrogen (High)` dla złożonych).
+   - Po wdrożeniu ZAWSZE uruchom zupełnie nowego, chłodnego i sceptycznego Weryfikatora w czystym kontekście (model: Gemini Neon (High) (synchronizacja audio/wideo, omijanie cięć i hotplug między systemami)) - ma szukać regresji i luk, porównywać PRZED vs PO (nie oceniać > 6/10 na pojedynczym pliku demo) i dopuścić zmianę dopiero przy ocenie >= 8.5/10 i zerze błędów P0/P1.
+5. DOMKNIĘCIE, CEMENTOWANIE I RAPORT (czat + ticket na Discordzie przez `discord_notify_po`):
+- napisz testy dla przedziałów pomijania i czasu (tests/ + run_tests.py), przetestuj na żywo sterowanie dolnym odtwarzaczem i logikę omijania cięć, wygeneruj i obejrzyj zrzuty ekranu odtwarzacza (zwinięty/rozwinięty/podgląd wideo), wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 13 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+- Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
 
 ---
+
+<a id="punkt-14"></a>
 
 ### 14. `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Oś NLE wykresu fali, podgląd wideo 360p (proxy) oraz suwaki ciszy na żywo
 
@@ -654,11 +692,10 @@ Po mojej akceptacji i wdrożeniu: napisz testy dla przedziałów pomijania i cza
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 14 planu cementowania (przekalibrowany po przebudowie osi NLE i stabilizacji S2/S4/S5): Oś NLE wykresu fali (granice słów, kłódki, ręczne bloki ciszy `meta_silence_overrides`, atomowe `.npz`), podgląd wideo 360p w tle oraz przeliczanie cięć ciszy na żywo przy przesuwaniu suwaków.
+Zrealizuj autonomicznie (workflow autonomous-delivery) punkt 14 planu cementowania (przekalibrowany po przebudowie osi NLE i stabilizacji S2/S4/S5): Oś NLE wykresu fali (granice słów, kłódki, ręczne bloki ciszy `meta_silence_overrides`, atomowe `.npz`), podgląd wideo 360p w tle oraz przeliczanie cięć ciszy na żywo przy przesuwaniu suwaków.
 
-ZASADY PRACY:
-1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
-2. Przeanalizuj dokładnie te pliki:
+TRYB PRACY (domyślny workflow autonomous-delivery):
+1. AUDYT (Główny Agent - Gemini Neon High, tylko do odczytu): Przeanalizuj dokładnie te pliki:
    - src/engine/waveform.py
    - src/gui/components/waveform_timeline.py
    - src/gui/panels/silence_panel.py
@@ -666,16 +703,19 @@ ZASADY PRACY:
    - uruchamianie przeliczania ciszy i proxy w tle w src/gui/main_window.py
    - docs/CEMENTED.md (Sekcja 12).
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej plikami w pozostałych częściach projektu (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Sprawdź spójność na Windows, Linux i macOS (sprzętowe vs programowe tworzenie wideo 360p, płynność 60-144 FPS przy suwakach ciszy i zoomie, zgodność osi fali z wieloklipową kolejką oraz tworzenie podglądu z osi DaVinci Resolve w tym Free 21.1+ przez mostek Lua bez kasowania cudzej kolejki renderu).
-4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
-   (A) Co zostało już dopięte w stabilizacji 4.2.0, a jakie obejścia nadal wymagają uporządkowania/rozbicia w `waveform_timeline.py` i proxy 360p?
-   (B) Co obecnie może się jeszcze psuć w oczach użytkownika (starsza karta graficzna przy proxy, mieszane proporcje klipów, długi wywiad przy suwakach ciszy)?
-   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji wskaż wprost, co zmieni się na ekranie.
-
-Po mojej akceptacji i wdrożeniu: napisz testy regresyjne (tests/ + run_tests.py), przetestuj na żywo generowanie fali/proxy i reakcję suwaków ciszy, zrób zrzuty ekranu wykresu fali oraz panelu ciszy i sam je obejrzyj, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 14 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+2. WERYFIKACJA SYSTEMOWA I KRAWĘDZIOWA: Sprawdź spójność na Windows, Linux i macOS (sprzętowe vs programowe tworzenie wideo 360p, płynność 60-144 FPS przy suwakach ciszy i zoomie, zgodność osi fali z wieloklipową kolejką oraz tworzenie podglądu z osi DaVinci Resolve w tym Free 21.1+ przez mostek Lua bez kasowania cudzej kolejki renderu).
+3. AUTONOMIA I ESKALACJA: W ~95% standardowych decyzji wybierz samodzielnie najbezpieczniejsze rozwiązanie zgodne z zasadami BadWords i przejdź od razu do wdrożenia. Zatrzymaj się i zapytaj PO (przez narzędzie MCP `discord_ask_po` w otwartym tickecie na Discordzie) TYLKO w ostateczności (ryzyko utraty kompatybilności wstecznej / danych użytkownika, usuwanie działającego obejścia bez zamiennika lub skrajnie różne wizje UX).
+4. WDROŻENIE + CHŁODNA WERYFIKACJA (pętla jakości, maks. 3 rundy):
+   - Przekaż konkretny plan wdrożeniowy do subagenta w czystym kontekście (`invoke_subagent`, dobierz `Gemini Hydrogen (Medium)` dla prostych zmian lub `Gemini Hydrogen (High)` dla złożonych).
+   - Po wdrożeniu ZAWSZE uruchom zupełnie nowego, chłodnego i sceptycznego Weryfikatora w czystym kontekście (model: Gemini Neon (High) (oś NLE, nadpisania ciszy, proxy i suwaki ciszy na żywo)) - ma szukać regresji i luk, porównywać PRZED vs PO (nie oceniać > 6/10 na pojedynczym pliku demo) i dopuścić zmianę dopiero przy ocenie >= 8.5/10 i zerze błędów P0/P1.
+5. DOMKNIĘCIE, CEMENTOWANIE I RAPORT (czat + ticket na Discordzie przez `discord_notify_po`):
+- napisz testy regresyjne (tests/ + run_tests.py), przetestuj na żywo generowanie fali/proxy i reakcję suwaków ciszy, zrób zrzuty ekranu wykresu fali oraz panelu ciszy i sam je obejrzyj, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 14 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+- Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
 
 ---
+
+<a id="punkt-15"></a>
 
 ### 15. `[WYMAGA ADAPTACJI]` Okno Ustawień i biblioteka własnych kontrolek interfejsu
 
@@ -686,31 +726,35 @@ Po mojej akceptacji i wdrożeniu: napisz testy regresyjne (tests/ + run_tests.py
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 15 planu cementowania (przekalibrowany po 4.2.0 i stabilizacji S2/S5/S6A/S6B): Okno Ustawień (w tym AI Engine ze statusem modelu, Audio Output Device, skróty NLE, kanał Beta) oraz wspólne własne kontrolki interfejsu.
+Zrealizuj autonomicznie (workflow autonomous-delivery) punkt 15 planu cementowania (przekalibrowany po 4.2.0 i stabilizacji S2/S5/S6A/S6B): Okno Ustawień (w tym AI Engine ze statusem modelu, Audio Output Device, skróty NLE, kanał Beta) oraz wspólne własne kontrolki interfejsu.
 
-ZASADY PRACY:
-1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
-2. Przeanalizuj dokładnie te pliki:
+TRYB PRACY (domyślny workflow autonomous-delivery):
+1. AUDYT (Główny Agent - Gemini Neon High, tylko do odczytu): Przeanalizuj dokładnie te pliki:
    - src/gui/dialogs/settings_dialog.py i src/gui/dialogs/settings_widgets.py
    - src/gui/widgets/buttons.py, delegates.py, labels.py, language_selector.py, layouts.py, splitters.py
    - docs/CEMENTED.md (Sekcje 4, 9, 10, 11 - niezmienniki QMainWindow, 35px wierszy, Apply-only scale, macOS zamykanie, 180ms wyszukiwarka).
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej plikami w pozostałych częściach projektu (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Sprawdź spójność na Windows, Linux i macOS (listy rozwijane w oknach bez ramki, skalowanie 75%-200%, wyszukiwarka ustawień, skróty Cmd/Option na macOS, blokowanie DRT dla Resolve Free 21.1+ oraz brak powielonej logiki aktualizacji/wsparcia).
-4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
-   (A) Co wygląda dziwnie lub podejrzanie (gdzie zostały obejścia lub duplikaty w ogromnym `settings_dialog.py` i `buttons.py`)?
-   (B) Co obecnie może się psuć z perspektywy użytkownika (listy rozwijane, Anuluj vs Zapisz, wyszukiwanie opcji zaawansowanych, skróty na Macu)?
-   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji napisz wyraźnie, co zobaczy i odczuje użytkownik.
-
-Po mojej akceptacji i wdrożeniu: rozbuduj testy w tests/test_settings_and_version.py (uruchom run_tests.py), przetestuj na żywo otwieranie zakładek, wyszukiwarkę, przełącznik XML/DRT i animację przyciemniania, wygeneruj i obejrzyj zrzuty ekranu wszystkich zmienionych zakładek i kontrolek, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 15 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+2. WERYFIKACJA SYSTEMOWA I KRAWĘDZIOWA: Sprawdź spójność na Windows, Linux i macOS (listy rozwijane w oknach bez ramki, skalowanie 75%-200%, wyszukiwarka ustawień, skróty Cmd/Option na macOS, blokowanie DRT dla Resolve Free 21.1+ oraz brak powielonej logiki aktualizacji/wsparcia).
+3. AUTONOMIA I ESKALACJA: W ~95% standardowych decyzji wybierz samodzielnie najbezpieczniejsze rozwiązanie zgodne z zasadami BadWords i przejdź od razu do wdrożenia. Zatrzymaj się i zapytaj PO (przez narzędzie MCP `discord_ask_po` w otwartym tickecie na Discordzie) TYLKO w ostateczności (ryzyko utraty kompatybilności wstecznej / danych użytkownika, usuwanie działającego obejścia bez zamiennika lub skrajnie różne wizje UX).
+4. WDROŻENIE + CHŁODNA WERYFIKACJA (pętla jakości, maks. 3 rundy):
+   - Przekaż konkretny plan wdrożeniowy do subagenta w czystym kontekście (`invoke_subagent`, dobierz `Gemini Hydrogen (Medium)` dla prostych zmian lub `Gemini Hydrogen (High)` dla złożonych).
+   - Po wdrożeniu ZAWSZE uruchom zupełnie nowego, chłodnego i sceptycznego Weryfikatora w czystym kontekście (model: Gemini Hydrogen (High)) - ma szukać regresji i luk, porównywać PRZED vs PO (nie oceniać > 6/10 na pojedynczym pliku demo) i dopuścić zmianę dopiero przy ocenie >= 8.5/10 i zerze błędów P0/P1.
+5. DOMKNIĘCIE, CEMENTOWANIE I RAPORT (czat + ticket na Discordzie przez `discord_notify_po`):
+- rozbuduj testy w tests/test_settings_and_version.py (uruchom run_tests.py), przetestuj na żywo otwieranie zakładek, wyszukiwarkę, przełącznik XML/DRT i animację przyciemniania, wygeneruj i obejrzyj zrzuty ekranu wszystkich zmienionych zakładek i kontrolek, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 15 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+- Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
 
 ---
+
+<a id="etap-4"></a>
 
 ## Etap 4 (v4.4): DaVinci Resolve, montaż osi czasu, eksport i zapis projektów
 
 > Kluczowe wyjście produktu: niezawodna łączność z każdą wersją DaVinci Resolve, dokładne co do klatki składanie osi czasu i eksport do innych programów, oraz bezpieczne zapisywanie pracy użytkownika.
 
 ---
+
+<a id="punkt-16"></a>
 
 ### 16. `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Łączność z DaVinci Resolve, mostek dla darmowej wersji 21.1+ i praca całkowicie bez Resolve
 
@@ -721,11 +765,10 @@ Po mojej akceptacji i wdrożeniu: rozbuduj testy w tests/test_settings_and_versi
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 16 planu cementowania (przekalibrowany po stabilizacji S5 i Sekcji 11/12): Wykrywanie i łączność z DaVinci Resolve, mostek Lua dla darmowej wersji 21.1+ oraz pełna izolacja w trybie bez Resolve.
+Zrealizuj autonomicznie (workflow autonomous-delivery) punkt 16 planu cementowania (przekalibrowany po stabilizacji S5 i Sekcji 11/12): Wykrywanie i łączność z DaVinci Resolve, mostek Lua dla darmowej wersji 21.1+ oraz pełna izolacja w trybie bez Resolve.
 
-ZASADY PRACY:
-1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
-2. Przeanalizuj dokładnie te pliki:
+TRYB PRACY (domyślny workflow autonomous-delivery):
+1. AUDYT (Główny Agent - Gemini Neon High, tylko do odczytu): Przeanalizuj dokładnie te pliki:
    - src/api/resolve_handler.py
    - src/api/resolve_bridge.py
    - setupfiles/BadWords Bridge.lua
@@ -733,16 +776,19 @@ ZASADY PRACY:
    - testy odizolowania i mostka w tests/test_host_env_fixes.py, tests/test_macos_bridge_search_fixes.py, tests/test_pre420_resolve_and_ui_fixes.py
    - historyczne zgłoszenie GitHub #5 (`gh issue view 5`) oraz otwarte zgłoszenia (`gh issue list --state open`).
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej plikami w pozostałych częściach projektu (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów; sprawdź też, czy w src/bridge/ nie zostały jakieś puste/stare ślady).
-3. Sprawdź OBOWIĄZKOWO aktualną dokumentację oraz najświeższe zmiany DaVinci Resolve (21.1+, 21.2+, 22+ - lokalne README SDK jeśli jest na dysku oraz aktualne informacje z sieci) oraz spójność między Windows, Linux i macOS (brak Python API i zewnętrznego socketa w darmowym Resolve 21.1+, ograniczenia piaskownicy Lua bez io/ffi/require, współdzielona paczka na macOS dla Free/Studio i wersja z Mac App Store, polskie znaki między Lua a Pythonem, jednoczesny dostęp do pliku na Windowsie).
-4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
-   (A) Co zostało już naprawione w v4.1.2 i stabilizacji S5, a jak najlepiej rozdzielić monolit `resolve_handler.py` na czysty transport i operacje na osi?
-   (B) Co obecnie może się jeszcze psuć w oczach użytkownika (aktualizacja Resolve, menu skryptów, zamknięcie Resolve w trakcie pracy, polskie znaki w nazwach klipów)?
-   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji opisz jasno doświadczenie użytkownika.
-
-Po mojej akceptacji i wdrożeniu: napisz testy symulujące wszystkie tryby (brak Resolve, Free 21.1+, Studio) oraz przetestuj na żywo komunikację mostka (prawdziwy zapis/odczyt pliku request.lua i odpowiedź w stylu Fusion.prefs), wygeneruj i obejrzyj zrzuty ekranu ewentualnych komunikatów połączenia, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 16 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+2. WERYFIKACJA SYSTEMOWA I KRAWĘDZIOWA: Sprawdź OBOWIĄZKOWO aktualną dokumentację oraz najświeższe zmiany DaVinci Resolve (21.1+, 21.2+, 22+ - lokalne README SDK jeśli jest na dysku oraz aktualne informacje z sieci) oraz spójność między Windows, Linux i macOS (brak Python API i zewnętrznego socketa w darmowym Resolve 21.1+, ograniczenia piaskownicy Lua bez io/ffi/require, współdzielona paczka na macOS dla Free/Studio i wersja z Mac App Store, polskie znaki między Lua a Pythonem, jednoczesny dostęp do pliku na Windowsie).
+3. AUTONOMIA I ESKALACJA: W ~95% standardowych decyzji wybierz samodzielnie najbezpieczniejsze rozwiązanie zgodne z zasadami BadWords i przejdź od razu do wdrożenia. Zatrzymaj się i zapytaj PO (przez narzędzie MCP `discord_ask_po` w otwartym tickecie na Discordzie) TYLKO w ostateczności (ryzyko utraty kompatybilności wstecznej / danych użytkownika, usuwanie działającego obejścia bez zamiennika lub skrajnie różne wizje UX).
+4. WDROŻENIE + CHŁODNA WERYFIKACJA (pętla jakości, maks. 3 rundy):
+   - Przekaż konkretny plan wdrożeniowy do subagenta w czystym kontekście (`invoke_subagent`, dobierz `Gemini Hydrogen (Medium)` dla prostych zmian lub `Gemini Hydrogen (High)` dla złożonych).
+   - Po wdrożeniu ZAWSZE uruchom zupełnie nowego, chłodnego i sceptycznego Weryfikatora w czystym kontekście (model: Gemini Neon (High) (Strefa Czerwona: mostek DaVinci Resolve Free 21.1+ / Studio / MAS)) - ma szukać regresji i luk, porównywać PRZED vs PO (nie oceniać > 6/10 na pojedynczym pliku demo) i dopuścić zmianę dopiero przy ocenie >= 8.5/10 i zerze błędów P0/P1.
+5. DOMKNIĘCIE, CEMENTOWANIE I RAPORT (czat + ticket na Discordzie przez `discord_notify_po`):
+- napisz testy symulujące wszystkie tryby (brak Resolve, Free 21.1+, Studio) oraz przetestuj na żywo komunikację mostka (prawdziwy zapis/odczyt pliku request.lua i odpowiedź w stylu Fusion.prefs), wygeneruj i obejrzyj zrzuty ekranu ewentualnych komunikatów połączenia, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 16 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+- Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
 
 ---
+
+<a id="punkt-17"></a>
 
 ### 17. `[WYMAGA ADAPTACJI]` Dokładność klatkowa i montaż osi czasu w DaVinci Resolve (XML 2.0 Stereo vs natywny DRT)
 
@@ -753,27 +799,29 @@ Po mojej akceptacji i wdrożeniu: napisz testy symulujące wszystkie tryby (brak
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 17 planu cementowania (przekalibrowany po ASR v2, 2.0 Stereo XML i stabilizacji S4/S5): Matematyka klatkowa oraz montaż osi czasu w DaVinci Resolve (tryb XML 2.0 Stereo vs tryb DRT, wielościeżkowość, precyzja 0.0s ASR v2 + 4.1.x compat, `meta_silence_overrides`, markery, łączenie audio-wideo i Media Pool).
+Zrealizuj autonomicznie (workflow autonomous-delivery) punkt 17 planu cementowania (przekalibrowany po ASR v2, 2.0 Stereo XML i stabilizacji S4/S5): Matematyka klatkowa oraz montaż osi czasu w DaVinci Resolve (tryb XML 2.0 Stereo vs tryb DRT, wielościeżkowość, precyzja 0.0s ASR v2 + 4.1.x compat, `meta_silence_overrides`, markery, łączenie audio-wideo i Media Pool).
 
-ZASADY PRACY:
-1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
-2. Przeanalizuj dokładnie te pliki i testy:
+TRYB PRACY (domyślny workflow autonomous-delivery):
+1. AUDYT (Główny Agent - Gemini Neon High, tylko do odczytu): Przeanalizuj dokładnie te pliki i testy:
    - src/assembler.py (część DRT, czyszczenie Media Pool, dokładne wyliczanie klatkaży i metadanych startowych)
    - obliczanie operacji cięć (z `meta_asr_version == 2`, `meta_silence_overrides`, `meta_audio_duration` i regułą sąsiedztwa ciszy) oraz uruchamianie montażu w src/engine/audio_engine.py
    - budowanie i importowanie osi czasu przez XML (`GetTrackSubType` 2.0 Stereo) w src/api/resolve_handler.py
    - src/gui/panels/assembly_panel.py oraz panel legendy i montażu w src/gui/main_window.py
    - testy w tests/test_timeline_cuts.py, tests/test_assembler_xml.py, tests/test_pre420_resolve_and_ui_fixes.py oraz docs/PO_STANDARDS.md (niezmiennik 2.0 Stereo XML w Resolve 21!).
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej plikami w pozostałych częściach projektu (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Zweryfikuj aktualną dokumentację DaVinci Resolve 21.1+ / 22+ (wymuszone ominięcie DRT na korzyść XML w darmowym Resolve 21.1+, ograniczenia ImportTimelineFromFile dla DRT vs XML) oraz sprawdź spójność między Windows, Linux i macOS dla skrajnych osi czasu (ułamkowe klatkaże 23.976/29.97/59.94, przesunięcia kodu czasowego np. 01:00:00:00, wiele ścieżek audio i wideo, klipy złożone / napisy / przejścia, polskie znaki w nazwach klipów).
-4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
-   (A) Co wygląda dziwnie lub podejrzanie (jakie obejścia przy łataniu plików DRT, ukrywaniu migotania Resolve przy imporcie, 2.0 Stereo XML czy sprzątaniu Media Pool są używane i co zepsułoby się w montażu użytkownika bez nich)?
-   (B) Co obecnie może się psuć w gotowym montażu użytkownika (godzinny wywiad 29.97 fps, darmowe Resolve 21.1+, ścieżka muzyki w tle, duplikaty w Media Pool)?
-   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji wyjaśnij dokładnie, jak będzie wyglądać zmontowana oś czasu w DaVinci Resolve.
-
-Po mojej akceptacji i wdrożeniu: rozbuduj testy dokładności klatkowej i wygenerowanych osi (tests/ + run_tests.py), zweryfikuj na żywo strukturę realnie wygenerowanych plików XML/DRT i przejść na osi czasu, jeśli zmienisz panel montażu - wygeneruj i obejrzyj zrzuty ekranu, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 17 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+2. WERYFIKACJA SYSTEMOWA I KRAWĘDZIOWA: Zweryfikuj aktualną dokumentację DaVinci Resolve 21.1+ / 22+ (wymuszone ominięcie DRT na korzyść XML w darmowym Resolve 21.1+, ograniczenia ImportTimelineFromFile dla DRT vs XML) oraz sprawdź spójność między Windows, Linux i macOS dla skrajnych osi czasu (ułamkowe klatkaże 23.976/29.97/59.94, przesunięcia kodu czasowego np. 01:00:00:00, wiele ścieżek audio i wideo, klipy złożone / napisy / przejścia, polskie znaki w nazwach klipów).
+3. AUTONOMIA I ESKALACJA: W ~95% standardowych decyzji wybierz samodzielnie najbezpieczniejsze rozwiązanie zgodne z zasadami BadWords i przejdź od razu do wdrożenia. Zatrzymaj się i zapytaj PO (przez narzędzie MCP `discord_ask_po` w otwartym tickecie na Discordzie) TYLKO w ostateczności (ryzyko utraty kompatybilności wstecznej / danych użytkownika, usuwanie działającego obejścia bez zamiennika lub skrajnie różne wizje UX).
+4. WDROŻENIE + CHŁODNA WERYFIKACJA (pętla jakości, maks. 3 rundy):
+   - Przekaż konkretny plan wdrożeniowy do subagenta w czystym kontekście (`invoke_subagent`, dobierz `Gemini Hydrogen (Medium)` dla prostych zmian lub `Gemini Hydrogen (High)` dla złożonych).
+   - Po wdrożeniu ZAWSZE uruchom zupełnie nowego, chłodnego i sceptycznego Weryfikatora w czystym kontekście (model: Gemini Neon (High) (Strefa Żółta: matematyka klatkowa i montaż XML/DRT w DaVinci Resolve)) - ma szukać regresji i luk, porównywać PRZED vs PO (nie oceniać > 6/10 na pojedynczym pliku demo) i dopuścić zmianę dopiero przy ocenie >= 8.5/10 i zerze błędów P0/P1.
+5. DOMKNIĘCIE, CEMENTOWANIE I RAPORT (czat + ticket na Discordzie przez `discord_notify_po`):
+- rozbuduj testy dokładności klatkowej i wygenerowanych osi (tests/ + run_tests.py), zweryfikuj na żywo strukturę realnie wygenerowanych plików XML/DRT i przejść na osi czasu, jeśli zmienisz panel montażu - wygeneruj i obejrzyj zrzuty ekranu, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 17 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+- Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
 
 ---
+
+<a id="punkt-18"></a>
 
 ### 18. `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Eksport dla innych programów montażowych w trybie niezależnym (XML, FCPXML, OTIO, EDL i cięcie pliku)
 
@@ -784,26 +832,28 @@ Po mojej akceptacji i wdrożeniu: rozbuduj testy dokładności klatkowej i wygen
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 18 planu cementowania (przekalibrowany po stabilizacji S4): Eksport w trybie samodzielnym (FCP7 XML Stereo/Mono, FCPXML 1.8, OTIO BWF, EDL, auto-konwersja .ogg/.opus/.wma -> .wav), bezpośrednie cięcie pliku medialnego oraz okno dialogowe eksportu.
+Zrealizuj autonomicznie (workflow autonomous-delivery) punkt 18 planu cementowania (przekalibrowany po stabilizacji S4): Eksport w trybie samodzielnym (FCP7 XML Stereo/Mono, FCPXML 1.8, OTIO BWF, EDL, auto-konwersja .ogg/.opus/.wma -> .wav), bezpośrednie cięcie pliku medialnego oraz okno dialogowe eksportu.
 
-ZASADY PRACY:
-1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
-2. Przeanalizuj dokładnie te pliki:
+TRYB PRACY (domyślny workflow autonomous-delivery):
+1. AUDYT (Główny Agent - Gemini Neon High, tylko do odczytu): Przeanalizuj dokładnie te pliki:
    - src/gui/dialogs/export_dialog.py
    - generatory formatów FCP7 XML, OTIO, FCPXML, EDL, `convert_nle_incompatible_clips_to_wav` oraz bezpośrednie cięcie bezstratne/FFmpeg w src/assembler.py
    - przygotowanie przepisu cięcia i wykonanie w src/engine/audio_engine.py
    - wywołanie okna eksportu i montażu w trybie plikowym w src/gui/main_window.py
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej plikami w pozostałych częściach projektu (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Sprawdź spójność między Windows, Linux i macOS oraz zgodność wygenerowanych plików z aktualnym DaVinci Resolve 21.1+, Premiere Pro i Final Cut Pro (ścieżki ze spacjami, polskimi znakami i literami dysków Windowsa, wieloklipowa kolejka o różnych parametrach, przypadek braku biblioteki OTIO, wielostrumieniowe pliki OBS).
-4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
-   (A) Co zostało już załatane w S4, a jakie obejścia/duplikaty w 4 generatorach eksportu warto teraz ujednolicić?
-   (B) Co obecnie może się jeszcze psuć dla użytkownika (polskie nazwy folderów w URL XML, kolejka klipów 30 fps + 60 fps przy bezpośrednim cięciu, brak biblioteki OTIO)?
-   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji wskaż wprost, co zobaczy użytkownik w oknie eksportu i co otworzy potem w swoim programie montażowym.
-
-Po mojej akceptacji i wdrożeniu: napisz testy dla wszystkich formatów (XML, FCPXML, OTIO, EDL) w tests/ + run_tests.py, przetestuj na żywo generowanie realnych plików eksportu i cięcie FFmpeg na próbce wideo, wygeneruj i obejrzyj zrzuty ekranu okna eksportu, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 18 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+2. WERYFIKACJA SYSTEMOWA I KRAWĘDZIOWA: Sprawdź spójność między Windows, Linux i macOS oraz zgodność wygenerowanych plików z aktualnym DaVinci Resolve 21.1+, Premiere Pro i Final Cut Pro (ścieżki ze spacjami, polskimi znakami i literami dysków Windowsa, wieloklipowa kolejka o różnych parametrach, przypadek braku biblioteki OTIO, wielostrumieniowe pliki OBS).
+3. AUTONOMIA I ESKALACJA: W ~95% standardowych decyzji wybierz samodzielnie najbezpieczniejsze rozwiązanie zgodne z zasadami BadWords i przejdź od razu do wdrożenia. Zatrzymaj się i zapytaj PO (przez narzędzie MCP `discord_ask_po` w otwartym tickecie na Discordzie) TYLKO w ostateczności (ryzyko utraty kompatybilności wstecznej / danych użytkownika, usuwanie działającego obejścia bez zamiennika lub skrajnie różne wizje UX).
+4. WDROŻENIE + CHŁODNA WERYFIKACJA (pętla jakości, maks. 3 rundy):
+   - Przekaż konkretny plan wdrożeniowy do subagenta w czystym kontekście (`invoke_subagent`, dobierz `Gemini Hydrogen (Medium)` dla prostych zmian lub `Gemini Hydrogen (High)` dla złożonych).
+   - Po wdrożeniu ZAWSZE uruchom zupełnie nowego, chłodnego i sceptycznego Weryfikatora w czystym kontekście (model: Gemini Neon (High) (Strefa Żółta: eksport XML/FCPXML/OTIO/EDL i cięcie FFmpeg)) - ma szukać regresji i luk, porównywać PRZED vs PO (nie oceniać > 6/10 na pojedynczym pliku demo) i dopuścić zmianę dopiero przy ocenie >= 8.5/10 i zerze błędów P0/P1.
+5. DOMKNIĘCIE, CEMENTOWANIE I RAPORT (czat + ticket na Discordzie przez `discord_notify_po`):
+- napisz testy dla wszystkich formatów (XML, FCPXML, OTIO, EDL) w tests/ + run_tests.py, przetestuj na żywo generowanie realnych plików eksportu i cięcie FFmpeg na próbce wideo, wygeneruj i obejrzyj zrzuty ekranu okna eksportu, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 18 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+- Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
 
 ---
+
+<a id="punkt-19"></a>
 
 ### 19. `[WYMAGA ADAPTACJI]` Zapis projektu (`.bws`), autozapis, odzyskiwanie po awarii i okno niezapisanych zmian
 
@@ -814,32 +864,36 @@ Po mojej akceptacji i wdrożeniu: napisz testy dla wszystkich formatów (XML, FC
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 19 planu cementowania (przekalibrowany po ASR v2 i stabilizacji S2/S3/S5): Zapis i otwieranie projektów (.bws z nowymi polami ASR v2/kłódek/ciszy oraz pełną kompatybilnością wsteczną 4.1.x), autozapis w tle (z cache FLAC), odzyskiwanie po awarii oraz wykrywanie niezapisanych zmian.
+Zrealizuj autonomicznie (workflow autonomous-delivery) punkt 19 planu cementowania (przekalibrowany po ASR v2 i stabilizacji S2/S3/S5): Zapis i otwieranie projektów (.bws z nowymi polami ASR v2/kłódek/ciszy oraz pełną kompatybilnością wsteczną 4.1.x), autozapis w tle (z cache FLAC), odzyskiwanie po awarii oraz wykrywanie niezapisanych zmian.
 
-ZASADY PRACY:
-1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
-2. Przeanalizuj dokładnie te pliki:
+TRYB PRACY (domyślny workflow autonomous-delivery):
+1. AUDYT (Główny Agent - Gemini Neon High, tylko do odczytu): Przeanalizuj dokładnie te pliki:
    - src/engine/preferences.py (zapis/odczyt stanu projektu i archiwów .bws)
    - src/handlers/autosave_manager.py
    - src/gui/dialogs/unsaved_changes_dialog.py
    - obsługa eksportu/importu projektu, wątku wczytywania, sprawdzania odzyskiwania po starcie oraz zamykania w src/gui/main_window.py
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej plikami w pozostałych częściach projektu (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Sprawdź spójność między Windows, Linux i macOS (duże archiwa `.bws` z osadzonym audio, bezpieczne atomowe zapisywanie żeby awaria prądu w połowie nie zniszczyła starego pliku, przenoszenie `.bws` na inny komputer, działanie w trybie lokalnym vs w Resolve - w tym zapasowe `source.xml` dla darmowego Resolve 21.1+ zamiast DRT).
-4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
-   (A) Co wygląda dziwnie lub podejrzanie (jakie skróty siedzą przy pakowaniu plików `.bws`, rozpoznawaniu czystego zamknięcia programu czy ratowaniu osi z darmowego Resolve 21.1+)?
-   (B) Co obecnie może się psuć w oczach użytkownika (fałszywe okno odzyskiwania po czystym zamknięciu, brak ostrzeżenia po ręcznym przesunięciu granicy słowa/ciszy, przenoszenie `.bws` na inny komputer)?
-   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji opisz jasno, kiedy program zapyta o zapis, co trafi do `.bws` i kiedy pokaże okno odzyskiwania.
-
-Po mojej akceptacji i wdrożeniu: napisz testy zapisu/odczytu/odzyskiwania (tests/ + run_tests.py), przetestuj na żywo pełny zapis, rozpakowanie i symulację nagłego przerwania na realnym pliku `.bws`, wygeneruj i obejrzyj zrzuty ekranu okna niezapisanych zmian oraz odzyskiwania sesji, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 19 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+2. WERYFIKACJA SYSTEMOWA I KRAWĘDZIOWA: Sprawdź spójność między Windows, Linux i macOS (duże archiwa `.bws` z osadzonym audio, bezpieczne atomowe zapisywanie żeby awaria prądu w połowie nie zniszczyła starego pliku, przenoszenie `.bws` na inny komputer, działanie w trybie lokalnym vs w Resolve - w tym zapasowe `source.xml` dla darmowego Resolve 21.1+ zamiast DRT).
+3. AUTONOMIA I ESKALACJA: W ~95% standardowych decyzji wybierz samodzielnie najbezpieczniejsze rozwiązanie zgodne z zasadami BadWords i przejdź od razu do wdrożenia. Zatrzymaj się i zapytaj PO (przez narzędzie MCP `discord_ask_po` w otwartym tickecie na Discordzie) TYLKO w ostateczności (ryzyko utraty kompatybilności wstecznej / danych użytkownika, usuwanie działającego obejścia bez zamiennika lub skrajnie różne wizje UX).
+4. WDROŻENIE + CHŁODNA WERYFIKACJA (pętla jakości, maks. 3 rundy):
+   - Przekaż konkretny plan wdrożeniowy do subagenta w czystym kontekście (`invoke_subagent`, dobierz `Gemini Hydrogen (Medium)` dla prostych zmian lub `Gemini Hydrogen (High)` dla złożonych).
+   - Po wdrożeniu ZAWSZE uruchom zupełnie nowego, chłodnego i sceptycznego Weryfikatora w czystym kontekście (model: Gemini Neon (High) (format .bws, kompatybilność wsteczna, autozapis i odzyskiwanie po awarii)) - ma szukać regresji i luk, porównywać PRZED vs PO (nie oceniać > 6/10 na pojedynczym pliku demo) i dopuścić zmianę dopiero przy ocenie >= 8.5/10 i zerze błędów P0/P1.
+5. DOMKNIĘCIE, CEMENTOWANIE I RAPORT (czat + ticket na Discordzie przez `discord_notify_po`):
+- napisz testy zapisu/odczytu/odzyskiwania (tests/ + run_tests.py), przetestuj na żywo pełny zapis, rozpakowanie i symulację nagłego przerwania na realnym pliku `.bws`, wygeneruj i obejrzyj zrzuty ekranu okna niezapisanych zmian oraz odzyskiwania sesji, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 19 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+- Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
 
 ---
+
+<a id="etap-5"></a>
 
 ## Etap 5 (v4.5): Instalator, aktualizacje, zgłaszanie błędów i sprzątanie
 
 > Pierwsze wrażenie i długowieczność programu: niezawodna instalacja na czystym komputerze, jedna prosta ścieżka aktualizacji bez duplikatów, uczciwa telemetria i bezbolesne zgłaszanie błędów.
 
 ---
+
+<a id="punkt-20"></a>
 
 ### 20. `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Nowoczesny instalator, uruchamiacze (launchery) i porządek ze starym instalatorem
 
@@ -850,27 +904,29 @@ Po mojej akceptacji i wdrożeniu: napisz testy zapisu/odczytu/odzyskiwania (test
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 20 planu cementowania (przekalibrowany po stabilizacji S6A/S6B): Proces instalacji, naprawy, przenoszenia i odinstalowania BadWords (ASR v2, pre-download, VC++ >= 14.40, macOS < 14.4 i Intel Mac), uruchamiacze aplikacji oraz kwestia współistnienia nowego instalatora w Rust i starego `setupfiles/setup.py`.
+Zrealizuj autonomicznie (workflow autonomous-delivery) punkt 20 planu cementowania (przekalibrowany po stabilizacji S6A/S6B): Proces instalacji, naprawy, przenoszenia i odinstalowania BadWords (ASR v2, pre-download, VC++ >= 14.40, macOS < 14.4 i Intel Mac), uruchamiacze aplikacji oraz kwestia współistnienia nowego instalatora w Rust i starego `setupfiles/setup.py`.
 
-ZASADY PRACY:
-1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
-2. Przeanalizuj dokładnie te obszary:
+TRYB PRACY (domyślny workflow autonomous-delivery):
+1. AUDYT (Główny Agent - Gemini Neon High, tylko do odczytu): Przeanalizuj dokładnie te obszary:
    - installer/src/ (main.rs, engine.rs, state.rs, dialogs.rs, i18n.rs, os/windows.rs, os/linux.rs, os/macos.rs, os/mod.rs)
    - setupfiles/setup.py (sprawdź, kto i kiedy jeszcze z niego korzysta po S6A/S6B!)
    - skrypty rozruchowe: setupfiles/windows-setup.ps1, setupfiles/linux-setup.sh, setupfiles/mac-setup.sh
    - natywne uruchamiacze i ikony: setupfiles/windows/, setupfiles/linux/, setupfiles/macos/, setupfiles/pe_patcher.py
    - raport/logi_macOS_prawdopodobnie_blad_pobierania_ffmpega.log oraz zgłoszenie GitHub #18 (`gh issue view 18`).
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej plikami w pozostałych częściach projektu (zwłaszcza w .github/workflows/, README.md i src/ - nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Sprawdź spójność między Windows, Linux i macOS (blokady SmartScreen/Smart App Control i Apple Gatekeeper, zamykanie okna terminala po uruchomieniu instalatora, pobieranie FFmpeg na wszystkie architektury, wdrażanie skryptów do aktualnego DaVinci Resolve 21.1+, skróty na pulpicie/w menu oraz bezpieczne usuwanie bez kasowania cudzych folderów).
-4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
-   (A) Co zostało już wyprostowane w S6A/S6B, a co nadal jest zdublowane między Rust i `setup.py` - czy usunięcie/zarchiwizowanie starego instalatora komukolwiek dziś zaszkodzi?
-   (B) Co obecnie może się jeszcze psuć dla nowego użytkownika (przenoszenie folderu, naprawa, odinstalowanie, Gatekeeper/SmartScreen)?
-   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji wskaż konkretną różnicę w doświadczeniu instalującego użytkownika.
-
-Po mojej akceptacji i wdrożeniu: sprawdź budowanie i testy instalatora (`cargo check && cargo test` w installer/ + `run_tests.py`), przetestuj na żywo działanie binarnego instalatora/uruchamiaczy na bezpiecznym folderze testowym (i sprawdź wizualnie okno instalatora na zrzucie ekranu jeśli zmienisz GUI), wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 20 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+2. WERYFIKACJA SYSTEMOWA I KRAWĘDZIOWA: Sprawdź spójność między Windows, Linux i macOS (blokady SmartScreen/Smart App Control i Apple Gatekeeper, zamykanie okna terminala po uruchomieniu instalatora, pobieranie FFmpeg na wszystkie architektury, wdrażanie skryptów do aktualnego DaVinci Resolve 21.1+, skróty na pulpicie/w menu oraz bezpieczne usuwanie bez kasowania cudzych folderów).
+3. AUTONOMIA I ESKALACJA: W ~95% standardowych decyzji wybierz samodzielnie najbezpieczniejsze rozwiązanie zgodne z zasadami BadWords i przejdź od razu do wdrożenia. Zatrzymaj się i zapytaj PO (przez narzędzie MCP `discord_ask_po` w otwartym tickecie na Discordzie) TYLKO w ostateczności (ryzyko utraty kompatybilności wstecznej / danych użytkownika, usuwanie działającego obejścia bez zamiennika lub skrajnie różne wizje UX).
+4. WDROŻENIE + CHŁODNA WERYFIKACJA (pętla jakości, maks. 3 rundy):
+   - Przekaż konkretny plan wdrożeniowy do subagenta w czystym kontekście (`invoke_subagent`, dobierz `Gemini Hydrogen (Medium)` dla prostych zmian lub `Gemini Hydrogen (High)` dla złożonych).
+   - Po wdrożeniu ZAWSZE uruchom zupełnie nowego, chłodnego i sceptycznego Weryfikatora w czystym kontekście (model: Gemini Neon (High) (instalator Rust, uruchamiacze, Windows/macOS/Linux)) - ma szukać regresji i luk, porównywać PRZED vs PO (nie oceniać > 6/10 na pojedynczym pliku demo) i dopuścić zmianę dopiero przy ocenie >= 8.5/10 i zerze błędów P0/P1.
+5. DOMKNIĘCIE, CEMENTOWANIE I RAPORT (czat + ticket na Discordzie przez `discord_notify_po`):
+- sprawdź budowanie i testy instalatora (`cargo check && cargo test` w installer/ + `run_tests.py`), przetestuj na żywo działanie binarnego instalatora/uruchamiaczy na bezpiecznym folderze testowym (i sprawdź wizualnie okno instalatora na zrzucie ekranu jeśli zmienisz GUI), wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 20 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+- Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
 
 ---
+
+<a id="punkt-21"></a>
 
 ### 21. `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Jedna, spójna ścieżka aktualizacji aplikacji i usunięcie powielonych skryptów
 
@@ -882,11 +938,10 @@ Po mojej akceptacji i wdrożeniu: sprawdź budowanie i testy instalatora (`cargo
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 21 planu cementowania (przekalibrowany po stabilizacji S6A/S6B, w której wdrożono już obsługę Beta/Pre-release i migrację ASR v2): Ujednolicenie całego systemu aktualizacji aplikacji w jeden mechanizm, bezpieczna podmiana plików na działającym Windows oraz posprzątanie powielonych skryptów aktualizujących.
+Zrealizuj autonomicznie (workflow autonomous-delivery) punkt 21 planu cementowania (przekalibrowany po stabilizacji S6A/S6B, w której wdrożono już obsługę Beta/Pre-release i migrację ASR v2): Ujednolicenie całego systemu aktualizacji aplikacji w jeden mechanizm, bezpieczna podmiana plików na działającym Windows oraz posprzątanie powielonych skryptów aktualizujących.
 
-ZASADY PRACY:
-1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
-2. Przeanalizuj dokładnie te pliki i foldery:
+TRYB PRACY (domyślny workflow autonomous-delivery):
+1. AUDYT (Główny Agent - Gemini Neon High, tylko do odczytu): Przeanalizuj dokładnie te pliki i foldery:
    - setupfiles/updater.py
    - src/gui/dialogs/update_dialog.py
    - src/gui/dialogs/v4_migration_dialog.py
@@ -895,16 +950,19 @@ ZASADY PRACY:
    - setupfiles/update-windows.bat, setupfiles/update-linux.sh, setupfiles/update-mac.sh, setupfiles/legacy/, oraz cały folder updaters/
    - raport/raport.md (zgłoszenie testera po aktualizacji z wersji 3 do 4).
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej plikami w pozostałych częściach projektu oraz w .github/workflows/ (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Sprawdź spójność między Windows, Linux i macOS (zachowując w 100% obsługę kanału Beta/Pre-release z S6B, zabezpieczenie przy wyłączonej samoaktualizacji z Punktu 4, odświeżenie skryptów Resolve 21.1+ oraz bezpieczną podmianę bez blokad DLL na Windows).
-4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA:
-   (A) Ile osobnych kopii logiki aktualizacji i starych skryptów nadal zostało w repozytorium po S6A/S6B i kto mógłby w nie jeszcze trafić?
-   (B) Co obecnie może się psuć u użytkownika (zamykanie okna podczas cichej aktualizacji, rozbieżność między Ustawieniami a oknem startowym, blokady plików na Windows)?
-   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji wskaż wprost, jak ma wyglądać aktualizacja dla użytkownika.
-
-Po mojej akceptacji i wdrożeniu: napisz testy sprawdzania wersji i aktualizacji (tests/ + run_tests.py), przetestuj na żywo ścieżkę sprawdzania nowej wersji i dialogów aktualizacji/migracji, wygeneruj i obejrzyj zrzuty ekranu okien aktualizacji i migracji v4, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 21 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+2. WERYFIKACJA SYSTEMOWA I KRAWĘDZIOWA: Sprawdź spójność między Windows, Linux i macOS (zachowując w 100% obsługę kanału Beta/Pre-release z S6B, zabezpieczenie przy wyłączonej samoaktualizacji z Punktu 4, odświeżenie skryptów Resolve 21.1+ oraz bezpieczną podmianę bez blokad DLL na Windows).
+3. AUTONOMIA I ESKALACJA: W ~95% standardowych decyzji wybierz samodzielnie najbezpieczniejsze rozwiązanie zgodne z zasadami BadWords i przejdź od razu do wdrożenia. Zatrzymaj się i zapytaj PO (przez narzędzie MCP `discord_ask_po` w otwartym tickecie na Discordzie) TYLKO w ostateczności (ryzyko utraty kompatybilności wstecznej / danych użytkownika, usuwanie działającego obejścia bez zamiennika lub skrajnie różne wizje UX).
+4. WDROŻENIE + CHŁODNA WERYFIKACJA (pętla jakości, maks. 3 rundy):
+   - Przekaż konkretny plan wdrożeniowy do subagenta w czystym kontekście (`invoke_subagent`, dobierz `Gemini Hydrogen (Medium)` dla prostych zmian lub `Gemini Hydrogen (High)` dla złożonych).
+   - Po wdrożeniu ZAWSZE uruchom zupełnie nowego, chłodnego i sceptycznego Weryfikatora w czystym kontekście (model: Gemini Neon (High) (updater, bezpieczna podmiana plików na Windows, kanał Beta, zamknięcie raportu #032)) - ma szukać regresji i luk, porównywać PRZED vs PO (nie oceniać > 6/10 na pojedynczym pliku demo) i dopuścić zmianę dopiero przy ocenie >= 8.5/10 i zerze błędów P0/P1.
+5. DOMKNIĘCIE, CEMENTOWANIE I RAPORT (czat + ticket na Discordzie przez `discord_notify_po`):
+- napisz testy sprawdzania wersji i aktualizacji (tests/ + run_tests.py), przetestuj na żywo ścieżkę sprawdzania nowej wersji i dialogów aktualizacji/migracji, wygeneruj i obejrzyj zrzuty ekranu okien aktualizacji i migracji v4, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 21 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+- Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
 
 ---
+
+<a id="punkt-22"></a>
 
 ### 22. `[BEZ ZMIAN]` Telemetria, zgłaszanie błędów z logami oraz automatyczne testy i kontrola wydań
 
@@ -915,11 +973,10 @@ Po mojej akceptacji i wdrożeniu: napisz testy sprawdzania wersji i aktualizacji
 
 **Prompt do wklejenia:**
 ```text
-Przeanalizuj punkt 22 planu cementowania: Zgoda na telemetrię, wysyłanie zgłoszeń błędów, główny system testów oraz automatyczne testy na GitHubie (w tym testy aplikacji, ASR v2 i kontrola wydań).
+Zrealizuj autonomicznie (workflow autonomous-delivery) punkt 22 planu cementowania: Zgoda na telemetrię, wysyłanie zgłoszeń błędów, główny system testów oraz automatyczne testy na GitHubie (w tym testy aplikacji, ASR v2 i kontrola wydań).
 
-ZASADY PRACY:
-1. W 1. kroku NIE edytuj żadnych plików - wykonaj wyłącznie analizę w trybie tylko do odczytu.
-2. Przeanalizuj dokładnie te pliki i foldery:
+TRYB PRACY (domyślny workflow autonomous-delivery):
+1. AUDYT (Główny Agent - Gemini Neon High, tylko do odczytu): Przeanalizuj dokładnie te pliki i foldery:
    - src/gui/dialogs/telemetry_popup.py
    - wysyłanie telemetrii w src/engine/preferences.py i wywołanie w src/gui/main_window.py
    - zakładka wsparcia i zgłaszania błędów (w tym pakowanie logów i zrzutów ekranu) w src/gui/dialogs/settings_dialog.py
@@ -927,31 +984,26 @@ ZASADY PRACY:
    - .github/workflows/build-installer.yml, .github/workflows/installer_test.yml oraz .github/workflows/sync-website.yml
    - przejrzyj przez `gh issue list --state open`, czy zostały jeszcze jakiekolwiek otwarte zgłoszenia wymagające podpięcia do automatyzacji testów lub zamknięcia.
    Sprawdź wyłącznie bezpośrednie powiązania, wywołania i miejsca styku z wymienionymi wyżej plikami w pozostałych częściach projektu (nie czytaj niepowiązanych plików w całości, żeby nie marnować limitów).
-3. Sprawdź spójność między Windows, Linux i macOS (otwieranie folderu z logami na każdym systemie, działanie bez dodatkowych bibliotek sieciowych i certyfikatów, zgodność komunikatów telemetrii we wszystkich językach bez emoji).
-4. Przygotuj dla mnie po polsku, prostym językiem bez żargonu i bez kodu, konkretny raport oparty na REALNYCH PRZYPADKACH Z ŻYCIA UŻYTKOWNIKA I WŁAŚCICIELA PRODUKTU:
-   (A) Co wygląda dziwnie lub podejrzanie (jakie obejścia sieciowe, limity wysyłania albo luki w automatach testowych na GitHubie tu występują)?
-   (B) Co obecnie może się psuć w praktyce (konkretne scenariusze: np. paczka logów przekracza limit serwera lub zawiera wrażliwe ścieżki; przycisk Otwórz folder logów na Linuksie; zepsucie aplikacji nie blokuje wydania w CI)?
-   (C) Ponumerowana lista pytań decyzyjnych do mnie - przy każdej opcji opisz jasno, co użytkownik widzi przy wysyłaniu zgłoszenia/telemetrii i co blokuje automat na GitHubie.
-
-Po mojej akceptacji i wdrożeniu: uzupełnij testy (tests/ + run_tests.py), przetestuj na żywo pakowanie raportu i jego format wysyłki (oraz otwieranie logów), wygeneruj i obejrzyj zrzuty ekranu okna telemetrii i wsparcia, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 22 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+2. WERYFIKACJA SYSTEMOWA I KRAWĘDZIOWA: Sprawdź spójność między Windows, Linux i macOS (otwieranie folderu z logami na każdym systemie, działanie bez dodatkowych bibliotek sieciowych i certyfikatów, zgodność komunikatów telemetrii we wszystkich językach bez emoji).
+3. AUTONOMIA I ESKALACJA: W ~95% standardowych decyzji wybierz samodzielnie najbezpieczniejsze rozwiązanie zgodne z zasadami BadWords i przejdź od razu do wdrożenia. Zatrzymaj się i zapytaj PO (przez narzędzie MCP `discord_ask_po` w otwartym tickecie na Discordzie) TYLKO w ostateczności (ryzyko utraty kompatybilności wstecznej / danych użytkownika, usuwanie działającego obejścia bez zamiennika lub skrajnie różne wizje UX).
+4. WDROŻENIE + CHŁODNA WERYFIKACJA (pętla jakości, maks. 3 rundy):
+   - Przekaż konkretny plan wdrożeniowy do subagenta w czystym kontekście (`invoke_subagent`, dobierz `Gemini Hydrogen (Medium)` dla prostych zmian lub `Gemini Hydrogen (High)` dla złożonych).
+   - Po wdrożeniu ZAWSZE uruchom zupełnie nowego, chłodnego i sceptycznego Weryfikatora w czystym kontekście (model: Gemini Hydrogen (High)) - ma szukać regresji i luk, porównywać PRZED vs PO (nie oceniać > 6/10 na pojedynczym pliku demo) i dopuścić zmianę dopiero przy ocenie >= 8.5/10 i zerze błędów P0/P1.
+5. DOMKNIĘCIE, CEMENTOWANIE I RAPORT (czat + ticket na Discordzie przez `discord_notify_po`):
+- uzupełnij testy (tests/ + run_tests.py), przetestuj na żywo pakowanie raportu i jego format wysyłki (oraz otwieranie logów), wygeneruj i obejrzyj zrzuty ekranu okna telemetrii i wsparcia, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 22 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
+- Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
 
 ---
 
 ## Wskazówka końcowa dotycząca kolejności pracy
 
-- **Zatwierdzona kolejność prac (po audycie `4.2.0-beta`):**
-  1. **Najpierw pełna stabilizacja i zacementowanie `4.2.0`** według [docs/STABILIZATION_420_PLAN.md](docs/STABILIZATION_420_PLAN.md):
-     `S0 -> S1A -> S1B -> S2 -> S3 -> S4 -> S5 -> S6A -> S6B -> S8`
-  2. **Po wydaniu stabilnego `4.2.0` - wznowienie cementowania w zatwierdzonej kolejności:**
-     - **Szybkie odchudzenie rdzenia i zamknięcie `#20`:** `10A -> 12B -> 10B -> 10C`
-     - **Etap 2 (audio, AI, tekst):** `5 -> 6 -> 7 -> 8 -> 9`
-     - **Etap 3 (ekrany, edytor, odtwarzacz, ustawienia):** `11 -> 12A -> 13 -> 14 -> 15`
-     - **Etap 4 (DaVinci Resolve, montaż, eksport, zapis `.bws`):** `16 -> 17 -> 18 -> 19`
-     - **Etap 5 (instalator, aktualizacje, telemetria i CI):** `20 -> 21 -> 22`
-- **Zasada jednego punktu na sesję:** Nie łącz dwóch punktów w jednej rozmowie. Po skończonej sesji upewnij się, że agent:
-  1. przetestował zmienione mechanizmy **na żywo** (nie tylko testy jednostkowe) oraz wygenerował i obejrzał **zrzuty ekranu** zmian widocznych dla użytkownika,
-  2. przy zmianach wymagających sprawdzenia na Windowsie 11 lub czystym Linuksie/Waylandzie uruchomił najpierw testy automatyczne w lokalnych maszynach wirtualnych (`badwords-win11`, `badwords-linux-kde`), a dla ręcznego przeklikania / oceny wizualnej / testów z DaVinci Resolve podał krótką instrukcję krok po kroku po polsku,
-  3. zaktualizował `docs/CEMENTED.md`, `docs/DEV_STATE.md` oraz dopisał krótkie 3-4 wyrazowe hasło w `.agents/rules/architecture.md` (Sekcja 3, poniżej 4 000 znaków),
-  4. **odhaczył zakończony punkt w tym pliku (`ROADMAP_CEMENTING.md`)** (`[x]` na checkliście + `✅ ZAKOŃCZONO` przy nagłówku),
-  5. zapisał ewentualne Twoje uwagi lub nowe wymagania z rozmowy do `.agents/rules/lessons_and_standards.md`.
+- **Aktualna kolejność prac (po zamknięciu `4.2.3` oraz Etapów 1 i 2 - Punkty 1-9 ✅):**
+  - **Szybkie odchudzenie rdzenia i zamknięcie `#20`:** [10A](#punkt-10a) -> [12B](#punkt-12b) -> [10B](#punkt-10b) -> [10C](#punkt-10c)
+  - **Reszta Etapu 3 (ekrany, edytor, odtwarzacz, ustawienia):** [11](#punkt-11) -> [12A](#punkt-12a) -> [13](#punkt-13) -> [14](#punkt-14) -> [15](#punkt-15)
+  - **Etap 4 (DaVinci Resolve + `#23`, montaż, eksport, zapis `.bws`):** [16](#punkt-16) -> [17](#punkt-17) -> [18](#punkt-18) -> [19](#punkt-19)
+  - **Etap 5 (instalator, aktualizacje + `#032`, telemetria i CI):** [20](#punkt-20) -> [21](#punkt-21) -> [22](#punkt-22)
+- **Zasada jednego punktu na sesję:** Nie łącz dwóch punktów w jednej rozmowie (wystarczy napisać w nowym czacie `Zrób Punkt XX z ROADMAP_CEMENTING.md` albo wkleić gotowy prompt). Na koniec sesji agent w trybie `autonomous-delivery` pilnuje, żeby:
+  1. świeży, sceptyczny Weryfikator sprawdził kod i wyniki PRZED vs PO (w tym zrzuty PNG dla zmian UI i VMs `badwords-win11`/`badwords-linux-kde` dla zmian OS/instalatora),
+  2. na Discordzie wpadł osobny kanał-ticket z podsumowaniem, uczciwą listą rzeczy niesprawdzonych i dokładną checklistą manualną po polsku,
+  3. zostały zaktualizowane `docs/CEMENTED.md`, `docs/DEV_STATE.md`, `.agents/rules/architecture.md` (Sekcja 3, `< 4 000` znaków) oraz odhaczony punkt w tym pliku (`[x]` + `✅ ZAKOŃCZONO`).
