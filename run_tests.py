@@ -47,26 +47,44 @@ os.environ.setdefault("BADWORDS_DEV", "1")
 _RAN_RE = re.compile(r"Ran\s+(\d+)\s+tests?\s+in\s+([0-9.]+)s")
 
 
-def _run_module_subprocess(test_path: str, env: dict) -> dict:
+def _run_module_subprocess(test_path: str, env: dict, timeout_s: int = 120) -> dict:
     t0 = time.monotonic()
-    proc = subprocess.run(
-        [sys.executable, "-m", "unittest", "-v", test_path],
-        cwd=REPO_ROOT,
-        env=env,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-    elapsed = time.monotonic() - t0
-    combined = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
+    effective_timeout = timeout_s if timeout_s and timeout_s > 0 else None
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-m", "unittest", "-v", test_path],
+            cwd=REPO_ROOT,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=effective_timeout,
+        )
+        elapsed = time.monotonic() - t0
+        combined = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
+        rc = proc.returncode
+        timed_out = False
+    except subprocess.TimeoutExpired as exc:
+        elapsed = time.monotonic() - t0
+        out_part = exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+        err_part = exc.stderr.decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+        combined = (
+            f"[TIMEOUT] Test module exceeded per-module limit of {timeout_s}s and was terminated.\n"
+            + out_part
+            + ("\n" + err_part if err_part else "")
+        )
+        rc = 124
+        timed_out = True
+
     m = _RAN_RE.search(combined)
     tests_run = int(m.group(1)) if m else 0
     return {
         "name": os.path.basename(test_path),
         "path": test_path,
-        "rc": proc.returncode,
+        "rc": rc,
+        "timed_out": timed_out,
         "tests_run": tests_run,
         "elapsed": elapsed,
         "output": combined,
@@ -178,7 +196,7 @@ def _discover_changed_test_files(all_files: list[str]) -> list[str]:
     return sorted(selected)
 
 
-def _run_parallel(test_files: list[str], workers: int, verbose: bool) -> int:
+def _run_parallel(test_files: list[str], workers: int, verbose: bool, timeout_s: int = 120) -> int:
     if not test_files:
         print(f"No test files selected in {TESTS_DIR}")
         return 1
@@ -196,11 +214,14 @@ def _run_parallel(test_files: list[str], workers: int, verbose: bool) -> int:
     max_workers = max(1, min(int(workers), len(test_files)))
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
-        future_map = {pool.submit(_run_module_subprocess, fp, env): fp for fp in test_files}
+        future_map = {pool.submit(_run_module_subprocess, fp, env, timeout_s): fp for fp in test_files}
         for fut in concurrent.futures.as_completed(future_map):
             res = fut.result()
             results.append(res)
-            tag = "OK  " if res["rc"] == 0 else "FAIL"
+            if res.get("timed_out"):
+                tag = "TOUT"
+            else:
+                tag = "OK  " if res["rc"] == 0 else "FAIL"
             print(f"  [{tag}] {res['name']:50s} ({res['tests_run']:2d} tests, {res['elapsed']:5.2f}s)", flush=True)
             if verbose and res["rc"] == 0:
                 print(res["output"].rstrip())
@@ -246,6 +267,12 @@ def main():
         help="Number of parallel isolated test worker processes (default: min(8, cpu_count))",
     )
     parser.add_argument("--pattern", default="test_*.py", help="Filename glob pattern inside tests/ (default: test_*.py)")
+    parser.add_argument(
+        "--timeout",
+        type=int,
+        default=120,
+        help="Per-module subprocess timeout in seconds (default: 120; 0 disables timeout)",
+    )
     parser.add_argument("-v", "--verbose", action="store_true", help="Print full unittest output for passing modules too")
     args = parser.parse_args()
 
@@ -285,7 +312,7 @@ def main():
 
     if args.serial and not args.files and not args.changed:
         sys.exit(_run_serial(args.pattern))
-    sys.exit(_run_parallel(test_files, args.workers, args.verbose))
+    sys.exit(_run_parallel(test_files, args.workers, args.verbose, timeout_s=args.timeout))
 
 
 if __name__ == "__main__":
