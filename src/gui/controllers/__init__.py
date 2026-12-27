@@ -37,12 +37,21 @@ from .workspace_controller import (
     compute_sidebar_panel_width,
     normalize_shortcut_sequence,
 )
+from .welcome_controller import (
+    WelcomeController,
+    compute_track_linking_enabled,
+    order_timelines_active_first,
+    parse_fast_silence_params,
+    parse_track_names_to_indices,
+    validate_welcome_source,
+)
 
 __all__ = [
     "EditorStatsController",
     "LEGEND_CUT_KEYS",
     "LEGEND_MEANINGS",
     "LEGEND_OP_KEYS",
+    "WelcomeController",
     "WorkspaceController",
     "build_auto_cut_alias_set",
     "build_safe_transcript_filename",
@@ -50,15 +59,19 @@ __all__ = [
     "calculate_visual_layer_pure",
     "clamp_window_rect_to_screen",
     "classify_marker_entries",
-    "compute_legend_stats",
     "compute_sidebar_layout_order",
     "compute_sidebar_panel_width",
     "compute_silence_stats",
     "compute_text_cut_preview",
+    "compute_track_linking_enabled",
     "format_duration_short",
     "is_status_auto_cut",
     "legend_key_for_op",
     "normalize_color_aliases",
     "normalize_shortcut_sequence",
+    "order_timelines_active_first",
+    "parse_fast_silence_params",
+    "parse_track_names_to_indices",
     "rebuild_word_segments",
+    "validate_welcome_source",
 ]

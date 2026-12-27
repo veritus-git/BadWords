@@ -19,17 +19,35 @@ from PySide6.QtCore import (
     Qt,
     QAbstractAnimation,
     Property,
+    QThread,
     QVariantAnimation,
-    QEasingCurve
+    QEasingCurve,
+    Signal,
 )
 
 import config
 
+from gui.controllers.welcome_controller import compute_track_linking_enabled
 from gui.widgets.buttons import (
     ToggleSwitch, TrackSquareCheckbox
 )
 from gui.widgets.labels import QLabel, MarqueeLabel
 from gui.widgets.layouts import FlowLayout
+
+
+def _is_valid_qobj(obj) -> bool:
+    """Return True if a PySide6/Qt wrapper still backs a live C++ QObject."""
+    if obj is None:
+        return False
+    try:
+        from shiboken6 import isValid
+        return bool(isValid(obj))
+    except Exception:
+        return True
+
+
+# Keep unparented running track-fetch QThreads alive until finished so Qt never SIGABRTs on drawer teardown.
+_ACTIVE_DRAWER_WORKERS: set = set()
 # -------------------------------
 
 
@@ -147,8 +165,8 @@ class TrackOptionsDrawer(QWidget):
 
         inner_layout.addWidget(make_toggle_row(self.parent_gui.txt("dlg_custom_selection"), self.tgl_a_cust))
 
-        # Query project audio & video tracks
-        audio_tracks, video_tracks = self._get_project_tracks()
+        # INVARIANT (Point 11): Never block GUI thread with Resolve RPC during TrackOptionsDrawer.__init__.
+        audio_tracks, video_tracks = self._get_project_tracks(allow_rpc=False)
 
         self.w_a_cust_list = _FlowListWidget()
         self.w_a_cust_list.setMaximumHeight(0)
@@ -216,7 +234,14 @@ class TrackOptionsDrawer(QWidget):
         self._drawer_linking_anim = QVariantAnimation(self)
         self._drawer_linking_anim.setDuration(250)
         self._drawer_linking_anim.setEasingCurve(QEasingCurve.InOutQuad)
-        self._drawer_linking_anim.valueChanged.connect(lambda val: self._eff_drawer_linking.setOpacity(val))
+        self._drawer_linking_anim.valueChanged.connect(
+            lambda val: self._eff_drawer_linking.setOpacity(val)
+            if _is_valid_qobj(self) and _is_valid_qobj(self._eff_drawer_linking)
+            else None
+        )
+        self._track_fetch_worker = None
+        self._track_fetch_gen = 0
+        self._track_fetch_tl = None
 
         self.tgl_a_all.toggled.connect(lambda c: self._update_a_radios('all', c))
         self.tgl_a_tr.toggled.connect(lambda c: self._update_a_radios('tr', c))
@@ -245,13 +270,14 @@ class TrackOptionsDrawer(QWidget):
         This completely eliminates the frame 0 lag spike (270+ polish/layout events)
         on the first expansion.
         """
-        if getattr(self, '_warmed_up', False):
+        if getattr(self, '_warmed_up', False) or not _is_valid_qobj(self):
             return
         self._warmed_up = True
         try:
             prev_max = self.maximumHeight()
             prev_min = self.minimumHeight()
-            self.inner_frame.layout().activate()
+            if self.inner_frame.layout():
+                self.inner_frame.layout().activate()
             h = self.inner_frame.sizeHint().height() + 2
             if h <= 2:
                 h = config.S(240)
@@ -259,7 +285,8 @@ class TrackOptionsDrawer(QWidget):
             self.ensurePolished()
             self.inner_frame.ensurePolished()
             for child in self.findChildren(QWidget):
-                child.ensurePolished()
+                if _is_valid_qobj(child):
+                    child.ensurePolished()
             _ = self.grab()
             self.setMinimumHeight(prev_min)
             self.setMaximumHeight(prev_max)
@@ -282,11 +309,121 @@ class TrackOptionsDrawer(QWidget):
             return QSize(self.width(), 0)
         return QSize(self.width(), self.inner_frame.sizeHint().height() + 2)
 
+    def collapse_instant(self):
+        """Immediately stop any running animation and collapse the drawer to 0px height."""
+        ag = getattr(self, '_anim_group', None)
+        if ag is not None and _is_valid_qobj(ag) and ag.state() == QAbstractAnimation.Running:
+            ag.stop()
+        self._is_animating = False
+        self.is_expanded = False
+        self.setFixedHeight(0)
+        p_main = getattr(self.parent_gui, 'p_main', None)
+        if p_main is not None and _is_valid_qobj(p_main):
+            p_main.resizeEvent(None)
+
+    def stop_track_worker(self, wait_ms: int = 0):
+        """Bump generation, interrupt any running track fetch worker, and detach safely."""
+        self._track_fetch_gen = int(getattr(self, '_track_fetch_gen', 0)) + 1
+        self._track_fetch_tl = None
+        worker = getattr(self, '_track_fetch_worker', None)
+        self._track_fetch_worker = None
+        if worker is not None and _is_valid_qobj(worker):
+            try:
+                if worker.isRunning():
+                    worker.requestInterruption()
+                    if wait_ms > 0:
+                        worker.wait(int(wait_ms))
+            except RuntimeError:
+                pass
+
+    def _start_async_tracks_fetch(self, tl_name=None):
+        """Fetch timeline tracks off the GUI thread with generation/timeline superseding."""
+        rh = getattr(self.engine, 'resolve_handler', None) if self.engine else None
+        src = getattr(self.parent_gui, '_transcription_source', None) or {}
+        is_file = (src.get('source_type') == 'file') or (getattr(self.parent_gui, 'current_source_type', 'resolve') == 'file')
+        if not rh or is_file or not (hasattr(rh, 'is_connected') and rh.is_connected()):
+            return
+        if tl_name is None:
+            tl_name = src.get('timeline_name')
+        cached = getattr(rh, '_cached_timeline_tracks', None)
+        if isinstance(cached, dict) and tl_name in cached:
+            return
+        existing = getattr(self, '_track_fetch_worker', None)
+        if existing is not None and _is_valid_qobj(existing):
+            try:
+                if existing.isRunning():
+                    if getattr(self, '_track_fetch_tl', None) == tl_name:
+                        return
+                    # INVARIANT (Point 11): Interrupt superseded timeline fetch without blocking GUI thread.
+                    existing.requestInterruption()
+            except RuntimeError:
+                pass
+
+        self._track_fetch_gen = int(getattr(self, '_track_fetch_gen', 0)) + 1
+        cur_gen = self._track_fetch_gen
+        self._track_fetch_tl = tl_name
+
+        class _DrawerTrackWorker(QThread):
+            done = Signal(int, str)
+
+            def __init__(self, handler, name, gen):
+                super().__init__(None)
+                self._h = handler
+                self._name = name
+                self._gen = int(gen)
+
+            def run(self):
+                if self.isInterruptionRequested():
+                    return
+                try:
+                    self._h.get_timeline_tracks(self._name)
+                except Exception:
+                    pass
+                if not self.isInterruptionRequested():
+                    self.done.emit(self._gen, str(self._name or ""))
+
+        worker = _DrawerTrackWorker(rh, tl_name, cur_gen)
+        _ACTIVE_DRAWER_WORKERS.add(worker)
+        self._track_fetch_worker = worker
+
+        def _on_done(gen, fetched_tl):
+            if not _is_valid_qobj(self):
+                return
+            cur_src = getattr(self.parent_gui, '_transcription_source', None) or {}
+            cur_tl = str(cur_src.get('timeline_name') or "")
+            if gen != getattr(self, '_track_fetch_gen', 0) or fetched_tl != cur_tl:
+                return
+            if self.is_expanded:
+                self.refresh_tracks(allow_rpc=False)
+
+        def _on_finished(w=worker):
+            _ACTIVE_DRAWER_WORKERS.discard(w)
+            if _is_valid_qobj(self) and getattr(self, '_track_fetch_worker', None) is w:
+                self._track_fetch_worker = None
+
+        worker.done.connect(_on_done)
+        worker.finished.connect(_on_finished)
+        worker.finished.connect(worker.deleteLater)
+        worker.start(QThread.Priority.LowPriority)
+
     def toggle_expand(self):
         self.is_expanded = not self.is_expanded
         if self.is_expanded:
-            self.refresh_tracks()
+            # INVARIANT (Point 11): Refresh from cache synchronously (0ms stall) and fetch uncached tracks async.
+            self.refresh_tracks(allow_rpc=False)
+            self._start_async_tracks_fetch()
         self._animate_to_size()
+
+    def _measure_cust_list_height(self, cust_widget) -> int:
+        if cust_widget is None or cust_widget.layout() is None:
+            return 0
+        lay = cust_widget.layout()
+        avail_w = cust_widget.width()
+        if avail_w <= 10:
+            avail_w = max(config.S(180), self.inner_frame.width() - config.S(24))
+        if hasattr(lay, 'heightForWidth') and lay.hasHeightForWidth():
+            return max(0, lay.heightForWidth(avail_w))
+        return max(0, lay.sizeHint().height())
 
     def _animate_to_size(self):
         if getattr(self, '_block_signals', False):
@@ -301,21 +438,23 @@ class TrackOptionsDrawer(QWidget):
         v_cust_start = self.w_v_cust_list.height()
         drawer_start = self.height()
 
-        a_cust_target = self.w_a_cust_list.layout().sizeHint().height() if a_cust_visible else 0
-        v_cust_target = self.w_v_cust_list.layout().sizeHint().height() if v_cust_visible else 0
+        a_cust_target = self._measure_cust_list_height(self.w_a_cust_list) if a_cust_visible else 0
+        v_cust_target = self._measure_cust_list_height(self.w_v_cust_list) if v_cust_visible else 0
 
         # Temporarily apply target heights to measure drawer target
         self.w_a_cust_list._bypass_min_height = True
         self.w_v_cust_list._bypass_min_height = True
-        self.w_a_cust_list.setMinimumHeight(0)
-        self.w_v_cust_list.setMinimumHeight(0)
+        self.w_a_cust_list.setMinimumHeight(a_cust_target)
+        self.w_v_cust_list.setMinimumHeight(v_cust_target)
         
         self.w_a_cust_list.setMaximumHeight(a_cust_target)
         self.w_v_cust_list.setMaximumHeight(v_cust_target)
         self.inner_frame.layout().activate()
-        drawer_target = self.inner_frame.sizeHint().height() + 2 if self.is_expanded else 0
+        drawer_target = max(self.inner_frame.sizeHint().height(), self.inner_frame.layout().sizeHint().height()) + 2 if self.is_expanded else 0
         
         # Restore starting heights
+        self.w_a_cust_list.setMinimumHeight(0)
+        self.w_v_cust_list.setMinimumHeight(0)
         self.w_a_cust_list.setMaximumHeight(a_cust_start)
         self.w_v_cust_list.setMaximumHeight(v_cust_start)
 
@@ -325,8 +464,11 @@ class TrackOptionsDrawer(QWidget):
         self._anim_group = QParallelAnimationGroup(self)
         
         def _update_overlay():
-            if hasattr(self.parent_gui, 'p_main') and self.parent_gui.p_main:
-                self.parent_gui.p_main.resizeEvent(None)
+            if not _is_valid_qobj(self):
+                return
+            p_main = getattr(self.parent_gui, 'p_main', None)
+            if p_main is not None and _is_valid_qobj(p_main):
+                p_main.resizeEvent(None)
 
         duration = 350
         primary_anim = None
@@ -367,6 +509,8 @@ class TrackOptionsDrawer(QWidget):
         self._anim_group.start()
         
         def _on_finish():
+            if not _is_valid_qobj(self):
+                return
             self._is_animating = False
             if self.is_expanded:
                 self.setFixedHeight(drawer_target)
@@ -438,24 +582,26 @@ class TrackOptionsDrawer(QWidget):
             rh = getattr(self.engine, 'resolve_handler', None) if self.engine else None
             is_free_21_1 = bool(rh and hasattr(rh, 'is_free_21_1_or_newer') and rh.is_free_21_1_or_newer())
             asm_method = str(prefs.get('timeline_assembly_method', '')).strip().lower()
-            if is_free_21_1:
-                force_xml = True
-            elif asm_method == 'drt':
-                force_xml = False
-            elif asm_method == 'xml':
-                force_xml = True
-            else:
-                force_xml = bool(prefs.get('force_xml_assembly', config.DEFAULT_SETTINGS.get('force_xml_assembly', True)))
+            force_xml_pref = prefs.get('force_xml_assembly', config.DEFAULT_SETTINGS.get('force_xml_assembly', True))
             src = getattr(self.parent_gui, '_transcription_source', None) or {}
             is_file_source = (src.get('source_type') == 'file')
-            linking_enabled = is_file_source or force_xml
+            linking_enabled = compute_track_linking_enabled(
+                is_file_source=is_file_source,
+                is_free_21_1=is_free_21_1,
+                assembly_method=asm_method,
+                force_xml_pref=force_xml_pref,
+                default_force_xml=config.DEFAULT_SETTINGS.get('force_xml_assembly', True),
+            )
 
+            # INVARIANT (Point 11): Block toggles only, NOT w_linking_box, so tt_linking_requires_xml tooltip remains visible on hover.
             if hasattr(self, 'tgl_link_av'):
                 self.tgl_link_av.set_blocked(not linking_enabled)
+                self.tgl_link_av.setAttribute(Qt.WA_TransparentForMouseEvents, not linking_enabled)
             if hasattr(self, 'tgl_link_all'):
                 self.tgl_link_all.set_blocked(not linking_enabled)
+                self.tgl_link_all.setAttribute(Qt.WA_TransparentForMouseEvents, not linking_enabled)
             if hasattr(self, 'w_linking_box'):
-                self.w_linking_box.setAttribute(Qt.WA_TransparentForMouseEvents, not linking_enabled)
+                self.w_linking_box.setAttribute(Qt.WA_TransparentForMouseEvents, False)
 
             tt = "" if linking_enabled else self.parent_gui.txt("tt_linking_requires_xml")
             if hasattr(self, 'w_link_av'):
@@ -506,7 +652,7 @@ class TrackOptionsDrawer(QWidget):
             prefs['link_all_cut_tracks'] = bool(self.tgl_link_all.isChecked())
             self.engine.save_preferences(prefs)
 
-    def _get_project_tracks(self):
+    def _get_project_tracks(self, allow_rpc: bool = True):
         audio_tracks = []
         video_tracks = []
         tracks_loaded = False
@@ -516,14 +662,25 @@ class TrackOptionsDrawer(QWidget):
         is_file = (src.get('source_type') == 'file') or (getattr(self.parent_gui, 'current_source_type', 'resolve') == 'file')
         if rh and not is_file:
             tl_name = src.get('timeline_name')
-            try:
-                a_tr, v_tr = rh.get_timeline_tracks(tl_name)
-                if a_tr or v_tr:
-                    audio_tracks = a_tr
-                    video_tracks = v_tr
-                    tracks_loaded = True
-            except Exception:
-                pass
+            cached = getattr(rh, '_cached_timeline_tracks', None)
+            if isinstance(cached, dict) and tl_name in cached:
+                try:
+                    a_tr, v_tr = cached[tl_name]
+                    if a_tr or v_tr:
+                        audio_tracks = a_tr
+                        video_tracks = v_tr
+                        tracks_loaded = True
+                except Exception:
+                    pass
+            elif allow_rpc:
+                try:
+                    a_tr, v_tr = rh.get_timeline_tracks(tl_name)
+                    if a_tr or v_tr:
+                        audio_tracks = a_tr
+                        video_tracks = v_tr
+                        tracks_loaded = True
+                except Exception:
+                    pass
 
         if not tracks_loaded:
             max_a = 4
@@ -539,10 +696,9 @@ class TrackOptionsDrawer(QWidget):
 
         return audio_tracks, video_tracks
 
-    def refresh_tracks(self):
+    def refresh_tracks(self, allow_rpc: bool = True):
         """Re-query timeline audio/video tracks and dynamically rebuild checkboxes."""
-        audio_tracks, video_tracks = self._get_project_tracks()
-
+        audio_tracks, video_tracks = self._get_project_tracks(allow_rpc=allow_rpc)
 
         # Rebuild Audio checkboxes if changed
         current_a_keys = list(self.a_track_checkboxes.keys())
@@ -575,6 +731,32 @@ class TrackOptionsDrawer(QWidget):
                 self.v_track_checkboxes[idx] = cb
 
         self.load_config()
+
+        # INVARIANT (Point 11): Recompute expanded drawer height when track checkboxes change so extra rows are never clipped.
+        if self.is_expanded:
+            if getattr(self, '_is_animating', False):
+                self._animate_to_size()
+            else:
+                a_h = self._measure_cust_list_height(self.w_a_cust_list) if self.tgl_a_cust.isChecked() else 0
+                v_h = self._measure_cust_list_height(self.w_v_cust_list) if self.tgl_v_cust.isChecked() else 0
+                self.w_a_cust_list._bypass_min_height = True
+                self.w_v_cust_list._bypass_min_height = True
+                self.w_a_cust_list.setMinimumHeight(a_h)
+                self.w_a_cust_list.setMaximumHeight(a_h if a_h == 0 else 16777215)
+                self.w_v_cust_list.setMinimumHeight(v_h)
+                self.w_v_cust_list.setMaximumHeight(v_h if v_h == 0 else 16777215)
+                self.w_a_cust_list._bypass_min_height = False
+                self.w_v_cust_list._bypass_min_height = False
+                inner_lay = self.inner_frame.layout()
+                if inner_lay is not None:
+                    inner_lay.activate()
+                    drawer_target = max(self.inner_frame.sizeHint().height(), inner_lay.sizeHint().height()) + 2
+                else:
+                    drawer_target = self.inner_frame.sizeHint().height() + 2
+                self.setFixedHeight(drawer_target)
+                p_main = getattr(self.parent_gui, 'p_main', None)
+                if p_main is not None and _is_valid_qobj(p_main):
+                    p_main.resizeEvent(None)
 
     def _update_a_radios(self, src, checked):
         if getattr(self, '_block_signals', False):

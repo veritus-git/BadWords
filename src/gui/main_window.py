@@ -84,6 +84,9 @@ from .controllers.workspace_controller import (
     WorkspaceController,
     compute_sidebar_panel_width,
 )
+from .controllers.welcome_controller import (
+    WelcomeController,
+)
 from handlers.analysis_worker import AnalysisWorker
 from handlers.autosave_manager import AutoSaveManager
 from handlers.undo_manager import UndoManager
@@ -328,6 +331,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         self._is_closing         = False
         self.stats_ctrl          = EditorStatsController(self)
         self.workspace_ctrl      = WorkspaceController(self)
+        self.welcome_ctrl        = WelcomeController(self)
         self._ref_worker         = None
         self._timeline_worker    = None
         self._track_worker       = None
@@ -394,6 +398,13 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         if ctrl is None:
             ctrl = WorkspaceController(self)
             self.workspace_ctrl = ctrl
+        return ctrl
+
+    def _get_welcome_ctrl(self) -> WelcomeController:
+        ctrl = getattr(self, 'welcome_ctrl', None)
+        if ctrl is None:
+            ctrl = WelcomeController(self)
+            self.welcome_ctrl = ctrl
         return ctrl
 
     def _on_app_focus_changed(self, _old_w=None, _new_w=None):
@@ -901,6 +912,29 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
             drop0_files = self.drop_zone_0.get_files() if hasattr(self, 'drop_zone_0') and self.drop_zone_0 else []
             drop1_files = self.drop_zone_1.get_files() if hasattr(self, 'drop_zone_1') and self.drop_zone_1 else []
+            drop0_streams = (
+                self.drop_zone_0.get_audio_stream_selection()
+                if hasattr(self, 'drop_zone_0') and self.drop_zone_0 and hasattr(self.drop_zone_0, 'get_audio_stream_selection')
+                else {}
+            )
+            drop1_streams = (
+                self.drop_zone_1.get_audio_stream_selection()
+                if hasattr(self, 'drop_zone_1') and self.drop_zone_1 and hasattr(self.drop_zone_1, 'get_audio_stream_selection')
+                else {}
+            )
+            for _dz_attr in ('drop_zone_0', 'drop_zone_1'):
+                _dz_old = getattr(self, _dz_attr, None)
+                if _dz_old is not None and hasattr(_dz_old, 'stop_probe_worker'):
+                    try:
+                        _dz_old.stop_probe_worker(wait_ms=200)
+                    except Exception:
+                        pass
+            _to_old = getattr(self, 'w_track_options', None)
+            if _to_old is not None and hasattr(_to_old, 'stop_track_worker'):
+                try:
+                    _to_old.stop_track_worker(wait_ms=0)
+                except Exception:
+                    pass
             welcome_script_txt = self.welcome_script_edit.toPlainText() if hasattr(self, 'welcome_script_edit') else ''
             editor_script_txt = self.text_script.toPlainText() if hasattr(self, 'text_script') else ''
             more_acc = self.tgl_more_accurate.isChecked() if hasattr(self, 'tgl_more_accurate') else False
@@ -1018,16 +1052,19 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                         c.selected_items = set(st['selected'])
                     if hasattr(c, 'setText') and st.get('text'):
                         c.setText(st['text'])
-            if drop0_files and hasattr(self, 'drop_zone_0'):
-                for fpath in drop0_files:
-                    if os.path.exists(fpath):
-                        self.drop_zone_0.set_file(fpath)
-                        break
-            if drop1_files and hasattr(self, 'drop_zone_1'):
-                for fpath in drop1_files:
-                    if os.path.exists(fpath):
-                        self.drop_zone_1.set_file(fpath)
-                        break
+            # INVARIANT (Point 11): Preserve FULL multi-file queue and audio stream selections across scale/lang rebuild.
+            existing0 = [f for f in drop0_files if os.path.isfile(f)] if drop0_files else []
+            if existing0 and hasattr(self, 'drop_zone_0') and self.drop_zone_0:
+                self.drop_zone_0.set_files(existing0, emit=False, probe=True)
+                if drop0_streams and hasattr(self.drop_zone_0, 'set_audio_stream_selection'):
+                    self.drop_zone_0.set_audio_stream_selection(drop0_streams, emit=False)
+            if drop1_files and hasattr(self, 'drop_zone_1') and self.drop_zone_1:
+                existing1 = [f for f in drop1_files if os.path.isfile(f)]
+                if existing1:
+                    self.drop_zone_1.set_files(existing1, emit=False, probe=(not bool(existing0)))
+                    merged_streams = drop1_streams or drop0_streams
+                    if merged_streams and hasattr(self.drop_zone_1, 'set_audio_stream_selection'):
+                        self.drop_zone_1.set_audio_stream_selection(merged_streams, emit=False)
             if hasattr(self, 'tgl_more_accurate'):
                 self.tgl_more_accurate.setChecked(more_acc, animated=False)
             if welcome_script_txt and hasattr(self, 'welcome_script_edit'):
@@ -2538,544 +2575,43 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         if hasattr(self, '_update_text_cut_preview'):
             self._update_text_cut_preview()
     # ------------------------------------------------------------------
-    # Timeline / Track combo population & synchronisation
+    # Timeline / Track combo population & synchronisation (WelcomeController)
     # ------------------------------------------------------------------
 
     def _refresh_davinci_connection(self):
-        """Attempts to reconnect to DaVinci Resolve asynchronously and update all badges/combos."""
-        if getattr(self, '_is_closing', False):
-            return
-        from PySide6.QtCore import QThread
-
-        if getattr(self, '_refreshing_connection', False):
-            return
-        if getattr(self, '_ref_worker', None) and self._ref_worker.isRunning():
-            return
-        self._refreshing_connection = True
-
-        for btn in (getattr(self, 'btn_ref_source_0', None), getattr(self, 'btn_ref_source_1', None)):
-            if btn: btn.setEnabled(False)
-
-        class _RefWorker(QThread):
-            def __init__(self, engine):
-                super().__init__()
-                self._engine = engine
-
-            def run(self):
-                if self.isInterruptionRequested():
-                    return
-                try:
-                    rh = getattr(self._engine, 'resolve_handler', None)
-                    if rh:
-                        rh.refresh_context(silent=True)
-                except Exception:
-                    pass
-
-        self._ref_worker = _RefWorker(self.engine)
-
-        def _on_done():
-            self._refreshing_connection = False
-            if getattr(self, '_is_closing', False):
-                return
-            for btn in (getattr(self, 'btn_ref_source_0', None), getattr(self, 'btn_ref_source_1', None)):
-                if btn: btn.setEnabled(True)
-            self._populate_timeline_track_combos(should_refresh=False)
-            if hasattr(self, 'header_source_0') and self.header_source_0:
-                self.header_source_0.update_status()
-            if hasattr(self, 'header_source_1') and self.header_source_1:
-                self.header_source_1.update_status()
-            if hasattr(self, 'badge_resolve_0') and self.badge_resolve_0:
-                self.badge_resolve_0.update_status()
-            if hasattr(self, 'badge_resolve_1') and self.badge_resolve_1:
-                self.badge_resolve_1.update_status()
-            rh = getattr(self.engine, 'resolve_handler', None)
-            if rh and rh.is_connected() and getattr(self, 'current_source_type', 'file') == 'resolve':
-                if hasattr(self, 'source_area_0'): self.source_area_0.set_mode("resolve")
-                if hasattr(self, 'source_area_1'): self.source_area_1.set_mode("resolve")
-
-        self._ref_worker.finished.connect(_on_done)
-        self._ref_worker.start()
+        ctrl = getattr(self, 'welcome_ctrl', None) or WelcomeController(self)
+        self.welcome_ctrl = ctrl
+        return ctrl.refresh_davinci_connection()
 
     def _populate_timeline_track_combos(self, *_args, should_refresh: bool = None):
-        """
-        Queries the Resolve API for all timelines in the current project and
-        populates both timeline dropdowns (combo_tl_0 / combo_tl_1) asynchronously.
-        Guarantees zero UI lag / freezing on Windows.
-        """
-        if getattr(self, '_is_closing', False):
-            return
-        skip_startup = bool(getattr(self, '_startup_skip_resolve_refresh', False))
-        self._startup_skip_resolve_refresh = False
-        if should_refresh is None:
-            refresh_resolve = not skip_startup
-        else:
-            refresh_resolve = bool(should_refresh)
-        if getattr(self, 'current_source_type', 'resolve') == 'file':
-            return
-
-        from PySide6.QtCore import QThread, Signal
-
-        if getattr(self, '_timeline_worker', None) and self._timeline_worker.isRunning():
-            return
-
-        for btn in (getattr(self, 'btn_ref_tl0', None), getattr(self, 'btn_ref_tl1', None)):
-            if btn: btn.setEnabled(False)
-
-        class _TimelineWorker(QThread):
-            data_ready = Signal(list, str, dict)
-
-            def __init__(self, engine, should_refresh: bool = True):
-                super().__init__()
-                self._engine = engine
-                self._should_refresh = bool(should_refresh)
-
-            def run(self):
-                try:
-                    if self.isInterruptionRequested():
-                        return
-                    rh = getattr(self._engine, 'resolve_handler', None)
-                    os_doc = getattr(self._engine, 'os_doc', None)
-                    if not rh:
-                        self.data_ready.emit([], "", {})
-                        return
-
-                    if os_doc and hasattr(os_doc, 'get_resolve_installation_info'):
-                        if not os_doc.get_resolve_installation_info().get("installed", False):
-                            self.data_ready.emit([], "", {})
-                            return
-
-                    # Always refresh Resolve context on explicit Refresh (re-scans Bridge mailbox & pings active Bridge)
-                    # so starting BadWords Bridge after BadWords connects immediately on Refresh, while avoiding a
-                    # redundant second ping milliseconds after InitThread or _RefWorker.
-                    refreshed_now = False
-                    if self._should_refresh or not getattr(rh, '_initial_connect_done', False):
-                        rh.refresh_context(silent=True)
-                        refreshed_now = True
-
-                    if self.isInterruptionRequested():
-                        return
-
-                    if not rh.is_connected():
-                        self.data_ready.emit([], "", {})
-                        return
-
-                    if getattr(rh, 'backend', None) == 'bridge' and (refreshed_now or not self._should_refresh):
-                        tls = list(getattr(rh, 'bridge_timelines', None) or [])
-                        cur_tl = str(getattr(rh, 'bridge_timeline_name', '') or "")
-                    else:
-                        tls = rh.get_all_timelines() or []
-                        cur_tl = rh.get_current_timeline_name() or ""
-                    tracks_map = {}
-                    if tls and not self.isInterruptionRequested():
-                        init_tl = cur_tl if (cur_tl and cur_tl in tls) else tls[0]
-                        tracks_map[init_tl] = rh.get_audio_tracks(init_tl) or []
-
-                    if not self.isInterruptionRequested():
-                        self.data_ready.emit(tls, cur_tl, tracks_map)
-                except Exception:
-                    if not self.isInterruptionRequested():
-                        self.data_ready.emit([], "", {})
-
-        self._timeline_worker = _TimelineWorker(self.engine, should_refresh=refresh_resolve)
-
-        def _on_timelines_ready(timelines, current_tl_name, tracks_map):
-            if getattr(self, '_is_closing', False):
-                return
-            try:
-                no_tl_label = self.txt("msg_no_timelines_detected")
-
-                if not timelines:
-                    for combo in (self.combo_tl_0, self.combo_tl_1):
-                        combo.options_list = [no_tl_label]
-                        combo.setText(no_tl_label)
-                    for track_combo in (self.combo_tr_0, self.combo_tr_1):
-                        track_combo.options_list = []
-                        track_combo.selected_items = set()
-                        track_combo.setText(self.txt("msg_no_audio_tracks_detected"))
-                    if hasattr(self, 'header_source_0') and self.header_source_0:
-                        self.header_source_0.update_status()
-                    if hasattr(self, 'header_source_1') and self.header_source_1:
-                        self.header_source_1.update_status()
-                    if hasattr(self, 'badge_resolve_0') and self.badge_resolve_0:
-                        self.badge_resolve_0.update_status()
-                    if hasattr(self, 'badge_resolve_1') and self.badge_resolve_1:
-                        self.badge_resolve_1.update_status()
-                    return
-
-                # Order timelines so that currently active timeline in DaVinci is FIRST
-                if current_tl_name and current_tl_name in timelines:
-                    ordered_timelines = [current_tl_name] + [t for t in timelines if t != current_tl_name]
-                else:
-                    ordered_timelines = list(timelines)
-
-                # Populate timeline dropdowns, preserving existing selection if valid
-                for combo in (self.combo_tl_0, self.combo_tl_1):
-                    current_sel = combo.text() if hasattr(combo, 'text') else ""
-                    combo.options_list = list(ordered_timelines)
-                    if current_sel and current_sel in ordered_timelines:
-                        display = current_sel
-                    else:
-                        display = ordered_timelines[0]
-                    combo.setText(display)
-
-                # Populate track dropdowns for the chosen timeline
-                init_tl = self.combo_tl_0.text() if (hasattr(self, 'combo_tl_0') and self.combo_tl_0.text() in ordered_timelines) else ordered_timelines[0]
-                init_tracks = tracks_map.get(init_tl)
-                if init_tracks is None:
-                    rh = getattr(self.engine, 'resolve_handler', None)
-                    init_tracks = rh.get_audio_tracks(init_tl) if rh else []
-                self._apply_audio_tracks_to_combo(init_tl, init_tracks, self.combo_tr_0)
-                self._apply_audio_tracks_to_combo(init_tl, init_tracks, self.combo_tr_1)
-
-                if hasattr(self, 'header_source_0') and self.header_source_0:
-                    self.header_source_0.update_status()
-                if hasattr(self, 'header_source_1') and self.header_source_1:
-                    self.header_source_1.update_status()
-                if hasattr(self, 'badge_resolve_0') and self.badge_resolve_0:
-                    self.badge_resolve_0.update_status()
-                if hasattr(self, 'badge_resolve_1') and self.badge_resolve_1:
-                    self.badge_resolve_1.update_status()
-                rh = getattr(self.engine, 'resolve_handler', None)
-                if rh and rh.is_connected() and getattr(self, 'current_source_type', 'file') == 'resolve':
-                    if hasattr(self, 'source_area_0'): self.source_area_0.set_mode("resolve")
-                    if hasattr(self, 'source_area_1'): self.source_area_1.set_mode("resolve")
-
-            except Exception as e:
-                from osdoc import log_error
-                log_error(f"_populate_timeline_track_combos ready error: {e}")
-
-        def _on_worker_finished():
-            if getattr(self, '_is_closing', False):
-                return
-            for btn in (getattr(self, 'btn_ref_tl0', None), getattr(self, 'btn_ref_tl1', None)):
-                if btn: btn.setEnabled(True)
-
-        self._timeline_worker.data_ready.connect(_on_timelines_ready)
-        self._timeline_worker.finished.connect(_on_worker_finished)
-        self._timeline_worker.start()
+        ctrl = getattr(self, 'welcome_ctrl', None) or WelcomeController(self)
+        self.welcome_ctrl = ctrl
+        return ctrl.populate_timeline_track_combos(*_args, should_refresh=should_refresh)
 
     def _apply_audio_tracks_to_combo(self, tl_name, tracks, track_combo):
-        no_track_label = self.txt("msg_no_audio_tracks_detected")
-        if not tracks:
-            track_combo.options_list = []
-            track_combo.selected_items = set()
-            track_combo.setText(no_track_label)
-        else:
-            track_combo.options_list = list(tracks)
-            track_combo.selected_items = set(tracks)
-            track_combo.setText(self.txt("txt_all_tracks"))
+        ctrl = getattr(self, 'welcome_ctrl', None) or WelcomeController(self)
+        self.welcome_ctrl = ctrl
+        return ctrl.apply_audio_tracks_to_combo(tl_name, tracks, track_combo)
 
     def _on_timeline_selected(self, tl_name, track_combo, mirror_tl_combo=None):
-        """
-        Updates *track_combo* with audio tracks for *tl_name* asynchronously, and optionally
-        mirrors the selection to *mirror_tl_combo*.
-        """
-        if getattr(self, '_is_closing', False):
-            return
-        try:
-            if tl_name == self.txt("msg_no_timelines_detected"):
-                return
-
-            rh = self.engine.resolve_handler
-            # Check tracks cache first for instant update
-            cached_tracks = getattr(rh, '_tracks_cache', {}).get(tl_name)
-            other_track_combo = self.combo_tr_1 if track_combo is getattr(self, 'combo_tr_0', None) else getattr(self, 'combo_tr_0', None)
-
-            if cached_tracks:
-                self._apply_audio_tracks_to_combo(tl_name, cached_tracks, track_combo)
-                if other_track_combo:
-                    self._apply_audio_tracks_to_combo(tl_name, cached_tracks, other_track_combo)
-            else:
-                from PySide6.QtCore import QThread, Signal
-                prev_tw = getattr(self, '_track_worker', None)
-                if prev_tw is not None:
-                    self._retire_background_worker(prev_tw)
-                    self._track_worker = None
-
-                class _TrackWorker(QThread):
-                    done = Signal(str, list)
-                    def __init__(self, handler, name):
-                        super().__init__()
-                        self.h = handler
-                        self.name = name
-                    def run(self):
-                        if self.isInterruptionRequested():
-                            return
-                        try:
-                            res = self.h.get_audio_tracks(self.name) or []
-                            if not self.isInterruptionRequested():
-                                self.done.emit(self.name, res)
-                        except Exception:
-                            if not self.isInterruptionRequested():
-                                self.done.emit(self.name, [])
-
-                self._track_worker = _TrackWorker(rh, tl_name)
-                def _on_track_done(name, tr):
-                    if getattr(self, '_is_closing', False):
-                        return
-                    self._apply_audio_tracks_to_combo(name, tr, track_combo)
-                    if other_track_combo:
-                        self._apply_audio_tracks_to_combo(name, tr, other_track_combo)
-                self._track_worker.done.connect(_on_track_done)
-                self._track_worker.start()
-
-            # Mirror the timeline selection to the other page's dropdown
-            if mirror_tl_combo is not None:
-                if tl_name in mirror_tl_combo.options_list and mirror_tl_combo.text() != tl_name:
-                    try:
-                        mirror_tl_combo.valueChanged.disconnect()
-                    except Exception:
-                        pass
-                    mirror_tl_combo.setText(tl_name)
-                    if mirror_tl_combo is self.combo_tl_1:
-                        mirror_tl_combo.valueChanged.connect(
-                            lambda t: self._on_timeline_selected(t, self.combo_tr_1, self.combo_tl_0)
-                        )
-                    else:
-                        mirror_tl_combo.valueChanged.connect(
-                            lambda t: self._on_timeline_selected(t, self.combo_tr_0, self.combo_tl_1)
-                        )
-
-        except Exception as e:
-            from osdoc import log_error
-            log_error(f"_on_timeline_selected error: {e}")
+        ctrl = getattr(self, 'welcome_ctrl', None) or WelcomeController(self)
+        self.welcome_ctrl = ctrl
+        return ctrl.on_timeline_selected(tl_name, track_combo, mirror_tl_combo=mirror_tl_combo)
 
     def _track_names_to_indices(self, tl_name, track_names, allow_resolve_rpc: bool = True):
-        """Converts track name labels (e.g. {'A1', 'A3', 'Audio 2', 'A2: Voice'}) to 1-based integer indices."""
-        if not track_names:
-            return []
-        try:
-            import re
-            indices = []
-            unresolved = []
-            for name in track_names:
-                # 1. Direct regex match on track numbers: A1, A2, A3, Audio 2, etc.
-                m = re.search(r'(?:A|Audio\s*)(\d+)', str(name), re.IGNORECASE)
-                if m:
-                    indices.append(int(m.group(1)))
-                else:
-                    unresolved.append(name)
-
-            if unresolved:
-                rh = getattr(self.engine, 'resolve_handler', None)
-                a_tracks = []
-                if rh is not None:
-                    cached = getattr(rh, '_cached_timeline_tracks', None)
-                    if isinstance(cached, dict) and tl_name in cached:
-                        a_tracks = cached[tl_name][0] or []
-                    elif allow_resolve_rpc:
-                        a_tracks, _ = rh.get_timeline_tracks(tl_name)
-                for name in unresolved:
-                    matched = False
-                    for idx, tname in a_tracks:
-                        if name in (tname, f"A{idx}", f"Audio {idx}"):
-                            indices.append(idx)
-                            matched = True
-                            break
-                    if not matched:
-                        m_any = re.search(r'\d+', str(name))
-                        if m_any:
-                            indices.append(int(m_any.group(0)))
-            return sorted(list(set(indices)))
-        except Exception as e:
-            from osdoc import log_error
-            log_error(f"_track_names_to_indices error: {e}")
-            return []
+        ctrl = getattr(self, 'welcome_ctrl', None) or WelcomeController(self)
+        self.welcome_ctrl = ctrl
+        return ctrl.track_names_to_indices(tl_name, track_names, allow_resolve_rpc=allow_resolve_rpc)
 
     def _on_fast_silence(self):
-        """Fast Silence Cut: runs FFmpeg pipeline then opens the Editor (Page 2) with silence cuts."""
-        # ── Source validation (strictly BEFORE go_to_page(1) so error never traps user on spinner) ──
-        is_file_source = getattr(self, 'current_source_type', 'resolve') == 'file'
-        source_file_path = None
-        source_files = []
-        selected_tl_name = ""
-        if is_file_source:
-            if hasattr(self, 'drop_zone_1'):
-                source_files = self.drop_zone_1.get_files()
-                source_file_path = self.drop_zone_1.get_file()
-            if not source_files:
-                if hasattr(self, 'drop_zone_1'):
-                    self.drop_zone_1.shake()
-                dlg = CustomMsgBox(self, "BadWords", self.txt("msg_file_not_selected"), self.txt("btn_ok"))
-                dlg.exec()
-                return
-            from gui.widgets.file_drop_zone import FileDropZone
-            for sf in source_files:
-                if not os.path.isfile(sf) or not FileDropZone.is_supported_file(sf):
-                    if hasattr(self, 'drop_zone_1'):
-                        self.drop_zone_1.shake()
-                    dlg = CustomMsgBox(self, "BadWords", self.txt("msg_unsupported_file_format"), self.txt("btn_ok"))
-                    dlg.exec()
-                    return
-        else:
-            rh = getattr(self.engine, 'resolve_handler', None)
-            if not rh or not rh.is_connected():
-                dlg = CustomMsgBox(self, "BadWords", self.txt("msg_resolve_not_connected"), self.txt("btn_ok"))
-                dlg.exec()
-                return
-            selected_tl = getattr(self, 'combo_tl_1', None)
-            selected_tl_name = selected_tl.text() if selected_tl else ""
-            no_tl = self.txt("msg_no_timelines_detected")
-            select_txt = self.txt("txt_select", "Select...")
-            valid_tls = getattr(selected_tl, 'options_list', []) if selected_tl else []
-            if not selected_tl_name or selected_tl_name in (no_tl, select_txt, "Select...") or (valid_tls and selected_tl_name not in valid_tls):
-                dlg = CustomMsgBox(self, "BadWords", self.txt("msg_no_timelines_detected"), self.txt("btn_ok"))
-                dlg.exec()
-                return
-
-        # ── Read from line edits ──────────────────────────────────────────────
-        try:
-            thresh_val = float(self.input_fs_thresh.text().replace(',', '.'))
-        except (ValueError, AttributeError):
-            thresh_val = -42.0  # fallback
-            
-        try:
-            pad_val = float(self.input_fs_pad.text().replace(',', '.'))
-        except (ValueError, AttributeError):
-            pad_val = 0.05  # fallback
-
-        try:
-            min_dur_val = float(self.input_fs_min_dur.text().replace(',', '.'))
-            min_dur_val = max(0.05, min_dur_val)  # safety clamp
-        except (ValueError, AttributeError):
-            min_dur_val = 0.2  # fallback
-
-        # ── Switch to Processing Page and paint IMMEDIATELY (HF-13) ───────────
-        self._pre_analysis_panels_state = (
-            getattr(self, '_panel_left', None) is not None and self._panel_left.isVisible(),
-            getattr(self, '_panel_right', None) is not None and self._panel_right.isVisible()
-        )
-        if hasattr(self, '_panel_left'): self._panel_left.hide()
-        if hasattr(self, '_panel_right'): self._panel_right.hide()
-        for btn in self.findChildren(SidebarButton):
-            btn.set_active(False)
-
-        self.go_to_page(1)
-        if hasattr(self, 'bar_processing'):
-            self.bar_processing.set_value(-1)
-        if hasattr(self, 'lbl_processing_status'):
-            self.lbl_processing_status.setText(self.txt("txt_initializing_fast_silence"))
-        if hasattr(self, 'btn_cancel_analysis'):
-            self.btn_cancel_analysis.setText(self.txt("btn_cancel", "Cancel"))
-            self.btn_cancel_analysis.show()
-        self.repaint()
-
-        def _launch_fast_silence_async():
-            if getattr(self, '_is_closing', False):
-                return
-            # Persist updated silence params so post-transcript path uses same values
-            _p = self.engine.load_preferences() or {}
-            fs_auto_on = (
-                bool(self.tgl_fs_auto_thresh.isChecked())
-                if hasattr(self, 'tgl_fs_auto_thresh')
-                else bool(_p.get('silence_auto_threshold', True))
-            )
-            _p['silence_auto_threshold'] = fs_auto_on
-            _p['silence_threshold_db'] = thresh_val
-            _p['silence_min_dur']      = min_dur_val
-            self.engine.save_preferences(_p)
-
-            # Clean up previous session media/workers/waveform/undo state like _on_start_analysis
-            self._reset_session_media_state(clear_clips_info=True, clear_bws_extras=True, clear_undo=True)
-
-            selected_tracks_combo = getattr(self, 'combo_tr_1', None)
-            selected_track_names = list(selected_tracks_combo.selected_items) if selected_tracks_combo else []
-            track_indices = [] if is_file_source else self._track_names_to_indices(
-                selected_tl_name, selected_track_names, allow_resolve_rpc=False
-            )
-
-            curr_tl_name = selected_tl_name
-            if not curr_tl_name and not is_file_source:
-                rh = getattr(self.engine, 'resolve_handler', None)
-                if rh:
-                    curr_tl_name = rh.get_current_timeline_name()
-
-            self._transcription_source = {
-                "source_type": "file" if is_file_source else "resolve",
-                "source_file": source_file_path,
-                "source_files": source_files if is_file_source else None,
-                "timeline_name": curr_tl_name,
-                "track_indices": track_indices,
-                "track_names": selected_track_names,
-                "assembly_track_config": {'audio_mode': 'all', 'video_mode': 'all'},
-            }
-
-            audio_stream_sel = (
-                self.drop_zone_1.get_audio_stream_selection()
-                if is_file_source and hasattr(self, 'drop_zone_1') and hasattr(self.drop_zone_1, 'get_audio_stream_selection')
-                else {}
-            )
-
-            settings = {
-                'threshold_db':    thresh_val,
-                'padding_s':       pad_val,
-                'silence_min_dur': min_dur_val,
-                'silence_auto_threshold': fs_auto_on,
-                'silence_vad_guard': bool(_p.get('silence_vad_guard', True)),
-                'timeline_name':   selected_tl_name or None,
-                'track_indices':   track_indices or None,
-                '_unresolved_track_names': selected_track_names if (not is_file_source and selected_track_names and not track_indices) else None,
-                'source_file':     source_file_path,
-                'source_files':    source_files if is_file_source else None,
-                'audio_stream_selection': audio_stream_sel if is_file_source else None,
-            }
-            self._fs_settings = settings
-
-            from PySide6.QtCore import QThread as _QThread
-            reset_fn = getattr(self.engine, 'reset_analysis_cancel', None)
-            if callable(reset_fn):
-                reset_fn()
-            self._analysis_worker = AnalysisWorker(self.engine, 'run_fast_silence_pipeline', settings)
-            self._analysis_worker.progress.connect(self._on_analysis_progress)
-            self._analysis_worker.status.connect(self._on_analysis_status)
-            self._analysis_worker.finished_ok.connect(self._on_fs_finished)
-            self._analysis_worker.error.connect(self._on_analysis_error)
-            self._analysis_worker.start(_QThread.Priority.LowPriority)
-
-            self._start_async_clips_layout_and_proxy(
-                is_file_source, list(source_files or []), selected_tl_name, list(track_indices or [])
-            )
-
-        QTimer.singleShot(0, _launch_fast_silence_async)
+        ctrl = getattr(self, 'welcome_ctrl', None) or WelcomeController(self)
+        self.welcome_ctrl = ctrl
+        return ctrl.on_fast_silence()
 
     def _on_fs_finished(self, words_data, segments_data):
-        """Called when run_fast_silence_pipeline completes."""
-        if getattr(self, '_is_closing', False):
-            return
-        from gui.dialogs.msgbox import CustomMsgBox
-        from gui.widgets.buttons import SidebarButton
-
-        if not words_data:
-            dlg = CustomMsgBox(self, self.txt("msg_fast_silence"), self.txt("msg_no_silence_segments_detec"), self.txt("btn_ok"))
-            dlg.exec()
-            self.go_to_page(0)
-            if hasattr(self, 'welcome_stack'):
-                self.welcome_stack.setCurrentIndex(1)
-            return
-
-        # Open editor (Page 2) with silence data, visual waveform ribbon and review notice
-        info_text = self.txt("msg_silence_detection_mode_active") if hasattr(self, 'txt') else "[Silence Detection Mode: Review & Adjust Cuts]"
-        if words_data and len(words_data) > 0 and words_data[0].get('text') == '[FAST_SILENCE_TRACK]':
-            words_data[0]['text'] = info_text
-
-        # Synchronize initial silence cut / mark toggles
-        fs_cut = getattr(self, 'tgl_fs_cut', None)
-        fs_mark = getattr(self, 'tgl_fs_mark', None)
-        if hasattr(self, 'tgl_silence_cut') and fs_cut:
-            self.tgl_silence_cut.setChecked(fs_cut.isChecked(), animated=False)
-        if hasattr(self, 'tgl_silence_mark') and fs_mark:
-            self.tgl_silence_mark.setChecked(fs_mark.isChecked(), animated=False)
-        if hasattr(self, '_update_silence_container_state'):
-            self._update_silence_container_state(animate=False)
-
-        self._on_analysis_finished(words_data, segments_data)
-
-        # Ensure silence activity panel is active on sidebar
-        for widget in self.findChildren(SidebarButton):
-            if getattr(widget, 'activity_id', None) == 'silence':
-                if not widget.is_active:
-                    self._toggle_activity('silence')
-                break
+        ctrl = getattr(self, 'welcome_ctrl', None) or WelcomeController(self)
+        self.welcome_ctrl = ctrl
+        return ctrl.on_fs_finished(words_data, segments_data)
 
     def _toggle_favorite(self, target_id: str, source_toggle, label_text: str, pin_btn):
         """Proxy Favorites system - creates or destroys a mirrored ToggleSwitch in layout_favorites."""
@@ -3813,62 +3349,9 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             self.waveform_timeline.set_words_data(words_data)
 
     def _on_more_accurate_toggled(self, checked: bool):
-        self.engine.save_preferences({"ai_more_accurate": checked})
-        if not hasattr(self, 'script_container'):
-            return
-
-        if checked:
-            self._sync_script_edit_height(animated=False)
-            self.script_container.setVisible(True)
-
-        has_btn = hasattr(self, 'btn_import_wrapper')
-        if has_btn:
-            self.btn_import_wrapper.setMaximumWidth(16777215)
-            btn_full_w = self.btn_import_wrapper.sizeHint().width()
-            start_btn_w = self.btn_import_wrapper.width() if self.btn_import_wrapper.isVisible() else 0
-            end_btn_w = btn_full_w if checked else 0
-            if checked:
-                self.btn_import_wrapper.setMaximumWidth(start_btn_w)
-                self.btn_import_wrapper.setVisible(True)
-
-        if getattr(self, '_script_anim', None) and self._script_anim.state() == QVariantAnimation.Running:
-            self._script_anim.stop()
-
-        self._script_anim = QVariantAnimation(self)
-        self._script_anim.setDuration(440)
-        self._script_anim.setStartValue(0.0)
-        self._script_anim.setEndValue(1.0)
-        self._script_anim.setEasingCurve(QEasingCurve.InOutCubic)
-        
-        start_w = self.script_container.width()
-        pad = config.S(10)
-        end_w = (config.S(16) + config.S(325) + pad) if checked else 0
-        w_settings = config.S(325) + 2 * pad
-        
-        def _on_step(v):
-            cur_script_w = int(start_w + (end_w - start_w) * v)
-            self.script_container.setFixedWidth(cur_script_w)
-            if hasattr(self, 'slider_widget'):
-                self.slider_widget.setFixedWidth(w_settings + cur_script_w)
-            if has_btn:
-                self.btn_import_wrapper.setMaximumWidth(int(start_btn_w + (end_btn_w - start_btn_w) * v))
-                
-        def _on_finish():
-            self.script_container.setFixedWidth(end_w)
-            if hasattr(self, 'slider_widget'):
-                self.slider_widget.setFixedWidth(w_settings + end_w)
-            if checked:
-                self._sync_script_edit_height(animated=False)
-            else:
-                self.script_container.setVisible(False)
-            if has_btn:
-                if not checked:
-                    self.btn_import_wrapper.setVisible(False)
-                self.btn_import_wrapper.setMaximumWidth(16777215)
-                
-        self._script_anim.valueChanged.connect(_on_step)
-        self._script_anim.finished.connect(_on_finish)
-        self._script_anim.start()
+        ctrl = getattr(self, 'welcome_ctrl', None) or WelcomeController(self)
+        self.welcome_ctrl = ctrl
+        return ctrl.on_more_accurate_toggled(checked)
 
     def _on_start_analysis(self):
         # ── Language validation ─────────────────────────────────────────────────
@@ -3919,7 +3402,12 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 self._lang_shake_anim = anim # keep ref
                 
                 from PySide6.QtCore import QTimer as _QT
-                _QT.singleShot(1250, lambda: self._combo_lang._update_text_alignment(self._combo_lang.text()))
+                from shiboken6 import isValid as _is_valid
+                _lang_combo_ref = self._combo_lang
+                _QT.singleShot(
+                    1250,
+                    lambda c=_lang_combo_ref: c._update_text_alignment(c.text()) if _is_valid(c) else None,
+                )
             return  # Do NOT start analysis
 
         # ── Script / Scenario validation ────────────────────────────────────────
@@ -3927,19 +3415,17 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         _script_text = self.welcome_script_edit.toPlainText().strip() if hasattr(self, 'welcome_script_edit') else ''
         if _script_is_required and not _script_text:
             if hasattr(self, 'welcome_script_edit'):
-                _orig_script_ss = f'''
-                    QTextEdit {{
-                        background-color: #1e1e1e; color: #d4d4d4; 
-                        border: 1px solid #3a3a3a; border-radius: {config.S(3)}px; 
-                        padding: {config.S(4)}px; outline: none; font-family: {config.UI_FONT_NAME};
-                    }}
-                    QTextEdit:focus {{ border: 1px solid #1a7a3e; }}
-                '''
+                # Save actual stylesheet so radius/padding/font stay identical after flash clears.
+                _saved_script_ss = self.welcome_script_edit.styleSheet()
+                if not hasattr(self.welcome_script_edit, '_orig_normal_ss') or not self.welcome_script_edit._orig_normal_ss:
+                    self.welcome_script_edit._orig_normal_ss = _saved_script_ss
+                _orig_script_ss = self.welcome_script_edit._orig_normal_ss
                 _err_script_ss = f'''
                     QTextEdit {{
-                        background-color: #1e1e1e; color: #d4d4d4; 
-                        border: 1px solid #ed4245; border-radius: {config.S(3)}px; 
-                        padding: {config.S(4)}px; outline: none; font-family: {config.UI_FONT_NAME};
+                        background-color: #1e1e1e; color: #d4d4d4;
+                        border: 1px solid #ed4245; border-radius: {config.S(4)}px;
+                        padding: {config.S(6)}px {config.S(10)}px; outline: none; font-family: '{config.UI_FONT_NAME}';
+                        font-size: {config.FS_PX(9.5)}px;
                     }}
                     QTextEdit:focus {{ border: 1px solid #ed4245; }}
                 '''
@@ -3970,7 +3456,12 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 self._script_shake_anim = anim # keep ref
                 
                 from PySide6.QtCore import QTimer as _QT
-                _QT.singleShot(1250, lambda: self.welcome_script_edit.setStyleSheet(_orig_script_ss))
+                from shiboken6 import isValid as _is_valid
+                _script_edit_ref = self.welcome_script_edit
+                _QT.singleShot(
+                    1250,
+                    lambda w=_script_edit_ref, ss=_orig_script_ss: w.setStyleSheet(ss) if _is_valid(w) else None,
+                )
             return  # Do NOT start analysis
 
         # ── Source validation ─────────────────────────────────────────────────
@@ -5228,8 +4719,14 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         if not (words_data and isinstance(words_data[0], dict) and words_data[0].get("meta_audio_path")):
             self._refresh_cut_preview()
         
-        if hasattr(self, 'w_track_options'):
-            self.w_track_options.refresh_tracks()
+        if hasattr(self, 'w_track_options') and self.w_track_options is not None:
+            self.w_track_options.refresh_tracks(allow_rpc=False)
+            if (
+                not is_file_source
+                and getattr(self.w_track_options, 'is_expanded', False)
+                and hasattr(self.w_track_options, '_start_async_tracks_fetch')
+            ):
+                self.w_track_options._start_async_tracks_fetch()
 
         if is_file_source:
             snap_files = list((getattr(self, '_transcription_source', None) or {}).get("source_files") or [])
@@ -5700,6 +5197,21 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                         _bc_close.request_cancel()
                     except Exception:
                         pass
+
+            # Cleanly stop any active FileDropZone ffprobe workers and TrackOptionsDrawer worker before Qt destroys widgets.
+            for _dz_attr in ('drop_zone_0', 'drop_zone_1'):
+                _dz_obj = getattr(self, _dz_attr, None)
+                if _dz_obj is not None and hasattr(_dz_obj, 'stop_probe_worker'):
+                    try:
+                        _dz_obj.stop_probe_worker(wait_ms=1000)
+                    except Exception:
+                        pass
+            _to_close = getattr(self, 'w_track_options', None)
+            if _to_close is not None and hasattr(_to_close, 'stop_track_worker'):
+                try:
+                    _to_close.stop_track_worker(wait_ms=0)
+                except Exception:
+                    pass
 
             # Disconnect worker signals BEFORE joining so _RefWorker cannot spawn _TimelineWorker mid-shutdown
             import warnings

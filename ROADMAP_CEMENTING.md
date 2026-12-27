@@ -12,7 +12,7 @@
 
 ## Postęp prac (Checklista punktów 1-22)
 
-> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1 i 2 (Punkty 1-9) oraz Punkty 10A-10B są w pełni zamknięte; kolejny otwarty krok to [**Punkt 10C**](#punkt-10c).*
+> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1 i 2 (Punkty 1-9) oraz Punkty 10A, 10B i 11 są w pełni zamknięte; kolejny otwarty krok to [**Punkt 10C**](#punkt-10c).*
 
 - [x] [**Punkt 1**](#punkt-1) - Start aplikacji, dobór środowiska Pythona i „samoleczenie” przy uruchomieniu *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 6)*
 - [x] [**Punkt 2**](#punkt-2) - Rozdzielenie trybu roboczego (DEV) od wersji dla użytkownika oraz porządek w plikach danych *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 8)*
@@ -26,7 +26,7 @@
 - [x] [**Punkt 10A**](#punkt-10a) - Odchudzenie głównego okna (cz. 1): statystyki cięć, legenda kolorów, podgląd przekreśleń, eksport tekstu i spójność z nową osią NLE *(✅ ZAKOŃCZONO 2026-12-27 -> `docs/CEMENTED.md` Sekcja 18)*
 - [x] [**Punkt 10B**](#punkt-10b) - Odchudzenie głównego okna (cz. 2): paski boczne, skróty klawiszowe (w tym oś NLE i edycja słów inline), obsługa zdarzeń i przyciski markerów *(✅ ZAKOŃCZONO 2026-12-27 -> `docs/CEMENTED.md` Sekcja 19)*
 - [ ] [**Punkt 10C**](#punkt-10c) - `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (cz. 3): zadania w tle (`whisper-server`, ONNX, proxy, fala), aktualizacje, komunikaty statusu i zamykanie
-- [ ] [**Punkt 11**](#punkt-11) - `[WYMAGA ADAPTACJI]` Ekran powitalny: przełączanie źródła, kolejka plików lokalnych, wybór ścieżek (Free 21.1+) i Szybka Cisza (bez selektora modelu)
+- [x] [**Punkt 11**](#punkt-11) - Ekran powitalny: przełączanie źródła, kolejka plików lokalnych, wybór ścieżek (Free 21.1+) i Szybka Cisza (bez selektora modelu) *(✅ ZAKOŃCZONO 2026-12-27 -> `docs/CEMENTED.md` Sekcja 20)*
 - [ ] [**Punkt 12A**](#punkt-12a) - `[WYMAGA ADAPTACJI]` Płótno transkrypcji: zaznaczanie, przekreślenia, wyszukiwarka, edycja inline/podział słów i Cofnij/Ponów
 - [ ] [**Punkt 12B**](#punkt-12b) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Wydajność edycji i przeliczania cięć na wielogodzinnych nagraniach (zgłoszenie GitHub `#20`)
 - [ ] [**Punkt 13**](#punkt-13) - `[WYMAGA ADAPTACJI]` Dolny odtwarzacz audio/wideo (`QVideoSink`, seekbar czasu końcowego, hotplug audio), omijanie cięć i głośność
@@ -46,7 +46,7 @@
 
 1. [**Etap 1 (v4.1): Fundamenty, start aplikacji i spójność systemowa**](#etap-1) - punkty 1-4 *(ukończono: 4/4 ✅)*
 2. [**Etap 2 (v4.2): Dźwięk, transkrypcja AI i analiza tekstu**](#etap-2) - punkty 5-9 *(ukończono: 5/5 ✅)*
-3. [**Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień**](#etap-3) - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 2/9)*
+3. [**Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień**](#etap-3) - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 3/9)*
 4. [**Etap 4 (v4.4): DaVinci Resolve, montaż osi czasu, eksport i zapis projektów**](#etap-4) - punkty 16-19 *(ukończono: 0/4)*
 5. [**Etap 5 (v4.5): Instalator, aktualizacje, zgłaszanie błędów i sprzątanie**](#etap-5) - punkty 20-22 *(ukończono: 0/3)*
 
@@ -561,14 +561,20 @@ TRYB PRACY (domyślny workflow autonomous-delivery):
 
 <a id="punkt-11"></a>
 
-### 11. `[WYMAGA ADAPTACJI]` Ekran powitalny: przełączanie źródła, kolejka plików lokalnych, wybór ścieżek i Szybka Cisza
+### 11. ✅ [ZAKOŃCZONO 2026-12-27] Ekran powitalny: przełączanie źródła, kolejka plików lokalnych, wybór ścieżek i Szybka Cisza
 
-- **Status po 4.2.0:** `[WYMAGA ADAPTACJI]` - Z ekranu powitalnego usunięto selektor modelu AI (jest w Ustawieniach -> AI Engine, domyślnie dobierany pod sprzęt/RAM), wdrożono ścisłą izolację trybu plikowego od Resolve oraz naprawiono spinner w Szybkiej Ciszy (S3) i blokadę XML w szufladzie na Free 21.1+ (S5).
-- **Co obejmuje:** Pierwszy ekran po otwarciu BadWords: przełącznik między trybem DaVinci Resolve a trybem Plik lokalny, strefa przeciągnij-i-upuść z listą wielu plików i zmianą kolejności, wysuwana szuflada wyboru konkretnych ścieżek audio/wideo z osi czasu oraz przycisk szybkiego cięcia samej ciszy bez transkrypcji.
-- **Dlaczego to ważne:** Na ekranie powitalnym użytkownik często zmienia tryby, odłącza lub podłącza DaVinci Resolve, wrzuca różne pliki wideo/audio z dysku lub odświeża osie czasu.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Sposób, w jaki ekran powitalny komunikuje się z szufladą ścieżek i listą plików, jest silnie powiązany z oknem głównym. Warto go uporządkować pod przyszłe profile ustawień.
+> **Status:** ✅ **ZAKOŃCZONO I ZACEMENTOWANO (2026-12-27)**
+> **Co zostało naprawione i uporządkowane dla użytkownika:**
+> - Wydzielono całą obsługę ekranu powitalnego, łączenia z DaVinci Resolve, odświeżania osi i ścieżek, trybu „Dokładniejsza transkrypcja” oraz Szybkiej Ciszy do osobnego kontrolera `src/gui/controllers/welcome_controller.py`, odchudzając `main_window.py` o kolejne **505 linii** (`5 833 -> 5 328` linii, bez przywracania selektora modelu AI na ekranie powitalnym).
+> - Naprawiono obcinanie zielonego przycisku **„Wykryj” / „Run Detection”** w Szybkiej Ciszy w trybie samodzielnym z DaVinci Resolve (dynamiczna wysokość kontenera w `75%-200%` skali) oraz zachowanie całej kolejki wielu plików i wybranych ścieżek audio (np. OBS `A1`/`A2`/`Mix`) po zmianie języka lub skalowania UI w Ustawieniach.
+> - Zlikwidowano podwójne skanowanie `ffprobe` między kartami Transkryptu i Szybkiej Ciszy (współdzielona pamięć podręczna w `FileDropZone`), wyeliminowano fałszywy czerwony błąd przy upuszczeniu duplikatu pliku oraz odpięto wątek skanowania plików od rodzica Qt, dzięki czemu wolny dysk/nośnik nie wywołuje już awarii przy zamykaniu lub zmianie skali.
+> - Uwolniono główny wątek GUI od blokujących zapytań Resolve w szufladzie wyboru ścieżek (`TrackOptionsDrawer`) i po odświeżeniu osi czasu, naprawiono wyścig przy szybkim przełączaniu osi czasu `TL1 -> TL2`, automatyczne dopasowanie wysokości szuflady po dograniu większej liczby ścieżek, chowanie szuflady przy przejściu w tryb Plik oraz wyświetlanie podpowiedzi `tt_linking_requires_xml` na przyciemnionych opcjach łączenia klipów w trybie DRT Studio (z pełnym zachowaniem odblokowania XML na Resolve Free 21.1+).
+> - Uporządkowano Szybką Ciszę: bezpieczne ograniczanie wartości progu/marginesu/minimalnej długości, zapisywanie marginesu (`ui_spin_pad`) oraz synchronizacja kontrolek panelu Ciszy po wejściu do Edytora (bez zbędnych sygnałów), a także usunięto ostatnią ikonę tekstową koła zębatego na przycisku Ustawień.
+> **Gdzie opisano szczegóły i testy:** `docs/CEMENTED.md` (Sekcja 20), `docs/DEV_STATE.md`, testy regresyjne w `tests/test_point11_welcome_dropzone_drawer_fast_silence.py`.
 
-**Prompt do wklejenia:**
+<details>
+<summary>Archiwalny prompt zrealizowanego punktu 11 (punkt zamknięty - nie uruchamiaj ponownie)</summary>
+
 ```text
 Zrealizuj autonomicznie (workflow autonomous-delivery) punkt 11 planu cementowania (przekalibrowany po usunięciu selektora modelu z Welcome i stabilizacji S3/S5): Ekran powitalny, wybór źródła (Plik lokalny vs Resolve), strefa upuszczania wielu plików, szuflada wyboru ścieżek oraz funkcja Szybka Cisza.
 
@@ -588,6 +594,8 @@ TRYB PRACY (domyślny workflow autonomous-delivery):
 - napisz testy (tests/ + run_tests.py), przetestuj na żywo przełączanie trybów i animację szuflady w oknie Qt, wygeneruj zrzuty ekranu obu trybów ekranu powitalnego i szuflady ścieżek i sam je obejrzyj, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 11 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 - Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
+
+</details>
 
 ---
 

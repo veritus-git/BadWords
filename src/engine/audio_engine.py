@@ -1092,8 +1092,18 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
 
         try:
             saved_prefs = self.os_doc.get_all_prefs() or {}
-            threshold_db = float(settings.get('threshold_db', saved_prefs.get('silence_threshold_db', -42.0)))
-            padding_s    = float(settings.get('padding_s', saved_prefs.get('ui_spin_pad', 0.05)))
+            import math as _math
+            def _clamp_param(val, default_v, lo, hi):
+                try:
+                    fv = float(val)
+                except (TypeError, ValueError):
+                    return float(default_v)
+                if not _math.isfinite(fv):
+                    return float(default_v)
+                return max(float(lo), min(float(hi), fv))
+            # INVARIANT (Point 11): Defensively clamp Fast Silence parameters without altering words_data[0] contract.
+            threshold_db = _clamp_param(settings.get('threshold_db', saved_prefs.get('silence_threshold_db', -42.0)), -42.0, -90.0, 0.0)
+            padding_s    = _clamp_param(settings.get('padding_s', saved_prefs.get('ui_spin_pad', 0.05)), 0.05, 0.0, 2.0)
             auto_thresh  = bool(settings.get('silence_auto_threshold', saved_prefs.get('silence_auto_threshold', True)))
             use_vad      = bool(settings.get('silence_vad_guard', saved_prefs.get('silence_vad_guard', True)))
             audio_stream_selection = settings.get('audio_stream_selection')
@@ -1246,7 +1256,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             update_status(self.txt("status_silence"))
 
             # Dedicated P10/P85 silence track (zero disk copy, zero interference with playback WAV)
-            min_silence_dur = float(settings.get('silence_min_dur', 0.2))
+            min_silence_dur = _clamp_param(settings.get('silence_min_dur', 0.2), 0.2, 0.05, 10.0)
             raw_silences, sil_meta = self.detect_silence_v2(
                 wav_path,
                 threshold_db=threshold_db,

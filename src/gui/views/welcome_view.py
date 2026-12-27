@@ -33,6 +33,19 @@ from gui.widgets.file_drop_zone import FileDropZone
 
 
 from startup.runtime_mode import is_embedded_in_resolve  # noqa: E402, F401
+
+
+def _is_valid_qobj(obj) -> bool:
+    """Return True if a PySide6/Qt wrapper still backs a live C++ QObject."""
+    if obj is None:
+        return False
+    try:
+        from shiboken6 import isValid
+        return bool(isValid(obj))
+    except Exception:
+        return True
+
+
 def force_sync_geometry(w: QWidget):
     """
     Recursively ensures all child layouts and widget geometries are polished,
@@ -371,7 +384,9 @@ class SourceHeaderWidget(QWidget):
                 self.status_container.hide()
 
     def _animate_status_container(self, show: bool, duration: int = 310):
-        if getattr(self, '_status_fade_anim', None) and self._status_fade_anim.state() == QPropertyAnimation.Running:
+        if not _is_valid_qobj(self) or not _is_valid_qobj(self.status_container):
+            return
+        if getattr(self, '_status_fade_anim', None) and _is_valid_qobj(self._status_fade_anim) and self._status_fade_anim.state() == QPropertyAnimation.Running:
             self._status_fade_anim.stop()
         eff = QGraphicsOpacityEffect(self.status_container)
         self.status_container.setGraphicsEffect(eff)
@@ -384,7 +399,8 @@ class SourceHeaderWidget(QWidget):
             anim.setEndValue(1.0)
             anim.setEasingCurve(QEasingCurve.InOutCubic)
             def _clean_in():
-                self.status_container.setGraphicsEffect(None)
+                if _is_valid_qobj(self) and _is_valid_qobj(self.status_container):
+                    self.status_container.setGraphicsEffect(None)
             anim.finished.connect(_clean_in)
             self._status_fade_anim = anim
             anim.start()
@@ -396,8 +412,9 @@ class SourceHeaderWidget(QWidget):
             anim.setEndValue(0.0)
             anim.setEasingCurve(QEasingCurve.InOutCubic)
             def _clean_out():
-                self.status_container.hide()
-                self.status_container.setGraphicsEffect(None)
+                if _is_valid_qobj(self) and _is_valid_qobj(self.status_container):
+                    self.status_container.hide()
+                    self.status_container.setGraphicsEffect(None)
             anim.finished.connect(_clean_out)
             self._status_fade_anim = anim
             anim.start()
@@ -451,7 +468,8 @@ class SourceHeaderWidget(QWidget):
             anim.setEndValue(1.0)
             anim.setEasingCurve(QEasingCurve.InOutCubic)
             def _clean():
-                self.status_container.setGraphicsEffect(None)
+                if _is_valid_qobj(self) and _is_valid_qobj(self.status_container):
+                    self.status_container.setGraphicsEffect(None)
             anim.finished.connect(_clean)
             self._status_anim = anim
             anim.start()
@@ -601,8 +619,8 @@ class SourceActionsBox(QWidget):
         if self.btn_ref_source:
             lay.addWidget(self.btn_ref_source)
 
-        self._opacity_eff = QGraphicsOpacityEffect(self)
-        self.setGraphicsEffect(self._opacity_eff)
+        # Do not hold a permanent QGraphicsOpacityEffect at rest (1.0); allocate only during animation.
+        self._opacity_eff = None
         self._anim = None
 
     def calc_target_width(self, is_resolve: bool, is_bridge: bool) -> int:
@@ -615,7 +633,9 @@ class SourceActionsBox(QWidget):
         return left_margin + w_stop + spacing + w_ref
 
     def set_state(self, is_resolve: bool, is_bridge: bool, animated: bool = True, duration: int = 310):
-        if self._anim and self._anim.state() == QVariantAnimation.Running:
+        if not _is_valid_qobj(self):
+            return
+        if self._anim and _is_valid_qobj(self._anim) and self._anim.state() == QVariantAnimation.Running:
             self._anim.stop()
 
         target_w = self.calc_target_width(is_resolve, is_bridge)
@@ -628,7 +648,8 @@ class SourceActionsBox(QWidget):
         parent = self.parentWidget()
         if not animated or not parent or not parent.isVisible():
             self.setFixedWidth(target_w)
-            self._opacity_eff.setOpacity(1.0 if is_resolve else 0.0)
+            self.setGraphicsEffect(None)
+            self._opacity_eff = None
             if parent is not None:
                 self.setVisible(is_resolve)
             if parent and parent.layout():
@@ -636,12 +657,20 @@ class SourceActionsBox(QWidget):
             return
 
         start_w = self.width() if self.isVisible() else 0
-        start_op = self._opacity_eff.opacity() if self.isVisible() else 0.0
+        cur_eff = self._opacity_eff if (self._opacity_eff is not None and _is_valid_qobj(self._opacity_eff)) else None
+        start_op = cur_eff.opacity() if (self.isVisible() and cur_eff is not None) else (1.0 if self.isVisible() else 0.0)
         end_op = 1.0 if is_resolve else 0.0
 
         if start_w == target_w and start_op == end_op:
+            if is_resolve and self.graphicsEffect() is not None:
+                self.setGraphicsEffect(None)
+                self._opacity_eff = None
             return
 
+        eff = QGraphicsOpacityEffect(self)
+        eff.setOpacity(start_op)
+        self.setGraphicsEffect(eff)
+        self._opacity_eff = eff
         self.show()
 
         anim = QVariantAnimation(self)
@@ -651,15 +680,22 @@ class SourceActionsBox(QWidget):
         anim.setEasingCurve(QEasingCurve.InOutCubic)
 
         def _step(v: float):
+            if not _is_valid_qobj(self):
+                return
             cur_w = int(round(start_w + (target_w - start_w) * v))
             self.setFixedWidth(cur_w)
-            self._opacity_eff.setOpacity(start_op + (end_op - start_op) * v)
+            if self._opacity_eff is not None and _is_valid_qobj(self._opacity_eff):
+                self._opacity_eff.setOpacity(start_op + (end_op - start_op) * v)
             if self.parentWidget() and self.parentWidget().layout():
                 self.parentWidget().layout().activate()
 
         def _done():
+            if not _is_valid_qobj(self):
+                return
             self.setFixedWidth(target_w)
-            self._opacity_eff.setOpacity(end_op)
+            # INVARIANT (Point 11): Clear QGraphicsOpacityEffect when settled to avoid raster artifacts at rest.
+            self.setGraphicsEffect(None)
+            self._opacity_eff = None
             if not is_resolve:
                 self.hide()
             if self.parentWidget() and self.parentWidget().layout():
@@ -668,50 +704,6 @@ class SourceActionsBox(QWidget):
         anim.valueChanged.connect(_step)
         anim.finished.connect(_done)
         self._anim = anim
-        anim.start()
-
-
-def _fade_widget_visibility(widget: QWidget, show: bool, duration: int = 310, animated: bool = True):
-    """Smoothly fades in or out a widget (like reload/stop-bridge buttons) without affecting siblings."""
-    if not widget:
-        return
-    parent = widget.parentWidget()
-    if not animated or not parent or not parent.isVisible():
-        widget.setVisible(show)
-        return
-    if getattr(widget, '_fade_anim', None) and widget._fade_anim.state() == QPropertyAnimation.Running:
-        widget._fade_anim.stop()
-    if show:
-        widget.show()
-        eff = QGraphicsOpacityEffect(widget)
-        widget.setGraphicsEffect(eff)
-        eff.setOpacity(0.0)
-        anim = QPropertyAnimation(eff, b"opacity", widget)
-        anim.setDuration(duration)
-        anim.setStartValue(0.0)
-        anim.setEndValue(1.0)
-        anim.setEasingCurve(QEasingCurve.InOutCubic)
-        def _done_in():
-            widget.setGraphicsEffect(None)
-        anim.finished.connect(_done_in)
-        widget._fade_anim = anim
-        anim.start()
-    else:
-        if not widget.isVisible():
-            return
-        eff = QGraphicsOpacityEffect(widget)
-        widget.setGraphicsEffect(eff)
-        eff.setOpacity(1.0)
-        anim = QPropertyAnimation(eff, b"opacity", widget)
-        anim.setDuration(duration)
-        anim.setStartValue(1.0)
-        anim.setEndValue(0.0)
-        anim.setEasingCurve(QEasingCurve.InOutCubic)
-        def _done_out():
-            widget.hide()
-            widget.setGraphicsEffect(None)
-        anim.finished.connect(_done_out)
-        widget._fade_anim = anim
         anim.start()
 
 
@@ -842,9 +834,13 @@ class SourceAreaWidget(QWidget):
         anim.setEasingCurve(QEasingCurve.InOutCubic)
 
         def _step(v: float):
+            if not _is_valid_qobj(self):
+                return
             self.fade_canvas.set_progress(v)
 
         def _done():
+            if not _is_valid_qobj(self):
+                return
             self.fade_canvas.finish()
             if mode == "file":
                 self.resolve_container.hide()
@@ -957,6 +953,8 @@ class SilenceOptionsAreaWidget(QWidget):
         anim.setEasingCurve(QEasingCurve.InOutCubic)
 
         def _step(v: float):
+            if not _is_valid_qobj(self):
+                return
             cur_h = int(round(h_from + (h_to - h_from) * v))
             self.setFixedHeight(cur_h)
             self.fade_canvas.setGeometry(0, 0, self.width(), max(cur_h, max_h))
@@ -965,6 +963,8 @@ class SilenceOptionsAreaWidget(QWidget):
                 self.parentWidget().layout().activate()
 
         def _done():
+            if not _is_valid_qobj(self):
+                return
             self.fade_canvas.finish()
             if mode == "file":
                 self.resolve_group.hide()
@@ -1025,7 +1025,8 @@ class WelcomePageView(QWidget):
         self._y_anim = None
 
         self.H_HEADER = config.S(110)
-        self.H_MAX_CONTENT = config.S(480)
+        # INVARIANT (Point 11): Allocate enough height so Fast Silence Resolve mode never clips Run Detection.
+        self.H_MAX_CONTENT = config.S(548)
 
         from PySide6.QtWidgets import QScrollArea
         self._scroll = QScrollArea(self)
@@ -1108,7 +1109,7 @@ class WelcomePageView(QWidget):
         # ── 4. Floating Settings Button in bottom-left corner ─────────────────
         from gui.widgets.buttons import SidebarButton
         self.btn_welcome_settings = SidebarButton(
-            "\u2699",
+            "",
             win.txt("tool_settings"),
             "settings",
             tooltip_widget=getattr(win, "shared_tooltip", None),
@@ -1129,6 +1130,26 @@ class WelcomePageView(QWidget):
                 self.switch_workspace_instant(idx)
         win.welcome_stack.setCurrentIndex = _on_stack_set_index
 
+    def _sync_content_height(self):
+        """Ensure H_MAX_CONTENT fits the tallest stacked workspace page across all DPI scales."""
+        needed = config.S(548)
+        stack = getattr(self.win, 'welcome_stack', None)
+        if stack is not None and _is_valid_qobj(stack):
+            for i in range(stack.count()):
+                w_page = stack.widget(i)
+                if w_page is not None and w_page.layout() is not None:
+                    w_page.layout().activate()
+                    sh_h = w_page.layout().sizeHint().height()
+                    if sh_h > 0:
+                        needed = max(needed, sh_h + config.S(16))
+        self.H_MAX_CONTENT = needed
+        if hasattr(self, 'workspace_container') and _is_valid_qobj(self.workspace_container):
+            self.workspace_container.setFixedHeight(self.H_MAX_CONTENT)
+        if stack is not None and _is_valid_qobj(stack):
+            stack.setFixedHeight(self.H_MAX_CONTENT)
+        if hasattr(self, 'fade_canvas') and _is_valid_qobj(self.fade_canvas):
+            self.fade_canvas.setGeometry(0, 0, self.width(), self.H_MAX_CONTENT)
+
     def preload(self, target_w: int = 0, target_h: int = 0):
         if target_w <= 0 or target_h <= 0:
             from PySide6.QtGui import QGuiApplication
@@ -1141,6 +1162,7 @@ class WelcomePageView(QWidget):
             else:
                 target_w = config.S(1280)
                 target_h = config.S(800)
+        self._sync_content_height()
         self.resize(target_w, target_h)
         self.resizeEvent(None)
         self.ensurePolished()
@@ -1154,6 +1176,7 @@ class WelcomePageView(QWidget):
                     w.ensurePolished()
                     if w.layout():
                         w.layout().activate()
+        self._sync_content_height()
         if hasattr(self.win, '_sync_script_edit_height'):
             self.win._sync_script_edit_height(animated=False)
 
@@ -1163,12 +1186,12 @@ class WelcomePageView(QWidget):
             source_type = getattr(self.win, 'current_source_type', 'file')
 
         if not is_standalone:
-            content_h = config.S(274) if idx == 0 else config.S(404)
+            content_h = config.S(274) if idx == 0 else config.S(468)
         else:
             if idx == 0:
                 content_h = config.S(358)
             else:
-                content_h = config.S(408) if source_type == 'file' else config.S(458)
+                content_h = config.S(430) if source_type == 'file' else config.S(520)
 
         return self.H_HEADER + content_h
 
@@ -1207,7 +1230,8 @@ class WelcomePageView(QWidget):
         anim.setEasingCurve(QEasingCurve.InOutCubic)
 
         def _on_anim_step(y):
-            self.welcome_root.move(0, int(y))
+            if _is_valid_qobj(self) and _is_valid_qobj(self.welcome_root):
+                self.welcome_root.move(0, int(y))
 
         anim.valueChanged.connect(_on_anim_step)
         self._y_anim = anim
@@ -1222,6 +1246,7 @@ class WelcomePageView(QWidget):
             return
         if hasattr(self, '_scroll') and self._scroll:
             self._scroll.setGeometry(0, 0, w, h)
+        self._sync_content_height()
         root_h = self.H_HEADER + self.H_MAX_CONTENT
         vis_h = self.get_visual_height(self._current_idx)
         active_w = None
@@ -1305,11 +1330,15 @@ class WelcomePageView(QWidget):
         anim.setEasingCurve(QEasingCurve.InOutCubic)
 
         def _step(v: float):
+            if not _is_valid_qobj(self):
+                return
             cur_y = int(start_y + (end_y - start_y) * v)
             self.welcome_root.move(0, cur_y)
             self.fade_canvas.set_progress(v)
 
         def _done():
+            if not _is_valid_qobj(self):
+                return
             self.welcome_root.move(0, end_y)
             self._current_idx = target_idx
             self.win.welcome_stack.setCurrentIndex(target_idx)
@@ -1396,6 +1425,7 @@ class WelcomePageView(QWidget):
                 w_item = win.welcome_stack.widget(i)
                 if w_item:
                     force_sync_geometry(w_item)
+        self._sync_content_height()
         if hasattr(win, 'settings_layout') and win.settings_layout:
             win.settings_layout.activate()
         if hasattr(win, 'slider_widget') and win.slider_widget:
@@ -1406,6 +1436,12 @@ class WelcomePageView(QWidget):
             win.btn_assemble.set_export_mode(mode == "file")
         if hasattr(win, '_update_assembly_file_mode'):
             win._update_assembly_file_mode(mode == "file")
+        # Collapse TrackOptionsDrawer cleanly when switching to File Mode.
+        if mode == "file":
+            drawer = getattr(win, 'w_track_options', None)
+            if drawer is not None and _is_valid_qobj(drawer) and getattr(drawer, 'is_expanded', False):
+                if hasattr(drawer, 'collapse_instant'):
+                    drawer.collapse_instant()
         if mode == "resolve" and hasattr(win, '_populate_timeline_track_combos') and not getattr(win, '_rebuilding_scale', False):
             win._populate_timeline_track_combos()
 
@@ -1438,10 +1474,14 @@ class WelcomePageView(QWidget):
         anim.setEasingCurve(QEasingCurve.InOutCubic)
 
         def _step(v: float):
+            if not _is_valid_qobj(self):
+                return
             cur_y = int(start_y + (end_y - start_y) * v)
             self.welcome_root.move(0, cur_y)
 
         def _done():
+            if not _is_valid_qobj(self):
+                return
             self.welcome_root.move(0, end_y)
             self._is_animating = False
 
@@ -1453,6 +1493,7 @@ class WelcomePageView(QWidget):
 
 def build_welcome_view(win) -> QWidget:
     """Build Page 0 of the main stack: Welcome / Configuration screen."""
+    # INVARIANT (Point 11 / Sec. 12): NEVER add any Whisper model selector to the Welcome screen.
     prefs = win.engine.load_preferences() or {}
     is_more_accurate = prefs.get('ai_more_accurate', config.DEFAULT_SETTINGS.get('ai_more_accurate', False))
 
@@ -1479,8 +1520,9 @@ def build_welcome_view(win) -> QWidget:
             win.header_source_0.update_status()
         if hasattr(win, 'header_source_1'):
             win.header_source_1.update_status()
+        # INVARIANT (Point 11): Do not re-ping the bridge we just stopped.
         if hasattr(win, '_populate_timeline_track_combos'):
-            win._populate_timeline_track_combos()
+            win._populate_timeline_track_combos(should_refresh=False)
 
     # Zero-overhead event-driven bridge watcher (OS-level ReadDirectoryChangesW / inotify)
     # Consumes 0% CPU, spawns zero subprocesses (no terminal popups), and zero GIL contention.
@@ -1594,97 +1636,110 @@ def build_welcome_view(win) -> QWidget:
     win.settings_layout.setAlignment(Qt.AlignTop)
     win.slider_layout.addWidget(win.settings_container)
 
-    # ── 1. Source Selection & Controls ────────────────────────────────────────
-    # Shared Timeline / Track dropdowns for Resolve branch
-    win.combo_tl_0 = CustomDropdown([])
-    win.combo_tl_0.setFixedHeight(config.S(30))
-    win.combo_tl_0.valueChanged.connect(
-        lambda tl: win._on_timeline_selected(tl, win.combo_tr_0, getattr(win, 'combo_tl_1', None))
-    )
-    _vbox_tl0 = QVBoxLayout()
-    _vbox_tl0.setContentsMargins(0, 0, 0, 0)
-    _vbox_tl0.setSpacing(config.S(4))
-    _lbl_tl0 = QLabel(win.txt("lbl_timeline_selection"))
-    _lbl_tl0.setFixedHeight(config.S(18))
-    _lbl_tl0.setStyleSheet(
-        f"color: #9e9e9e; font-size: {config.FS_PX(9.5)}px; font-weight: 500;"
-        f" font-family: '{config.UI_FONT_NAME}'; background: transparent; padding: 0;"
-    )
-    _hbox_tl0 = QHBoxLayout()
-    _hbox_tl0.setContentsMargins(0, 0, 0, 0)
-    _hbox_tl0.setSpacing(config.S(4))
-    _hbox_tl0.setAlignment(Qt.AlignVCenter)
-    _hbox_tl0.addWidget(win.combo_tl_0, 1)
-
-    win.btn_ref_tl0 = ReloadButton(size=30)
-    win.btn_ref_tl0.setToolTip(win.txt("tt_refresh_timelines"))
-    win.btn_ref_tl0.clicked.connect(win._populate_timeline_track_combos)
-    _hbox_tl0.addWidget(win.btn_ref_tl0)
-
-    _vbox_tl0.addWidget(_lbl_tl0)
-    _vbox_tl0.addLayout(_hbox_tl0)
-
-    win.combo_tr_0 = MultiSelectDropdown([])
-    win.combo_tr_0.setFixedHeight(config.S(30))
-
-    if is_standalone:
-        win.combo_source_0 = CustomDropdown(source_options)
-        win.combo_source_0.setText(opt_file if win.current_source_type == "file" else opt_dr)
-        win.combo_source_0.setFixedHeight(config.S(30))
-
-        win.header_source_0 = SourceHeaderWidget(win)
-        win.settings_layout.addWidget(win.header_source_0)
-        win.settings_layout.addSpacing(config.S(4))
-
-        _hbox_source_0 = QHBoxLayout()
-        _hbox_source_0.setContentsMargins(0, 0, 0, 0)
-        _hbox_source_0.setSpacing(0)
-        _hbox_source_0.addWidget(win.combo_source_0, 1)
-
-        win.btn_stop_bridge_0 = QPushButton(win.txt("btn_stop_bridge") if hasattr(win, 'txt') else "Stop Bridge")
-        win.btn_stop_bridge_0.setFixedHeight(config.S(30))
-        win.btn_stop_bridge_0.setMinimumWidth(config.S(85))
-        win.btn_stop_bridge_0.setMaximumWidth(config.S(125))
-        win.btn_stop_bridge_0.setCursor(Qt.PointingHandCursor)
-        win.btn_stop_bridge_0.setToolTip(win.txt("tt_stop_bridge") if hasattr(win, 'txt') else "Stop BadWords Bridge script in DaVinci Resolve")
-        win.btn_stop_bridge_0.setStyleSheet(f"""
-            QPushButton {{
-                background-color: #242424; color: #d4d4d4; font-family: "{config.UI_FONT_NAME}";
-                font-size: {config.FS_PX(8.5)}px; border: 1px solid #3c3c3c; border-radius: {config.S(4)}px;
-                padding: 0 {config.S(6)}px;
-            }}
-            QPushButton:hover {{ background-color: #383838; color: #ffffff; border-color: #505050; }}
-            QPushButton:pressed {{ background-color: #702525; color: #ffffff; border-color: #903030; }}
-        """)
-        win.btn_stop_bridge_0.clicked.connect(_on_stop_bridge)
-
-        win.btn_ref_source_0 = ReloadButton(size=30)
-        win.btn_ref_source_0.setToolTip(win.txt("btn_reconnect_resolve") if hasattr(win, 'txt') else "Reconnect")
-        win.btn_ref_source_0.clicked.connect(win._refresh_davinci_connection)
-
-        win.source_actions_0 = SourceActionsBox(win.btn_stop_bridge_0, win.btn_ref_source_0, parent=win)
-        _hbox_source_0.addWidget(win.source_actions_0)
-
-        win.settings_layout.addLayout(_hbox_source_0)
-        win.source_actions_0.set_state(win.current_source_type == "resolve", (rh.is_bridge_connected() if rh else False), animated=False)
-        update_source_combo_style(win.combo_source_0, win.current_source_type)
-
-        win.drop_zone_0 = FileDropZone()
-        win.davinci_box_0 = DavinciSourceBox(
-            _vbox_tl0,
-            _row(win.txt("lbl_tracks_selection"), win.combo_tr_0)
+    def _build_source_section(idx_suffix: str, target_layout: QVBoxLayout, mirror_tl_getter):
+        """Shared source/timeline/track block builder keeping Page 0 and Page 1 identical."""
+        combo_tl = CustomDropdown([])
+        combo_tl.setFixedHeight(config.S(30))
+        combo_tr = MultiSelectDropdown([])
+        combo_tr.setFixedHeight(config.S(30))
+        setattr(win, f"combo_tl_{idx_suffix}", combo_tl)
+        setattr(win, f"combo_tr_{idx_suffix}", combo_tr)
+        combo_tl.valueChanged.connect(
+            lambda tl, tr=combo_tr, get_m=mirror_tl_getter: win._on_timeline_selected(tl, tr, get_m())
         )
-        win.source_area_0 = SourceAreaWidget(win.drop_zone_0, win.davinci_box_0, initial_mode=win.current_source_type)
-        win.source_area_0.set_mode(win.current_source_type)
-        win.settings_layout.addWidget(win.source_area_0)
-        win.settings_layout.addSpacing(config.S(14))
 
-    else:
-        # Embedded DaVinci Resolve mode: exact original layout
-        win.settings_layout.addLayout(_vbox_tl0)
-        win.settings_layout.addSpacing(config.S(14))
-        win.settings_layout.addLayout(_row(win.txt("lbl_tracks_selection"), win.combo_tr_0))
-        win.settings_layout.addSpacing(config.S(14))
+        vbox_tl = QVBoxLayout()
+        vbox_tl.setContentsMargins(0, 0, 0, 0)
+        vbox_tl.setSpacing(config.S(4))
+        lbl_tl = QLabel(win.txt("lbl_timeline_selection"))
+        lbl_tl.setFixedHeight(config.S(18))
+        lbl_tl.setStyleSheet(
+            f"color: #9e9e9e; font-size: {config.FS_PX(9.5)}px; font-weight: 500;"
+            f" font-family: '{config.UI_FONT_NAME}'; background: transparent; padding: 0;"
+        )
+        hbox_tl = QHBoxLayout()
+        hbox_tl.setContentsMargins(0, 0, 0, 0)
+        hbox_tl.setSpacing(config.S(4))
+        hbox_tl.setAlignment(Qt.AlignVCenter)
+        hbox_tl.addWidget(combo_tl, 1)
+
+        btn_ref_tl = ReloadButton(size=30)
+        btn_ref_tl.setToolTip(win.txt("tt_refresh_timelines"))
+        btn_ref_tl.clicked.connect(win._populate_timeline_track_combos)
+        setattr(win, f"btn_ref_tl{idx_suffix}", btn_ref_tl)
+        hbox_tl.addWidget(btn_ref_tl)
+
+        vbox_tl.addWidget(lbl_tl)
+        vbox_tl.addLayout(hbox_tl)
+
+        if is_standalone:
+            combo_source = CustomDropdown(source_options)
+            combo_source.setText(opt_file if win.current_source_type == "file" else opt_dr)
+            combo_source.setFixedHeight(config.S(30))
+            setattr(win, f"combo_source_{idx_suffix}", combo_source)
+
+            header_source = SourceHeaderWidget(win)
+            setattr(win, f"header_source_{idx_suffix}", header_source)
+            target_layout.addWidget(header_source)
+            target_layout.addSpacing(config.S(4))
+
+            hbox_source = QHBoxLayout()
+            hbox_source.setContentsMargins(0, 0, 0, 0)
+            hbox_source.setSpacing(0)
+            hbox_source.addWidget(combo_source, 1)
+
+            btn_stop_bridge = QPushButton(win.txt("btn_stop_bridge") if hasattr(win, 'txt') else "Stop Bridge")
+            btn_stop_bridge.setFixedHeight(config.S(30))
+            btn_stop_bridge.setMinimumWidth(config.S(85))
+            btn_stop_bridge.setMaximumWidth(config.S(125))
+            btn_stop_bridge.setCursor(Qt.PointingHandCursor)
+            btn_stop_bridge.setToolTip(win.txt("tt_stop_bridge") if hasattr(win, 'txt') else "Stop BadWords Bridge script in DaVinci Resolve")
+            btn_stop_bridge.setStyleSheet(f"""
+                QPushButton {{
+                    background-color: #242424; color: #d4d4d4; font-family: "{config.UI_FONT_NAME}";
+                    font-size: {config.FS_PX(8.5)}px; border: 1px solid #3c3c3c; border-radius: {config.S(4)}px;
+                    padding: 0 {config.S(6)}px;
+                }}
+                QPushButton:hover {{ background-color: #383838; color: #ffffff; border-color: #505050; }}
+                QPushButton:pressed {{ background-color: #702525; color: #ffffff; border-color: #903030; }}
+            """)
+            btn_stop_bridge.clicked.connect(_on_stop_bridge)
+            setattr(win, f"btn_stop_bridge_{idx_suffix}", btn_stop_bridge)
+
+            btn_ref_source = ReloadButton(size=30)
+            btn_ref_source.setToolTip(win.txt("btn_reconnect_resolve") if hasattr(win, 'txt') else "Reconnect")
+            btn_ref_source.clicked.connect(win._refresh_davinci_connection)
+            setattr(win, f"btn_ref_source_{idx_suffix}", btn_ref_source)
+
+            source_actions = SourceActionsBox(btn_stop_bridge, btn_ref_source, parent=win)
+            setattr(win, f"source_actions_{idx_suffix}", source_actions)
+            hbox_source.addWidget(source_actions)
+
+            target_layout.addLayout(hbox_source)
+            source_actions.set_state(
+                win.current_source_type == "resolve",
+                (rh.is_bridge_connected() if rh else False),
+                animated=False,
+            )
+            update_source_combo_style(combo_source, win.current_source_type)
+
+            drop_zone = FileDropZone(lang=getattr(win, 'lang', None))
+            davinci_box = DavinciSourceBox(vbox_tl, _row(win.txt("lbl_tracks_selection"), combo_tr))
+            source_area = SourceAreaWidget(drop_zone, davinci_box, initial_mode=win.current_source_type)
+            source_area.set_mode(win.current_source_type)
+            setattr(win, f"drop_zone_{idx_suffix}", drop_zone)
+            setattr(win, f"davinci_box_{idx_suffix}", davinci_box)
+            setattr(win, f"source_area_{idx_suffix}", source_area)
+            target_layout.addWidget(source_area)
+            target_layout.addSpacing(config.S(14))
+        else:
+            target_layout.addLayout(vbox_tl)
+            target_layout.addSpacing(config.S(14))
+            target_layout.addLayout(_row(win.txt("lbl_tracks_selection"), combo_tr))
+            target_layout.addSpacing(config.S(14))
+
+    # ── 1. Source Selection & Controls ────────────────────────────────────────
+    _build_source_section("0", win.settings_layout, lambda: getattr(win, 'combo_tl_1', None))
 
     # ── 2. Language Selection ─────────────────────────────────────────────────
     lang_items = list(config.SUPPORTED_LANGUAGES.values())
@@ -1881,95 +1936,7 @@ def build_welcome_view(win) -> QWidget:
     p_silence_outer_layout.addStretch()
 
     # ── 1. Source Selection & Controls (Fast Silence) ─────────────────────────
-    win.combo_tl_1 = CustomDropdown([])
-    win.combo_tl_1.setFixedHeight(config.S(30))
-    win.combo_tl_1.valueChanged.connect(
-        lambda tl: win._on_timeline_selected(tl, win.combo_tr_1, win.combo_tl_0)
-    )
-    _vbox_tl1 = QVBoxLayout()
-    _vbox_tl1.setContentsMargins(0, 0, 0, 0)
-    _vbox_tl1.setSpacing(config.S(4))
-    _lbl_tl1 = QLabel(win.txt("lbl_timeline_selection"))
-    _lbl_tl1.setFixedHeight(config.S(18))
-    _lbl_tl1.setStyleSheet(
-        f"color: #9e9e9e; font-size: {config.FS_PX(9.5)}px; font-weight: 500;"
-        f" font-family: '{config.UI_FONT_NAME}'; background: transparent; padding: 0;"
-    )
-    _hbox_tl1 = QHBoxLayout()
-    _hbox_tl1.setContentsMargins(0, 0, 0, 0)
-    _hbox_tl1.setSpacing(config.S(4))
-    _hbox_tl1.setAlignment(Qt.AlignVCenter)
-    _hbox_tl1.addWidget(win.combo_tl_1, 1)
-
-    win.btn_ref_tl1 = ReloadButton(size=30)
-    win.btn_ref_tl1.setToolTip(win.txt("tt_refresh_timelines"))
-    win.btn_ref_tl1.clicked.connect(win._populate_timeline_track_combos)
-    _hbox_tl1.addWidget(win.btn_ref_tl1)
-
-    _vbox_tl1.addWidget(_lbl_tl1)
-    _vbox_tl1.addLayout(_hbox_tl1)
-
-    win.combo_tr_1 = MultiSelectDropdown([])
-    win.combo_tr_1.setFixedHeight(config.S(30))
-
-    if is_standalone:
-        win.combo_source_1 = CustomDropdown(source_options)
-        win.combo_source_1.setText(opt_file if win.current_source_type == "file" else opt_dr)
-        win.combo_source_1.setFixedHeight(config.S(30))
-
-        win.header_source_1 = SourceHeaderWidget(win)
-        l_fast.addWidget(win.header_source_1)
-        l_fast.addSpacing(config.S(4))
-
-        _hbox_source_1 = QHBoxLayout()
-        _hbox_source_1.setContentsMargins(0, 0, 0, 0)
-        _hbox_source_1.setSpacing(0)
-        _hbox_source_1.addWidget(win.combo_source_1, 1)
-
-        win.btn_stop_bridge_1 = QPushButton(win.txt("btn_stop_bridge") if hasattr(win, 'txt') else "Stop Bridge")
-        win.btn_stop_bridge_1.setFixedHeight(config.S(30))
-        win.btn_stop_bridge_1.setMinimumWidth(config.S(85))
-        win.btn_stop_bridge_1.setMaximumWidth(config.S(125))
-        win.btn_stop_bridge_1.setCursor(Qt.PointingHandCursor)
-        win.btn_stop_bridge_1.setToolTip(win.txt("tt_stop_bridge") if hasattr(win, 'txt') else "Stop BadWords Bridge script in DaVinci Resolve")
-        win.btn_stop_bridge_1.setStyleSheet(f"""
-            QPushButton {{
-                background-color: #242424; color: #d4d4d4; font-family: "{config.UI_FONT_NAME}";
-                font-size: {config.FS_PX(8.5)}px; border: 1px solid #3c3c3c; border-radius: {config.S(4)}px;
-                padding: 0 {config.S(6)}px;
-            }}
-            QPushButton:hover {{ background-color: #383838; color: #ffffff; border-color: #505050; }}
-            QPushButton:pressed {{ background-color: #702525; color: #ffffff; border-color: #903030; }}
-        """)
-        win.btn_stop_bridge_1.clicked.connect(_on_stop_bridge)
-
-        win.btn_ref_source_1 = ReloadButton(size=30)
-        win.btn_ref_source_1.setToolTip(win.txt("btn_reconnect_resolve") if hasattr(win, 'txt') else "Reconnect")
-        win.btn_ref_source_1.clicked.connect(win._refresh_davinci_connection)
-
-        win.source_actions_1 = SourceActionsBox(win.btn_stop_bridge_1, win.btn_ref_source_1, parent=win)
-        _hbox_source_1.addWidget(win.source_actions_1)
-
-        l_fast.addLayout(_hbox_source_1)
-        win.source_actions_1.set_state(win.current_source_type == "resolve", (rh.is_bridge_connected() if rh else False), animated=False)
-        update_source_combo_style(win.combo_source_1, win.current_source_type)
-
-        win.drop_zone_1 = FileDropZone()
-        win.davinci_box_1 = DavinciSourceBox(
-            _vbox_tl1,
-            _row(win.txt("lbl_tracks_selection"), win.combo_tr_1)
-        )
-        win.source_area_1 = SourceAreaWidget(win.drop_zone_1, win.davinci_box_1, initial_mode=win.current_source_type)
-        win.source_area_1.set_mode(win.current_source_type)
-        l_fast.addWidget(win.source_area_1)
-        l_fast.addSpacing(config.S(14))
-
-    else:
-        # Embedded DaVinci Resolve mode: exact original layout
-        l_fast.addLayout(_vbox_tl1)
-        l_fast.addSpacing(config.S(14))
-        l_fast.addLayout(_row(win.txt("lbl_tracks_selection"), win.combo_tr_1))
-        l_fast.addSpacing(config.S(14))
+    _build_source_section("1", l_fast, lambda: getattr(win, 'combo_tl_0', None))
 
     # ── 2. Silence Threshold Inputs ───────────────────────────────────────────
     h_in = config.S(30) - 2
@@ -2219,30 +2186,12 @@ def build_welcome_view(win) -> QWidget:
         win.combo_source_0.valueChanged.connect(lambda val: _sync_source(0 if val == opt_file else 1))
         win.combo_source_1.valueChanged.connect(lambda val: _sync_source(0 if val == opt_file else 1))
 
-        def _sync_files_0(flist: list):
-            if hasattr(win, 'drop_zone_1') and win.drop_zone_1.get_files() != flist:
-                win.drop_zone_1.set_files(flist)
-
-        def _sync_files_1(flist: list):
-            if hasattr(win, 'drop_zone_0') and win.drop_zone_0.get_files() != flist:
-                win.drop_zone_0.set_files(flist)
-
-        def _sync_streams_0(smap: dict):
-            if hasattr(win, 'drop_zone_1') and hasattr(win.drop_zone_1, 'set_audio_stream_selection'):
-                win.drop_zone_1.set_audio_stream_selection(smap, emit=False)
-
-        def _sync_streams_1(smap: dict):
-            if hasattr(win, 'drop_zone_0') and hasattr(win.drop_zone_0, 'set_audio_stream_selection'):
-                win.drop_zone_0.set_audio_stream_selection(smap, emit=False)
-
-        win.drop_zone_0.files_changed.connect(_sync_files_0)
-        win.drop_zone_1.files_changed.connect(_sync_files_1)
-        if hasattr(win.drop_zone_0, 'audio_streams_changed'):
-            win.drop_zone_0.audio_streams_changed.connect(_sync_streams_0)
-        if hasattr(win.drop_zone_1, 'audio_streams_changed'):
-            win.drop_zone_1.audio_streams_changed.connect(_sync_streams_1)
+        # INVARIANT (Point 11): Share probe caches & sync drop zones via link_peer to avoid duplicate ffprobe threads.
+        win.drop_zone_0.link_peer(win.drop_zone_1)
     else:
         page.welcome_root.move(0, page._target_y(0, "resolve"))
+
+    page._sync_content_height()
 
     if hasattr(win, '_sync_script_edit_height'):
         QTimer.singleShot(0, win._sync_script_edit_height)

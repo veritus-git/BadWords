@@ -37,6 +37,71 @@ def _is_valid_qobj(obj) -> bool:
         return True
 
 
+# Keep unparented running ffprobe QThreads alive until finished so slow probes never SIGABRT Qt on teardown.
+_ACTIVE_PROBE_WORKERS: set = set()
+
+
+def _probe_media_meta_pure(file_path: str, dur_cache=None, stream_cache=None) -> tuple[float, list | None]:
+    """Thread-safe ffprobe / ffmpeg -i lookup that never mutates widget state."""
+    if isinstance(dur_cache, dict) and isinstance(stream_cache, dict):
+        if file_path in dur_cache and file_path in stream_cache:
+            return dur_cache[file_path], stream_cache[file_path]
+    dur = 0.0
+    streams = None
+    try:
+        import json as _json
+        from osdoc import get_subprocess_kwargs, get_ffprobe_cmd, get_ffmpeg_cmd
+        sp_kwargs = get_subprocess_kwargs()
+        ffprobe_bin = get_ffprobe_cmd()
+        if ffprobe_bin:
+            cmd = [
+                ffprobe_bin, "-v", "error",
+                "-show_entries", "format=duration:stream=index,codec_type,channels,channel_layout:stream_tags=title,language",
+                "-of", "json", file_path
+            ]
+            res = subprocess.run(
+                cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                text=True, encoding="utf-8", errors="replace", timeout=10, **sp_kwargs
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                pdata = _json.loads(res.stdout.strip())
+                fmt = pdata.get("format") or {}
+                if fmt.get("duration"):
+                    try:
+                        dur = max(0.0, float(fmt["duration"]))
+                    except (TypeError, ValueError):
+                        dur = 0.0
+                a_streams = []
+                for s in pdata.get("streams") or []:
+                    if s.get("codec_type") == "audio":
+                        tags = s.get("tags") or {}
+                        a_streams.append({
+                            "stream_index": len(a_streams),
+                            "channels": max(1, int(s.get("channels", 2) or 2)),
+                            "channel_layout": s.get("channel_layout") or "",
+                            "title": str(tags.get("title") or "").strip(),
+                            "language": str(tags.get("language") or "").strip(),
+                        })
+                streams = a_streams
+                return dur, streams
+
+        ffmpeg_bin = get_ffmpeg_cmd()
+        if ffmpeg_bin:
+            import assembler as _asm
+            res_ff = subprocess.run(
+                [ffmpeg_bin, "-nostdin", "-i", file_path],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, encoding="utf-8", errors="replace", timeout=10, **sp_kwargs
+            )
+            parsed = _asm.parse_ffmpeg_probe_stderr(res_ff.stderr or "")
+            dur = float(parsed.get("duration") or 0.0)
+            streams = list(parsed.get("audio_streams") or [])
+            return dur, streams
+    except Exception:
+        pass
+    return dur, streams
+
+
 class FileDropZone(QWidget):
     """
     Modern Drag & Drop + Browse box supporting single and multiple files.
@@ -89,6 +154,8 @@ class FileDropZone(QWidget):
         self._durations_sec_cache: dict[str, float] = {}
         self._audio_streams_cache: dict[str, list] = {}
         self._selected_audio_streams: dict[str, object] = {}  # abs_path -> int (0-based) or "all"
+        self._peer_zone = None
+        self._syncing_peer = False
         self.setCursor(Qt.ArrowCursor)
 
         self._build_ui()
@@ -404,12 +471,75 @@ class FileDropZone(QWidget):
         except Exception:
             return f"Track {stream_idx + 1} ({info})"
 
+    def link_peer(self, other_zone):
+        """Link two FileDropZone instances so files, stream selections, and probe caches stay synced without duplicate ffprobe workers."""
+        if other_zone is None or other_zone is self:
+            return
+        self._peer_zone = other_zone
+        other_zone._peer_zone = self
+        # Share cache dictionaries directly so probe metadata is computed at most once.
+        other_zone._durations_cache = self._durations_cache
+        other_zone._durations_sec_cache = self._durations_sec_cache
+        other_zone._audio_streams_cache = self._audio_streams_cache
+
+    def _prune_audio_stream_selections(self):
+        """Remove stream selections for files no longer in the queue."""
+        valid_set = set(self._files)
+        stale = [k for k in self._selected_audio_streams.keys() if k not in valid_set]
+        for k in stale:
+            self._selected_audio_streams.pop(k, None)
+
+    def _sync_peer_files(self):
+        peer = getattr(self, "_peer_zone", None)
+        if peer is None or getattr(self, "_syncing_peer", False) or not _is_valid_qobj(peer):
+            return
+        if peer._files == self._files:
+            return
+        peer._syncing_peer = True
+        try:
+            # Share any newly written entries if caches were replaced.
+            if peer._durations_cache is not self._durations_cache:
+                peer._durations_cache.update(self._durations_cache)
+            if peer._durations_sec_cache is not self._durations_sec_cache:
+                peer._durations_sec_cache.update(self._durations_sec_cache)
+            if peer._audio_streams_cache is not self._audio_streams_cache:
+                peer._audio_streams_cache.update(self._audio_streams_cache)
+            peer.set_files(list(self._files), emit=False, probe=False)
+            peer.set_audio_stream_selection(self.get_audio_stream_selection(), emit=False)
+        finally:
+            peer._syncing_peer = False
+
+    def _sync_peer_streams(self):
+        peer = getattr(self, "_peer_zone", None)
+        if peer is None or getattr(self, "_syncing_peer", False) or not _is_valid_qobj(peer):
+            return
+        peer._syncing_peer = True
+        try:
+            peer.set_audio_stream_selection(self.get_audio_stream_selection(), emit=False)
+        finally:
+            peer._syncing_peer = False
+
+    def stop_probe_worker(self, wait_ms: int = 500):
+        """Cleanly cancel and detach any active background ffprobe worker without Qt parent teardown SIGABRT."""
+        self._probe_gen = int(getattr(self, "_probe_gen", 0)) + 1
+        worker = getattr(self, "_dur_probe_worker", None)
+        self._dur_probe_worker = None
+        if worker is not None and _is_valid_qobj(worker):
+            try:
+                if worker.isRunning():
+                    worker.requestInterruption()
+                    if wait_ms > 0:
+                        worker.wait(int(wait_ms))
+            except RuntimeError:
+                pass
+
     def _on_single_audio_track_changed(self, text: str):
         if not self._current_file:
             return
         mapping = getattr(self, "_single_track_label_to_spec", {})
         if text in mapping:
             self._selected_audio_streams[self._current_file] = mapping[text]
+            self._sync_peer_streams()
             self.audio_streams_changed.emit(self.get_audio_stream_selection())
 
     def _refresh_single_audio_track_ui(self, file_path: str, sz_str: str = ""):
@@ -475,66 +605,10 @@ class FileDropZone(QWidget):
         if not isinstance(stream_cache, dict):
             stream_cache = {}
             self._audio_streams_cache = stream_cache
-        if file_path in dur_cache and file_path in stream_cache:
-            return dur_cache[file_path], stream_cache[file_path]
-        dur = 0.0
-        streams = None
-        try:
-            import json as _json
-            from osdoc import get_subprocess_kwargs, get_ffprobe_cmd, get_ffmpeg_cmd
-            sp_kwargs = get_subprocess_kwargs()
-            ffprobe_bin = get_ffprobe_cmd()
-            if ffprobe_bin:
-                cmd = [
-                    ffprobe_bin, "-v", "error",
-                    "-show_entries", "format=duration:stream=index,codec_type,channels,channel_layout:stream_tags=title,language",
-                    "-of", "json", file_path
-                ]
-                res = subprocess.run(
-                    cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                    text=True, encoding="utf-8", errors="replace", timeout=10, **sp_kwargs
-                )
-                if res.returncode == 0 and res.stdout.strip():
-                    pdata = _json.loads(res.stdout.strip())
-                    fmt = pdata.get("format") or {}
-                    if fmt.get("duration"):
-                        try:
-                            dur = max(0.0, float(fmt["duration"]))
-                        except (TypeError, ValueError):
-                            dur = 0.0
-                    a_streams = []
-                    for s in pdata.get("streams") or []:
-                        if s.get("codec_type") == "audio":
-                            tags = s.get("tags") or {}
-                            a_streams.append({
-                                "stream_index": len(a_streams),
-                                "channels": max(1, int(s.get("channels", 2) or 2)),
-                                "channel_layout": s.get("channel_layout") or "",
-                                "title": str(tags.get("title") or "").strip(),
-                                "language": str(tags.get("language") or "").strip(),
-                            })
-                    streams = a_streams
-                    dur_cache[file_path] = dur
-                    stream_cache[file_path] = streams
-                    return dur, streams
-
-            ffmpeg_bin = get_ffmpeg_cmd()
-            if ffmpeg_bin:
-                import assembler as _asm
-                res_ff = subprocess.run(
-                    [ffmpeg_bin, "-nostdin", "-i", file_path],
-                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                    text=True, encoding="utf-8", errors="replace", timeout=10, **sp_kwargs
-                )
-                parsed = _asm.parse_ffmpeg_probe_stderr(res_ff.stderr or "")
-                dur = float(parsed.get("duration") or 0.0)
-                streams = list(parsed.get("audio_streams") or [])
-                dur_cache[file_path] = dur
-                stream_cache[file_path] = streams
-                return dur, streams
-        except Exception:
-            pass
+        dur, streams = _probe_media_meta_pure(file_path, dur_cache, stream_cache)
         dur_cache[file_path] = dur
+        if streams is not None:
+            stream_cache[file_path] = streams
         return dur, streams
 
     def _probe_duration_sec(self, file_path: str) -> float:
@@ -558,12 +632,13 @@ class FileDropZone(QWidget):
         self._durations_cache[file_path] = ""
         return ""
 
-    def _update_state(self):
+    def _update_state(self, allow_probe: bool = True):
         """Switches between Empty (0), Single File (1), and Multi Queue (2+) containers."""
         # Sanitize files: retain only existing files
         valid_files = [f for f in self._files if os.path.isfile(f)]
         if len(valid_files) != len(self._files):
             self._files = valid_files
+        self._prune_audio_stream_selections()
 
         count = len(self._files)
         self._current_file = self._files[0] if count > 0 else ""
@@ -621,7 +696,8 @@ class FileDropZone(QWidget):
                     f"font-size: {config.FS_PX(8.0)}px; background: transparent; border: none;"
                 )
                 self.lbl_file_info.setText(sz_str)
-                self._start_async_duration_probe([self._current_file], single_sz_str=sz_str)
+                if allow_probe:
+                    self._start_async_duration_probe([self._current_file], single_sz_str=sz_str)
 
         else:
             # Multi-file queue mode
@@ -652,7 +728,8 @@ class FileDropZone(QWidget):
                 self.lbl_multi_summary.setText(f"{q_lbl}: {count} • {tot_str}")
             else:
                 self.lbl_multi_summary.setText(f"{q_lbl}: {count}")
-                self._start_async_duration_probe(list(self._files))
+                if allow_probe:
+                    self._start_async_duration_probe(list(self._files))
 
             for idx, fp in enumerate(self._files):
                 row = self._create_queue_row(idx, fp, count)
@@ -670,7 +747,20 @@ class FileDropZone(QWidget):
         self._probe_gen = int(getattr(self, "_probe_gen", 0)) + 1
         cur_gen = self._probe_gen
 
-        zone = self
+        dur_snap = dict(self._durations_sec_cache)
+        stream_snap = dict(self._audio_streams_cache)
+        inst_dict = getattr(self, "__dict__", {})
+        custom_dur_fn = (
+            self._probe_duration_sec
+            if ("_probe_duration_sec" in inst_dict or FileDropZone._probe_duration_sec is not _ORIG_PROBE_DURATION_SEC)
+            else None
+        )
+        custom_meta_fn = (
+            self._probe_media_meta
+            if ("_probe_media_meta" in inst_dict or FileDropZone._probe_media_meta is not _ORIG_PROBE_MEDIA_META)
+            else None
+        )
+        files_copy = list(files_to_probe)
 
         class _DurationProbeWorker(QThread):
             done = Signal(int, dict, dict)
@@ -678,19 +768,28 @@ class FileDropZone(QWidget):
             def run(self):
                 dur_map = {}
                 stream_map = {}
-                for fp in files_to_probe:
+                for fp in files_copy:
                     if self.isInterruptionRequested():
                         return
                     try:
-                        # Calls _probe_duration_sec (which populates both duration & audio_streams via _probe_media_meta)
-                        d_s = float(zone._probe_duration_sec(fp))
-                        dur_map[fp] = d_s
-                        a_streams = zone._audio_streams_cache.get(fp)
-                        if a_streams is not None:
-                            stream_map[fp] = a_streams
+                        if custom_meta_fn is not None:
+                            d_s, a_streams = custom_meta_fn(fp)
+                            dur_map[fp] = float(d_s or 0.0)
+                            if a_streams is not None:
+                                stream_map[fp] = a_streams
+                        elif custom_dur_fn is not None:
+                            dur_map[fp] = float(custom_dur_fn(fp) or 0.0)
+                        else:
+                            d_s, a_streams = _probe_media_meta_pure(fp, dur_snap, stream_snap)
+                            dur_map[fp] = float(d_s or 0.0)
+                            if a_streams is not None:
+                                stream_map[fp] = a_streams
+                    except RuntimeError:
+                        return
                     except Exception:
                         dur_map[fp] = 0.0
-                self.done.emit(cur_gen, dur_map, stream_map)
+                if not self.isInterruptionRequested():
+                    self.done.emit(cur_gen, dur_map, stream_map)
 
         old_w = getattr(self, "_dur_probe_worker", None)
         if old_w is not None and _is_valid_qobj(old_w):
@@ -699,7 +798,10 @@ class FileDropZone(QWidget):
                     old_w.requestInterruption()
             except RuntimeError:
                 pass
-        worker = _DurationProbeWorker(self)
+        # INVARIANT (Point 11): Keep probe worker unparented (parent=None) in _ACTIVE_PROBE_WORKERS
+        # so Qt parent destruction cannot SIGABRT while a slow ffprobe is still running.
+        worker = _DurationProbeWorker(None)
+        _ACTIVE_PROBE_WORKERS.add(worker)
         self._dur_probe_worker = worker
 
         def _on_done(gen: int, res_map: dict, stream_map: dict):
@@ -722,9 +824,23 @@ class FileDropZone(QWidget):
             if len(self._files) == 1 and self._files[0] == self._current_file:
                 self._refresh_single_audio_track_ui(self._current_file, sz_str=single_sz_str)
             elif len(self._files) > 1:
-                self._update_state()
+                self._update_state(allow_probe=False)
+            # Propagate probe results to linked peer without spawning a duplicate ffprobe thread.
+            peer = getattr(self, "_peer_zone", None)
+            if peer is not None and _is_valid_qobj(peer) and peer._files:
+                if peer._durations_cache is not self._durations_cache:
+                    peer._durations_cache.update(self._durations_cache)
+                if peer._durations_sec_cache is not self._durations_sec_cache:
+                    peer._durations_sec_cache.update(self._durations_sec_cache)
+                if peer._audio_streams_cache is not self._audio_streams_cache:
+                    peer._audio_streams_cache.update(self._audio_streams_cache)
+                if len(peer._files) == 1 and peer._files[0] in (res_map or {}):
+                    peer._refresh_single_audio_track_ui(peer._files[0], sz_str=single_sz_str)
+                elif len(peer._files) > 1 and any(fp in (res_map or {}) for fp in peer._files):
+                    peer._update_state(allow_probe=False)
 
         def _clear_worker_ref(w=worker):
+            _ACTIVE_PROBE_WORKERS.discard(w)
             try:
                 if _is_valid_qobj(self) and getattr(self, "_dur_probe_worker", None) is w:
                     self._dur_probe_worker = None
@@ -861,7 +977,8 @@ class FileDropZone(QWidget):
                 else:
                     nxt = "all"
                 self._selected_audio_streams[fp] = nxt
-                self._update_state()
+                self._update_state(allow_probe=False)
+                self._sync_peer_streams()
                 self.audio_streams_changed.emit(self.get_audio_stream_selection())
 
             btn_tr.clicked.connect(_cycle_stream)
@@ -916,12 +1033,13 @@ class FileDropZone(QWidget):
         if not isinstance(selection, dict):
             return
         changed = False
+        valid_set = set(self._files)
         for fp, spec in selection.items():
-            if self._selected_audio_streams.get(fp) != spec:
+            if fp in valid_set and self._selected_audio_streams.get(fp) != spec:
                 self._selected_audio_streams[fp] = spec
                 changed = True
         if changed:
-            self._update_state()
+            self._update_state(allow_probe=False)
             if emit:
                 self.audio_streams_changed.emit(self.get_audio_stream_selection())
 
@@ -932,7 +1050,7 @@ class FileDropZone(QWidget):
         else:
             self.clear_files()
 
-    def set_files(self, file_paths: list[str]):
+    def set_files(self, file_paths: list[str], emit: bool = True, probe: bool = True):
         """Replaces the queue with the provided list of files."""
         valid = []
         for fp in file_paths:
@@ -946,32 +1064,43 @@ class FileDropZone(QWidget):
             return
 
         self._files = valid
-        self._update_state()
-        self.file_selected.emit(self.get_file())
-        self.files_changed.emit(self.get_files())
+        self._prune_audio_stream_selections()
+        self._update_state(allow_probe=probe)
+        if emit:
+            self._sync_peer_files()
+            self.file_selected.emit(self.get_file())
+            self.files_changed.emit(self.get_files())
 
     def add_files(self, file_paths: list[str]):
         """Appends new files to the existing queue."""
         added = False
+        has_invalid = False
         for fp in file_paths:
             if fp and os.path.isfile(fp) and self.is_supported_file(fp):
                 abs_p = os.path.abspath(fp)
                 if abs_p not in self._files:
                     self._files.append(abs_p)
                     added = True
+            else:
+                has_invalid = True
 
         if added:
-            self._update_state()
+            self._update_state(allow_probe=True)
+            self._sync_peer_files()
             self.file_selected.emit(self.get_file())
             self.files_changed.emit(self.get_files())
-        elif file_paths:
+        elif file_paths and has_invalid:
+            # INVARIANT (Point 11): Shake when invalid/unsupported paths were dropped, not on pure duplicates.
             self.shake()
 
     def remove_file(self, index: int):
         """Removes a file at the specified index."""
         if 0 <= index < len(self._files):
-            self._files.pop(index)
-            self._update_state()
+            removed = self._files.pop(index)
+            self._selected_audio_streams.pop(removed, None)
+            self._prune_audio_stream_selections()
+            self._update_state(allow_probe=False)
+            self._sync_peer_files()
             self.file_selected.emit(self.get_file())
             self.files_changed.emit(self.get_files())
 
@@ -980,7 +1109,8 @@ class FileDropZone(QWidget):
         if 0 <= from_idx < len(self._files) and 0 <= to_idx < len(self._files):
             item = self._files.pop(from_idx)
             self._files.insert(to_idx, item)
-            self._update_state()
+            self._update_state(allow_probe=False)
+            self._sync_peer_files()
             self.files_changed.emit(self.get_files())
 
     def clear_file(self):
@@ -991,7 +1121,9 @@ class FileDropZone(QWidget):
         if not self._files:
             return
         self._files.clear()
-        self._update_state()
+        self._selected_audio_streams.clear()
+        self._update_state(allow_probe=False)
+        self._sync_peer_files()
         self.file_selected.emit("")
         self.files_changed.emit([])
 
@@ -1157,3 +1289,7 @@ class FileDropZone(QWidget):
         p.drawPath(outline)
 
         p.end()
+
+
+_ORIG_PROBE_DURATION_SEC = FileDropZone._probe_duration_sec
+_ORIG_PROBE_MEDIA_META = FileDropZone._probe_media_meta

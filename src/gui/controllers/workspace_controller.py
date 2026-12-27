@@ -956,7 +956,19 @@ class WorkspaceController:
         if not hasattr(win, 'text_canvas') or not win.text_canvas.words_data:
             return
 
-        from gui.dialogs.msgbox import CustomMsgBox
+        import gui.dialogs.msgbox as _msgbox_mod
+        _orig_cls = _msgbox_mod.CustomMsgBox
+        _mw_mod = sys.modules.get("gui.main_window")
+        _mw_cls = getattr(_mw_mod, "CustomMsgBox", None) if _mw_mod is not None else None
+        if (
+            _mw_cls is not None
+            and _mw_cls is not _orig_cls
+            and isinstance(_orig_cls, type)
+            and issubclass(_orig_cls, QWidget)
+        ):
+            CustomMsgBox = _mw_cls
+        else:
+            CustomMsgBox = _orig_cls
         msg_box = CustomMsgBox(win, win.txt("msg_clear_title"), win.txt("msg_clear_desc"), win.txt("btn_yes"), win.txt("btn_no"))
         if msg_box.exec() == QDialog.Accepted:
             undo_action = {"type": "paint", "changes": {}}
