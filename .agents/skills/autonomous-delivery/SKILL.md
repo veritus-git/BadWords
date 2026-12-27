@@ -37,34 +37,53 @@ or a multi-session `docs/PLAN_*.md` via `implementation-planning`).
 
 ---
 
-## Scope Tiers: Proportional Effort & Speed
+## Scope Tiers & Token Efficiency (Stop Burning 25-30% Quota on Small Bugs!)
+
+Quota is consumed proportionally to token cost (and `Gemini Neon High` is far
+more expensive per call than `Gemini Hydrogen`). Never waste 50+ calls or 3x
+`Neon High` runs on a localized bugfix!
 
 Classify every incoming task at the end of Phase 1 into one of two tiers:
 
-- **Tier S (Small / Localized - 1-2 files outside Red/Yellow Zone: single
+- **Tier S (Small / Localized - 1-2 files outside core algorithms: single
   widget, slider, QSS, i18n, isolated UI bug like `#030`)**:
-  - **Audit**: Read ONLY the touched files + direct callers (skip whole-repo
-    scans).
+  - **Audit (Main Agent)**: Read ONLY the last ~40 lines of `docs/DEV_STATE.md`
+    (never all 76 KB!), plus ONLY the touched functions via `grep` / line
+    ranges (target `<= 8` tool turns before delegating).
   - **Implementer**: `Gemini Hydrogen (Medium)`.
-  - **Verifier**: Brand-new `Gemini Hydrogen (Medium)` (or `High` if non-trivial
-    state/signal logic).
+  - **Verifier**: Brand-new `Gemini Hydrogen (Medium)` (target `<= 10` calls;
+    chain commands with `&&`).
   - **Tests**: Run ONLY targeted tests (`python3 run_tests.py --changed` or
-    `python3 run_tests.py tests/test_<target>.py`) + syntax check on touched
-    files + 1-2 targeted PNGs (if visual). **NEVER** run the full 53-module
-    `run_tests.py` sweep on a Tier S fix!
+    `python3 run_tests.py tests/test_<target>.py`) + syntax check + 1-2
+    targeted PNGs (if visual). **NEVER** run the full 53-module suite!
   - **Loop cap**: Max **2** rounds.
-- **Tier M/L (Medium / Large / Core - multi-file feature, Red/Yellow Zone,
-  algorithms, Resolve, threads/subprocesses, installer/updater, cementing a
-  Roadmap point)**:
+- **Tier M/L (Medium / Large / Core - multi-file feature, Resolve/audio/worker
+  fixes, algorithms, installer/updater, cementing a Roadmap point)**:
+  - **Audit (Main Agent)**: Targeted line-range reads (NEVER dump entire
+    5,000-line files like `main_window.py` or `resolve_handler.py` into
+    context; target `<= 12` tool turns before delegating).
   - **Implementer**: `Gemini Hydrogen (High)` (or `Medium` for mechanical parts).
-  - **Verifier**: Brand-new `Gemini Hydrogen (High)` for panels/dialogs/tooling,
-    or **`Gemini Neon (High)`** for Red/Yellow Zone, core engines, concurrency,
-    Resolve, installer/updater.
+  - **Verifier**:
+    - Default (**90% of Tier M/L tasks**, including UI, handlers, Resolve
+      bugfixes, extraction, installer): Brand-new **`Gemini Hydrogen (High)`**
+      (target `<= 18` calls; chain commands with `&&`).
+    - **`Gemini Neon (High)`** Verifier ONLY for **core algorithmic/heuristic
+      engines** (`script_compare.py`, `standalone_analyzer.py`, `asr_v2.py`,
+      `silence_detector.py`, `assembler.py` frame math) or major Red-Zone /
+      Roadmap cementing milestones!
   - **Tests**: Run `python3 run_tests.py --changed` plus directly related core
-    regression suites (`compileall`, offscreen `gui` import, Cargo if Rust
-    changed). Run the **full** 53-module `run_tests.py --workers 2` ONLY for
-    cross-cutting refactors, Roadmap cementing milestones, or pre-release gates.
-  - **Loop cap**: Max **3** rounds.
+    suites (`compileall`, offscreen `gui` import, Cargo if Rust changed). Run
+    the **full** 53-module `run_tests.py --workers 2` ONLY for cross-cutting
+    refactors, Roadmap cementing milestones, or pre-release gates.
+  - **Loop cap**: Max **3** rounds. On Round 2+, the fresh Verifier checks ONLY
+    the Round-2 fix diff + targeted regression tests instead of re-reading the
+    whole codebase.
+
+**Zero Duplicate Work Rule (Critical for Quota):**
+- Once the Verifier returns **`PASS`**, the Main Agent MUST NOT re-run the same
+  tests, re-capture the same PNGs, or re-read all modified files from scratch.
+  Go straight to `DEV_STATE.md` -> commit -> `git push all main` ->
+  `discord_notify_po` -> final Polish reply!
 
 ## Fast Regression Test Standard (Mandatory for Every New Test)
 
@@ -141,17 +160,15 @@ confirmation alone. After Phase 2 finishes, spawn a **brand-new** subagent via
 - `Role`: `"Skeptical QA Verifier"`
 - `Workspace`: `"inherit"`
 - `Model`:
-  - **Tier S**: `"Gemini Hydrogen (Medium)"` (or `"Gemini Hydrogen (High)"` if
-    tricky state/signal timing).
-  - **Tier M/L (Standard UI/panels/dialogs/tooling)**: `"Gemini Hydrogen (High)"`.
-  - **Tier M/L (High-risk core)**: `"Gemini Neon (High)"` for:
-    - **Red Zone**: `src/osdoc.py`, `src/gui/components/mixins.py`,
-      `src/api/resolve_bridge.py`, `setupfiles/BadWords Bridge.lua`
-    - **Yellow Zone & Core Engines**: `src/algorithms.py`,
-      `src/engine/audio_engine.py`, `src/assembler.py`,
-      `src/engine/script_compare.py`, `src/engine/standalone_analyzer.py`,
-      `src/engine/asr_v2.py`, `src/engine/silence_detector.py`
-    - Concurrency/subprocesses, installer/updater (`installer/`, `setupfiles/`).
+  - **Tier S**: `"Gemini Hydrogen (Medium)"`.
+  - **Tier M/L (Default - 90% of tasks: UI, panels, handlers, Resolve fixes,
+    extraction, installer)**: `"Gemini Hydrogen (High)"`.
+  - **Tier M/L (Algorithmic / Core Engine / Cementing ONLY)**:
+    `"Gemini Neon (High)"` strictly for core heuristic/algorithmic engines
+    (`src/algorithms.py`, `src/engine/script_compare.py`,
+    `src/engine/standalone_analyzer.py`, `src/engine/asr_v2.py`,
+    `src/engine/silence_detector.py`, `src/assembler.py` frame math) or major
+    Red-Zone / Roadmap cementing rewrites.
 
 Give the Verifier **ONLY**:
 1. The user-facing goal, scope tier (`Tier S` or `Tier M/L`), and acceptance
