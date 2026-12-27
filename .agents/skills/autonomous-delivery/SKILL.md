@@ -46,8 +46,10 @@ or a multi-session `docs/PLAN_*.md` via `implementation-planning`).
      cemented invariants, decide autonomously and proceed straight to Phase 2
      without stopping to ask the PO for routine approval.
 4. **Strict Escalation Gate (Ask ONLY as a last resort)**:
-   - Pause and ask the PO (in chat AND via MCP tool `discord_ask_po` if
-     available) ONLY when:
+   - Pause and ask the PO via MCP tool `discord_ask_po` (which opens/uses the
+     task's Discord ticket channel, pings the PO, and can wait for a direct
+     2-way reply in Discord; fall back to chat if Discord is unavailable or
+     times out) ONLY when:
      - the change is backward-incompatible or risks user data (e.g. `.bws`),
      - you would remove an existing workaround/guard without preserving what
        it protects,
@@ -170,13 +172,18 @@ Give the Verifier **ONLY**:
    opted out): update `docs/DEV_STATE.md`, resolve any fixed `raport/open/` or
    `raport/notes/` entries, prune `tests/artifacts/` files `>= 2 days` old,
    commit with a conventional message, and `git push all main`.
-2. Call MCP tool `discord_notify_po` (if available) with:
-   - `title`, `level="done"`, concise natural Polish `summary`,
+2. Call MCP tool `discord_notify_po` (passing a concise `ticket_name` like
+   `030-panel-ciszy` or `10a-okno-statystyki` so the Bot opens/reuses a
+   dedicated Discord ticket channel for this task) with:
+   - `title`, `level="done"`, `ticket_name`, concise natural Polish `summary`,
    - `verified` (real metrics & BEFORE/AFTER),
    - `risks_and_gaps` (honest unverified areas),
    - `manual_checklist` (exact natural-language step-by-step checks for PO),
    - `optional_po_help` (ONLY if genuinely high-value; omit otherwise),
    - `images` (key inspected PNG screenshots ONLY when visual changes occurred).
+   *(You may also call `discord_open_ticket` earlier if you need to ask a
+   question mid-task via `discord_ask_po` or check late PO replies via
+   `discord_read_replies`.)*
 3. Present the full Polish report in chat using ASCII `-` only, plain human
    user-side scenarios (no raw code/tracebacks unless asked), with these
    mandatory sections:
