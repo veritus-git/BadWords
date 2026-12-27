@@ -18,6 +18,7 @@ import time
 import threading
 import shutil
 import subprocess
+import tempfile
 import urllib.request
 import re
 import traceback
@@ -58,6 +59,28 @@ class TranscriptionRuntimeError(RuntimeError):
         self.technical = bool(technical)
 
 
+_GPU_LINE_MARKER_RE = re.compile(
+    r"(?<![a-z0-9])(?:"
+    r"cuda[a-z0-9_]*|"
+    r"cublas[a-z0-9_]*|"
+    r"cudnn[a-z0-9_]*|"
+    r"hip(?:error|blas|rtc|fft|sparse|solver|rand|dnn)[a-z0-9_]*|"
+    r"vram|"
+    r"gpu\s+memory|"
+    r"device\s+memory|"
+    r"out\s+of\s+memory\s+on\s+device|"
+    r"ggml_vulkan|"
+    r"vulkan|"
+    r"metal|"
+    r"mps|"
+    r"hip|"
+    r"opencl|"
+    r"rocm"
+    r")(?![a-z0-9])",
+    re.IGNORECASE,
+)
+
+
 def is_host_ram_oom_error(text: str) -> bool:
     """
     Returns True when `text` indicates host RAM / Windows commit-charge exhaustion
@@ -77,22 +100,6 @@ def is_host_ram_oom_error(text: str) -> bool:
     )
     alloc_mem_re = re.compile(
         r"\bunable to allocate\b.*\b(?:memory|ram|bytes|kib|mib|gib|kb|mb|gb)\b"
-    )
-    gpu_line_markers = (
-        "cuda",
-        "cublas",
-        "cudnn",
-        "vram",
-        "gpu memory",
-        "device memory",
-        "out of memory on device",
-        "ggml_vulkan",
-        "vulkan",
-        "metal",
-        "mps",
-        "hip",
-        "opencl",
-        "rocm",
     )
 
     for raw_line in raw.splitlines():
@@ -116,7 +123,7 @@ def is_host_ram_oom_error(text: str) -> bool:
         # Tier 2: C++/OS allocation markers count as host RAM OOM only when the error
         # line itself does not reference GPU/device memory.
         if any(m in cleaned for m in cpp_os_markers) or alloc_mem_re.search(cleaned):
-            if not any(gm in cleaned for gm in gpu_line_markers):
+            if not _GPU_LINE_MARKER_RE.search(cleaned):
                 return True
 
     return False
@@ -1631,6 +1638,27 @@ elif sys.platform.startswith("linux"):
             return _retry_on_cpu_fallback(f"Exception during {backend} execution ({e}).", captured_err=str(e))
         finally:
             self._terminate_subprocess(process)
+            proc_pid = getattr(process, "pid", None) if process is not None else None
+            if isinstance(proc_pid, int) and not isinstance(proc_pid, bool) and proc_pid > 0:
+                f32_prefix = f"bw_asr_pcm_{proc_pid}_"
+                f32_dirs = {
+                    os.path.dirname(os.path.abspath(safe_json_path)),
+                    os.path.dirname(os.path.abspath(json_output_path)),
+                    tempfile.gettempdir(),
+                }
+                for d in f32_dirs:
+                    if not d or not os.path.isdir(d):
+                        continue
+                    try:
+                        entries = os.listdir(d)
+                    except OSError:
+                        continue
+                    for name in entries:
+                        if name.startswith(f32_prefix) and name.endswith(".f32"):
+                            try:
+                                os.remove(os.path.join(d, name))
+                            except OSError:
+                                pass
             for p in (cfg_file_path, safe_cfg_path):
                 if p and os.path.exists(p):
                     try:

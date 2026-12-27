@@ -20,7 +20,9 @@ import glob
 import io
 import os
 import shutil
+import signal
 import struct
+import subprocess
 import sys
 import tempfile
 import tracemalloc
@@ -464,6 +466,440 @@ class TestCrash034LowRamLongAudioOOM(unittest.TestCase):
         self.assertTrue(is_technical_analysis_error(RuntimeError("CUDA error: unable to allocate 2.0 GiB")))
         self.assertTrue(is_technical_analysis_error(KeyError("missing_key")))
         self.assertTrue(is_technical_analysis_error(RuntimeError("unexpected internal bug")))
+
+    def test_07_token_boundary_gpu_markers_and_run_whisper_routing(self):
+        # Substrings inside normal English words must NOT suppress host RAM OOM classification
+        false_positive_words = (
+            "timestamps",
+            "samples",
+            "dumps",
+            "ownership",
+            "chip",
+            "relationship",
+            "metallic",
+            "barracuda",
+            "hippo",
+        )
+        for word in false_positive_words:
+            with self.subTest(word=word):
+                self.assertTrue(
+                    is_host_ram_oom_error(f"cuda_fw runner failed (exit code 1): Cannot allocate memory while building {word}")
+                )
+                self.assertTrue(
+                    is_host_ram_oom_error(f"std::bad_alloc during buffer {word} transfer")
+                )
+
+        # Real GPU/device markers (standalone, underscore/dot/colon delimited, or API-prefixed) MUST return False
+        real_gpu_markers = (
+            "mps",
+            "mps:0",
+            "torch.mps",
+            "torch_mps",
+            "mps_graph",
+            "hip",
+            "ggml_hip",
+            "hipErrorOutOfMemory",
+            "hipblas",
+            "ggml_metal",
+            "apple metal",
+            "cudaErrorMemoryAllocation",
+            "cudamalloc",
+            "cublasCreate",
+            "cudnn",
+            "ggml_vulkan",
+            "opencl",
+            "rocm",
+            "vram",
+            "gpu memory",
+            "device memory",
+            "out of memory on device",
+        )
+        for marker in real_gpu_markers:
+            with self.subTest(marker=marker):
+                self.assertFalse(
+                    is_host_ram_oom_error(f"RuntimeError: Cannot allocate memory ({marker})")
+                )
+
+        with tempfile.TemporaryDirectory() as td:
+            wav = os.path.join(td, "in.wav")
+            _write_pcm16_wav(wav, np.zeros(1600, dtype=np.int16))
+
+            eng = AudioEngine.__new__(AudioEngine)
+            eng.os_doc = MagicMock()
+            eng.os_doc.is_mac = False
+            eng.os_doc.is_win = False
+            eng.os_doc.is_linux = True
+            eng.os_doc.bin_dir = td
+            eng.os_doc.install_dir = td
+            eng.os_doc.get_temp_folder.return_value = td
+            eng.os_doc.get_short_path.side_effect = lambda p: p
+            eng.os_doc.get_subprocess_kwargs.return_value = {}
+            eng.os_doc.get_optimal_whisper_threading.return_value = {
+                "env_threads": 2,
+                "cpu_threads": 2,
+                "workers": 1,
+                "reason": "test",
+            }
+            eng.models_dir = td
+            eng.libs_dir = td
+            eng.ffmpeg_cmd = "ffmpeg"
+            eng._get_python_executable = lambda: sys.executable
+            eng._has_faster_whisper = lambda: True
+            eng.check_model_exists = lambda *a, **kw: True
+            eng.is_cuda_functional = lambda: (True, "ok")
+            eng._get_available_ram_gb = lambda: 0.4
+
+            class _FakeProc:
+                def __init__(self, lines, rc, pid=98765):
+                    self.stdout = io.StringIO("\n".join(lines) + "\n")
+                    self.returncode = rc
+                    self.pid = pid
+
+                def poll(self):
+                    return self.returncode
+
+                def wait(self, timeout=None):
+                    return self.returncode
+
+            called_backends = []
+            orig_run = eng.run_whisper
+
+            def _spy_run(*args, **kwargs):
+                called_backends.append(kwargs.get("backend_override"))
+                return orig_run(*args, **kwargs)
+
+            for err_line in (
+                "FW_ERROR: Cannot allocate memory while building timestamps",
+                "FW_ERROR: std::bad_alloc during buffer ownership transfer",
+            ):
+                called_backends.clear()
+                with patch("engine.transcription.subprocess.Popen", return_value=_FakeProc([err_line], 1)), \
+                     patch.object(eng, "run_whisper", side_effect=_spy_run):
+                    with self.assertRaises(LowMemoryError):
+                        eng.run_whisper(wav, "large-v3", "en", False, "GPU", "int8", backend_override="cuda_fw")
+                self.assertEqual(called_backends, ["cuda_fw"])
+
+    def test_08_run_whisper_finally_cleans_orphan_f32_for_subprocess_pid(self):
+        with tempfile.TemporaryDirectory() as td:
+            wav = os.path.join(td, "in.wav")
+            _write_pcm16_wav(wav, np.zeros(1600, dtype=np.int16))
+            orphan_pid = 54321
+            other_pid = 54322
+            orphan_f32 = os.path.join(td, f"bw_asr_pcm_{orphan_pid}_123456.f32")
+            other_f32 = os.path.join(td, f"bw_asr_pcm_{other_pid}_123456.f32")
+            for p in (orphan_f32, other_f32):
+                with open(p, "wb") as f:
+                    f.write(b"\x00" * 16)
+
+            eng = AudioEngine.__new__(AudioEngine)
+            eng.os_doc = MagicMock()
+            eng.os_doc.is_mac = False
+            eng.os_doc.is_win = False
+            eng.os_doc.is_linux = True
+            eng.os_doc.bin_dir = td
+            eng.os_doc.install_dir = td
+            eng.os_doc.get_temp_folder.return_value = td
+            eng.os_doc.get_short_path.side_effect = lambda p: p
+            eng.os_doc.get_subprocess_kwargs.return_value = {}
+            eng.os_doc.get_optimal_whisper_threading.return_value = {
+                "env_threads": 2,
+                "cpu_threads": 2,
+                "workers": 1,
+                "reason": "test",
+            }
+            eng.models_dir = td
+            eng.libs_dir = td
+            eng.ffmpeg_cmd = "ffmpeg"
+            eng._get_python_executable = lambda: sys.executable
+            eng._has_faster_whisper = lambda: True
+            eng.check_model_exists = lambda *a, **kw: True
+            eng.is_cuda_functional = lambda: (True, "ok")
+            eng._get_available_ram_gb = lambda: 6.0
+
+            class _FakeKilledProc:
+                def __init__(self):
+                    self.stdout = io.StringIO("")
+                    self.returncode = -9
+                    self.pid = orphan_pid
+
+                def poll(self):
+                    return self.returncode
+
+                def wait(self, timeout=None):
+                    return self.returncode
+
+            with patch("engine.transcription.subprocess.Popen", return_value=_FakeKilledProc()):
+                eng.run_whisper(wav, "tiny", "en", False, "CPU", "int8", backend_override="cpu_fw")
+
+            self.assertFalse(os.path.exists(orphan_f32))
+            self.assertTrue(os.path.exists(other_f32))
+
+    def test_09_runner_registers_cleanup_before_decode_and_handles_sigterm(self):
+        with tempfile.TemporaryDirectory() as td:
+            wav16 = os.path.join(td, "sample.wav")
+            _write_pcm16_wav(wav16, np.zeros(16000, dtype=np.int16), sr=16000, channels=1)
+            json_out = os.path.join(td, "out.json")
+            cfg = asr_v2_runner.build_runner_config(
+                backend="cpu_fw",
+                audio_path=wav16,
+                json_path=json_out,
+                models_dir=td,
+                libs_dir="",
+                bin_dir="",
+                src_dir=SRC_DIR,
+                install_dir="",
+                model_size="tiny",
+                lang="en",
+                fw_device="cpu",
+                compute_type="int8",
+                initial_prompt_str="",
+                hotwords_str="",
+                optimal_cpu_threads=2,
+                model_cpu_threads=2,
+                worker_cnt=1,
+                is_mac=False,
+            )
+
+            # 9a. Ordering check + simulated SIGTERM mid-decode cleans partial .f32 & restores handlers
+            events = []
+            installed_handlers = {}
+            orig_term = signal.getsignal(signal.SIGTERM)
+            orig_int = signal.getsignal(signal.SIGINT)
+            orig_signal = signal.signal
+
+            def _spy_atexit_reg(fn):
+                events.append("atexit.register")
+
+            def _spy_signal(sig, handler):
+                if sig in (signal.SIGTERM, signal.SIGINT):
+                    events.append(f"signal:{sig.name}")
+                    installed_handlers[sig] = handler
+                return orig_signal(sig, handler)
+
+            def _mid_decode_sigterm(path, ffmpeg_cmd=None, memmap_path=None):
+                events.append("decode_audio_16k")
+                with open(memmap_path, "wb") as f:
+                    f.write(b"\x00" * 1024)
+                # Invoke the registered SIGTERM handler directly (raises SystemExit(1))
+                installed_handlers[signal.SIGTERM](signal.SIGTERM, None)
+
+            with patch("engine.asr_v2_runner.atexit.register", side_effect=_spy_atexit_reg), \
+                 patch("engine.asr_v2_runner.atexit.unregister"), \
+                 patch("engine.asr_v2_runner.signal.signal", side_effect=_spy_signal), \
+                 patch("engine.asr_v2.decode_audio_16k", side_effect=_mid_decode_sigterm):
+                with self.assertRaises(SystemExit) as ctx:
+                    asr_v2_runner.run_asr_v2_from_config(cfg)
+
+            self.assertEqual(ctx.exception.code, 1)
+            self.assertLess(events.index("atexit.register"), events.index("decode_audio_16k"))
+            self.assertLess(events.index("signal:SIGTERM"), events.index("decode_audio_16k"))
+            self.assertLess(events.index("signal:SIGINT"), events.index("decode_audio_16k"))
+            self.assertEqual(glob.glob(os.path.join(td, "*.f32")), [])
+            self.assertEqual(signal.getsignal(signal.SIGTERM), orig_term)
+            self.assertEqual(signal.getsignal(signal.SIGINT), orig_int)
+
+            # 9b. Real OS SIGTERM in a short-lived subprocess mid-decode removes partial .f32
+            if os.name != "nt":
+                sub_code = (
+                    "import os, sys, threading, types\n"
+                    f"sys.path.insert(0, {SRC_DIR!r})\n"
+                    "import numpy as np\n"
+                    "from engine import asr_v2_runner\n"
+                    "stub = types.ModuleType('engine.asr_v2')\n"
+                    "def _stub_decode(path, ffmpeg_cmd=None, memmap_path=None):\n"
+                    "    with open(memmap_path, 'wb') as f: f.write(b'\\x00' * 4096)\n"
+                    "    print('READY:' + memmap_path, flush=True)\n"
+                    "    threading.Event().wait(5.0)\n"
+                    "    return np.zeros(0, dtype=np.float32)\n"
+                    "stub.decode_audio_16k = _stub_decode\n"
+                    "stub.close_audio_memmap = lambda arr, mp=None: (mp and os.path.exists(mp) and os.remove(mp))\n"
+                    "for _n in ('build_silero_vad_chunks','compute_speech_rms_p85','Wav2Vec2OnnxAligner',"
+                    "'ensure_onnx_aligner_model','apply_whisper_bias_compensation','find_uncovered_vad_gaps',"
+                    "'detect_hallucination_loop_spans','filter_phantom_and_unintelligible_segment',"
+                    "'dedup_phantom_echo_words','normalize_language_code'):\n"
+                    "    setattr(stub, _n, lambda *a, **k: None)\n"
+                    "sys.modules['engine.asr_v2'] = stub\n"
+                    f"cfg = {cfg!r}\n"
+                    "sys.exit(asr_v2_runner.run_asr_v2_from_config(cfg))\n"
+                )
+                proc = subprocess.Popen(
+                    [sys.executable, "-u", "-c", sub_code],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                try:
+                    ready_line = ""
+                    for ln in iter(proc.stdout.readline, ""):
+                        if ln.startswith("READY:"):
+                            ready_line = ln.strip()
+                            break
+                    self.assertTrue(ready_line.startswith("READY:"), f"unexpected output: {ready_line!r}")
+                    mm_file = ready_line[len("READY:"):]
+                    self.assertTrue(os.path.isfile(mm_file))
+                    os.kill(proc.pid, signal.SIGTERM)
+                    rc = proc.wait(timeout=3)
+                    self.assertEqual(rc, 1)
+                    self.assertFalse(os.path.exists(mm_file))
+                    self.assertEqual(glob.glob(os.path.join(td, "*.f32")), [])
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=2)
+                    if proc.stdout is not None:
+                        proc.stdout.close()
+                    if proc.stderr is not None:
+                        proc.stderr.close()
+
+    def test_10_dynamic_memmap_disk_threshold_and_baseexception_cleanup(self):
+        mib = 1024 ** 2
+        gib = 1024 ** 3
+
+        with tempfile.TemporaryDirectory() as td:
+            # 10a. Helper formula checks
+            wav_path = os.path.join(td, "long.wav")
+            mp4_path = os.path.join(td, "video.mp4")
+            three_hours_frames = 3 * 3600 * 16000
+            expected_3h_f32 = three_hours_frames * 4  # ~659.2 MiB
+            req_3h = asr_v2._estimate_memmap_required_free_bytes(
+                wav_path, 100 * mib, wave_meta=(1, 2, 16000, three_hours_frames)
+            )
+            self.assertEqual(req_3h, expected_3h_f32 + 256 * mib)  # ~915.2 MiB
+            self.assertEqual(
+                asr_v2._estimate_memmap_required_free_bytes(
+                    wav_path, 10 * mib, wave_meta=(1, 2, 16000, 16000)
+                ),
+                512 * mib,
+            )
+            self.assertEqual(
+                asr_v2._estimate_memmap_required_free_bytes(wav_path, 3_900_000_000),
+                (3_900_000_000 // 3) + 256 * mib,
+            )
+            self.assertEqual(
+                asr_v2._estimate_memmap_required_free_bytes(mp4_path, 4 * gib),
+                512 * mib,
+            )
+
+            # 10b. 3-hour WAV header on 700 MiB free disk -> skips memmap upfront (no .f32 created)
+            wav16 = os.path.join(td, "three_hour.wav")
+            _write_pcm16_wav(wav16, np.zeros(1600, dtype=np.int16), sr=16000, channels=1)
+            mm_p = os.path.join(td, "three_hour.f32")
+            sample_pcm = np.zeros(1600, dtype=np.int16).tobytes()
+
+            class _Fake3hWave:
+                def __init__(self, *a, **k):
+                    self._done = False
+                def __enter__(self):
+                    return self
+                def __exit__(self, *a):
+                    return False
+                def getnchannels(self):
+                    return 1
+                def getsampwidth(self):
+                    return 2
+                def getframerate(self):
+                    return 16000
+                def getnframes(self):
+                    return three_hours_frames
+                def readframes(self, _n):
+                    if self._done:
+                        return b""
+                    self._done = True
+                    return sample_pcm
+
+            fake_empty_arr = np.zeros(1600, dtype=np.float32)
+            with patch("engine.asr_v2.wave.open", side_effect=_Fake3hWave), \
+                 patch("engine.asr_v2.shutil.disk_usage", return_value=SimpleNamespace(free=700 * mib)), \
+                 patch("engine.asr_v2.np.empty", return_value=fake_empty_arr):
+                out_700 = asr_v2.decode_audio_16k(wav16, ffmpeg_cmd="nonexistent_ffmpeg_xyz", memmap_path=mm_p)
+            self.assertNotIsInstance(out_700, np.memmap)
+            self.assertFalse(os.path.exists(mm_p))
+
+            # 10c. Same 3-hour WAV on 1.5 GiB free disk -> uses memmap
+            with patch("engine.asr_v2.wave.open", side_effect=_Fake3hWave), \
+                 patch("engine.asr_v2.shutil.disk_usage", return_value=SimpleNamespace(free=int(1.5 * gib))):
+                out_1500 = asr_v2.decode_audio_16k(wav16, ffmpeg_cmd="nonexistent_ffmpeg_xyz", memmap_path=mm_p)
+            self.assertIsInstance(out_1500, np.memmap)
+            asr_v2.close_audio_memmap(out_1500, mm_p)
+
+            # 10d. Huge >= 3.8 GiB WAV on 1 GiB free disk -> skips memmap (calls FFmpeg pipe:1)
+            huge_wav = os.path.join(td, "huge.wav")
+            with open(huge_wav, "wb") as f:
+                f.write(b"fake")
+            ff_targets = []
+            expected_ff = np.array([0.1, -0.2, 0.3, -0.4], dtype=np.float32)
+            real_getsize = os.path.getsize
+
+            def _spy_ff(cmd, **kw):
+                ff_targets.append(cmd[-1])
+                if cmd[-1] == "pipe:1":
+                    return SimpleNamespace(returncode=0, stdout=expected_ff.tobytes(), stderr=b"")
+                with open(cmd[-1], "wb") as mf:
+                    mf.write(expected_ff.tobytes())
+                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+            def _fake_getsize_huge(p):
+                if os.path.abspath(p) == os.path.abspath(huge_wav):
+                    return 3_900_000_000
+                return real_getsize(p)
+
+            with patch("engine.asr_v2.os.path.getsize", side_effect=_fake_getsize_huge), \
+                 patch("engine.asr_v2.shutil.disk_usage", return_value=SimpleNamespace(free=1 * gib)), \
+                 patch("engine.asr_v2.subprocess.run", side_effect=_spy_ff):
+                out_huge = asr_v2.decode_audio_16k(huge_wav, ffmpeg_cmd="ffmpeg", memmap_path=mm_p)
+            self.assertEqual(ff_targets, ["pipe:1"])
+            self.assertNotIsInstance(out_huge, np.memmap)
+
+            # 10e. 4 GiB .mp4 on 1 GiB free disk -> uses memmap (floor 512 MiB)
+            big_mp4 = os.path.join(td, "movie.mp4")
+            with open(big_mp4, "wb") as f:
+                f.write(b"fake")
+            ff_targets.clear()
+
+            def _fake_getsize_mp4(p):
+                if os.path.abspath(p) == os.path.abspath(big_mp4):
+                    return 4 * gib
+                return real_getsize(p)
+
+            with patch("engine.asr_v2.os.path.getsize", side_effect=_fake_getsize_mp4), \
+                 patch("engine.asr_v2.shutil.disk_usage", return_value=SimpleNamespace(free=1 * gib)), \
+                 patch("engine.asr_v2.subprocess.run", side_effect=_spy_ff):
+                out_mp4 = asr_v2.decode_audio_16k(big_mp4, ffmpeg_cmd="ffmpeg", memmap_path=mm_p)
+            self.assertEqual(ff_targets, [mm_p])
+            self.assertIsInstance(out_mp4, np.memmap)
+            asr_v2.close_audio_memmap(out_mp4, mm_p)
+
+            # 10f. KeyboardInterrupt / SystemExit inside all 3 memmap paths cleans up partial .f32 & re-raises
+            for exc_cls in (KeyboardInterrupt, SystemExit):
+                # Path 1: 16kHz WAV
+                def _abort_open(*a, **k):
+                    with open(mm_p, "wb") as pf:
+                        pf.write(b"\x00" * 16)
+                    raise exc_cls(1)
+
+                with patch("engine.asr_v2.np.frombuffer", side_effect=_abort_open):
+                    with self.assertRaises(exc_cls):
+                        asr_v2.decode_audio_16k(wav16, ffmpeg_cmd="nonexistent_ffmpeg_xyz", memmap_path=mm_p)
+                self.assertFalse(os.path.exists(mm_p))
+
+                # Path 2: FFmpeg
+                def _abort_ff(cmd, **kw):
+                    with open(cmd[-1], "wb") as pf:
+                        pf.write(b"\x00" * 16)
+                    raise exc_cls(1)
+
+                with patch("engine.asr_v2.subprocess.run", side_effect=_abort_ff):
+                    with self.assertRaises(exc_cls):
+                        asr_v2.decode_audio_16k(big_mp4, ffmpeg_cmd="ffmpeg", memmap_path=mm_p)
+                self.assertFalse(os.path.exists(mm_p))
+
+                # Path 3: 48kHz resample WAV
+                wav48 = os.path.join(td, "r48.wav")
+                _write_pcm16_wav(wav48, np.zeros(4800, dtype=np.int16), sr=48000, channels=1)
+                with patch("engine.asr_v2._resample_wave_chunk", side_effect=_abort_open):
+                    with self.assertRaises(exc_cls):
+                        asr_v2.decode_audio_16k(wav48, ffmpeg_cmd="nonexistent_ffmpeg_xyz", memmap_path=mm_p)
+                self.assertFalse(os.path.exists(mm_p))
 
 
 if __name__ == "__main__":

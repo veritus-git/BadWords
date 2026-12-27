@@ -728,6 +728,53 @@ def _resample_wave_chunk(raw_bytes: bytes, ch: int, sr_in: int) -> np.ndarray:
     return np.interp(x_new, x_old, arr).astype(np.float32)
 
 
+_MEMMAP_MIN_FREE_BYTES = 512 * 1024 * 1024
+_MEMMAP_HEADROOM_BYTES = 256 * 1024 * 1024
+_RIFF_SAFE_SIZE_LIMIT = 3_800_000_000
+
+
+def _estimate_memmap_required_free_bytes(
+    audio_path: str,
+    wav_size: int,
+    wave_meta: Optional[Tuple[int, int, int, int]] = None,
+) -> int:
+    """
+    Returns minimum free disk bytes required before streaming 16kHz mono float32 PCM
+    to a temporary `.f32` memmap file.
+    - Floor: 512 MiB (protects OS drive and preserves existing low-disk fallback).
+    - Margin: 256 MiB above estimated `.f32` output size.
+    - WAV < 3.8 GiB: exact estimate from `(ch, sw, sr_in, nframes_in)` header metadata.
+    - WAV >= 3.8 GiB (RF64/huge WAV): conservative lower bound `wav_size // 3`
+      (48kHz stereo 16-bit -> 16kHz mono f32 is 1:3).
+    - Non-WAV containers (.mp4, .mkv, .mp3, ...): 0 extra bytes (keeps 512 MiB floor;
+      never spawns ffprobe and never confuses video container size with audio size).
+    """
+    est_f32_bytes = 0
+    if audio_path.lower().endswith(".wav"):
+        if wav_size >= _RIFF_SAFE_SIZE_LIMIT:
+            est_f32_bytes = max(0, int(wav_size) // 3)
+        else:
+            meta = wave_meta
+            if meta is None:
+                try:
+                    with wave.open(audio_path, "rb") as wf:
+                        meta = (
+                            wf.getnchannels(),
+                            wf.getsampwidth(),
+                            wf.getframerate(),
+                            wf.getnframes(),
+                        )
+                except MemoryError:
+                    raise
+                except Exception:
+                    meta = None
+            if meta is not None:
+                _ch, _sw, sr_in, nframes_in = meta
+                if sr_in > 0 and nframes_in > 0:
+                    est_f32_bytes = int(round((nframes_in / float(sr_in)) * 16000.0)) * 4
+    return max(_MEMMAP_MIN_FREE_BYTES, est_f32_bytes + _MEMMAP_HEADROOM_BYTES)
+
+
 def decode_audio_16k(
     audio_path: str,
     ffmpeg_cmd: Optional[str] = None,
@@ -736,7 +783,8 @@ def decode_audio_16k(
     """
     Decodes any WAV/media file into a 16kHz mono float32 array in [-1, 1].
     Works completely without PyAV/faster-whisper using FFmpeg or pure Python wave.
-    When `memmap_path` is provided and sufficient disk space is available (>= 512 MiB),
+    When `memmap_path` is provided and sufficient disk space is available (at least
+    512 MiB, or estimated `.f32` output size + 256 MiB headroom for WAV inputs),
     streams f32le PCM to disk and returns a read-only np.memmap to keep commit charge near zero.
     """
     if not audio_path or not os.path.isfile(audio_path):
@@ -748,12 +796,30 @@ def decode_audio_16k(
     except OSError:
         wav_size = 0
 
+    wave_meta: Optional[Tuple[int, int, int, int]] = None
+    wave_meta_probed = False
+    if audio_path.lower().endswith(".wav") and wav_size < _RIFF_SAFE_SIZE_LIMIT:
+        wave_meta_probed = True
+        try:
+            with wave.open(audio_path, "rb") as wf:
+                wave_meta = (
+                    wf.getnchannels(),
+                    wf.getsampwidth(),
+                    wf.getframerate(),
+                    wf.getnframes(),
+                )
+        except MemoryError:
+            raise
+        except Exception:
+            wave_meta = None
+
     use_memmap = bool(memmap_path)
     if use_memmap and memmap_path:
         mm_dir = os.path.dirname(os.path.abspath(memmap_path)) or "."
         try:
             os.makedirs(mm_dir, exist_ok=True)
-            if shutil.disk_usage(mm_dir).free < 512 * 1024 * 1024:
+            required_free = _estimate_memmap_required_free_bytes(audio_path, wav_size, wave_meta=wave_meta)
+            if shutil.disk_usage(mm_dir).free < required_free:
                 use_memmap = False
         except OSError:
             use_memmap = False
@@ -761,18 +827,14 @@ def decode_audio_16k(
             pass
 
     # 1. Fast zero-spawn path when already 16kHz mono 16-bit PCM WAV (<3.8 GiB to avoid 32-bit RIFF/RF64 issues)
-    if audio_path.lower().endswith(".wav") and wav_size < 3_800_000_000:
+    if audio_path.lower().endswith(".wav") and wav_size < _RIFF_SAFE_SIZE_LIMIT:
         is_16k_mono_pcm = False
         n_frames_16k = 0
-        try:
-            with wave.open(audio_path, "rb") as wf:
-                if wf.getnchannels() == 1 and wf.getsampwidth() == 2 and wf.getframerate() == 16000:
-                    is_16k_mono_pcm = True
-                    n_frames_16k = wf.getnframes()
-        except MemoryError:
-            raise
-        except Exception:
-            is_16k_mono_pcm = False
+        if wave_meta is not None:
+            ch_w, sw_w, sr_w, nframes_w = wave_meta
+            if ch_w == 1 and sw_w == 2 and sr_w == 16000:
+                is_16k_mono_pcm = True
+                n_frames_16k = nframes_w
 
         if is_16k_mono_pcm:
             scale = np.float32(1.0 / 32768.0)
@@ -795,6 +857,9 @@ def decode_audio_16k(
                     use_memmap = False
                 except Exception:
                     _cleanup_partial_memmap(memmap_path)
+                except BaseException:
+                    _cleanup_partial_memmap(memmap_path)
+                    raise
 
             try:
                 with wave.open(audio_path, "rb") as wf:
@@ -877,6 +942,9 @@ def decode_audio_16k(
         except Exception as exc:
             _cleanup_partial_memmap(memmap_path)
             ffmpeg_err_tail = str(exc)
+        except BaseException:
+            _cleanup_partial_memmap(memmap_path)
+            raise
     else:
         retry_ffmpeg_pipe = not use_memmap
 
@@ -907,23 +975,29 @@ def decode_audio_16k(
             ffmpeg_err_tail = str(exc)
 
     # 3. Pure-Python wave resampling fallback (e.g. 48kHz -> 16kHz PCM WAV; skip >=3.8 GiB RIFF/RF64)
-    if wav_size < 3_800_000_000:
-        wave_meta = None
-        try:
-            with wave.open(audio_path, "rb") as wf:
-                ch = wf.getnchannels()
-                sw = wf.getsampwidth()
-                sr_in = wf.getframerate()
-                nframes_in = wf.getnframes()
-                if sw == 2 and ch >= 1 and sr_in > 0 and nframes_in > 0:
-                    wave_meta = (ch, sr_in, nframes_in)
-        except MemoryError:
-            raise
-        except Exception:
-            wave_meta = None
+    if wav_size < _RIFF_SAFE_SIZE_LIMIT:
+        if not wave_meta_probed:
+            try:
+                with wave.open(audio_path, "rb") as wf:
+                    wave_meta = (
+                        wf.getnchannels(),
+                        wf.getsampwidth(),
+                        wf.getframerate(),
+                        wf.getnframes(),
+                    )
+            except MemoryError:
+                raise
+            except Exception:
+                wave_meta = None
 
+        resample_meta = None
         if wave_meta is not None:
-            ch, sr_in, nframes_in = wave_meta
+            ch_r, sw_r, sr_r, nframes_r = wave_meta
+            if sw_r == 2 and ch_r >= 1 and sr_r > 0 and nframes_r > 0:
+                resample_meta = (ch_r, sr_r, nframes_r)
+
+        if resample_meta is not None:
+            ch, sr_in, nframes_in = resample_meta
             chunk_frames = sr_in * 10 if sr_in == 48000 else max(16000, sr_in * 10)
             if use_memmap and memmap_path:
                 try:
@@ -944,6 +1018,9 @@ def decode_audio_16k(
                     use_memmap = False
                 except Exception:
                     _cleanup_partial_memmap(memmap_path)
+                except BaseException:
+                    _cleanup_partial_memmap(memmap_path)
+                    raise
 
             try:
                 est_out = max(1, int(round(nframes_in * 16000.0 / float(sr_in))))

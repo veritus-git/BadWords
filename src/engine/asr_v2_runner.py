@@ -304,6 +304,7 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
 
     audio_state: Dict[str, Any] = {"arr": None, "mm_path": None}
     stop_cb = None
+    prev_sig_handlers: Dict[int, Any] = {}
 
     def _cleanup_memmap() -> None:
         arr = audio_state.get("arr")
@@ -370,6 +371,43 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
         )
         audio_state["mm_path"] = pcm_memmap_path
 
+        srv_state: Dict[str, Any] = {
+            "srv": None,
+            "backend": backend,
+            "is_gpu": is_gpu_mode,
+            "use_async_align": use_async_align,
+        }
+
+        def _stop_active_server() -> None:
+            s = srv_state.get("srv")
+            if s is not None:
+                srv_state["srv"] = None
+                try:
+                    s.stop()
+                except Exception:
+                    pass
+            _cleanup_memmap()
+
+        # INVARIANT (#034): Cleanup callback, signal handlers, and parent watchdog MUST be
+        # registered before decode_audio_16k() so cancelling mid-decode cleans up
+        # multi-hundred-MB .f32 memmap files.
+        atexit.register(_stop_active_server)
+        stop_cb = _stop_active_server
+
+        def _on_term_signal(_signum, _frame) -> None:
+            _stop_active_server()
+            raise SystemExit(1)
+
+        for sig_name in ("SIGTERM", "SIGINT"):
+            sig_val = getattr(signal, sig_name, None)
+            if sig_val is not None:
+                try:
+                    prev_sig_handlers[sig_val] = signal.signal(sig_val, _on_term_signal)
+                except Exception:
+                    pass
+
+        _start_parent_watchdog(_stop_active_server)
+
         t_start_all = time.perf_counter()
         print("[ASRv2] Decoding raw 16kHz audio...", flush=True)
         audio_array = decode_audio_16k(
@@ -405,39 +443,6 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
         wcpp_model_path = None
         wcpp_bin = None
         use_dtw_flag = False
-        srv_state: Dict[str, Any] = {
-            "srv": None,
-            "backend": backend,
-            "is_gpu": is_gpu_mode,
-            "use_async_align": use_async_align,
-        }
-
-        def _stop_active_server() -> None:
-            s = srv_state.get("srv")
-            if s is not None:
-                srv_state["srv"] = None
-                try:
-                    s.stop()
-                except Exception:
-                    pass
-            _cleanup_memmap()
-
-        atexit.register(_stop_active_server)
-        stop_cb = _stop_active_server
-
-        def _on_term_signal(_signum, _frame) -> None:
-            _stop_active_server()
-            raise SystemExit(1)
-
-        for sig_name in ("SIGTERM", "SIGINT"):
-            sig_val = getattr(signal, sig_name, None)
-            if sig_val is not None:
-                try:
-                    signal.signal(sig_val, _on_term_signal)
-                except Exception:
-                    pass
-
-        _start_parent_watchdog(_stop_active_server)
 
         t_load_start = time.perf_counter()
         if backend in ("cuda_fw", "cpu_fw"):
@@ -938,6 +943,11 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
         traceback.print_exc()
         return 1
     finally:
+        for sig_val, prev_h in prev_sig_handlers.items():
+            try:
+                signal.signal(sig_val, prev_h)
+            except Exception:
+                pass
         if stop_cb is not None:
             try:
                 atexit.unregister(stop_cb)
