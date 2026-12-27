@@ -584,6 +584,16 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                     toggle.blockSignals(False)
                 toggle.toggled.connect(lambda v, k=key: self._save_single_pref(k, v))
 
+        if hasattr(self, 'tgl_silence_cut') and hasattr(self, 'tgl_silence_mark'):
+            if self.tgl_silence_cut.isChecked() and self.tgl_silence_mark.isChecked():
+                self.tgl_silence_mark.blockSignals(True)
+                try:
+                    self.tgl_silence_mark.setChecked(False, animated=False)
+                finally:
+                    self.tgl_silence_mark.blockSignals(False)
+        if hasattr(self, '_update_silence_container_state'):
+            self._update_silence_container_state(animate=False)
+
         if hasattr(self, 'spin_thresh'):
             val = prefs.get('panel_silence_threshold_db', prefs.get('silence_threshold_db', -42.0))
             self.spin_thresh.blockSignals(True)
@@ -3946,9 +3956,11 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         fs_cut = getattr(self, 'tgl_fs_cut', None)
         fs_mark = getattr(self, 'tgl_fs_mark', None)
         if hasattr(self, 'tgl_silence_cut') and fs_cut:
-            self.tgl_silence_cut.setChecked(fs_cut.isChecked())
+            self.tgl_silence_cut.setChecked(fs_cut.isChecked(), animated=False)
         if hasattr(self, 'tgl_silence_mark') and fs_mark:
-            self.tgl_silence_mark.setChecked(fs_mark.isChecked())
+            self.tgl_silence_mark.setChecked(fs_mark.isChecked(), animated=False)
+        if hasattr(self, '_update_silence_container_state'):
+            self._update_silence_container_state(animate=False)
 
         self._on_analysis_finished(words_data, segments_data)
 
@@ -6364,6 +6376,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 self.tgl_silence_auto_thresh.setChecked(bool(_meta_auto_mode), animated=False)
                 self.tgl_silence_auto_thresh.blockSignals(False)
             self._update_silence_auto_thresh_ui(bool(_meta_auto_mode), computed_db=_meta_auto_db)
+        if hasattr(self, '_update_silence_container_state'):
+            self._update_silence_container_state(animate=False)
 
         if hasattr(self, 'top_island'):
             self.top_island.set_completed(self.txt("msg_transcription_complete", "Transcription complete"))

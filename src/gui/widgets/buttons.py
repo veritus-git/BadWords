@@ -340,23 +340,18 @@ class ReloadButton(QPushButton):
         self.setIcon(self._icon_normal)
         self.setIconSize(QSize(self._icon_size, self._icon_size))
         self._opacity = 1.0
-        self._last_reload_bd = None
+        self._has_explicit_opacity = False
+        self._reload_style_applied = False
         self._apply_reload_style(1.0)
 
-    def _apply_reload_style(self, opacity: float, bg_blend: str = "#222222") -> None:
-        op = max(0.0, min(1.0, float(opacity)))
-        fg, bg = "444444", bg_blend.lstrip("#")
-        r = int(round(int(fg[0:2], 16) * op + int(bg[0:2], 16) * (1.0 - op)))
-        g = int(round(int(fg[2:4], 16) * op + int(bg[2:4], 16) * (1.0 - op)))
-        b = int(round(int(fg[4:6], 16) * op + int(bg[4:6], 16) * (1.0 - op)))
-        bd = f"#{r:02x}{g:02x}{b:02x}"
-        if bd == getattr(self, "_last_reload_bd", None):
+    def _apply_reload_style(self, opacity: float = 1.0, bg_blend: str = "#222222") -> None:
+        if getattr(self, "_reload_style_applied", False):
             return
-        self._last_reload_bd = bd
+        self._reload_style_applied = True
         self.setStyleSheet(f"""
-            QPushButton {{
+            QPushButton, QPushButton:disabled {{
                 background-color: transparent;
-                border: 1px solid {bd};
+                border: 1px solid #444444;
                 border-radius: {config.S(3)}px;
                 padding: 0px;
             }}
@@ -371,19 +366,35 @@ class ReloadButton(QPushButton):
         """)
 
     def set_opacity(self, val: float) -> None:
+        self._has_explicit_opacity = True
         self._opacity = max(0.0, min(1.0, float(val)))
-        self._apply_reload_style(self._opacity)
         self.update()
 
     def paintEvent(self, event):
-        if getattr(self, "_opacity", 1.0) < 0.99:
-            from PySide6.QtGui import QPainter
+        eff_op = float(getattr(self, "_opacity", 1.0))
+        if not self.isEnabled() and not getattr(self, "_has_explicit_opacity", False) and eff_op > 0.99:
+            eff_op = 0.35
+        if eff_op < 0.99:
+            from PySide6.QtGui import QPainter, QPixmap
             from PySide6.QtWidgets import QStyleOptionButton, QStyle
-            p = QPainter(self)
-            p.setOpacity(self._opacity)
+            dpr = max(1.0, float(self.devicePixelRatioF()))
+            pm_w = max(1, int(round(self.width() * dpr)))
+            pm_h = max(1, int(round(self.height() * dpr)))
+            pm = QPixmap(pm_w, pm_h)
+            pm.setDevicePixelRatio(dpr)
+            pm.fill(Qt.transparent)
+
+            p_buf = QPainter(pm)
             opt = QStyleOptionButton()
             self.initStyleOption(opt)
-            self.style().drawControl(QStyle.CE_PushButton, opt, p, self)
+            opt.state |= QStyle.State_Enabled
+            opt.state &= ~(QStyle.State_MouseOver | QStyle.State_Sunken)
+            self.style().drawControl(QStyle.CE_PushButton, opt, p_buf, self)
+            p_buf.end()
+
+            p = QPainter(self)
+            p.setOpacity(eff_op)
+            p.drawPixmap(0, 0, pm)
             p.end()
             return
         super().paintEvent(event)
@@ -464,23 +475,18 @@ class CloseIconButton(QPushButton):
         self.setIcon(self._icon_normal)
         self.setIconSize(QSize(self._icon_size, self._icon_size))
         self._opacity = 1.0
-        self._last_reload_bd = None
+        self._has_explicit_opacity = False
+        self._reload_style_applied = False
         self._apply_reload_style(1.0)
 
-    def _apply_reload_style(self, opacity: float, bg_blend: str = "#222222") -> None:
-        op = max(0.0, min(1.0, float(opacity)))
-        fg, bg = "444444", bg_blend.lstrip("#")
-        r = int(round(int(fg[0:2], 16) * op + int(bg[0:2], 16) * (1.0 - op)))
-        g = int(round(int(fg[2:4], 16) * op + int(bg[2:4], 16) * (1.0 - op)))
-        b = int(round(int(fg[4:6], 16) * op + int(bg[4:6], 16) * (1.0 - op)))
-        bd = f"#{r:02x}{g:02x}{b:02x}"
-        if bd == getattr(self, "_last_reload_bd", None):
+    def _apply_reload_style(self, opacity: float = 1.0, bg_blend: str = "#222222") -> None:
+        if getattr(self, "_reload_style_applied", False):
             return
-        self._last_reload_bd = bd
+        self._reload_style_applied = True
         self.setStyleSheet(f"""
-            QPushButton {{
+            QPushButton, QPushButton:disabled {{
                 background-color: transparent;
-                border: 1px solid {bd};
+                border: 1px solid #444444;
                 border-radius: {config.S(3)}px;
                 padding: 0px;
             }}
@@ -495,19 +501,35 @@ class CloseIconButton(QPushButton):
         """)
 
     def set_opacity(self, val: float) -> None:
+        self._has_explicit_opacity = True
         self._opacity = max(0.0, min(1.0, float(val)))
-        self._apply_reload_style(self._opacity)
         self.update()
 
     def paintEvent(self, event):
-        if getattr(self, "_opacity", 1.0) < 0.99:
-            from PySide6.QtGui import QPainter
+        eff_op = float(getattr(self, "_opacity", 1.0))
+        if not self.isEnabled() and not getattr(self, "_has_explicit_opacity", False) and eff_op > 0.99:
+            eff_op = 0.35
+        if eff_op < 0.99:
+            from PySide6.QtGui import QPainter, QPixmap
             from PySide6.QtWidgets import QStyleOptionButton, QStyle
-            p = QPainter(self)
-            p.setOpacity(self._opacity)
+            dpr = max(1.0, float(self.devicePixelRatioF()))
+            pm_w = max(1, int(round(self.width() * dpr)))
+            pm_h = max(1, int(round(self.height() * dpr)))
+            pm = QPixmap(pm_w, pm_h)
+            pm.setDevicePixelRatio(dpr)
+            pm.fill(Qt.transparent)
+
+            p_buf = QPainter(pm)
             opt = QStyleOptionButton()
             self.initStyleOption(opt)
-            self.style().drawControl(QStyle.CE_PushButton, opt, p, self)
+            opt.state |= QStyle.State_Enabled
+            opt.state &= ~(QStyle.State_MouseOver | QStyle.State_Sunken)
+            self.style().drawControl(QStyle.CE_PushButton, opt, p_buf, self)
+            p_buf.end()
+
+            p = QPainter(self)
+            p.setOpacity(eff_op)
+            p.drawPixmap(0, 0, pm)
             p.end()
             return
         super().paintEvent(event)

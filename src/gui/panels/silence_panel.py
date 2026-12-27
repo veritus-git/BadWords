@@ -23,9 +23,23 @@ from gui.widgets.sliders import JumpSlider
 from .script_panel import wrap_activity_panel, create_panel_header
 
 
+class _SilencePanelWidget(QWidget):
+    """QWidget for the Silence panel that resyncs container dimming on showEvent."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._on_show_sync = None
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        cb = getattr(self, "_on_show_sync", None)
+        if cb is not None:
+            cb()
+
+
 def build_silence_panel(win) -> QFrame:
     """Build the Silence Detection activity panel and bind widgets to main window."""
-    p_silence = QWidget()
+    p_silence = _SilencePanelWidget()
     l_silence = QVBoxLayout(p_silence)
     l_silence.setContentsMargins(config.S(15), config.S(15), config.S(15), config.S(15))
     l_silence.setSpacing(config.S(8))
@@ -54,7 +68,12 @@ def build_silence_panel(win) -> QFrame:
 
     _sil_prefs = win.engine.load_preferences() or {}
 
-    # ── 1. Top Section: Switches ─────────────────────────────────────────────
+    _init_sil_cut = bool(_sil_prefs.get('ui_tgl_silence_cut', _sil_prefs.get('silence_cut', False)))
+    _init_sil_mark = bool(_sil_prefs.get('ui_tgl_silence_mark', _sil_prefs.get('silence_mark', False)))
+    if _init_sil_cut and _init_sil_mark:
+        _init_sil_mark = False
+
+    # -- 1. Top Section: Switches ---------------------------------------------
     row_silence_cut = QHBoxLayout()
     lbl_cut = QLabel(win.txt("lbl_detect_and_cut_silence"))
     lbl_cut.setWordWrap(True)
@@ -64,6 +83,7 @@ def build_silence_panel(win) -> QFrame:
     row_silence_cut.addWidget(info_silence_cut)
     row_silence_cut.addSpacing(config.S(6))
     win.tgl_silence_cut = ToggleSwitch()
+    win.tgl_silence_cut.setChecked(_init_sil_cut, animated=False)
     row_silence_cut.addWidget(win.tgl_silence_cut)
     l_silence.addLayout(row_silence_cut)
     
@@ -76,12 +96,13 @@ def build_silence_panel(win) -> QFrame:
     row_silence_mark.addWidget(info_silence_mark)
     row_silence_mark.addSpacing(config.S(6))
     win.tgl_silence_mark = ToggleSwitch()
+    win.tgl_silence_mark.setChecked(_init_sil_mark, animated=False)
     row_silence_mark.addWidget(win.tgl_silence_mark)
     l_silence.addLayout(row_silence_mark)
 
     l_silence.addSpacing(config.S(6))
 
-    # ── 2. Parameters Container (fades / grays out when both toggles OFF) ─────
+    # -- 2. Parameters Container (fades / grays out when both toggles OFF) ----
     w_params = QWidget()
     w_params.setStyleSheet("background: transparent;")
     l_params = QVBoxLayout(w_params)
@@ -91,6 +112,7 @@ def build_silence_panel(win) -> QFrame:
 
     opacity_effect = QGraphicsOpacityEffect(w_params)
     w_params.setGraphicsEffect(opacity_effect)
+    win._silence_params_opacity_effect = opacity_effect
 
     win._silence_fade_anim = QVariantAnimation(w_params)
     win._silence_fade_anim.setDuration(250)
@@ -241,14 +263,15 @@ def build_silence_panel(win) -> QFrame:
         op = max(0.0, min(1.0, float(op)))
         win._thresh_row_opacity = op
         if win._lbl_silence_thresh is not None:
-            lbl_c = _blend_hex("#e0e0e0", "#222222", op)
+            lbl_c = _blend_hex("#e0e0e0", "#212121", op)
             win._lbl_silence_thresh.setStyleSheet(
                 f"color: {lbl_c}; font-family: '{config.UI_FONT_NAME}'; font-size: {config.FS_PX(9.5)}px; font-weight: 500;"
             )
-        txt_c = _blend_hex("#d4d4d4", "#1e1e1e", op)
-        bd_c = _blend_hex("#3a3a3a", "#1e1e1e", op)
+        bg_c = _blend_hex("#1e1e1e", "#212121", op)
+        txt_c = _blend_hex("#d4d4d4", "#212121", op)
+        bd_c = _blend_hex("#3a3a3a", "#212121", op)
         win.spin_thresh.setStyleSheet(
-            f"QLineEdit {{ background: #1e1e1e; color: {txt_c}; border: 1px solid {bd_c}; "
+            f"QLineEdit, QLineEdit:disabled {{ background: {bg_c}; color: {txt_c}; border: 1px solid {bd_c}; "
             f"border-radius: {config.S(3)}px; padding: {config.S(2)}px {config.S(6)}px; outline: none; "
             f"font-family: '{config.UI_FONT_NAME}'; font-size: {config.FS_PX(9.5)}px; }} "
             f"QLineEdit:focus {{ border: 1px solid #1a7a3e; outline: none; }}"
@@ -405,11 +428,15 @@ def build_silence_panel(win) -> QFrame:
 
     l_silence.addStretch(1)
 
-    # ── State toggle & fade logic ─────────────────────────────────────────────
+    # -- State toggle & fade logic --------------------------------------------
     def _update_container_state(animate=True):
         cut_on = win.tgl_silence_cut.isChecked()
         mark_on = win.tgl_silence_mark.isChecked()
         is_active = cut_on or mark_on
+
+        # INVARIANT (#030): Snap immediately when hidden so mid-animation opacity never sticks.
+        if animate and not w_params.isVisible():
+            animate = False
 
         target_params_opacity = 1.0 if is_active else 0.35
         target_stats_opacity = 1.0 if is_active else 0.0
@@ -434,6 +461,20 @@ def build_silence_panel(win) -> QFrame:
             win._silence_stats_fade_anim.stop()
             opacity_effect.setOpacity(target_params_opacity)
             stats_opacity.setOpacity(target_stats_opacity)
+
+    win._update_silence_container_state = _update_container_state
+
+    def _sync_on_show():
+        if win._silence_fade_anim.state() == QVariantAnimation.Running:
+            return
+        is_active = win.tgl_silence_cut.isChecked() or win.tgl_silence_mark.isChecked()
+        expected_op = 1.0 if is_active else 0.35
+        expected_trans = not is_active
+        if (abs(opacity_effect.opacity() - expected_op) > 0.01
+                or w_params.testAttribute(Qt.WA_TransparentForMouseEvents) != expected_trans):
+            _update_container_state(animate=False)
+
+    p_silence._on_show_sync = _sync_on_show
 
     def _on_sil_cut_toggled(checked):
         if checked and win.tgl_silence_mark.isChecked():

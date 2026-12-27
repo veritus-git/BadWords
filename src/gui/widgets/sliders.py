@@ -38,11 +38,13 @@ class JumpSlider(QSlider):
         self._hovered = False
         self._dragging = False
         self._opacity = 1.0
+        self._has_explicit_opacity = False
         self._transcription_ratio = None
         self._center_mark_ratio = None
         self._snap_step = max(1, int(snap_step))
 
     def set_opacity(self, val: float) -> None:
+        self._has_explicit_opacity = True
         self._opacity = max(0.0, min(1.0, float(val)))
         self.update()
 
@@ -132,14 +134,7 @@ class JumpSlider(QSlider):
             return
         super().mouseReleaseEvent(ev)
 
-    def paintEvent(self, ev):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing, True)
-        eff_op = float(getattr(self, "_opacity", 1.0))
-        if not self.isEnabled() and eff_op > 0.99:
-            eff_op = 0.35
-        if eff_op < 0.99:
-            painter.setOpacity(eff_op)
+    def _paint_slider(self, painter: QPainter):
         w = float(self.width())
         h = float(self.height())
         cy = h / 2.0
@@ -185,6 +180,34 @@ class JumpSlider(QSlider):
         painter.setBrush(QColor("#ffffff"))
         painter.setPen(Qt.NoPen)
         painter.drawEllipse(QPointF(dot_x, cy), r, r)
+
+    def paintEvent(self, ev):
+        eff_op = float(getattr(self, "_opacity", 1.0))
+        if not self.isEnabled() and not getattr(self, "_has_explicit_opacity", False) and eff_op > 0.99:
+            eff_op = 0.35
+        if eff_op >= 0.99:
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.Antialiasing, True)
+            self._paint_slider(painter)
+            return
+
+        # INVARIANT (#030): Composite full-opacity slider into a DPR-aware transparent
+        # QPixmap before applying eff_op so the white handle dot never bleeds the track.
+        dpr = max(1.0, float(self.devicePixelRatioF()))
+        pm_w = max(1, int(round(self.width() * dpr)))
+        pm_h = max(1, int(round(self.height() * dpr)))
+        pm = QPixmap(pm_w, pm_h)
+        pm.setDevicePixelRatio(dpr)
+        pm.fill(Qt.transparent)
+
+        p_buf = QPainter(pm)
+        p_buf.setRenderHint(QPainter.Antialiasing, True)
+        self._paint_slider(p_buf)
+        p_buf.end()
+
+        painter = QPainter(self)
+        painter.setOpacity(eff_op)
+        painter.drawPixmap(0, 0, pm)
 
 
 class SlimAudioSeekBar(JumpSlider):
