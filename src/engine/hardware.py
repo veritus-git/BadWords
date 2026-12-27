@@ -461,11 +461,19 @@ class _MEMORYSTATUSEX(ctypes.Structure):
 
 def _win32_memory_status() -> Optional[Tuple[int, int]]:
     """Returns (total_bytes, avail_bytes) via Win32 GlobalMemoryStatusEx (zero subprocesses)."""
+    # INVARIANT (#034): On Windows, VirtualAlloc / NumPy allocations fail when remaining
+    # commit charge (ullAvailPageFile) is exhausted even if ullAvailPhys looks free.
+    # Cap avail_bytes by ullAvailPageFile whenever ullTotalPageFile > 0.
     try:
         stat = _MEMORYSTATUSEX()
         stat.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
         if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
-            return int(stat.ullTotalPhys), int(stat.ullAvailPhys)
+            avail_phys = int(stat.ullAvailPhys)
+            if int(stat.ullTotalPageFile) > 0:
+                avail_bytes = min(avail_phys, int(stat.ullAvailPageFile))
+            else:
+                avail_bytes = avail_phys
+            return int(stat.ullTotalPhys), avail_bytes
     except Exception:
         pass
     return None
@@ -508,19 +516,26 @@ def get_system_ram_gb() -> float:
 
 def get_available_ram_gb() -> Optional[float]:
     """Returns currently available/free host RAM in GB without requiring psutil (or None if unknown)."""
+    psutil_avail_gb: Optional[float] = None
     try:
         import psutil
-        return float(psutil.virtual_memory().available) / (1024.0 ** 3)
+        psutil_avail_gb = float(psutil.virtual_memory().available) / (1024.0 ** 3)
     except Exception:
-        pass
+        psutil_avail_gb = None
 
     try:
         sys_name = platform.system()
         if sys_name == "Windows":
             mem = _win32_memory_status()
             if mem is not None:
-                return float(mem[1]) / (1024.0 ** 3)
-        elif sys_name == "Linux":
+                win32_avail_gb = float(mem[1]) / (1024.0 ** 3)
+                if psutil_avail_gb is not None:
+                    return min(psutil_avail_gb, win32_avail_gb)
+                return win32_avail_gb
+            return psutil_avail_gb
+        if psutil_avail_gb is not None:
+            return psutil_avail_gb
+        if sys_name == "Linux":
             mem_avail = None
             mem_free = None
             with open("/proc/meminfo", "r", encoding="utf-8", errors="ignore") as f:

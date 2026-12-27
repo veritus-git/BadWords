@@ -25,6 +25,7 @@ Unified production ASR v2 speech recognition and alignment pipeline:
 
 from __future__ import annotations
 
+import gc
 import importlib.util
 import os
 import re
@@ -522,11 +523,18 @@ def compute_speech_rms_p85(audio_16k: np.ndarray, sr: int = 16000) -> float:
     hop = max(1, int(sr * 0.020))  # 20ms frames for fast O(N) scan
     n_frames = len(audio_16k) // hop
     if n_frames < 5:
-        rms = float(np.sqrt(np.mean(audio_16k * audio_16k) + 1e-12))
+        arr_f = np.asarray(audio_16k, dtype=np.float32)
+        rms = float(np.sqrt(np.mean(arr_f * arr_f) + 1e-12))
         return float(20.0 * np.log10(rms + 1e-9))
-    frames = audio_16k[: n_frames * hop].reshape(n_frames, hop)
-    rms = np.sqrt(np.mean(frames * frames, axis=1) + 1e-12)
-    rms_db = 20.0 * np.log10(rms + 1e-9)
+    # INVARIANT (#034): Stream 20ms frames in bounded chunks so 1h-7h recordings
+    # never allocate a full-array float32 temporary copy via `frames * frames`.
+    rms_db = np.empty(n_frames, dtype=np.float32)
+    chunk_frames = 4096
+    for f0 in range(0, n_frames, chunk_frames):
+        f1 = min(n_frames, f0 + chunk_frames)
+        fr = np.asarray(audio_16k[f0 * hop : f1 * hop], dtype=np.float32).reshape(f1 - f0, hop)
+        rms = np.sqrt(np.mean(fr * fr, axis=1) + 1e-12)
+        rms_db[f0:f1] = 20.0 * np.log10(rms + 1e-9)
     active = rms_db[rms_db > -65.0]
     if len(active) < 8:
         return float(np.percentile(rms_db, 85))
@@ -649,10 +657,87 @@ def find_uncovered_vad_gaps(
 # 3. AUDIO DECODING & PURE-ONNX SILERO VAD (ZERO FASTER-WHISPER REQUIREMENT)
 # =============================================================================
 
-def decode_audio_16k(audio_path: str, ffmpeg_cmd: Optional[str] = None) -> np.ndarray:
+def close_audio_memmap(audio_arr: Any = None, memmap_path: Optional[str] = None) -> None:
+    """
+    Deterministically closes any backing mmap handle on `audio_arr` and removes
+    the temporary `.f32` file so Windows never hits WinError 32 file locks.
+    """
+    closed_any = False
+    seen = set()
+    cur = audio_arr
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        mm = getattr(cur, "_mmap", None)
+        if mm is not None:
+            try:
+                mm.close()
+                closed_any = True
+            except Exception:
+                pass
+        cur = getattr(cur, "base", None)
+    if closed_any:
+        gc.collect()
+    if memmap_path and os.path.exists(memmap_path):
+        try:
+            os.remove(memmap_path)
+        except OSError:
+            pass
+
+
+def _open_readonly_f32_memmap(memmap_path: str) -> np.ndarray:
+    sz = os.path.getsize(memmap_path)
+    usable = sz - (sz % 4)
+    if usable <= 0:
+        try:
+            os.remove(memmap_path)
+        except OSError:
+            pass
+        return np.zeros((0,), dtype=np.float32)
+    if usable != sz:
+        with open(memmap_path, "r+b") as tf:
+            tf.truncate(usable)
+    return np.memmap(memmap_path, dtype=np.float32, mode="r", shape=(usable // 4,))
+
+
+def _cleanup_partial_memmap(memmap_path: Optional[str]) -> None:
+    if memmap_path and os.path.exists(memmap_path):
+        try:
+            os.remove(memmap_path)
+        except OSError:
+            pass
+
+
+def _resample_wave_chunk(raw_bytes: bytes, ch: int, sr_in: int) -> np.ndarray:
+    arr = np.frombuffer(raw_bytes, dtype=np.int16).astype(np.float32)
+    arr *= np.float32(1.0 / 32768.0)
+    if ch > 1:
+        n_c = len(arr) // ch
+        if n_c <= 0:
+            return np.zeros((0,), dtype=np.float32)
+        arr = arr[: n_c * ch].reshape(n_c, ch).mean(axis=1)
+    if sr_in == 16000:
+        return arr
+    if sr_in == 48000:
+        trim = len(arr) - (len(arr) % 3)
+        if trim <= 0:
+            return np.zeros((0,), dtype=np.float32)
+        return arr[:trim].reshape(-1, 3).mean(axis=1).astype(np.float32, copy=False)
+    x_old = np.linspace(0.0, 1.0, len(arr), endpoint=False)
+    n_new = max(1, int(round(len(arr) * 16000.0 / float(sr_in))))
+    x_new = np.linspace(0.0, 1.0, n_new, endpoint=False)
+    return np.interp(x_new, x_old, arr).astype(np.float32)
+
+
+def decode_audio_16k(
+    audio_path: str,
+    ffmpeg_cmd: Optional[str] = None,
+    memmap_path: Optional[str] = None,
+) -> np.ndarray:
     """
     Decodes any WAV/media file into a 16kHz mono float32 array in [-1, 1].
     Works completely without PyAV/faster-whisper using FFmpeg or pure Python wave.
+    When `memmap_path` is provided and sufficient disk space is available (>= 512 MiB),
+    streams f32le PCM to disk and returns a read-only np.memmap to keep commit charge near zero.
     """
     if not audio_path or not os.path.isfile(audio_path):
         raise FileNotFoundError(f"Audio file not found: {audio_path}")
@@ -663,65 +748,227 @@ def decode_audio_16k(audio_path: str, ffmpeg_cmd: Optional[str] = None) -> np.nd
     except OSError:
         wav_size = 0
 
-    # 1. Fast zero-spawn path when already 16kHz mono 16-bit PCM WAV (<3.8 GiB to avoid 32-bit RIFF/RF64 issues)
-    if audio_path.lower().endswith(".wav") and wav_size < 3_800_000_000:
+    use_memmap = bool(memmap_path)
+    if use_memmap and memmap_path:
+        mm_dir = os.path.dirname(os.path.abspath(memmap_path)) or "."
         try:
-            with wave.open(audio_path, "rb") as wf:
-                if wf.getnchannels() == 1 and wf.getsampwidth() == 2 and wf.getframerate() == 16000:
-                    raw = wf.readframes(wf.getnframes())
-                    return np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+            os.makedirs(mm_dir, exist_ok=True)
+            if shutil.disk_usage(mm_dir).free < 512 * 1024 * 1024:
+                use_memmap = False
+        except OSError:
+            use_memmap = False
         except Exception:
             pass
 
-    # 2. FFmpeg high-quality resampled pipe (zero disk I/O, zero PyAV needed)
+    # 1. Fast zero-spawn path when already 16kHz mono 16-bit PCM WAV (<3.8 GiB to avoid 32-bit RIFF/RF64 issues)
+    if audio_path.lower().endswith(".wav") and wav_size < 3_800_000_000:
+        is_16k_mono_pcm = False
+        n_frames_16k = 0
+        try:
+            with wave.open(audio_path, "rb") as wf:
+                if wf.getnchannels() == 1 and wf.getsampwidth() == 2 and wf.getframerate() == 16000:
+                    is_16k_mono_pcm = True
+                    n_frames_16k = wf.getnframes()
+        except MemoryError:
+            raise
+        except Exception:
+            is_16k_mono_pcm = False
+
+        if is_16k_mono_pcm:
+            scale = np.float32(1.0 / 32768.0)
+            if use_memmap and memmap_path:
+                try:
+                    with wave.open(audio_path, "rb") as wf, open(memmap_path, "wb") as mf:
+                        while True:
+                            raw = wf.readframes(65536)
+                            if not raw:
+                                break
+                            chunk_f = np.frombuffer(raw, dtype=np.int16).astype(np.float32)
+                            chunk_f *= scale
+                            chunk_f.tofile(mf)
+                    return _open_readonly_f32_memmap(memmap_path)
+                except MemoryError:
+                    _cleanup_partial_memmap(memmap_path)
+                    raise
+                except OSError:
+                    _cleanup_partial_memmap(memmap_path)
+                    use_memmap = False
+                except Exception:
+                    _cleanup_partial_memmap(memmap_path)
+
+            try:
+                with wave.open(audio_path, "rb") as wf:
+                    if n_frames_16k <= 0:
+                        return np.zeros((0,), dtype=np.float32)
+                    out = np.empty(n_frames_16k, dtype=np.float32)
+                    pos = 0
+                    while True:
+                        raw = wf.readframes(65536)
+                        if not raw:
+                            break
+                        chunk_i16 = np.frombuffer(raw, dtype=np.int16)
+                        n_c = len(chunk_i16)
+                        if pos + n_c > len(out):
+                            new_out = np.empty(pos + n_c, dtype=np.float32)
+                            new_out[:pos] = out[:pos]
+                            out = new_out
+                        out[pos : pos + n_c] = chunk_i16
+                        out[pos : pos + n_c] *= scale
+                        pos += n_c
+                    return out[:pos]
+            except MemoryError:
+                raise
+            except Exception:
+                pass
+
+    # 2. FFmpeg high-quality resampled output (memmap file when enabled, else zero-copy pipe)
     exe = ffmpeg_cmd or "ffmpeg"
     ffmpeg_err_tail = ""
-    try:
-        sp_kwargs: Dict[str, Any] = {"stdin": subprocess.DEVNULL}
-        if os.name == "nt":
-            si = subprocess.STARTUPINFO()
-            si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 1)
-            si.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
-            sp_kwargs.update({
-                "startupinfo": si,
-                "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
-            })
-        res = subprocess.run(
-            [exe, "-nostdin", "-threads", "0", "-i", audio_path, "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "pipe:1"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            **sp_kwargs,
-        )
-        if res.returncode == 0 and res.stdout:
-            return np.frombuffer(res.stdout, dtype=np.float32).copy()
-        if res.stderr:
-            ffmpeg_err_tail = res.stderr.decode("utf-8", errors="replace").strip()[-300:]
-    except Exception as exc:
-        ffmpeg_err_tail = str(exc)
+    sp_kwargs: Dict[str, Any] = {"stdin": subprocess.DEVNULL}
+    if os.name == "nt":
+        si = subprocess.STARTUPINFO()
+        si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 1)
+        si.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
+        sp_kwargs.update({
+            "startupinfo": si,
+            "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+        })
+
+    if use_memmap and memmap_path:
+        retry_ffmpeg_pipe = False
+        try:
+            res = subprocess.run(
+                [exe, "-nostdin", "-threads", "0", "-i", audio_path, "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-y", memmap_path],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                **sp_kwargs,
+            )
+            if res.returncode == 0 and os.path.isfile(memmap_path) and os.path.getsize(memmap_path) >= 4:
+                return _open_readonly_f32_memmap(memmap_path)
+            _cleanup_partial_memmap(memmap_path)
+            if res.stderr:
+                ffmpeg_err_tail = res.stderr.decode("utf-8", errors="replace").strip()[-300:]
+            err_low = ffmpeg_err_tail.lower()
+            memmap_err_markers = (
+                "no space",
+                "permission",
+                "could not open",
+                "cannot open",
+                "i/o error",
+                "input/output error",
+                "read-only",
+                "error opening output",
+                "file name too long",
+            )
+            if res.returncode != 0 and any(m in err_low for m in memmap_err_markers):
+                use_memmap = False
+                retry_ffmpeg_pipe = True
+        except MemoryError:
+            _cleanup_partial_memmap(memmap_path)
+            raise
+        except FileNotFoundError as exc:
+            _cleanup_partial_memmap(memmap_path)
+            ffmpeg_err_tail = str(exc)
+        except OSError as exc:
+            _cleanup_partial_memmap(memmap_path)
+            ffmpeg_err_tail = str(exc)
+            use_memmap = False
+            retry_ffmpeg_pipe = True
+        except Exception as exc:
+            _cleanup_partial_memmap(memmap_path)
+            ffmpeg_err_tail = str(exc)
+    else:
+        retry_ffmpeg_pipe = not use_memmap
+
+    if retry_ffmpeg_pipe:
+        try:
+            res = subprocess.run(
+                [exe, "-nostdin", "-threads", "0", "-i", audio_path, "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "pipe:1"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                **sp_kwargs,
+            )
+            if res.returncode == 0 and res.stdout:
+                buf = res.stdout
+                usable = len(buf) - (len(buf) % 4)
+                if usable <= 0:
+                    return np.zeros((0,), dtype=np.float32)
+                mv = memoryview(buf)[:usable]
+                if usable <= 32 * 1024 * 1024:
+                    return np.frombuffer(mv, dtype=np.float32).copy()
+                # INVARIANT (#034): Return zero-copy view for large FFmpeg pipes so we never
+                # double peak RAM during decode.
+                return np.frombuffer(mv, dtype=np.float32)
+            if res.stderr:
+                ffmpeg_err_tail = res.stderr.decode("utf-8", errors="replace").strip()[-300:]
+        except MemoryError:
+            raise
+        except Exception as exc:
+            ffmpeg_err_tail = str(exc)
 
     # 3. Pure-Python wave resampling fallback (e.g. 48kHz -> 16kHz PCM WAV; skip >=3.8 GiB RIFF/RF64)
     if wav_size < 3_800_000_000:
+        wave_meta = None
         try:
             with wave.open(audio_path, "rb") as wf:
                 ch = wf.getnchannels()
                 sw = wf.getsampwidth()
                 sr_in = wf.getframerate()
-                raw = wf.readframes(wf.getnframes())
-                if sw == 2 and raw:
-                    arr = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
-                    if ch > 1:
-                        arr = arr.reshape(-1, ch).mean(axis=1)
-                    if sr_in == 16000:
-                        return arr
-                    if sr_in == 48000:
-                        trim = len(arr) - (len(arr) % 3)
-                        return arr[:trim].reshape(-1, 3).mean(axis=1).astype(np.float32)
-                    x_old = np.linspace(0.0, 1.0, len(arr), endpoint=False)
-                    n_new = max(1, int(round(len(arr) * 16000.0 / float(sr_in))))
-                    x_new = np.linspace(0.0, 1.0, n_new, endpoint=False)
-                    return np.interp(x_new, x_old, arr).astype(np.float32)
+                nframes_in = wf.getnframes()
+                if sw == 2 and ch >= 1 and sr_in > 0 and nframes_in > 0:
+                    wave_meta = (ch, sr_in, nframes_in)
+        except MemoryError:
+            raise
         except Exception:
-            pass
+            wave_meta = None
+
+        if wave_meta is not None:
+            ch, sr_in, nframes_in = wave_meta
+            chunk_frames = sr_in * 10 if sr_in == 48000 else max(16000, sr_in * 10)
+            if use_memmap and memmap_path:
+                try:
+                    with wave.open(audio_path, "rb") as wf, open(memmap_path, "wb") as mf:
+                        while True:
+                            raw = wf.readframes(chunk_frames)
+                            if not raw:
+                                break
+                            c_out = _resample_wave_chunk(raw, ch, sr_in)
+                            if len(c_out) > 0:
+                                c_out.tofile(mf)
+                    return _open_readonly_f32_memmap(memmap_path)
+                except MemoryError:
+                    _cleanup_partial_memmap(memmap_path)
+                    raise
+                except OSError:
+                    _cleanup_partial_memmap(memmap_path)
+                    use_memmap = False
+                except Exception:
+                    _cleanup_partial_memmap(memmap_path)
+
+            try:
+                est_out = max(1, int(round(nframes_in * 16000.0 / float(sr_in))))
+                out = np.empty(est_out, dtype=np.float32)
+                pos = 0
+                with wave.open(audio_path, "rb") as wf:
+                    while True:
+                        raw = wf.readframes(chunk_frames)
+                        if not raw:
+                            break
+                        c_out = _resample_wave_chunk(raw, ch, sr_in)
+                        n_c = len(c_out)
+                        if n_c == 0:
+                            continue
+                        if pos + n_c > len(out):
+                            new_out = np.empty(pos + n_c, dtype=np.float32)
+                            new_out[:pos] = out[:pos]
+                            out = new_out
+                        out[pos : pos + n_c] = c_out
+                        pos += n_c
+                return out[:pos]
+            except MemoryError:
+                raise
+            except Exception:
+                pass
 
     # 4. Last-resort faster_whisper.audio fallback if installed
     try:
@@ -1089,18 +1336,32 @@ def _energy_vad_timestamps(audio_16k: np.ndarray, sr: int = 16000) -> List[Tuple
     """Offline fallback adaptive RMS VAD when Silero ONNX is unavailable."""
     if audio_16k is None or len(audio_16k) == 0:
         return []
-    if float(np.max(np.abs(audio_16k))) < 1e-6:
+    # INVARIANT (#034): Stream peak scan and 512-sample frame RMS in bounded chunks
+    # so 1h-7h recordings never allocate full-array copies via np.abs or fr * fr.
+    n_samples = len(audio_16k)
+    peak = 0.0
+    scan_step = 1_048_576
+    for s0 in range(0, n_samples, scan_step):
+        seg = audio_16k[s0 : min(n_samples, s0 + scan_step)]
+        c_peak = max(abs(float(np.min(seg))), abs(float(np.max(seg))))
+        if c_peak > peak:
+            peak = c_peak
+    if peak < 1e-6:
         return []
     win = 512
-    n_f = len(audio_16k) // win
+    n_f = n_samples // win
     if n_f < 4:
-        return [(0.0, len(audio_16k) / float(sr))]
-    fr = audio_16k[: n_f * win].reshape(n_f, win)
-    rms_db = 20.0 * np.log10(np.sqrt(np.mean(fr * fr, axis=1) + 1e-12) + 1e-9)
+        return [(0.0, n_samples / float(sr))]
+    rms_db = np.empty(n_f, dtype=np.float32)
+    chunk_frames = 4096
+    for f0 in range(0, n_f, chunk_frames):
+        f1 = min(n_f, f0 + chunk_frames)
+        fr = np.asarray(audio_16k[f0 * win : f1 * win], dtype=np.float32).reshape(f1 - f0, win)
+        rms_db[f0:f1] = 20.0 * np.log10(np.sqrt(np.mean(fr * fr, axis=1) + 1e-12) + 1e-9)
     p85 = compute_speech_rms_p85(audio_16k, sr=sr)
     thr = adaptive_vad_rms_threshold(p85)
     probs = np.where(rms_db > thr, 0.85, 0.02).astype(np.float32)
-    return _speech_timestamps_from_probs(probs, len(audio_16k), sr=sr)
+    return _speech_timestamps_from_probs(probs, n_samples, sr=sr)
 
 
 def _split_oversized_cluster(cs: float, ce: float, max_dur: float) -> List[Tuple[float, float]]:
@@ -1159,7 +1420,11 @@ def build_silero_vad_chunks(
                     speech_pad_ms=200,
                 )
                 silero_ran_ok = True
-            except Exception:
+            except Exception as exc:
+                print(
+                    f"[ASRv2] Silero VAD failed ({type(exc).__name__}: {exc}); falling back to energy VAD.",
+                    flush=True,
+                )
                 islands = []
                 silero_ran_ok = False
 

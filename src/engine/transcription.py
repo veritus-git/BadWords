@@ -58,6 +58,70 @@ class TranscriptionRuntimeError(RuntimeError):
         self.technical = bool(technical)
 
 
+def is_host_ram_oom_error(text: str) -> bool:
+    """
+    Returns True when `text` indicates host RAM / Windows commit-charge exhaustion
+    (as opposed to GPU VRAM exhaustion, which should still fall back to CPU).
+    Evaluates line-by-line after stripping runner/FW status prefixes so backend
+    names (e.g. `wcpp_vulkan`, `cuda_fw`) or info logs never mask host RAM OOM.
+    """
+    raw = str(text or "")
+    if not raw.strip():
+        return False
+
+    info_prefixes = ("[asrv2]", "[chunked]", "[whisperthreading]", "[cuda]")
+    cpp_os_markers = (
+        "std::bad_alloc",
+        "cannot allocate memory",
+        "not enough memory resources",
+    )
+    alloc_mem_re = re.compile(
+        r"\bunable to allocate\b.*\b(?:memory|ram|bytes|kib|mib|gib|kb|mb|gb)\b"
+    )
+    gpu_line_markers = (
+        "cuda",
+        "cublas",
+        "cudnn",
+        "vram",
+        "gpu memory",
+        "device memory",
+        "out of memory on device",
+        "ggml_vulkan",
+        "vulkan",
+        "metal",
+        "mps",
+        "hip",
+        "opencl",
+        "rocm",
+    )
+
+    for raw_line in raw.splitlines():
+        line = raw_line.strip().lower()
+        if not line or line.startswith(info_prefixes):
+            continue
+
+        cleaned = re.sub(r"^(?:fw_error:\s*)?", "", line)
+        cleaned = re.sub(r"^[a-z0-9_]+\s+runner\s+(?:failed|finished)\b[^:]*:\s*", "", cleaned).strip()
+        if not cleaned:
+            continue
+
+        # Tier 1: CPython / NumPy allocation failures are unconditionally host RAM OOM.
+        if (
+            "_arraymemoryerror" in cleaned
+            or re.search(r"\bmemoryerror\b", cleaned)
+            or ("unable to allocate" in cleaned and "for an array" in cleaned)
+        ):
+            return True
+
+        # Tier 2: C++/OS allocation markers count as host RAM OOM only when the error
+        # line itself does not reference GPU/device memory.
+        if any(m in cleaned for m in cpp_os_markers) or alloc_mem_re.search(cleaned):
+            if not any(gm in cleaned for gm in gpu_line_markers):
+                return True
+
+    return False
+
+
 def get_min_free_ram_gb_for_model(model_name: str, backend: str) -> float:
     """
     S2B + Point 6 (Decision 5A): Returns minimum free host RAM (in GB) required before
@@ -1423,6 +1487,24 @@ elif sys.platform.startswith("linux"):
                 download_progress_callback=download_progress_callback,
             )
 
+        def _raise_low_memory_error() -> None:
+            avail_gb = self._get_available_ram_gb()
+            avail_str = f"{avail_gb:.1f}" if avail_gb is not None else "< 0.5"
+            min_gb = get_min_free_ram_gb_for_model(model, backend)
+            log_error(
+                f"[LowMemory] Host RAM exhausted during {backend} run for model '{model}' "
+                f"(avail={avail_str} GB)."
+            )
+            raise LowMemoryError(
+                self._tx_txt(
+                    "msg_low_ram_for_model",
+                    "Not enough free RAM ({avail_gb} GB available) to load Whisper model '{model}' safely.",
+                    model=model,
+                    avail_gb=avail_str,
+                    min_gb=f"{min_gb:.1f}",
+                )
+            )
+
         process = None
         captured_fw_errors = []
         captured_runner_tail = []
@@ -1522,6 +1604,13 @@ elif sys.platform.startswith("linux"):
                 reason = f"{backend} runner failed (exit code {process.returncode})"
                 if err_summary:
                     reason = f"{reason}: {err_summary}"
+                combined_err = "\n".join(
+                    [reason] + list(captured_fw_errors) + list(captured_runner_tail)
+                )
+                # INVARIANT (#034): Host RAM / Windows commit-charge OOM must NOT trigger
+                # GPU->CPU fallback because cpu_fw/wcpp_cpu require even more host RAM.
+                if is_host_ram_oom_error(combined_err):
+                    _raise_low_memory_error()
                 return _retry_on_cpu_fallback(reason, captured_err=reason)
 
             json_target = safe_json_path if os.path.exists(safe_json_path) else json_output_path
@@ -1537,6 +1626,8 @@ elif sys.platform.startswith("linux"):
             raise
         except Exception as e:
             log_error(f"Exception in run_whisper: {e}")
+            if isinstance(e, MemoryError) or is_host_ram_oom_error(str(e)):
+                _raise_low_memory_error()
             return _retry_on_cpu_fallback(f"Exception during {backend} execution ({e}).", captured_err=str(e))
         finally:
             self._terminate_subprocess(process)

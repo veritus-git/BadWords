@@ -26,6 +26,8 @@ def is_technical_analysis_error(exc: Exception, msg: str = "") -> bool:
     """
     if getattr(exc, "technical", True) is False:
         return False
+    if isinstance(exc, MemoryError):
+        return False
     text = f"{exc} {msg}".lower()
     if exc.__class__.__name__ in ("ModelDownloadError", "LowMemoryError"):
         if "no space left" in text or "errno 28" in text:
@@ -62,9 +64,17 @@ def is_technical_analysis_error(exc: Exception, msg: str = "") -> bool:
         "firewall",
         "ffmpeg could not be started",
         "ffmpeg was not found",
+        "_arraymemoryerror",
+        "memoryerror",
     )
     if any(m in text for m in non_bug_markers):
         return False
+    try:
+        from engine.transcription import is_host_ram_oom_error
+        if is_host_ram_oom_error(f"{exc}\n{msg}"):
+            return False
+    except ImportError:
+        pass
     return True
 
 

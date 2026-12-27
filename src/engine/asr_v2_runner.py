@@ -29,6 +29,7 @@ import json
 import os
 import signal
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -301,7 +302,26 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
     """Runs the unified ASR v2 transcription + ONNX alignment pipeline from `cfg`."""
     configure_runner_env(cfg)
 
+    audio_state: Dict[str, Any] = {"arr": None, "mm_path": None}
+    stop_cb = None
+
+    def _cleanup_memmap() -> None:
+        arr = audio_state.get("arr")
+        mm_p = audio_state.get("mm_path")
+        audio_state["arr"] = None
+        if arr is not None or mm_p:
+            try:
+                from engine.asr_v2 import close_audio_memmap
+                close_audio_memmap(arr, mm_p)
+            except Exception:
+                if mm_p and os.path.exists(mm_p):
+                    try:
+                        os.remove(mm_p)
+                    except OSError:
+                        pass
+
     try:
+        import numpy as np
         from engine.asr_v2 import (
             decode_audio_16k,
             build_silero_vad_chunks,
@@ -337,9 +357,27 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
         use_async_align = bool(cfg.get("use_async_align", False))
         local_files_only = bool(cfg.get("local_files_only", False))
 
+        mm_base_dir = os.path.dirname(os.path.abspath(json_path)) if json_path else tempfile.gettempdir()
+        if not mm_base_dir:
+            mm_base_dir = tempfile.gettempdir()
+        try:
+            os.makedirs(mm_base_dir, exist_ok=True)
+        except OSError:
+            mm_base_dir = tempfile.gettempdir()
+        pcm_memmap_path = os.path.join(
+            mm_base_dir,
+            f"bw_asr_pcm_{os.getpid()}_{int(time.time() * 1000)}.f32",
+        )
+        audio_state["mm_path"] = pcm_memmap_path
+
         t_start_all = time.perf_counter()
         print("[ASRv2] Decoding raw 16kHz audio...", flush=True)
-        audio_array = decode_audio_16k(audio_path, ffmpeg_cmd=ffmpeg_cmd)
+        audio_array = decode_audio_16k(
+            audio_path,
+            ffmpeg_cmd=ffmpeg_cmd,
+            memmap_path=pcm_memmap_path,
+        )
+        audio_state["arr"] = audio_array
         total_dur = max(0.1, len(audio_array) / 16000.0)
         speech_p85_db = compute_speech_rms_p85(audio_array, sr=16000)
         chunks, vad_intervals = build_silero_vad_chunks(
@@ -382,8 +420,10 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
                     s.stop()
                 except Exception:
                     pass
+            _cleanup_memmap()
 
         atexit.register(_stop_active_server)
+        stop_cb = _stop_active_server
 
         def _on_term_signal(_signum, _frame) -> None:
             _stop_active_server()
@@ -536,7 +576,7 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
         ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
             s_idx = max(0, int(round(s_t * 16000)))
             e_idx = min(len(audio_array), int(round(e_t * 16000)))
-            chunk_audio = audio_array[s_idx:e_idx]
+            chunk_audio = np.array(audio_array[s_idx:e_idx], dtype=np.float32, copy=True)
             if len(chunk_audio) < 400:
                 return [], cur_lang
 
@@ -892,9 +932,19 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
         print("Transcription Done.", flush=True)
         return 0
     except Exception as exc:
-        print(f"FW_ERROR: {type(exc).__name__}: {exc}", flush=True)
+        exc_msg = str(exc).strip()
+        fw_err = f"{type(exc).__name__}: {exc_msg}" if exc_msg else type(exc).__name__
+        print(f"FW_ERROR: {fw_err}", flush=True)
         traceback.print_exc()
         return 1
+    finally:
+        if stop_cb is not None:
+            try:
+                atexit.unregister(stop_cb)
+            except Exception:
+                pass
+        audio_array = None
+        _cleanup_memmap()
 
 
 def main(argv=None) -> int:
