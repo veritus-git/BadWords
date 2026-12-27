@@ -228,7 +228,6 @@ class TestS6BBetaChannelSemverAndFlows(unittest.TestCase):
     def test_all_three_update_paths_forward_target_version_to_updater(self):
         for rel_path in (
             "src/gui/dialogs/update_dialog.py",
-            "src/gui/dialogs/settings_dialog.py",
             "src/gui/main_window.py",
         ):
             src = (ROOT / rel_path).read_text(encoding="utf-8")
@@ -237,6 +236,10 @@ class TestS6BBetaChannelSemverAndFlows(unittest.TestCase):
                 "'--version'" in src or '"--version"' in src,
                 f"Missing '--version' updater arg in {rel_path}",
             )
+        gen_src = (ROOT / "src/gui/dialogs/settings_tabs/general_tab.py").read_text(encoding="utf-8")
+        ast.parse(gen_src, filename="src/gui/dialogs/settings_tabs/general_tab.py")
+        self.assertIn("run_inline_updater_script(", gen_src)
+        self.assertIn("target_ver=target_ver", gen_src)
 
 
 class TestS6BCiWebsiteProtectionAndBootstraps(unittest.TestCase):

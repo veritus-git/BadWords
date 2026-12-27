@@ -376,6 +376,106 @@ def load_curated_release_notes(
     return ""
 
 
+def run_inline_updater_script(
+    install_dir: str,
+    target_ver: str,
+    is_win: bool,
+    urls: list[str],
+    os_doc=None,
+) -> tuple[bool, str]:
+    """Downloads and executes updater.py in a temporary file, returning (success, error_message)."""
+    from osdoc import log_info
+    tmp_script = None
+    try:
+        import urllib.request
+        import ssl
+        try:
+            import certifi
+            ctx = ssl.create_default_context(cafile=certifi.where())
+        except Exception:
+            ctx = ssl.create_default_context()
+
+        script_content = None
+        for url in (urls or ()):
+            try:
+                with urllib.request.urlopen(url, timeout=20, context=ctx) as resp:
+                    script_content = resp.read()
+                break
+            except Exception:
+                continue
+
+        if not script_content:
+            return (False, "Could not download update script from GitHub or GitLab.")
+
+        fd, tmp_script = tempfile.mkstemp(suffix='.py', prefix='bw_update_')
+        with os.fdopen(fd, 'wb') as f:
+            f.write(script_content)
+
+        venv_py = None
+        if os_doc is not None and callable(getattr(os_doc, 'get_venv_python_path', None)):
+            try:
+                venv_py = os_doc.get_venv_python_path()
+            except Exception:
+                venv_py = None
+        if not venv_py:
+            if is_win:
+                venv_py = os.path.join(install_dir, 'venv', 'Scripts', 'pythonw.exe')
+                if not os.path.isfile(venv_py):
+                    venv_py = os.path.join(install_dir, 'venv', 'Scripts', 'python.exe')
+            else:
+                venv_py = os.path.join(install_dir, 'venv', 'bin', 'python3')
+        if not venv_py or not os.path.isfile(venv_py):
+            venv_py = sys.executable
+
+        sp_kwargs = {}
+        if os_doc is not None and callable(getattr(os_doc, 'get_subprocess_kwargs', None)):
+            try:
+                raw_kw = os_doc.get_subprocess_kwargs()
+                if isinstance(raw_kw, dict):
+                    sp_kwargs = dict(raw_kw)
+            except Exception:
+                sp_kwargs = {}
+        if not sp_kwargs and is_win:
+            sp_kwargs['creationflags'] = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
+            si = subprocess.STARTUPINFO()
+            si.dwFlags |= getattr(subprocess, 'STARTF_USESHOWWINDOW', 1)
+            si.wShowWindow = getattr(subprocess, 'SW_HIDE', 0)
+            sp_kwargs['startupinfo'] = si
+
+        cmd = [venv_py, tmp_script, '--install-dir', install_dir]
+        if target_ver and str(target_ver).strip():
+            cmd.extend(['--version', str(target_ver).strip()])
+
+        result = subprocess.run(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            encoding='utf-8',
+            errors='replace',
+            timeout=600,
+            **sp_kwargs,
+        )
+
+        for line in (result.stdout or '').splitlines():
+            log_info(f'[Updater] {line}')
+
+        if result.returncode == 0:
+            return (True, "")
+        return (False, f"Exit code {result.returncode}")
+
+    except subprocess.TimeoutExpired:
+        return (False, "Timeout (>10 min) - update may still be running.")
+    except Exception as e:
+        return (False, str(e))
+    finally:
+        if tmp_script and os.path.exists(tmp_script):
+            try:
+                os.remove(tmp_script)
+            except Exception:
+                pass
+
+
 class UpdateCheckThread(QThread):
     """
     Stdlib-only background worker that checks GitHub (with GitLab fallback)
@@ -1340,79 +1440,15 @@ class UpdateNotifyDialog(FramelessWindowMixin, _BaseDialog):
                     pass
 
         def _worker():
-            tmp_script = None
-            try:
-                import urllib.request, ssl
-                try:
-                    import certifi
-                    ctx = ssl.create_default_context(cafile=certifi.where())
-                except Exception:
-                    ctx = ssl.create_default_context()
-
-                script_content = None
-                for url in (url_primary, url_fallback):
-                    try:
-                        with urllib.request.urlopen(url, timeout=20, context=ctx) as resp:
-                            script_content = resp.read()
-                        break
-                    except Exception:
-                        continue
-
-                if not script_content:
-                    _notify_done(False, "Could not download update script from GitHub or GitLab.")
-                    return
-
-                fd, tmp_script = tempfile.mkstemp(suffix='.py', prefix='bw_update_')
-                with os.fdopen(fd, 'wb') as f:
-                    f.write(script_content)
-
-                sp_kwargs = {}
-                if is_win:
-                    sp_kwargs['creationflags'] = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
-                    si = subprocess.STARTUPINFO()
-                    si.dwFlags |= getattr(subprocess, 'STARTF_USESHOWWINDOW', 1)
-                    si.wShowWindow = getattr(subprocess, 'SW_HIDE', 0)
-                    sp_kwargs['startupinfo'] = si
-                    venv_py = os.path.join(install_dir, 'venv', 'Scripts', 'pythonw.exe')
-                    if not os.path.isfile(venv_py):
-                        venv_py = os.path.join(install_dir, 'venv', 'Scripts', 'python.exe')
-                else:
-                    venv_py = os.path.join(install_dir, 'venv', 'bin', 'python3')
-
-                if not os.path.isfile(venv_py):
-                    venv_py = sys.executable
-
-                cmd = [venv_py, tmp_script, '--install-dir', install_dir]
-                if latest_ver and str(latest_ver).strip():
-                    cmd.extend(['--version', str(latest_ver).strip()])
-
-                result = subprocess.run(
-                    cmd,
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    encoding='utf-8', errors='replace',
-                    timeout=600,
-                    **sp_kwargs
-                )
-
-                from osdoc import log_info
-                for line in (result.stdout or '').splitlines():
-                    log_info(f'[Updater] {line}')
-
-                if result.returncode == 0:
-                    _notify_done(True, "")
-                else:
-                    _notify_done(False, f"Exit code {result.returncode}")
-
-            except subprocess.TimeoutExpired:
-                _notify_done(False, "Timeout (>10 min) - update may still be running.")
-            except Exception as e:
-                _notify_done(False, str(e))
-            finally:
-                if tmp_script and os.path.exists(tmp_script):
-                    try: os.remove(tmp_script)
-                    except Exception: pass
+            os_doc = getattr(self._engine, 'os_doc', None) if self._engine is not None else None
+            success, err = run_inline_updater_script(
+                install_dir=install_dir,
+                target_ver=latest_ver,
+                is_win=is_win,
+                urls=[url_primary, url_fallback],
+                os_doc=os_doc,
+            )
+            _notify_done(success, err)
 
         threading.Thread(target=_worker, daemon=True).start()
 

@@ -33,7 +33,7 @@ import config
 class MarqueeItemDelegate(QStyledItemDelegate):
     """Delegate for QListWidget that draws item text with a smooth marquee
     animation on hover when the text is wider than the available column width.
-    Completely replaces the default item renderer — no horizontal scrollbar needed.
+    Completely replaces the default item renderer - no horizontal scrollbar needed.
     """
     _PADDING = 16  # default for main views and settings tabs
 
@@ -44,7 +44,7 @@ class MarqueeItemDelegate(QStyledItemDelegate):
         self._row_height = int(row_height) if row_height is not None else None
         # State per row index
         self._mq_pos   = {}   # float offset
-        self._mq_alpha = {}   # 0.0–1.0 fade
+        self._mq_alpha = {}   # 0.0-1.0 fade
         self._mq_state = {}   # str state machine
         self._mq_ticks = {}   # int tick counter
         self._hovered_row = -1

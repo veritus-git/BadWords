@@ -26,7 +26,7 @@ class _LangPickerDialog(QDialog):
     """
     Lightweight language-selection popup (replaces the Tkinter ScrollableMenu).
     Shows all UI languages sorteed alphabetically; emits the selected code.
-    Rebuilt as a proper PySide6 dialog — a full ScrollableMenu Port is Stage 2+.
+    Rebuilt as a proper PySide6 dialog - a full ScrollableMenu Port is Stage 2+.
     """
     lang_selected = Signal(str)
 
@@ -85,6 +85,22 @@ class _LangPickerDialog(QDialog):
         self.setFixedHeight(visible_rows * row_h + config.S(4))
 
         self._list.itemClicked.connect(self._on_item_clicked)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        try:
+            pos = self.pos()
+            screen = QGuiApplication.screenAt(pos) or (self.screen() if hasattr(self, "screen") else None) or QGuiApplication.primaryScreen()
+            if screen is not None:
+                avail = screen.availableGeometry()
+                w = self.width()
+                h = self.height()
+                x = max(avail.left() + 4, min(pos.x(), max(avail.left() + 4, avail.right() - w - 4)))
+                y = max(avail.top() + 4, min(pos.y(), max(avail.top() + 4, avail.bottom() - h - 4)))
+                if x != pos.x() or y != pos.y():
+                    self.move(x, y)
+        except Exception:
+            pass
 
     def _on_item_clicked(self, item: QListWidgetItem):
         code = item.data(Qt.UserRole)

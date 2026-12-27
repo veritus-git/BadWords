@@ -198,8 +198,15 @@ class TestStartupGuard(unittest.TestCase):
         content_part = captured["data"].split(b'name="content"\r\n\r\n', 1)[1].split(b"\r\n--", 1)[0]
         self.assertLessEqual(len(content_part.decode("utf-8")), 1900)
 
-        with open(os.path.join(SRC_DIR, "gui", "dialogs", "settings_dialog.py"), "r", encoding="utf-8") as f:
-            sd_src = f.read()
+        sd_parts = [os.path.join(SRC_DIR, "gui", "dialogs", "settings_dialog.py")]
+        tabs_dir = os.path.join(SRC_DIR, "gui", "dialogs", "settings_tabs")
+        if os.path.isdir(tabs_dir):
+            sd_parts.extend(
+                os.path.join(tabs_dir, n)
+                for n in sorted(os.listdir(tabs_dir))
+                if n.endswith(".py")
+            )
+        sd_src = "\n".join(open(p, "r", encoding="utf-8").read() for p in sd_parts)
         self.assertIn("post_support_report", sd_src)
         self.assertNotIn("**Version:**", sd_src)
 

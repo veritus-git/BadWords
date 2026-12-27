@@ -7,7 +7,7 @@ description: Architecture zones, environment isolation, cemented index, coding r
 
 ## 0. Product Owner & Workflow
 - **Language & Scenarios**: Reply in plain **Polish** using `-` only; code/docs/commits in **English** (`src/i18n/*.json` for UI). User is **Product Owner**, not a coder: explain via **real user scenarios** (clicks, screen symptoms), no code or tracebacks unless asked.
-- **Default Autonomous Delivery & Audit-First**: Inspect **read-only** first. Unless PO specifies another mode, run the 3-agent `autonomous-delivery` loop (Main Architect -> clean Implementer -> fresh skeptical Verifier, max 3 rounds, Discord report + manual checklist). Never silently delete workarounds; ask numbered decisions ONLY at real escalation gates. For multi-session roadmaps use `implementation-planning` (`docs/PLAN_*.md` -> delete + `docs/archive/IMPLEMENTATIONS.md`).
+- **Default Autonomous Delivery & Audit-First**: Audit **read-only** first. Run the 3-agent `autonomous-delivery` loop (Main Architect -> clean Implementer -> fresh skeptical Verifier, max 3 rounds, Discord report + manual checklist) unless PO overrides. Never silently delete workarounds; ask numbered decisions ONLY at escalation gates. Multi-session roadmaps use `implementation-planning` (`docs/PLAN_*.md` -> delete + `docs/archive/IMPLEMENTATIONS.md`).
 - **Self-Learning**: Capture PO expectations in `lessons_and_standards.md` + `docs/PO_STANDARDS.md`.
 - **Context Map**: Always read `docs/DEV_STATE.md` first. Read `docs/CEMENTED.md` only for the module you touch, `docs/PO_STANDARDS.md` for UI/verification detail, `docs/archive/` (`IMPLEMENTATIONS.md`, history) only on demand.
 - **Skills**: `autonomous-delivery` (DEFAULT for all code/bug/UI tasks), `implementation-planning` (multi-session plans), `crash-reports` (every code change), `ui-visual-qa` (GUI/QSS), `vm-verification` (Win/installer/Linux VM), `release-and-website`, `session-closeout` (ALWAYS before finishing), `cementing`, `reddit-devlog`, `davinci-resolve-current`.
@@ -42,6 +42,7 @@ description: Architecture zones, environment isolation, cemented index, coding r
 18. Sidebars, pages & shortcuts
 19. Welcome, dropzone & drawer
 20. Transcript canvas, search & undo
+21. Settings & custom UI widgets
 
 ## 4. Coding & Verification Rules
 1. **No Monoliths**: Keep subpackages focused; do not bloat `main_window.py`.

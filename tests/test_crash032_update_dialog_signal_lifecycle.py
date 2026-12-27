@@ -315,7 +315,11 @@ class TestCrash032SignalLifecycle(unittest.TestCase):
 
     def test_sibling_settings_dialog_emit_sites_guarded(self):
         # Lightweight structural + behavioral check without booting full SettingsDialog
-        src = (ROOT / "src" / "gui" / "dialogs" / "settings_dialog.py").read_text(encoding="utf-8")
+        sd_parts = [ROOT / "src" / "gui" / "dialogs" / "settings_dialog.py"]
+        tabs_dir = ROOT / "src" / "gui" / "dialogs" / "settings_tabs"
+        if tabs_dir.is_dir():
+            sd_parts.extend(sorted(tabs_dir.glob("*.py")))
+        src = "\n".join(p.read_text(encoding="utf-8") for p in sd_parts)
         self.assertNotIn("_bridge.done.emit(", src)
         self.assertNotIn("signals.finished.emit(", src)
         self.assertIn("safe_emit(_bridge, _bridge.done,", src)

@@ -24,7 +24,7 @@ _QLabel = QLabel
 _QRadioButton = QRadioButton
 
 class QLabel(_QLabel):
-    """Patched QLabel — shows a smooth marquee on hover whenever its text is wider
+    """Patched QLabel - shows a smooth marquee on hover whenever its text is wider
     than the label's display area (single-line labels only; wordWrap ignored)."""
 
     def __init__(self, *args, **kwargs):

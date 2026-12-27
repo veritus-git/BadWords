@@ -500,7 +500,11 @@ class TestS5ResolveProxyAndBridge(unittest.TestCase):
         from gui.dialogs.settings_dialog import SettingsDialog
 
         # 7a. SettingsDialog uses os_doc.get_resolve_installation_info (no dead get_resolve_edition_info)
-        src_settings = (SRC / "gui" / "dialogs" / "settings_dialog.py").read_text(encoding="utf-8")
+        sd_parts = [SRC / "gui" / "dialogs" / "settings_dialog.py"]
+        tabs_dir = SRC / "gui" / "dialogs" / "settings_tabs"
+        if tabs_dir.is_dir():
+            sd_parts.extend(sorted(tabs_dir.glob("*.py")))
+        src_settings = "\n".join(p.read_text(encoding="utf-8") for p in sd_parts)
         self.assertNotIn("os_doc.get_resolve_edition_info", src_settings)
         self.assertIn("os_doc.get_resolve_installation_info", src_settings)
 

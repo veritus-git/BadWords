@@ -12,7 +12,7 @@
 
 ## Postęp prac (Checklista punktów 1-22)
 
-> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1 i 2 (Punkty 1-9) oraz Punkty 10A, 10B, 11 i 12A są w pełni zamknięte; kolejny otwarty krok to [**Punkt 10C**](#punkt-10c).*
+> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1 i 2 (Punkty 1-9) oraz Punkty 10A, 10B, 11, 12A i 15 są w pełni zamknięte; kolejny otwarty krok to [**Punkt 10C**](#punkt-10c).*
 
 - [x] [**Punkt 1**](#punkt-1) - Start aplikacji, dobór środowiska Pythona i „samoleczenie” przy uruchomieniu *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 6)*
 - [x] [**Punkt 2**](#punkt-2) - Rozdzielenie trybu roboczego (DEV) od wersji dla użytkownika oraz porządek w plikach danych *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 8)*
@@ -31,7 +31,7 @@
 - [ ] [**Punkt 12B**](#punkt-12b) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Wydajność edycji i przeliczania cięć na wielogodzinnych nagraniach (zgłoszenie GitHub `#20`)
 - [ ] [**Punkt 13**](#punkt-13) - `[WYMAGA ADAPTACJI]` Dolny odtwarzacz audio/wideo (`QVideoSink`, seekbar czasu końcowego, hotplug audio), omijanie cięć i głośność
 - [ ] [**Punkt 14**](#punkt-14) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Oś NLE wykresu fali (kłódki, granice słów, ręczna cisza), podgląd wideo 360p (proxy) i suwaki ciszy na żywo
-- [ ] [**Punkt 15**](#punkt-15) - `[WYMAGA ADAPTACJI]` Okno Ustawień (AI Engine, urządzenie audio, skróty NLE, kanał Beta) i biblioteka własnych kontrolek interfejsu
+- [x] [**Punkt 15**](#punkt-15) - Okno Ustawień (AI Engine, urządzenie audio, skróty NLE, kanał Beta) i biblioteka własnych kontrolek interfejsu *(✅ ZAKOŃCZONO 2026-12-28 -> `docs/CEMENTED.md` Sekcja 22)*
 - [ ] [**Punkt 16**](#punkt-16) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Łączność z DaVinci Resolve, mostek Lua dla Free 21.1+ i praca całkowicie bez Resolve
 - [ ] [**Punkt 17**](#punkt-17) - `[WYMAGA ADAPTACJI]` Dokładność klatkowa i montaż osi czasu w DaVinci Resolve (XML 2.0 Stereo vs natywny DRT, `0.0s` ASR v2 i nadpisania ciszy)
 - [ ] [**Punkt 18**](#punkt-18) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Eksport dla innych programów montażowych w trybie niezależnym (XML, FCPXML 1.8, OTIO, EDL, auto-konwersja audio i cięcie pliku)
@@ -46,7 +46,7 @@
 
 1. [**Etap 1 (v4.1): Fundamenty, start aplikacji i spójność systemowa**](#etap-1) - punkty 1-4 *(ukończono: 4/4 ✅)*
 2. [**Etap 2 (v4.2): Dźwięk, transkrypcja AI i analiza tekstu**](#etap-2) - punkty 5-9 *(ukończono: 5/5 ✅)*
-3. [**Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień**](#etap-3) - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 4/9)*
+3. [**Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień**](#etap-3) - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 5/9)*
 4. [**Etap 4 (v4.4): DaVinci Resolve, montaż osi czasu, eksport i zapis projektów**](#etap-4) - punkty 16-19 *(ukończono: 0/4)*
 5. [**Etap 5 (v4.5): Instalator, aktualizacje, zgłaszanie błędów i sprzątanie**](#etap-5) - punkty 20-22 *(ukończono: 0/3)*
 
@@ -739,14 +739,20 @@ TRYB PRACY (domyślny workflow autonomous-delivery):
 
 <a id="punkt-15"></a>
 
-### 15. `[WYMAGA ADAPTACJI]` Okno Ustawień i biblioteka własnych kontrolek interfejsu
+### 15. ✅ [ZAKOŃCZONO 2026-12-28] Okno Ustawień i biblioteka własnych kontrolek interfejsu
 
-- **Status po 4.2.0:** `[WYMAGA ADAPTACJI]` - W Ustawieniach doszły: Model Whisper + Sprzęt w trybie Podstawowym (z lokalnym statusem pobrania z S6A), Urządzenie wyjściowe audio w Ogólnych, 9 skrótów osi NLE, opt-in kanału Beta (S6B) oraz usunięto martwe `Silence snap` i `mouse_rmb_mode`. Nadal warto rozbić ogromne `settings_dialog.py` i `buttons.py` z pełnym poszanowaniem niezmienników Sekcji 4, 9, 10 i 11.
-- **Co obejmuje:** Okno Ustawień (wyszukiwarka opcji, tryb Podstawowy vs Zaawansowany, płynne przyciemnianie opcji XML/DRT i Chunking, 9 zakładek, eksport/import ustawień, reset domyślnych) oraz biblioteka własnych kontrolek (przełączniki, listy rozwijane, nagrywanie skrótów z natywnymi nazwami na macOS, przycisk Assemble).
-- **Dlaczego to ważne:** `settings_dialog.py` ma ponad 5 tys. linijek, a `buttons.py` blisko 3 tys. - niemal każdy ekran aplikacji z nich korzysta.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Podział `settings_dialog.py` na tematyczne moduły zakładek (z zachowaniem pełnej wstecznej zgodności) znacznie ułatwi przyszły rozwój.
+> **Status:** ✅ **ZAKOŃCZONO I ZACEMENTOWANO (2026-12-28)**
+> **Co zostało naprawione dla użytkownika:**
+> - Rozbito gigantyczne pliki `settings_dialog.py` (`6930 -> 1514` linii) na 9 czytelnych modułów zakładek w `src/gui/dialogs/settings_tabs/` oraz `buttons.py` (`3042 -> 969` linii) na osobne moduły `dropdowns.py`, `inputs.py` i `assemble_button.py` (przy 100% wstecznej zgodności importów i zachowaniu wszystkich niezmienników z Sekcji 4, 9, 10 i 11).
+> - Naprawiono ucinanie rozwijanych list przy dolnej i prawej krawędzi ekranu oraz między monitorami (wszystkie 5 własnych list rozwijanych odwraca się teraz w górę przy braku miejsca na dole i mieści w obszarze roboczym ekranu, także podczas filtrowania w `SearchableDropdown`, a kliknięcia PPM oraz kliknięcia w nieaktywne kontrolki są bezpiecznie ignorowane).
+> - W nagrywaniu skrótów klawiszowych (`ShortcutCaptureButton`) klawisz `Esc` anuluje teraz przechwytywanie zamiast nadpisywać skrót na `Esc`, zachowując nazwy `Cmd`/`Option` na macOS.
+> - Ujednolicono płynne przygaszanie nieaktywnych wierszy w całych Ustawieniach (naprawiono przeskok animacji przy szybkim przełączaniu XML/DRT, dodano płynne przygaszanie progu ciszy dB w Silniku AI gdy włączony jest Auto-próg oraz zabezpieczono blokadę DRT na DaVinci Resolve Free 21.1+ przy przeładowaniu preferencji).
+> - Zastąpiono systemowe dymki w oknie Ustawień jednolitym ciemnym `IDETooltip` (w tym na zablokowanym DRT), uzupełniono brakujące polskie/wielojęzyczne nazwy opcji w oknie niezapisanych zmian (np. Urządzenie wyjściowe audio, Czułość powtórek) oraz scalono powielony kod uruchamiania aktualizacji z karty wersji w Ustawieniach ze wspólną funkcją w `update_dialog.py`.
+> **Gdzie opisano szczegóły i testy:** `docs/CEMENTED.md` (Sekcja 22), `docs/DEV_STATE.md`, testy regresyjne w `tests/test_settings_and_version.py` (`28/28`) oraz 4 zweryfikowane zrzuty PNG (`p15_settings_*.png`).
 
-**Prompt do wklejenia:**
+<details>
+<summary>Archiwalny prompt zrealizowanego punktu 15 (punkt zamknięty - nie uruchamiaj ponownie)</summary>
+
 ```text
 Zrealizuj autonomicznie (workflow autonomous-delivery) punkt 15 planu cementowania (przekalibrowany po 4.2.0 i stabilizacji S2/S5/S6A/S6B): Okno Ustawień (w tym AI Engine ze statusem modelu, Audio Output Device, skróty NLE, kanał Beta) oraz wspólne własne kontrolki interfejsu.
 
@@ -765,6 +771,8 @@ TRYB PRACY (domyślny workflow autonomous-delivery):
 - rozbuduj testy w tests/test_settings_and_version.py (uruchom run_tests.py), przetestuj na żywo otwieranie zakładek, wyszukiwarkę, przełącznik XML/DRT i animację przyciemniania, wygeneruj i obejrzyj zrzuty ekranu wszystkich zmienionych zakładek i kontrolek, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 15 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 - Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
+
+</details>
 
 ---
 

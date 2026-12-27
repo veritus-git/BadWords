@@ -896,5 +896,382 @@ class TestSettingsAndVersion(unittest.TestCase):
         dialog.close()
 
 
+class TestPoint15ModularizationAndWidgets(unittest.TestCase):
+    """Fast regression suite for Point 15 (SettingsDialog + Shared Custom UI Widgets)."""
+
+    @classmethod
+    def setUpClass(cls):
+        global app
+        app = QApplication.instance() or QApplication([])
+
+    def _make_engine(self, prefs_overrides=None, resolve_free_21_1=False):
+        prefs = dict(config.DEFAULT_SETTINGS)
+        prefs["gui_lang"] = "en"
+        if prefs_overrides:
+            prefs.update(prefs_overrides)
+        engine = MagicMock()
+        engine.load_preferences.return_value = prefs
+        engine.save_preferences.side_effect = lambda d: prefs.update(d)
+        engine.os_doc = MagicMock()
+        engine.os_doc.is_win = False
+        engine.os_doc.is_mac = False
+        engine.os_doc.is_linux = True
+        engine.os_doc.install_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        engine.os_doc.settings = prefs
+        engine.os_doc.get_resolve_installation_info.return_value = {
+            "installed": resolve_free_21_1,
+            "edition": "Free" if resolve_free_21_1 else "Studio",
+            "version": "21.1.0" if resolve_free_21_1 else "21.0.0",
+            "is_21_1_or_newer": bool(resolve_free_21_1),
+        }
+        if resolve_free_21_1:
+            engine.resolve_handler = None
+        else:
+            rh = MagicMock()
+            rh.is_free_21_1_or_newer.return_value = False
+            engine.resolve_handler = rh
+        engine.get_available_models.return_value = ["large-v3", "small"]
+        engine.is_model_downloaded.return_value = True
+        engine.get_recommended_whisper_model.return_value = "small"
+        engine.get_audio_output_devices.return_value = [("auto", "System Default")]
+        return engine
+
+    def test_module_decomposition_facade_parity_and_line_limits(self):
+        import gui.dialogs.settings_dialog as sd
+        import gui.dialogs.settings_tabs as st
+        import gui.widgets.buttons as bw
+        import gui.widgets.dropdowns as dd
+        import gui.widgets.inputs as wi
+        import gui.widgets.assemble_button as ab
+
+        for name in (
+            "SettingsDialog", "_is_valid_qobj", "UpdateCheckThread", "CustomMsgBox",
+            "UnsavedChangesDialog", "MarkerDialog", "_get_system_font_families",
+            "_blend_hex", "_is_segmented_text", "_is_continuous_text",
+            "_get_mouse_mode_from_text", "_IdeHoverTooltipFilter", "_CenteredPageHost",
+        ):
+            self.assertTrue(hasattr(sd, name), f"Missing facade export settings_dialog.{name}")
+
+        for name in (
+            "_popup_scrollbar_css", "_position_popup_on_screen", "CustomDropdown",
+            "TitleDropdown", "SpeedDropdown", "MultiSelectDropdown", "SearchableDropdown",
+            "CustomNumberInput", "ToggleSwitch", "ShortcutCaptureButton",
+            "MouseShortcutCaptureButton", "CustomCheckBox", "TrackSquareCheckbox",
+            "AssemblyModeSelector", "AssembleArrowButton", "AssembleSplitButton",
+        ):
+            self.assertTrue(hasattr(bw, name), f"Missing re-export buttons.{name}")
+
+        self.assertIs(bw.CustomDropdown, dd.CustomDropdown)
+        self.assertIs(bw.ShortcutCaptureButton, wi.ShortcutCaptureButton)
+        self.assertIs(bw.AssembleSplitButton, ab.AssembleSplitButton)
+        self.assertTrue(hasattr(st, "GeneralTabMixin"))
+        self.assertTrue(hasattr(st, "AIEngineTabMixin"))
+        self.assertTrue(hasattr(st, "SettingsStateMixin"))
+
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        sd_lines = len(open(os.path.join(repo_root, "src/gui/dialogs/settings_dialog.py"), encoding="utf-8").read().splitlines())
+        bw_lines = len(open(os.path.join(repo_root, "src/gui/widgets/buttons.py"), encoding="utf-8").read().splitlines())
+        self.assertLess(sd_lines, 1600, f"settings_dialog.py too large: {sd_lines}")
+        self.assertLess(bw_lines, 1400, f"buttons.py too large: {bw_lines}")
+
+    def test_zero_long_dashes_in_touched_point15_files(self):
+        import glob
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        patterns = [
+            "src/gui/dialogs/settings_dialog.py",
+            "src/gui/dialogs/settings_widgets.py",
+            "src/gui/dialogs/settings_tabs/*.py",
+            "src/gui/widgets/buttons.py",
+            "src/gui/widgets/dropdowns.py",
+            "src/gui/widgets/inputs.py",
+            "src/gui/widgets/assemble_button.py",
+            "src/gui/widgets/delegates.py",
+            "src/gui/widgets/labels.py",
+            "src/gui/widgets/language_selector.py",
+            "src/gui/widgets/layouts.py",
+            "src/gui/widgets/splitters.py",
+        ]
+        found = []
+        for pat in patterns:
+            for p in glob.glob(os.path.join(repo_root, pat)):
+                txt = open(p, encoding="utf-8").read()
+                if "\u2013" in txt or "\u2014" in txt:
+                    found.append(os.path.relpath(p, repo_root))
+        self.assertEqual(found, [], f"Found stray em/en dashes in: {found}")
+
+    def test_dropdown_screen_clamping_and_input_guards(self):
+        from PySide6.QtCore import QPoint, QRect
+        from PySide6.QtGui import QMouseEvent, QKeyEvent
+        from gui.widgets.dropdowns import (
+            _position_popup_on_screen,
+            CustomDropdown,
+            TitleDropdown,
+            SpeedDropdown,
+            MultiSelectDropdown,
+            SearchableDropdown,
+        )
+
+        fake_screen = MagicMock()
+        fake_screen.availableGeometry.return_value = QRect(0, 0, 1000, 700)
+
+        anchor = MagicMock()
+        anchor.width.return_value = 200
+        anchor.height.return_value = 30
+        anchor.screen.return_value = fake_screen
+
+        with patch("gui.widgets.dropdowns.QGuiApplication.screenAt", return_value=fake_screen):
+            # Bottom overflow flips above anchor (overlap mode)
+            anchor.mapToGlobal.return_value = QPoint(100, 660)
+            p_flip = _position_popup_on_screen(anchor, None, 200, 150, mode="overlap")
+            self.assertLess(p_flip.y(), 660)
+            self.assertGreaterEqual(p_flip.y(), 4)
+
+            # Bottom overflow flips above anchor (below mode)
+            p_below = _position_popup_on_screen(anchor, None, 200, 150, mode="below", gap=2)
+            self.assertEqual(p_below.y(), 660 - 150 - 2)
+
+            # Right edge clamps left
+            anchor.mapToGlobal.return_value = QPoint(920, 100)
+            p_right = _position_popup_on_screen(anchor, None, 200, 150, mode="below", gap=2)
+            self.assertLessEqual(p_right.x(), 1000 - 200 - 4)
+
+            # Top/left bounds respected
+            anchor.mapToGlobal.return_value = QPoint(-40, -20)
+            p_tl = _position_popup_on_screen(anchor, None, 200, 150, mode="overlap")
+            self.assertEqual(p_tl.x(), 4)
+            self.assertEqual(p_tl.y(), 4)
+
+        dd = CustomDropdown(["One", "Two"])
+        dd.setText("One")
+        self.assertEqual(dd.toolTip(), "")  # No native OS tooltip
+        self.assertEqual(getattr(dd, "_full_text", ""), "One")
+
+        dropdowns = [
+            dd,
+            TitleDropdown(["One", "Two"]),
+            SpeedDropdown(["1.0x", "2.0x"]),
+            MultiSelectDropdown(["Track 1", "Track 2"]),
+            SearchableDropdown(["Alpha", "Beta"]),
+        ]
+        for w in dropdowns:
+            with patch("gui.widgets.buttons.QFrame") as mock_qf:
+                rmb_ev = QMouseEvent(
+                    QMouseEvent.Type.MouseButtonPress, QPoint(5, 5), QPoint(5, 5),
+                    Qt.RightButton, Qt.RightButton, Qt.NoModifier,
+                )
+                w.mousePressEvent(rmb_ev)
+                mock_qf.assert_not_called()
+
+                w.setEnabled(False)
+                lmb_ev = QMouseEvent(
+                    QMouseEvent.Type.MouseButtonPress, QPoint(5, 5), QPoint(5, 5),
+                    Qt.LeftButton, Qt.LeftButton, Qt.NoModifier,
+                )
+                w.mousePressEvent(lmb_ev)
+                mock_qf.assert_not_called()
+
+                if isinstance(w, MultiSelectDropdown):
+                    space_ev = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key_Space, Qt.NoModifier)
+                    w.keyPressEvent(space_ev)
+                    mock_qf.assert_not_called()
+            w.deleteLater()
+
+    def test_model_approx_download_sizes_and_missing_model_status(self):
+        from PySide6.QtWidgets import QLabel, QWidget
+        from gui.dialogs.settings_dialog import SettingsDialog
+
+        self.assertIn("large-v3", SettingsDialog._MODEL_APPROX_DOWNLOAD_SIZES)
+        self.assertEqual(SettingsDialog._MODEL_APPROX_DOWNLOAD_SIZES["large-v3"], "3.1 GB")
+        self.assertEqual(SettingsDialog._MODEL_APPROX_DOWNLOAD_SIZES["tiny"], "80 MB")
+
+        fake_dlg = MagicMock(spec=SettingsDialog)
+        fake_dlg._MODEL_APPROX_DOWNLOAD_SIZES = SettingsDialog._MODEL_APPROX_DOWNLOAD_SIZES
+        fake_dlg._normalize_model_key = lambda k: SettingsDialog._normalize_model_key(fake_dlg, k)
+        fake_dlg.txt = lambda key, default="": default or key
+        fake_dlg.engine = MagicMock()
+        fake_dlg.engine.mlx_available.return_value = False
+        fake_dlg.engine.check_model_exists.return_value = False
+        fake_dlg._cached_ai_backend_by_device = {"cpu": "cpu_fw"}
+        lbl_icon = QLabel()
+        lbl_text = QLabel()
+        wrap = QWidget()
+        fake_dlg._lbl_model_status_icon = lbl_icon
+        fake_dlg._lbl_model_status_text = lbl_text
+        fake_dlg._model_status_wrap = wrap
+
+        SettingsDialog._update_model_status_label(fake_dlg, model_key="large-v3", device_text="CPU")
+        self.assertIn("3.1 GB", lbl_text.text())
+        lbl_icon.deleteLater()
+        lbl_text.deleteLater()
+        wrap.deleteLater()
+
+    def test_shortcut_capture_escape_and_macos_labels(self):
+        from PySide6.QtGui import QKeyEvent
+        from gui.widgets.inputs import ShortcutCaptureButton, MouseShortcutCaptureButton
+
+        btn = ShortcutCaptureButton("Ctrl+K")
+        emitted = []
+        btn.sequence_changed.connect(emitted.append)
+
+        # Escape cancels cleanly without overwriting or emitting
+        btn.start_capture()
+        self.assertTrue(btn.capturing)
+        esc_ev = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key_Escape, Qt.NoModifier)
+        btn.keyPressEvent(esc_ev)
+        self.assertFalse(btn.capturing)
+        self.assertEqual(btn.get_sequence(), "Ctrl+K")
+        self.assertEqual(emitted, [])
+
+        # Normal key emits sequence
+        btn.start_capture()
+        a_ev = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key_A, Qt.ControlModifier)
+        btn.keyPressEvent(a_ev)
+        self.assertFalse(btn.capturing)
+        self.assertEqual(len(emitted), 1)
+        self.assertIn("A", emitted[0])
+
+        # macOS localization on MouseShortcutCaptureButton
+        key_map = {"opt_ctrl_lmb": "Ctrl+LMB", "opt_alt_rmb": "Alt+RMB"}
+        with patch("sys.platform", "darwin"):
+            mbtn = MouseShortcutCaptureButton("opt_ctrl_lmb", key_map)
+            self.assertIn("Cmd", mbtn.text())
+            mbtn.set_sequence("opt_alt_rmb")
+            self.assertIn("Option", mbtn.text())
+            mbtn.deleteLater()
+        btn.deleteLater()
+
+    def test_free_21_1_lock_dimming_tooltips_open_section_and_key_map(self):
+        from PySide6.QtCore import QEvent
+        engine = self._make_engine(
+            prefs_overrides={
+                "force_xml_assembly": False,
+                "timeline_assembly_method": "drt",
+                "settings_view_mode": "advanced",
+                "silence_auto_threshold": True,
+            },
+            resolve_free_21_1=True,
+        )
+        dlg = SettingsDialog(engine)
+        dlg._ensure_all_pages_built()
+        try:
+            # Resolve Free 21.1+ forces XML and locks DRT disabled across _restore_state_dict & _reload_preferences
+            self.assertTrue(dlg.w_assembly_selector.btn_drt.isEnabled() is False)
+            self.assertEqual(dlg.w_assembly_selector.get_mode(), "xml")
+            dlg._restore_state_dict({"force_xml_assembly": False, "timeline_assembly_method": "drt"})
+            self.assertEqual(dlg.w_assembly_selector.get_mode(), "xml")
+            self.assertFalse(dlg.w_assembly_selector.btn_drt.isEnabled())
+            dlg._reload_preferences()
+            self.assertEqual(dlg.w_assembly_selector.get_mode(), "xml")
+            self.assertFalse(dlg.w_assembly_selector.btn_drt.isEnabled())
+
+            # Mid-animation linking reversal keeps live _curr_linking_op instead of jumping
+            dlg.show()
+            app.processEvents()
+            dlg._curr_linking_op = 0.62
+            dlg._update_linking_availability(True, animated=True)
+            self.assertAlmostEqual(dlg._linking_anim.startValue(), 0.62, places=2)
+            self.assertAlmostEqual(dlg._curr_linking_op, 0.62, places=2)
+            dlg._linking_anim.stop()
+
+            # AI Engine Silence Threshold dB dims smoothly when Auto-threshold is ON
+            self.assertAlmostEqual(dlg._curr_silence_thresh_op, 0.35, places=2)
+            dlg.tgl_silence_auto_thresh.setChecked(False, animated=False)
+            dlg._update_silence_thresh_availability(False, animated=False)
+            self.assertAlmostEqual(dlg._curr_silence_thresh_op, 1.0, places=2)
+            self.assertFalse(dlg.spin_silence_thresh._blocked)
+            dlg._restore_state_dict({"settings_view_mode": "advanced", "silence_auto_threshold": True})
+            self.assertAlmostEqual(dlg._curr_silence_thresh_op, 0.35, places=2)
+            self.assertTrue(dlg.spin_silence_thresh._blocked)
+
+            # Native OS QToolTip is suppressed while toolTip() text remains readable
+            btn_drt = dlg.w_assembly_selector.btn_drt
+            self.assertTrue(bool(btn_drt.toolTip()))
+            ev_tt = QEvent(QEvent.ToolTip)
+            blocked = False
+            for flt in getattr(dlg, "_ide_tooltip_filters", []):
+                if flt.eventFilter(btn_drt, ev_tt):
+                    blocked = True
+                    break
+            self.assertTrue(blocked, "QEvent.ToolTip must be intercepted by IDETooltip filter")
+
+            # open_section supports all 9 tabs & sections cleanly
+            expected = {
+                "general": dlg.TAB_GENERAL,
+                "appearance": dlg.TAB_APPEARANCE,
+                "editor": dlg.TAB_EDITOR,
+                "davinci": dlg.TAB_DAVINCI,
+                "shortcuts": dlg.TAB_SHORTCUTS,
+                "custom_markers": dlg.TAB_MARKERS,
+                "ai_engine": dlg.TAB_AI_ENGINE,
+                "support": dlg.TAB_SUPPORT,
+                "about": dlg.TAB_ABOUT,
+            }
+            for sec_id, tab_idx in expected.items():
+                dlg.open_section(sec_id)
+                self.assertEqual(dlg.stack.currentIndex(), tab_idx, f"open_section({sec_id!r}) mismatch")
+
+            # reject() key_name_map localizes audio_output_device, algo_standalone_sensitivity & algo params
+            captured_map = {}
+            fake_diff = {
+                "audio_output_device": ("auto", "usb_dac"),
+                "algo_standalone_sensitivity": ("balanced", "aggressive"),
+                "algo_fuzzy_threshold": (75, 85),
+                "algo_retake_lookahead": (80, 90),
+                "algo_distance_penalty": (2.0, 2.5),
+                "algo_anchor_depth": (3, 4),
+            }
+            class _FakeUnsaved:
+                def __init__(self, parent, diff, kmap):
+                    captured_map.update(kmap)
+                def exec(self):
+                    return 0
+            with patch.object(dlg, "_compute_unsaved_diff", return_value=(fake_diff, {})), \
+                 patch("gui.dialogs.settings_dialog.UnsavedChangesDialog", _FakeUnsaved):
+                dlg.reject()
+            for k in fake_diff:
+                self.assertIn(k, captured_map, f"Missing key_name_map entry for {k}")
+                self.assertNotEqual(captured_map[k], k)
+                self.assertNotIn("algo_", captured_map[k])
+                self.assertIn(":", captured_map[k])
+        finally:
+            dlg._finish_close(0)
+            dlg.deleteLater()
+            app.processEvents()
+
+    def test_shared_run_inline_updater_script_delegation(self):
+        import gui.dialogs.update_dialog as ud
+        import inspect
+        import io
+        from pathlib import Path
+
+        # Both UpdateNotifyDialog and settings_tabs/general_tab.py delegate to run_inline_updater_script
+        self.assertIn("run_inline_updater_script(", inspect.getsource(ud.UpdateNotifyDialog._on_update_now))
+        gen_src = Path(__file__).resolve().parent.parent.joinpath(
+            "src/gui/dialogs/settings_tabs/general_tab.py"
+        ).read_text(encoding="utf-8")
+        self.assertIn("run_inline_updater_script(", gen_src)
+
+        fake_resp = MagicMock()
+        fake_resp.__enter__.return_value = io.BytesIO(b"print('ok')\n")
+        fake_resp.__exit__.return_value = False
+        fake_proc = MagicMock(returncode=0, stdout="updated ok\n")
+        with patch("urllib.request.urlopen", return_value=fake_resp) as mock_open, \
+             patch("subprocess.run", return_value=fake_proc) as mock_run:
+            ok, err = ud.run_inline_updater_script(
+                install_dir="/tmp/bw_test_dir",
+                target_ver="4.3.0",
+                is_win=False,
+                urls=["https://example.invalid/updater.py"],
+                os_doc=None,
+            )
+        self.assertTrue(ok)
+        self.assertEqual(err, "")
+        mock_open.assert_called_once()
+        cmd = mock_run.call_args.args[0]
+        self.assertIn("--install-dir", cmd)
+        self.assertIn("--version", cmd)
+        self.assertIn("4.3.0", cmd)
+
+
 if __name__ == "__main__":
     unittest.main()
