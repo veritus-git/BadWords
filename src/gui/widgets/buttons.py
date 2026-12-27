@@ -398,6 +398,20 @@ class ReloadButton(QPushButton):
             p.drawPixmap(0, 0, pm)
             p.end()
             return
+        if not self.isEnabled() and getattr(self, "_has_explicit_opacity", False):
+            # INVARIANT (#030): When parent container dims this disabled button via
+            # QGraphicsOpacityEffect, render with normal icon brightness so the icon
+            # is dimmed once instead of Qt QIcon.Disabled double-dimming it.
+            from PySide6.QtGui import QPainter
+            from PySide6.QtWidgets import QStyleOptionButton, QStyle
+            p = QPainter(self)
+            opt = QStyleOptionButton()
+            self.initStyleOption(opt)
+            opt.state |= QStyle.State_Enabled
+            opt.state &= ~(QStyle.State_MouseOver | QStyle.State_Sunken)
+            self.style().drawControl(QStyle.CE_PushButton, opt, p, self)
+            p.end()
+            return
         super().paintEvent(event)
 
     def enterEvent(self, event):

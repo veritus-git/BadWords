@@ -117,7 +117,14 @@ def build_silence_panel(win) -> QFrame:
     win._silence_fade_anim = QVariantAnimation(w_params)
     win._silence_fade_anim.setDuration(250)
     win._silence_fade_anim.setEasingCurve(QEasingCurve.InOutQuad)
-    win._silence_fade_anim.valueChanged.connect(lambda val: opacity_effect.setOpacity(val))
+
+    def _on_params_opacity_changed(val):
+        opacity_effect.setOpacity(float(val))
+        sync_cb = getattr(win, "_sync_thresh_row_opacity", None)
+        if callable(sync_cb):
+            sync_cb()
+
+    win._silence_fade_anim.valueChanged.connect(_on_params_opacity_changed)
 
     def _param_block(label_text, key, default, lo, hi, scale, decimals, on_change_callback, tooltip_text=""):
         v_box = QVBoxLayout()
@@ -257,7 +264,8 @@ def build_silence_panel(win) -> QFrame:
         b = int(round(int(fg[4:6], 16) * t + int(bg[4:6], 16) * (1.0 - t)))
         return f"#{r:02x}{g:02x}{b:02x}"
 
-    win._thresh_row_opacity = 0.35 if _init_auto_thresh else 1.0
+    win._thresh_desired_opacity = 0.35 if _init_auto_thresh else 1.0
+    win._thresh_row_opacity = win._thresh_desired_opacity
 
     def _apply_thresh_row_opacity(op: float):
         op = max(0.0, min(1.0, float(op)))
@@ -281,10 +289,25 @@ def build_silence_panel(win) -> QFrame:
         if hasattr(win._rst_thresh, "set_opacity"):
             win._rst_thresh.set_opacity(op)
 
+    def _sync_thresh_row_opacity():
+        # INVARIANT (#030): Never double-dim the manual threshold row (0.35 * 0.35 = 0.1225).
+        # Compensate inner opacity by parent w_params opacity so effective opacity stays constant
+        # at desired_eff (e.g. 0.35) both at rest and on every frame of the 250ms fade animation.
+        parent_op = max(0.01, float(opacity_effect.opacity()))
+        desired_eff = float(getattr(win, "_thresh_desired_opacity", 1.0))
+        inner_op = min(1.0, desired_eff / parent_op)
+        _apply_thresh_row_opacity(inner_op)
+
+    win._sync_thresh_row_opacity = _sync_thresh_row_opacity
+
+    def _on_thresh_desired_changed(val):
+        win._thresh_desired_opacity = max(0.0, min(1.0, float(val)))
+        _sync_thresh_row_opacity()
+
     win._thresh_fade_anim = QVariantAnimation(w_params)
     win._thresh_fade_anim.setDuration(220)
     win._thresh_fade_anim.setEasingCurve(QEasingCurve.InOutQuad)
-    win._thresh_fade_anim.valueChanged.connect(_apply_thresh_row_opacity)
+    win._thresh_fade_anim.valueChanged.connect(_on_thresh_desired_changed)
 
     def _apply_auto_thresh_visuals(auto_on: bool, computed_db=None, animate: bool = False):
         """
@@ -293,17 +316,18 @@ def build_silence_panel(win) -> QFrame:
         silence sliders (Pauses %, Min duration, Min clip, Keep pause) at full brightness.
         """
         is_manual = not bool(auto_on)
-        target_op = 1.0 if is_manual else 0.35
+        target_desired = 1.0 if is_manual else 0.35
         for ctrl in (win.slider_thresh, win.spin_thresh, win._rst_thresh):
             ctrl.setEnabled(is_manual)
             ctrl.setAttribute(Qt.WA_TransparentForMouseEvents, not is_manual)
         win._thresh_fade_anim.stop()
-        if animate:
-            win._thresh_fade_anim.setStartValue(float(getattr(win, "_thresh_row_opacity", target_op)))
-            win._thresh_fade_anim.setEndValue(target_op)
+        if animate and w_params.isVisible() and opacity_effect.opacity() > 0.36:
+            win._thresh_fade_anim.setStartValue(float(getattr(win, "_thresh_desired_opacity", target_desired)))
+            win._thresh_fade_anim.setEndValue(target_desired)
             win._thresh_fade_anim.start()
         else:
-            _apply_thresh_row_opacity(target_op)
+            win._thresh_desired_opacity = target_desired
+            _sync_thresh_row_opacity()
         if auto_on and computed_db is not None:
             try:
                 c_val = round(min(-10.0, max(-80.0, float(computed_db))), 1)
@@ -449,9 +473,13 @@ def build_silence_panel(win) -> QFrame:
             win._silence_fade_anim.stop()
             win._silence_stats_fade_anim.stop()
 
-            win._silence_fade_anim.setStartValue(curr_params)
-            win._silence_fade_anim.setEndValue(target_params_opacity)
-            win._silence_fade_anim.start()
+            if abs(curr_params - target_params_opacity) < 1e-4:
+                opacity_effect.setOpacity(target_params_opacity)
+                _sync_thresh_row_opacity()
+            else:
+                win._silence_fade_anim.setStartValue(curr_params)
+                win._silence_fade_anim.setEndValue(target_params_opacity)
+                win._silence_fade_anim.start()
 
             win._silence_stats_fade_anim.setStartValue(curr_stats)
             win._silence_stats_fade_anim.setEndValue(target_stats_opacity)
@@ -460,6 +488,7 @@ def build_silence_panel(win) -> QFrame:
             win._silence_fade_anim.stop()
             win._silence_stats_fade_anim.stop()
             opacity_effect.setOpacity(target_params_opacity)
+            _sync_thresh_row_opacity()
             stats_opacity.setOpacity(target_stats_opacity)
 
     win._update_silence_container_state = _update_container_state
@@ -473,6 +502,12 @@ def build_silence_panel(win) -> QFrame:
         if (abs(opacity_effect.opacity() - expected_op) > 0.01
                 or w_params.testAttribute(Qt.WA_TransparentForMouseEvents) != expected_trans):
             _update_container_state(animate=False)
+        elif win._thresh_fade_anim.state() != QVariantAnimation.Running:
+            parent_op = max(0.01, float(opacity_effect.opacity()))
+            desired_eff = float(getattr(win, "_thresh_desired_opacity", 1.0))
+            expected_inner = min(1.0, desired_eff / parent_op)
+            if abs(float(getattr(win, "_thresh_row_opacity", 1.0)) - expected_inner) > 0.01:
+                _sync_thresh_row_opacity()
 
     p_silence._on_show_sync = _sync_on_show
 

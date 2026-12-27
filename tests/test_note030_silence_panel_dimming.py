@@ -338,6 +338,147 @@ class TestNote030SilencePanelDimming(unittest.TestCase):
         panel.close()
         fw.close()
 
+    def test_06_no_double_dimming_when_silence_off_and_auto_thresh_on(self):
+        fw = _make_fake_win({
+            "ui_tgl_silence_cut": False,
+            "ui_tgl_silence_mark": False,
+            "silence_auto_threshold": True,
+            "panel_silence_threshold_db": -45.0,
+            "silence_cut_pct": 50.0,
+            "silence_min_dur": 0.2,
+        })
+        panel = build_silence_panel(fw)
+        panel.show()
+        self.app.processEvents()
+
+        # State assertions: parent container dims once (0.35), inner row compensated to 1.0
+        self.assertAlmostEqual(fw._silence_params_opacity_effect.opacity(), 0.35, places=3)
+        self.assertAlmostEqual(fw._thresh_desired_opacity, 0.35, places=3)
+        self.assertAlmostEqual(fw._thresh_row_opacity, 1.0, places=3)
+        for ctrl in (fw.slider_thresh, fw.spin_thresh, fw._rst_thresh):
+            self.assertFalse(ctrl.isEnabled())
+
+        # Keep reference button stored so we can find it reliably
+        rst_pct = None
+        for child in fw.w_silence_params_container.findChildren(ReloadButton):
+            if child is not fw._rst_thresh and abs(child.mapTo(panel, QPoint(0, 0)).y() - fw.spin_silence_cut_pct.mapTo(panel, QPoint(0, 0)).y()) < 10:
+                rst_pct = child
+                break
+        self.assertIsNotNone(rst_pct, "Could not locate Pauses % ReloadButton")
+
+        panel_img = _grab_image(panel)
+
+        # 1. Slider dot center RGB parity (both at 50% midpoint -> dot at width//2, height//2)
+        p_t = fw.slider_thresh.mapTo(panel, QPoint(fw.slider_thresh.width() // 2, fw.slider_thresh.height() // 2))
+        p_p = fw.slider_silence_cut_pct.mapTo(panel, QPoint(fw.slider_silence_cut_pct.width() // 2, fw.slider_silence_cut_pct.height() // 2))
+        c_t = QColor(panel_img.pixel(p_t.x(), p_t.y()))
+        c_p = QColor(panel_img.pixel(p_p.x(), p_p.y()))
+        self.assertGreater(c_t.red(), 90, f"Threshold slider dot is double-dimmed: {c_t}")
+        self.assertLessEqual(abs(c_t.red() - c_p.red()), 2, f"Slider dot R mismatch: {c_t} vs {c_p}")
+        self.assertLessEqual(abs(c_t.green() - c_p.green()), 2, f"Slider dot G mismatch: {c_t} vs {c_p}")
+        self.assertLessEqual(abs(c_t.blue() - c_p.blue()), 2, f"Slider dot B mismatch: {c_t} vs {c_p}")
+
+        # 2. QLineEdit top border & brightest text pixel parity
+        sp_t_bd = fw.spin_thresh.mapTo(panel, QPoint(fw.spin_thresh.width() // 2, 0))
+        sp_p_bd = fw.spin_silence_cut_pct.mapTo(panel, QPoint(fw.spin_silence_cut_pct.width() // 2, 0))
+        c_sp_t_bd = QColor(panel_img.pixel(sp_t_bd.x(), sp_t_bd.y()))
+        c_sp_p_bd = QColor(panel_img.pixel(sp_p_bd.x(), sp_p_bd.y()))
+        self.assertLessEqual(abs(c_sp_t_bd.red() - c_sp_p_bd.red()), 2,
+                             f"Spin border mismatch: {c_sp_t_bd} vs {c_sp_p_bd}")
+
+        def _max_luma_in_rect(widget):
+            tl = widget.mapTo(panel, QPoint(2, 2))
+            best = 0
+            for yy in range(tl.y(), tl.y() + max(1, widget.height() - 4)):
+                for xx in range(tl.x(), tl.x() + max(1, widget.width() - 4)):
+                    c = QColor(panel_img.pixel(xx, yy))
+                    lum = max(c.red(), c.green(), c.blue())
+                    if lum > best:
+                        best = lum
+            return best
+
+        sp_t_txt = _max_luma_in_rect(fw.spin_thresh)
+        sp_p_txt = _max_luma_in_rect(fw.spin_silence_cut_pct)
+        self.assertLessEqual(abs(sp_t_txt - sp_p_txt), 4,
+                             f"Spin text brightness mismatch: {sp_t_txt} vs {sp_p_txt}")
+
+        # 3. ReloadButton top border & icon interior brightness parity (no QIcon.Disabled double-dim!)
+        rb_t_bd = fw._rst_thresh.mapTo(panel, QPoint(fw._rst_thresh.width() // 2, 0))
+        rb_p_bd = rst_pct.mapTo(panel, QPoint(rst_pct.width() // 2, 0))
+        c_rb_t_bd = QColor(panel_img.pixel(rb_t_bd.x(), rb_t_bd.y()))
+        c_rb_p_bd = QColor(panel_img.pixel(rb_p_bd.x(), rb_p_bd.y()))
+        self.assertLessEqual(abs(c_rb_t_bd.red() - c_rb_p_bd.red()), 2,
+                             f"ReloadButton border mismatch: {c_rb_t_bd} vs {c_rb_p_bd}")
+
+        rb_t_icon = _max_luma_in_rect(fw._rst_thresh)
+        rb_p_icon = _max_luma_in_rect(rst_pct)
+        self.assertLessEqual(abs(rb_t_icon - rb_p_icon), 3,
+                             f"ReloadButton icon brightness mismatch (double-dim?): {rb_t_icon} vs {rb_p_icon}")
+
+        panel.close()
+        fw.close()
+
+    def test_07_mid_animation_opacity_invariance(self):
+        fw = _make_fake_win({
+            "ui_tgl_silence_cut": True,
+            "ui_tgl_silence_mark": False,
+            "silence_auto_threshold": True,
+            "panel_silence_threshold_db": -42.0,
+            "silence_min_dur": 0.2,
+        })
+        panel = build_silence_panel(fw)
+
+        # Auto-threshold ON: effective opacity = parent * inner must stay 0.35 across fade frames
+        for p in (1.0, 0.675, 0.35, 0.675, 1.0):
+            fw._silence_fade_anim.valueChanged.emit(p)
+            eff = fw._silence_params_opacity_effect.opacity() * fw._thresh_row_opacity
+            self.assertAlmostEqual(eff, 0.35, delta=1e-3,
+                                   msg=f"Effective opacity drifted at parent={p}: eff={eff}")
+
+        # Auto-threshold OFF: inner opacity must stay 1.0 across fade frames
+        fw._update_silence_auto_thresh_ui(False, animate=False)
+        for p in (1.0, 0.675, 0.35, 0.675, 1.0):
+            fw._silence_fade_anim.valueChanged.emit(p)
+            self.assertAlmostEqual(fw._thresh_row_opacity, 1.0, delta=1e-3,
+                                   msg=f"Inner opacity should stay 1.0 when auto OFF at parent={p}")
+
+        panel.close()
+        fw.close()
+
+    def test_08_transition_roundtrip_opacity_compensation(self):
+        fw = _make_fake_win({
+            "ui_tgl_silence_cut": False,
+            "ui_tgl_silence_mark": False,
+            "silence_auto_threshold": True,
+            "panel_silence_threshold_db": -42.0,
+            "silence_min_dur": 0.2,
+        })
+        panel = build_silence_panel(fw)
+
+        # 1. cut OFF + auto ON -> parent 0.35, inner 1.0
+        self.assertAlmostEqual(fw._silence_params_opacity_effect.opacity(), 0.35, places=3)
+        self.assertAlmostEqual(fw._thresh_row_opacity, 1.0, places=3)
+
+        # 2. cut ON + auto ON -> parent 1.0, inner 0.35
+        fw.tgl_silence_cut.setChecked(True)
+        fw._update_silence_container_state(animate=False)
+        self.assertAlmostEqual(fw._silence_params_opacity_effect.opacity(), 1.0, places=3)
+        self.assertAlmostEqual(fw._thresh_row_opacity, 0.35, places=3)
+
+        # 3. cut ON + auto OFF -> parent 1.0, inner 1.0
+        fw._update_silence_auto_thresh_ui(False, animate=False)
+        self.assertAlmostEqual(fw._silence_params_opacity_effect.opacity(), 1.0, places=3)
+        self.assertAlmostEqual(fw._thresh_row_opacity, 1.0, places=3)
+
+        # 4. cut OFF + auto OFF -> parent 0.35, inner 1.0
+        fw.tgl_silence_cut.setChecked(False)
+        fw._update_silence_container_state(animate=False)
+        self.assertAlmostEqual(fw._silence_params_opacity_effect.opacity(), 0.35, places=3)
+        self.assertAlmostEqual(fw._thresh_row_opacity, 1.0, places=3)
+
+        panel.close()
+        fw.close()
+
 
 if __name__ == "__main__":
     unittest.main()
