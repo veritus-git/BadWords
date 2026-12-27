@@ -11,9 +11,12 @@ DESCRIPTION:
 Implements the change stack for Undo/Redo operations.
 """
 
+from collections import deque
+import copy
+
+
 class UndoManager:
     def __init__(self, main_window, canvas):
-        from collections import deque
         self.main_window = main_window
         self.canvas = canvas
         self.max_size = 50
@@ -29,41 +32,74 @@ class UndoManager:
             return
         self.undo_stack.append(action)
         self.redo_stack.clear()
-        
+
+        if hasattr(self.main_window, 'autosave_manager'):
+            self.main_window.autosave_manager.schedule(self.main_window._build_autosave_payload)
+
+    def _close_canvas_inline_editor(self):
+        # INVARIANT (Point 12A): Close any open inline word editor before Undo/Redo so an
+        # editor bound to a stale or replaced word dict can never commit afterward.
+        close_fn = getattr(self.canvas, '_close_inline_editor', None)
+        if callable(close_fn):
+            close_fn(commit=False)
+
+    def _sync_after_undo_redo(self, atype: str):
+        wt = getattr(self.main_window, 'waveform_timeline', None)
+        if wt is not None and hasattr(wt, 'clear_pending_locks'):
+            wt.clear_pending_locks()
+
+        if atype == "snapshot":
+            if hasattr(self.canvas, '_located_word_id'):
+                self.canvas._located_word_id = None
+            so = getattr(self.main_window, 'search_overlay', None)
+            if so is not None and hasattr(so, 'refresh_after_data_change'):
+                try:
+                    if so.property("expanded"):
+                        so.refresh_after_data_change()
+                except Exception:
+                    pass
+            if not hasattr(self.main_window, '_rebuild_segments_and_refresh_editor'):
+                if wt is not None and hasattr(wt, 'set_words_data'):
+                    wt.set_words_data(self.canvas.words_data)
+        elif atype == "silence_overrides":
+            if not callable(getattr(self.main_window, '_refresh_cut_preview', None)):
+                if wt is not None and hasattr(wt, 'set_words_data'):
+                    wt.set_words_data(self.canvas.words_data)
+        else:
+            # INVARIANT (Point 12A): Refresh cut preview on paint/timing Undo/Redo so
+            # strikethroughs, duration stats, legend counts, and waveform overlays stay in sync.
+            refresh_fn = getattr(self.main_window, '_refresh_cut_preview', None)
+            if callable(refresh_fn):
+                refresh_fn()
+            elif wt is not None and hasattr(wt, 'set_words_data'):
+                wt.set_words_data(self.canvas.words_data)
+
+        self.canvas.update()
+
         if hasattr(self.main_window, 'autosave_manager'):
             self.main_window.autosave_manager.schedule(self.main_window._build_autosave_payload)
 
     def undo(self):
-        if not self.undo_stack: return
+        if not self.undo_stack:
+            return
+        self._close_canvas_inline_editor()
         action = self.undo_stack.pop()
+        atype = action.get("type", "paint")
         redo_action = self._apply_action(action)
         self.redo_stack.append(redo_action)
-        self.canvas.update()
-        if hasattr(self.main_window, 'waveform_timeline') and self.main_window.waveform_timeline:
-            if hasattr(self.main_window.waveform_timeline, 'clear_pending_locks'):
-                self.main_window.waveform_timeline.clear_pending_locks()
-            self.main_window.waveform_timeline.set_words_data(self.canvas.words_data)
-        
-        if hasattr(self.main_window, 'autosave_manager'):
-            self.main_window.autosave_manager.schedule(self.main_window._build_autosave_payload)
+        self._sync_after_undo_redo(atype)
 
     def redo(self):
-        if not self.redo_stack: return
+        if not self.redo_stack:
+            return
+        self._close_canvas_inline_editor()
         action = self.redo_stack.pop()
+        atype = action.get("type", "paint")
         undo_action = self._apply_action(action)
         self.undo_stack.append(undo_action)
-        self.canvas.update()
-        if hasattr(self.main_window, 'waveform_timeline') and self.main_window.waveform_timeline:
-            if hasattr(self.main_window.waveform_timeline, 'clear_pending_locks'):
-                self.main_window.waveform_timeline.clear_pending_locks()
-            self.main_window.waveform_timeline.set_words_data(self.canvas.words_data)
-        
-        if hasattr(self.main_window, 'autosave_manager'):
-            self.main_window.autosave_manager.schedule(self.main_window._build_autosave_payload)
+        self._sync_after_undo_redo(atype)
 
     def _apply_action(self, action):
-        import copy
-
         atype = action.get("type", "paint")
         if atype == "snapshot":
             # Full transcript topology/text/timing snapshot (word split, (...) expand, word rename)
@@ -88,7 +124,11 @@ class UndoManager:
             }
 
         reverse_changes = {}
-        id_map = {wo['id']: wo for wo in self.canvas.words_data}
+        id_map = {
+            wo['id']: wo
+            for wo in (getattr(self.canvas, 'words_data', None) or [])
+            if isinstance(wo, dict) and 'id' in wo
+        }
         layer_engine = getattr(self.main_window, '_calculate_visual_layer', None)
 
         if atype == "silence_overrides":
@@ -137,7 +177,8 @@ class UndoManager:
 
         for wid, state in action['changes'].items():
             word_obj = id_map.get(wid)
-            if not word_obj: continue
+            if not word_obj:
+                continue
 
             # Save current state for reverse action
             reverse_changes[wid] = {
@@ -162,5 +203,3 @@ class UndoManager:
                 layer_engine(word_obj)
 
         return {"type": "paint", "changes": reverse_changes}
-
-

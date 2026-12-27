@@ -131,11 +131,12 @@ class MarkerDialog(FramelessWindowMixin, _BaseDialog):
             translated_options.append(t)
         self._color_combo = CustomDropdown(translated_options)
         self._color_combo.setFixedHeight(config.S(30))
-        if not (prefill_color and prefill_color in config.RESOLVE_COLORS):
-            self._color_combo.setText(_txt(lang, "txt_select"))
-        if prefill_color and prefill_color in config.RESOLVE_COLORS:
+        # INVARIANT (Point 12A): Never display a blocked or unmapped prefill_color that causes Apply to fail silently.
+        if prefill_color and prefill_color in config.RESOLVE_COLORS and prefill_color.lower() not in _blocked:
             prefill_t = _txt(lang, f"resolve_color_{prefill_color.lower()}")
             self._color_combo.setText(prefill_t)
+        else:
+            self._color_combo.setText(_txt(lang, "txt_select"))
         color_row.addWidget(color_lbl)
         color_row.addWidget(self._color_combo)
         content_layout.addLayout(color_row)
@@ -194,11 +195,16 @@ class MarkerDialog(FramelessWindowMixin, _BaseDialog):
         name = self._name_edit.text().strip()
         translated = self._color_combo.currentText()
         color_key = self._color_key_map.get(translated, "")
-        if name and color_key:
-            self.result_name = name
-            self.result_color = color_key
-            self.result_shortcut = self._shortcut_btn.get_sequence()
-            self.accept()
+        if not name:
+            self._name_edit.setFocus()
+            return
+        if not color_key:
+            self._color_combo.setFocus()
+            return
+        self.result_name = name
+        self.result_color = color_key
+        self.result_shortcut = self._shortcut_btn.get_sequence()
+        self.accept()
 
     def keyPressEvent(self, event):
         if getattr(self, "_shortcut_btn", None) and getattr(self._shortcut_btn, "capturing", False):

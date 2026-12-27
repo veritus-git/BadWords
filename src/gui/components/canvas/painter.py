@@ -1,0 +1,529 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+#Copyright (c) 2026 Szymon Wolarz
+#Licensed under the MIT License. See LICENSE file in the project root for full license information.
+
+"""
+MODULE: canvas/painter.py
+ROLE: GUI Component Mixin (Green Zone)
+DESCRIPTION:
+High-performance QPainter rendering for TranscriptionCanvas including empty-canvas
+opaque fills, search gradients, bridges, timestamps, active karaoke highlight,
+RTL/LTR continuous strikethroughs, and selection overlays.
+"""
+
+import time
+
+from PySide6.QtCore import QRect, QRectF, Qt
+from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen, QRadialGradient, QTransform
+
+import config
+from .helpers import merge_strikethrough_runs
+
+
+class CanvasPainterMixin:
+    """Painting and marker-color lookup methods for TranscriptionCanvas."""
+
+    def paintEvent(self, event):
+        _prefs, active_font, _metrics, _ts_font, _ts_metrics, _space_w, _line_height = self._get_font_and_metrics()
+        now = time.time()
+        fade_duration = getattr(self, '_current_fade_dur', 0.16)
+
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+
+        dirty = event.rect()
+        # INVARIANT (Point 12A): WA_OpaquePaintEvent requires always painting dirty with BG_COLOR,
+        # even when there are zero visible words, so ghost pixels never linger on load_data([]) or streaming start.
+        p.fillRect(dirty, QColor(config.BG_COLOR))
+
+        all_visible = self._cached_visible_words
+        if not all_visible:
+            return
+
+        color_map = {
+            'bad': (QColor(config.WORD_BAD_BG), QColor(config.WORD_BAD_FG)),
+            'repeat': (QColor(config.WORD_REPEAT_BG), QColor(config.WORD_REPEAT_FG)),
+            'typo': (QColor(config.WORD_TYPO_BG), QColor(config.WORD_TYPO_FG)),
+            'inaudible': (QColor(config.WORD_INAUDIBLE_BG), QColor(config.WORD_INAUDIBLE_FG)),
+        }
+
+        cut_preview = self._cut_preview
+
+        def get_status(w):
+            s = w.get('status')
+            if s == 'inaudible' and hasattr(self.main_window, 'tgl_mark_inaudible') and not self.main_window.tgl_mark_inaudible.isChecked():
+                if w.get('manual_status') != 'inaudible' or w.get('is_auto', False):
+                    return None
+            if s == 'typo' and hasattr(self.main_window, 'tgl_show_typos') and not self.main_window.tgl_show_typos.isChecked():
+                if w.get('manual_status') != 'typo' or w.get('is_auto', False):
+                    return None
+            return s
+
+        def get_color_tuple(status_val):
+            if status_val in color_map:
+                return color_map[status_val]
+            if status_val and str(status_val).startswith("custom_"):
+                c_name = status_val.split("_")[1]
+                return (QColor(config.RESOLVE_COLORS_HEX.get(c_name, "#ffffff")), QColor("#ffffff"))
+            return None
+
+        def get_base_bg_fg(w):
+            status = get_status(w)
+            c_res = get_color_tuple(status)
+            if c_res:
+                bg, fg = c_res[0], c_res[1]
+                if w.get('is_assembled_cut'):
+                    r = int(bg.red() * 0.2 + 30 * 0.8)
+                    g = int(bg.green() * 0.2 + 30 * 0.8)
+                    b = int(bg.blue() * 0.2 + 30 * 0.8)
+                    bg = QColor(r, g, b, 255)
+                elif cut_preview.get(w.get('id')) == 'cut':
+                    r = int(bg.red() * 0.45 + 30 * 0.55)
+                    g = int(bg.green() * 0.45 + 30 * 0.55)
+                    b = int(bg.blue() * 0.45 + 30 * 0.55)
+                    bg = QColor(r, g, b, 255)
+                return bg, fg, False
+            return None, QColor(config.WORD_NORMAL_FG), True
+
+        p.setPen(Qt.NoPen)
+
+        clip = self._get_clip_rect()
+        target_clip = clip.intersected(dirty) if dirty.isValid() else clip
+
+        # Separator lines
+        p.setPen(QPen(QColor("#333333"), 1))
+        is_sbs = getattr(self, 'is_sbs_mode', False)
+        clip_top = target_clip.top() - 2
+        clip_bot = target_clip.bottom() + 2
+        margin_x = config.S(20)
+        for w in all_visible:
+            if '_separator_y' in w:
+                sep_y = w['_separator_y']
+                if clip_top <= sep_y <= clip_bot:
+                    if is_sbs:
+                        mid = self.width() // 2
+                        p.drawLine(margin_x, sep_y, mid - margin_x, sep_y)
+                        p.drawLine(mid + margin_x, sep_y, self.width() - margin_x, sep_y)
+                    else:
+                        p.drawLine(margin_x, sep_y, self.width() - margin_x, sep_y)
+
+        p.setPen(Qt.NoPen)
+
+        visible_words = [w for w in all_visible if '_rect' not in w or target_clip.intersects(w['_rect'])]
+        if not visible_words:
+            return
+
+        # Clear per-frame keys on culled visible words
+        for w in visible_words:
+            for key in ('_search_brush', '_search_fg', '_is_bold'):
+                w.pop(key, None)
+
+        groups = []
+        curr_group = []
+        curr_state = None
+
+        for w in visible_words:
+            if '_rect' not in w:
+                continue
+            if w.get('is_script_word') or w.get('is_script_bg') or w.get('is_script_placeholder'):
+                continue
+
+            search_state = 'active' if w.get('_search_active') else ('match' if w.get('_search_match') else None)
+            bg_color, _, _ = get_base_bg_fg(w)
+            state = (search_state, bg_color) if search_state else None
+
+            if state:
+                if curr_state == state and curr_group and w['_rect'].y() == curr_group[-1]['_rect'].y():
+                    curr_group.append(w)
+                else:
+                    if curr_group:
+                        groups.append((curr_group, curr_state[0]))
+                    curr_group = [w]
+                    curr_state = state
+            else:
+                if curr_group:
+                    groups.append((curr_group, curr_state[0]))
+                curr_group = []
+                curr_state = None
+        if curr_group:
+            groups.append((curr_group, curr_state[0]))
+
+        def get_dimmed_center(color):
+            h, s, v, a = color.getHsv()
+            if h == -1:
+                h = 0
+            return QColor.fromHsv(h, s, max(0, int(v * 0.90)), a)
+
+        def get_dimmed_edge(color):
+            h, s, v, a = color.getHsv()
+            if h == -1:
+                h = 0
+            return QColor.fromHsv(h, s, max(0, int(v * 0.70)), a)
+
+        active_underlines = []
+        active_line_rect = None
+        active_line_color = None
+
+        for grp_words, state in groups:
+            is_active = (state == 'active')
+            bg, fg, is_neutral = get_base_bg_fg(grp_words[0])
+
+            min_x = min(w['_rect'].left() for w in grp_words)
+            max_x = max(w['_rect'].right() for w in grp_words)
+            r0 = grp_words[0]['_rect']
+
+            if is_active:
+                active_line_rect = QRectF(0, r0.top() - 4, self.width(), r0.height() + 8)
+                if is_neutral:
+                    active_line_color = QColor(255, 200, 50, 15)
+                else:
+                    active_line_color = QColor(bg.red(), bg.green(), bg.blue(), 18)
+
+            if is_neutral:
+                p.setBrush(QColor(255, 140, 0, 120) if is_active else QColor(255, 200, 50, 60))
+                p.drawRoundedRect(QRectF(min_x - 2, r0.top() - 1, (max_x - min_x) + 4, r0.height() + 2), 3, 3)
+                for w in grp_words:
+                    w['_search_fg'] = fg
+                    w['_is_bold'] = False
+            else:
+                center_x = (min_x + max_x) / 2.0
+                center_y = r0.center().y()
+                half_w = max(1.0, (max_x - min_x) / 2.0 + 6)
+                half_h = max(1.0, r0.height() / 2.0 + 1)
+
+                grad = QRadialGradient(0, 0, 1.0)
+                grad.setColorAt(0.0, get_dimmed_center(bg))
+                grad.setColorAt(1.0, get_dimmed_edge(bg))
+
+                brush = QBrush(grad)
+                brush.setTransform(QTransform().translate(center_x, center_y).scale(half_w, half_h))
+
+                for w in grp_words:
+                    w['_search_brush'] = brush
+                    w['_search_fg'] = QColor("#ffffff") if is_active else fg
+                    w['_is_bold'] = is_active
+
+                if is_active:
+                    active_underlines.append(QRectF(min_x, r0.bottom() - 3, max_x - min_x, 2))
+
+        # PASS 0: Active line highlight
+        if active_line_rect and active_line_color:
+            p.setPen(Qt.NoPen)
+            p.setBrush(active_line_color)
+            p.drawRect(active_line_rect)
+
+        # PASS -1: Script backgrounds
+        for w in visible_words:
+            if w.get('is_script_bg'):
+                script_kind = w.get('script_kind')
+                rect = w.get('_rect')
+                if rect:
+                    if script_kind == "improv_gap":
+                        bg = QColor(config.RESOLVE_COLORS_HEX.get('Red', "#ff0000"))
+                        p.setBrush(QColor(bg.red(), bg.green(), bg.blue(), 25))
+                    elif script_kind == "missing":
+                        p.setBrush(QColor(255, 200, 50, 20))
+                    else:
+                        continue
+                    p.drawRect(QRectF(0, rect.top() - 5, self.width(), rect.height() + 10))
+
+        p.setPen(Qt.NoPen)
+        # PASS 1: Base backgrounds
+        pill_rad = config.S(5)
+        expand_search = config.S(6)
+        expand_normal = config.S(3)
+        bridge_pad = config.S(5)
+        for w in visible_words:
+            if '_rect' not in w or w.get('is_script_word') or w.get('is_script_bg'):
+                continue
+            bg, _, _ = get_base_bg_fg(w)
+            brush = w.get('_search_brush', bg)
+            if brush:
+                alpha = 1.0
+                if '_stream_reveal_time' in w:
+                    age = now - w['_stream_reveal_time']
+                    if age < fade_duration:
+                        alpha = min(1.0, max(0.0, age / fade_duration))
+                        p.setOpacity(alpha)
+                p.setBrush(brush)
+                expand = expand_search if '_search_brush' in w else expand_normal
+                p.drawRoundedRect(w['_rect'].adjusted(-expand, -1, expand, 1), pill_rad, pill_rad)
+                if alpha < 1.0:
+                    p.setOpacity(1.0)
+
+        # PASS 2: Sharp bridges
+        p.setPen(Qt.NoPen)
+        for i in range(len(visible_words) - 1):
+            w1 = visible_words[i]
+            w2 = visible_words[i + 1]
+            if '_rect' not in w1 or '_rect' not in w2:
+                continue
+            if w1['_rect'].y() != w2['_rect'].y():
+                continue
+
+            bg1, _, _ = get_base_bg_fg(w1)
+            bg2, _, _ = get_base_bg_fg(w2)
+
+            brush1 = w1.get('_search_brush', bg1)
+            brush2 = w2.get('_search_brush', bg2)
+
+            if brush1 and brush2:
+                expand1 = expand_search if '_search_brush' in w1 else expand_normal
+                expand2 = expand_search if '_search_brush' in w2 else expand_normal
+
+                r1 = w1['_rect'].adjusted(-expand1, -1, expand1, 1)
+                r2 = w2['_rect'].adjusted(-expand2, -1, expand2, 1)
+
+                left_rect = r1 if r1.left() <= r2.left() else r2
+                right_rect = r2 if r1.left() <= r2.left() else r1
+                brush_left = brush1 if r1.left() <= r2.left() else brush2
+                brush_right = brush2 if r1.left() <= r2.left() else brush1
+
+                if brush1 == brush2:
+                    p.setBrush(brush1)
+                    bridge_rect = QRectF(
+                        left_rect.right() - bridge_pad,
+                        left_rect.y(),
+                        right_rect.left() - left_rect.right() + (bridge_pad * 2),
+                        left_rect.height(),
+                    )
+                    if bridge_rect.width() > 0:
+                        p.drawRect(bridge_rect)
+                else:
+                    p.setRenderHint(QPainter.Antialiasing, False)
+                    gap_mid = int(left_rect.right() + (right_rect.left() - left_rect.right()) / 2.0)
+
+                    if right_rect.left() - left_rect.right() > 0:
+                        p.setBrush(brush_left)
+                        p.drawRect(QRectF(left_rect.right() - bridge_pad, left_rect.y(), gap_mid - left_rect.right() + bridge_pad + 1, left_rect.height()))
+                        p.setBrush(brush_right)
+                        p.drawRect(QRectF(gap_mid, right_rect.y(), right_rect.left() - gap_mid + bridge_pad, right_rect.height()))
+
+                    p.setRenderHint(QPainter.Antialiasing, True)
+
+        # PASS 3: Timestamps & Text
+        ts_font = self._cached_ts_font or config.make_font(config.UI_FONT_NAME, 10)
+        if self._cached_bold_font is not None:
+            bold_font = self._cached_bold_font
+        else:
+            bold_font = QFont(active_font)
+            bold_font.setBold(True)
+        ts_color = QColor("#666666")
+        p.setFont(active_font)
+
+        cut_items = []
+
+        for w in visible_words:
+            if w.get('is_script_bg'):
+                continue
+
+            alpha = 1.0
+            if '_stream_reveal_time' in w:
+                age = now - w['_stream_reveal_time']
+                if age < fade_duration:
+                    alpha = min(1.0, max(0.0, age / fade_duration))
+                else:
+                    alpha = 1.0
+
+            if alpha < 1.0:
+                p.setOpacity(alpha)
+
+            if '_ts_rect' in w:
+                p.setFont(ts_font)
+                p.setPen(ts_color)
+                p.drawText(w['_ts_rect'], Qt.AlignLeft | Qt.AlignVCenter, w.get('_ts_text', ''))
+                p.setFont(active_font)
+
+            if '_rect' not in w:
+                if alpha < 1.0:
+                    p.setOpacity(1.0)
+                continue
+
+            if w.get('is_script_word') or w.get('is_script_placeholder'):
+                script_kind = w.get('script_kind')
+                if script_kind == "director_note":
+                    p.setPen(QColor("#7f848d"))
+                    cue_font = QFont(active_font)
+                    cue_font.setItalic(True)
+                    p.setFont(cue_font)
+                elif script_kind == "improv_gap":
+                    p.setPen(QColor("#9a9a9a"))
+                    p.setFont(active_font)
+                elif script_kind == "missing":
+                    p.setPen(QColor(config.FG_COLOR))
+                    p.setFont(active_font)
+                else:
+                    p.setPen(QColor(config.FG_COLOR))
+                    p.setFont(active_font)
+
+                p.drawText(w['_rect'], Qt.AlignCenter, w.get('_display_text', w.get('text', '')))
+                if script_kind == "director_note":
+                    p.setFont(active_font)
+                # INVARIANT (Point 12A): Script words interrupt cut runs so
+                # strikethroughs never bridge across kept or script tokens.
+                if cut_items and cut_items[-1] is not None:
+                    cut_items.append(None)
+                if alpha < 1.0:
+                    p.setOpacity(1.0)
+                continue
+
+            _, fg, _ = get_base_bg_fg(w)
+            final_fg = w.get('_search_fg', fg)
+
+            if w.get('_is_bold') or w.get('_audio_active'):
+                p.setFont(bold_font)
+            else:
+                p.setFont(active_font)
+
+            if w.get('_audio_active'):
+                p.setBrush(QColor("#ffffff"))
+                p.setPen(Qt.NoPen)
+                ax, ay = config.S(8), config.S(2)
+                ar = config.S(6)
+                active_rect = w['_rect'].adjusted(-ax, -ay, ax, ay)
+                p.drawRoundedRect(active_rect, ar, ar)
+                final_fg = QColor("#222222")
+            elif self._located_word_id is not None and w.get('id') == self._located_word_id:
+                p.save()
+                p.setRenderHint(QPainter.Antialiasing, True)
+                p.setBrush(QColor(92, 225, 146, 52))
+                p.setPen(QPen(QColor("#5ce192"), max(1.4, float(config.S(1.6)))))
+                lx, ly = config.S(5), config.S(2)
+                loc_rect = w['_rect'].adjusted(-lx, -ly, lx, ly)
+                p.drawRoundedRect(loc_rect, config.S(5), config.S(5))
+                p.restore()
+
+            preview_state = cut_preview.get(w.get('id'))
+            is_cut = w.get('is_assembled_cut') or preview_state == 'cut'
+            if w.get('is_assembled_cut'):
+                final_fg = QColor("#5a5a5a")
+            elif is_cut and not w.get('_audio_active'):
+                final_fg = QColor("#8a8a8a")
+
+            p.setPen(final_fg)
+            adx = config.S(20)
+            draw_rect = w['_rect'].adjusted(-adx, 0, adx, 0) if w.get('_audio_active') else w['_rect']
+            p.drawText(draw_rect, Qt.AlignCenter, w.get('_display_text', w.get('text', '')))
+
+            if is_cut:
+                cut_items.append({
+                    'mid_y': int(w['_rect'].center().y()) + 1,
+                    'left': int(w['_rect'].left()),
+                    'right': int(w['_rect'].right()),
+                    'color': final_fg,
+                    'color_key': final_fg.name(QColor.HexArgb),
+                })
+            elif cut_items and cut_items[-1] is not None:
+                # INVARIANT (Point 12A): Break strikethrough runs at every kept
+                # word so continuous lines never bridge short tokens (e.g. "a",
+                # "I", "w", "z", "i", or RTL "و") within max_gap.
+                cut_items.append(None)
+
+            if alpha < 1.0:
+                p.setOpacity(1.0)
+
+        # PASS 3.5: Merged Continuous Strikethroughs (LTR & RTL, color-isolated)
+        if cut_items:
+            cut_runs = merge_strikethrough_runs(
+                cut_items,
+                y_tol=config.S(3),
+                max_gap=config.S(45),
+            )
+            strike_w = max(1.0, 1.5 * config.SCALE_FACTOR)
+            for run in cut_runs:
+                p.setPen(QPen(run.get('color') or QColor("#8a8a8a"), strike_w))
+                p.drawLine(run['start_x'], run['mid_y'], run['end_x'], run['mid_y'])
+
+        # PASS 4: Active Underlines
+        if active_underlines:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#ffffff"))
+            for rect in active_underlines:
+                p.drawRoundedRect(rect, 1, 1)
+
+        # PASS 5: Rubberband / Marquee selection box OR Linear Text Selection
+        if getattr(self, '_is_box_selecting', False) and getattr(self, '_selection_start_pos', None) and getattr(self, '_selection_current_pos', None):
+            sel_rect = QRect(self._selection_start_pos, self._selection_current_pos).normalized()
+            if sel_rect.width() > 1 or sel_rect.height() > 1:
+                marker_col = self.get_current_marker_color()
+                fill_color = QColor(marker_col.red(), marker_col.green(), marker_col.blue(), 45)
+                border_color = QColor(marker_col.red(), marker_col.green(), marker_col.blue(), 210)
+
+                p.save()
+                p.setRenderHint(QPainter.Antialiasing, True)
+                p.setPen(QPen(border_color, 1.2, Qt.SolidLine))
+                p.setBrush(QBrush(fill_color))
+                p.drawRoundedRect(QRectF(sel_rect), 2.5, 2.5)
+                p.restore()
+        elif (
+            getattr(self, '_is_text_selecting', False)
+            and getattr(self, '_text_selection_start_word_id', None) is not None
+            and getattr(self, '_text_selection_current_word_id', None) is not None
+        ):
+            start_id = self._text_selection_start_word_id
+            curr_id = self._text_selection_current_word_id
+            marker_col = self.get_current_marker_color()
+            fill_color = QColor(marker_col.red(), marker_col.green(), marker_col.blue(), 85)
+            border_color = QColor(marker_col.red(), marker_col.green(), marker_col.blue(), 230)
+
+            p.save()
+            p.setRenderHint(QPainter.Antialiasing, False)
+            p.setPen(QPen(border_color, 1.0, Qt.SolidLine))
+            p.setBrush(QBrush(fill_color))
+
+            vis_cache = self._cached_visible_words
+            s_idx = -1
+            c_idx = -1
+            for i, w in enumerate(vis_cache):
+                wid = w.get('id')
+                if wid == start_id and s_idx < 0:
+                    s_idx = i
+                if wid == curr_id and c_idx < 0:
+                    c_idx = i
+            if s_idx >= 0 and c_idx >= 0:
+                lo_i, hi_i = (s_idx, c_idx) if s_idx <= c_idx else (c_idx, s_idx)
+                selected_words = [
+                    w for w in vis_cache[lo_i : hi_i + 1]
+                    if w.get('_rect') and not w.get('is_script_word') and not w.get('is_script_bg') and not w.get('is_script_placeholder')
+                ]
+            else:
+                min_id = min(start_id, curr_id)
+                max_id = max(start_id, curr_id)
+                selected_words = [
+                    w for w in vis_cache
+                    if min_id <= w.get('id', -1) <= max_id and w.get('_rect')
+                ]
+
+            lines = {}
+            for w in selected_words:
+                wr = w['_rect']
+                line_key = round(wr.top() / 6.0) * 6
+                lines.setdefault(line_key, []).append(wr)
+
+            for _, rects in lines.items():
+                min_x = min(r.left() for r in rects)
+                max_x = max(r.right() for r in rects)
+                top = min(r.top() for r in rects) - 1.0
+                bottom = max(r.bottom() for r in rects) + 1.0
+                p.drawRect(QRectF(min_x - 2.0, top, (max_x - min_x) + 4.0, bottom - top))
+            p.restore()
+
+    def get_current_marker_color(self) -> QColor:
+        """Returns the QColor corresponding to the currently selected marker tool."""
+        checked_btn = getattr(self.main_window, 'marker_btn_group', None) and self.main_window.marker_btn_group.checkedButton()
+        status = checked_btn.property('status_id') if checked_btn else None
+        if status == 'bad':
+            return QColor(config.WORD_BAD_BG)
+        elif status == 'repeat':
+            return QColor(config.WORD_REPEAT_BG)
+        elif status == 'typo':
+            return QColor(config.WORD_TYPO_BG)
+        elif status == 'eraser':
+            return QColor("#aaaaaa")
+        elif status and str(status).startswith("custom_"):
+            c_name = str(status).split("_", 1)[1]
+            hex_col = config.RESOLVE_COLORS_HEX.get(c_name, "#ffffff")
+            return QColor(hex_col)
+        return QColor(config.WORD_BAD_BG)

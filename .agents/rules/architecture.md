@@ -41,6 +41,7 @@ description: Architecture zones, environment isolation, cemented index, coding r
 17. Editor stats, legend & export
 18. Sidebars, pages & shortcuts
 19. Welcome, dropzone & drawer
+20. Transcript canvas, search & undo
 
 ## 4. Coding & Verification Rules
 1. **No Monoliths**: Keep subpackages focused; do not bloat `main_window.py`.

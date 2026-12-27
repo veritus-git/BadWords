@@ -12,7 +12,7 @@
 
 ## Postęp prac (Checklista punktów 1-22)
 
-> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1 i 2 (Punkty 1-9) oraz Punkty 10A, 10B i 11 są w pełni zamknięte; kolejny otwarty krok to [**Punkt 10C**](#punkt-10c).*
+> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1 i 2 (Punkty 1-9) oraz Punkty 10A, 10B, 11 i 12A są w pełni zamknięte; kolejny otwarty krok to [**Punkt 10C**](#punkt-10c).*
 
 - [x] [**Punkt 1**](#punkt-1) - Start aplikacji, dobór środowiska Pythona i „samoleczenie” przy uruchomieniu *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 6)*
 - [x] [**Punkt 2**](#punkt-2) - Rozdzielenie trybu roboczego (DEV) od wersji dla użytkownika oraz porządek w plikach danych *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 8)*
@@ -27,7 +27,7 @@
 - [x] [**Punkt 10B**](#punkt-10b) - Odchudzenie głównego okna (cz. 2): paski boczne, skróty klawiszowe (w tym oś NLE i edycja słów inline), obsługa zdarzeń i przyciski markerów *(✅ ZAKOŃCZONO 2026-12-27 -> `docs/CEMENTED.md` Sekcja 19)*
 - [ ] [**Punkt 10C**](#punkt-10c) - `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (cz. 3): zadania w tle (`whisper-server`, ONNX, proxy, fala), aktualizacje, komunikaty statusu i zamykanie
 - [x] [**Punkt 11**](#punkt-11) - Ekran powitalny: przełączanie źródła, kolejka plików lokalnych, wybór ścieżek (Free 21.1+) i Szybka Cisza (bez selektora modelu) *(✅ ZAKOŃCZONO 2026-12-27 -> `docs/CEMENTED.md` Sekcja 20)*
-- [ ] [**Punkt 12A**](#punkt-12a) - `[WYMAGA ADAPTACJI]` Płótno transkrypcji: zaznaczanie, przekreślenia, wyszukiwarka, edycja inline/podział słów i Cofnij/Ponów
+- [x] [**Punkt 12A**](#punkt-12a) - Płótno transkrypcji: zaznaczanie, przekreślenia, wyszukiwarka, edycja inline/podział słów i Cofnij/Ponów *(✅ ZAKOŃCZONO 2026-12-28 -> `docs/CEMENTED.md` Sekcja 21)*
 - [ ] [**Punkt 12B**](#punkt-12b) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Wydajność edycji i przeliczania cięć na wielogodzinnych nagraniach (zgłoszenie GitHub `#20`)
 - [ ] [**Punkt 13**](#punkt-13) - `[WYMAGA ADAPTACJI]` Dolny odtwarzacz audio/wideo (`QVideoSink`, seekbar czasu końcowego, hotplug audio), omijanie cięć i głośność
 - [ ] [**Punkt 14**](#punkt-14) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Oś NLE wykresu fali (kłódki, granice słów, ręczna cisza), podgląd wideo 360p (proxy) i suwaki ciszy na żywo
@@ -46,7 +46,7 @@
 
 1. [**Etap 1 (v4.1): Fundamenty, start aplikacji i spójność systemowa**](#etap-1) - punkty 1-4 *(ukończono: 4/4 ✅)*
 2. [**Etap 2 (v4.2): Dźwięk, transkrypcja AI i analiza tekstu**](#etap-2) - punkty 5-9 *(ukończono: 5/5 ✅)*
-3. [**Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień**](#etap-3) - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 3/9)*
+3. [**Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień**](#etap-3) - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 4/9)*
 4. [**Etap 4 (v4.4): DaVinci Resolve, montaż osi czasu, eksport i zapis projektów**](#etap-4) - punkty 16-19 *(ukończono: 0/4)*
 5. [**Etap 5 (v4.5): Instalator, aktualizacje, zgłaszanie błędów i sprzątanie**](#etap-5) - punkty 20-22 *(ukończono: 0/3)*
 
@@ -601,9 +601,9 @@ TRYB PRACY (domyślny workflow autonomous-delivery):
 
 <a id="punkt-12a"></a>
 
-### 12A. `[WYMAGA ADAPTACJI]` Płótno transkrypcji: zaznaczanie, przekreślenia, wyszukiwarka, edycja inline/podział słów i Cofnij/Ponów
+### 12A. ✅ ZAKOŃCZONO - Płótno transkrypcji: zaznaczanie, przekreślenia, wyszukiwarka, edycja inline/podział słów i Cofnij/Ponów
 
-- **Status po 4.2.0:** `[WYMAGA ADAPTACJI]` - Płótno zyskało edycję słów inline (`InlineWordEditBox`), podział słów po dolinach RMS, rozwijanie `(...)`, menu PPM `< 5px` z `"Delete from transcript"` (LPM = zaznaczanie, PPM = menu kontekstowe) oraz nowe typy Undo (`"timing"`, `"snapshot"`, `"silence_overrides"`). Należy zachować zacementowany debouncing wyszukiwarki z `v4.1.2` (Sekcja 11) oraz poprawki Undo/skrótów z Sesji `S3`.
+- **Status:** ✅ ZAKOŃCZONO (`2026-12-28` -> `docs/CEMENTED.md` Sekcja 21). Monolit `src/gui/components/transcription_canvas.py` (2 669 linii -> 101 linii) rozbito na 6-plikowy podpakiet `src/gui/components/canvas/` (`helpers`, `layout`, `painter`, `inline_edit`, `interaction`, `__init__`), naprawiono synchronizację przekreśleń/statystyk przy Cofnij/Ponów, ciągłe przekreślenia LTR+RTL bez przechodzenia przez krótkie zachowane słowa (`a`/`I`/`w`/`و`), natychmiastowy fokus wyszukiwarki `Ctrl+F` (bez gubienia znaków przez 300ms i bez zbędnego `QGraphicsOpacityEffect`), brak śmieci pikseli na pustym płótnie, skalowanie marginesów streamingu i dolne przycinanie `InlineWordEditBox` (75%-200%), bezpieczne zaznaczanie tekstu nad ciszą i zablokowane kolory w `MarkerDialog`; zweryfikowano 15 szybkimi testami (`test_point12a_transcript_canvas_search_undo.py`, 2.00s), pełnym pakietem (60/61 OK), 5 zrzutami PNG oraz chłodnym Weryfikatorem QA (`9.4/10 PASS`, 2 rundy).
 - **Co obejmuje:** Główny edytor tekstowy transkrypcji: układ ciągły i segmentowy, rysowanie ciągłego przekreślenia na wycinanych słowach, obsługa LPM/PPM (zaznaczanie, menu kontekstowe, dwuklik edycji inline, podział/usuwanie słów), pływająca wyszukiwarka słów w tekście, własne markery oraz historia Cofnij / Ponów.
 - **Dlaczego to ważne:** To tutaj użytkownik spędza 90% czasu - każdy drobny błąd przewijania, fokusu lub Undo psuje płynność montażu.
 - **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Rozdzielenie liczenia pozycji słów, rysowania, obsługi kliknięć i edycji inline w osobnym podpakiecie ułatwi np. etykiety mówców.

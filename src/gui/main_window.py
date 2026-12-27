@@ -955,6 +955,10 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             sbs_mode = getattr(old_canvas, 'is_sbs_mode', False) if old_canvas else False
             sbs_rows = getattr(old_canvas, 'sbs_rows', None) if old_canvas else None
             sbs_hash = getattr(self, '_sbs_last_script_hash', None)
+            import copy as _copy
+            manual_edits = _copy.deepcopy(getattr(old_canvas, 'manual_edits', {}) or {}) if old_canvas else {}
+            old_search = getattr(self, 'search_overlay', None)
+            saved_search_query = old_search.search_input.text() if (old_search is not None and old_search.property("expanded")) else None
 
             scroll_ratio = 0.0
             if hasattr(self, 'scroll_area') and self.scroll_area:
@@ -1091,6 +1095,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
             if words_data and hasattr(self, 'text_canvas'):
                 self.text_canvas.words_data = words_data
+                # INVARIANT (Point 12A): Preserve manual_edits and active search query across scale/lang rebuild.
+                self.text_canvas.manual_edits = manual_edits
                 self._sbs_last_script_hash = sbs_hash
                 if sbs_mode:
                     import algorithms as _alg
@@ -1115,6 +1121,15 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 self.text_canvas.invalidate_font_cache()
                 self.text_canvas._calculate_layout()
                 self.text_canvas.update()
+            if saved_search_query is not None and getattr(self, 'search_overlay', None) is not None:
+                self.search_overlay.open_search()
+                if saved_search_query:
+                    self.search_overlay.search_input.blockSignals(True)
+                    try:
+                        self.search_overlay.search_input.setText(saved_search_query)
+                    finally:
+                        self.search_overlay.search_input.blockSignals(False)
+                    self.search_overlay.refresh_after_data_change()
 
             if hasattr(self, 'marker_btn_group') and self.marker_btn_group:
                 for btn in self.marker_btn_group.buttons():
