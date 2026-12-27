@@ -881,7 +881,11 @@ class WelcomeController:
         if hasattr(win, "_update_silence_container_state"):
             win._update_silence_container_state(animate=False)
 
-        win._on_analysis_finished(words_data, segments_data)
+        win._next_analysis_is_fast_silence = True
+        try:
+            win._on_analysis_finished(words_data, segments_data)
+        finally:
+            win._next_analysis_is_fast_silence = False
 
         for widget in win.findChildren(SidebarButton):
             if getattr(widget, "activity_id", None) == "silence":

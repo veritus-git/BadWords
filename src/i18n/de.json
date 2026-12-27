@@ -790,5 +790,18 @@
     "msg_script_import_corrupt": "Die ausgewählte Skriptdatei konnte nicht gelesen werden. Prüfe, ob es sich um eine gültige .txt-, .docx- oder .pdf-Datei handelt.",
     "msg_script_compare_failed": "Der Skriptvergleich konnte nicht abgeschlossen werden. Deine bisherigen Markierungen blieben erhalten.",
     "sbs_active_title": "Nebeneinander-Ansicht aktiv",
-    "sbs_active_desc": "Skript links, deine Aufnahme rechts. Klicke auf einen Zeitstempel zum Springen oder rechtsklicke ein Wort zum Bearbeiten."
+    "sbs_active_desc": "Skript links, deine Aufnahme rechts. Klicke auf einen Zeitstempel zum Springen oder rechtsklicke ein Wort zum Bearbeiten.",
+    "header_local_usage_stats": "Lokale Nutzungsstatistik",
+    "stats_label_audio": "Verarbeitetes Audio",
+    "stats_label_sessions": "Sitzungen",
+    "stats_label_words": "Wörter",
+    "stats_label_est_tokens": "Gesch. Tokens",
+    "stats_local_note": "Nur lokal auf diesem Computer gespeichert. Nie hochgeladen, keine Limits.",
+    "btn_stats_reset": "Zurücksetzen",
+    "msg_stats_reset_title": "Nutzungsstatistik zurücksetzen?",
+    "msg_stats_reset_desc": "Dadurch werden deine lokalen Gesamtzähler (verarbeitetes Audio, Sitzungen, Wörter und geschätzte Tokens) auf null gesetzt. Deine Projekte und Einstellungen bleiben unverändert.",
+    "tt_stats_est_tokens": "Lokal anhand der transkribierten Wörter geschätzt. Die genaue Whisper-Tokenanzahl variiert je nach Sprache und Engine.",
+    "welcome_usage_pill": "{audio}  -  {sessions} Sitzungen  -  ~{tokens} gesch. Tokens",
+    "welcome_usage_pill_no_tokens": "{audio}  -  {sessions} Sitzungen",
+    "tt_welcome_usage_pill": "Lokale Gesamtstatistik (nur auf diesem Computer, keine Limits). Klicken für Details."
 }

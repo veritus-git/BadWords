@@ -25,6 +25,13 @@ DEFAULT_USER_DATA = {
     "telemetry_geo": True,      # Whether to include country/city in telemetry ping
     "last_pinged_version": "",  # Version string of the last successful telemetry ping
     "auto_crash_report": None,  # None = not yet asked, True/False = automatic error reporting
+    # Purely local, informational all-time counters (never uploaded, zero limits)
+    "local_usage_stats": {
+        "audio_seconds": 0.0,
+        "sessions": 0,
+        "words": 0,
+        "est_tokens": 0,
+    },
 }
 
 # ==========================================

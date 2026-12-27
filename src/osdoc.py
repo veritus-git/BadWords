@@ -21,6 +21,7 @@ import logging
 import subprocess
 import tempfile
 import uuid
+import copy
 import json
 import hashlib
 import ctypes
@@ -193,8 +194,8 @@ def load_preferences() -> dict:
             pass
     try:
         import config as _cfg
-        merged = dict(_cfg.DEFAULT_USER_DATA)
-        merged.update(_cfg.DEFAULT_SETTINGS)
+        merged = copy.deepcopy(_cfg.DEFAULT_USER_DATA)
+        merged.update(copy.deepcopy(_cfg.DEFAULT_SETTINGS))
         inst_dir = os.path.dirname(os.path.abspath(__file__))
         is_dev, repo_root = detect_dev_mode(inst_dir)
         data_dir = os.path.join(repo_root, ".dev_workspace") if is_dev else inst_dir
@@ -512,8 +513,8 @@ class OSDoctor:
 
         import config as _cfg
 
-        user_data = dict(_cfg.DEFAULT_USER_DATA)
-        settings  = dict(_cfg.DEFAULT_SETTINGS)
+        user_data = copy.deepcopy(_cfg.DEFAULT_USER_DATA)
+        settings  = copy.deepcopy(_cfg.DEFAULT_SETTINGS)
 
         # Map the one legacy key name that differs from the new schema
         legacy_key_alias = {
@@ -555,7 +556,7 @@ class OSDoctor:
     def load_user_data(self) -> dict:
         """Loads user.json with self-healing deep-merge against DEFAULT_USER_DATA and corrupt .bak recovery."""
         import config as _cfg
-        defaults = dict(_cfg.DEFAULT_USER_DATA)
+        defaults = copy.deepcopy(_cfg.DEFAULT_USER_DATA)
 
         loaded, was_corrupt = load_json_with_recovery(
             self.user_file, defaults, log_err_fn=log_error, log_info_fn=log_info
@@ -565,7 +566,7 @@ class OSDoctor:
         needs_save = was_corrupt
         for key, default_val in defaults.items():
             if key not in loaded:
-                loaded[key] = default_val
+                loaded[key] = copy.deepcopy(default_val)
                 needs_save = True
 
         if needs_save:

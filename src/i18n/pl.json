@@ -790,5 +790,18 @@
     "msg_script_import_corrupt": "Nie udało się odczytać wybranego pliku scenariusza. Sprawdź, czy to poprawny plik .txt, .docx lub .pdf.",
     "msg_script_compare_failed": "Nie udało się ukończyć porównania ze scenariuszem. Twoje dotychczasowe oznaczenia pozostały bezpieczne.",
     "sbs_active_title": "Widok Obok siebie aktywny",
-    "sbs_active_desc": "Scenariusz po lewej, Twoje nagranie po prawej. Kliknij znacznik czasu, aby przeskoczyć, lub kliknij słowo PPM, aby je edytować."
+    "sbs_active_desc": "Scenariusz po lewej, Twoje nagranie po prawej. Kliknij znacznik czasu, aby przeskoczyć, lub kliknij słowo PPM, aby je edytować.",
+    "header_local_usage_stats": "Lokalne statystyki użycia",
+    "stats_label_audio": "Przetworzone audio",
+    "stats_label_sessions": "Sesje",
+    "stats_label_words": "Słowa",
+    "stats_label_est_tokens": "Szac. tokeny",
+    "stats_local_note": "Tylko lokalnie na tym komputerze - bez wysyłania i bez limitów.",
+    "btn_stats_reset": "Wyzeruj statystyki",
+    "msg_stats_reset_title": "Wyzerować statystyki użycia?",
+    "msg_stats_reset_desc": "Spowoduje to wyzerowanie lokalnych liczników (przetworzone audio, sesje, słowa i szacowane tokeny). Twoje projekty i ustawienia nie zostaną zmienione.",
+    "tt_stats_est_tokens": "Szacowane lokalnie na podstawie transkrybowanych słów. Dokładna liczba tokenów Whispera zależy od języka i silnika.",
+    "welcome_usage_pill": "{audio}  -  {sessions} sesji  -  ~{tokens} szac. tokenów",
+    "welcome_usage_pill_no_tokens": "{audio}  -  {sessions} sesji",
+    "tt_welcome_usage_pill": "Lokalne statystyki łączne (tylko na tym komputerze, bez limitów). Kliknij, aby zobaczyć szczegóły."
 }

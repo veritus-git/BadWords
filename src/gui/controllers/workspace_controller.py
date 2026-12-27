@@ -1607,10 +1607,12 @@ class WorkspaceController:
         else:
             win.showMaximized()
 
-    def on_settings(self):
+    def on_settings(self, initial_section: str = None):
         """Opens independent Settings window cleanly (non-modal so Alt+Tab works freely)."""
         win = self.win
         dlg = win._get_settings_dialog()
+        if initial_section and hasattr(dlg, 'open_section'):
+            dlg.open_section(initial_section)
         if hasattr(dlg, 'present'):
             dlg.present()
         else:

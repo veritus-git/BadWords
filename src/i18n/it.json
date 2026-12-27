@@ -790,5 +790,18 @@
     "msg_script_import_corrupt": "Impossibile leggere il file di script selezionato. Verifica che sia un documento .txt, .docx o .pdf valido.",
     "msg_script_compare_failed": "Impossibile completare il confronto con lo script. Le tue marcature esistenti sono rimaste intatte.",
     "sbs_active_title": "Vista affiancata attiva",
-    "sbs_active_desc": "Copione a sinistra, la tua registrazione a destra. Clicca su un timestamp per saltare o fai clic destro su una parola per modificarla."
+    "sbs_active_desc": "Copione a sinistra, la tua registrazione a destra. Clicca su un timestamp per saltare o fai clic destro su una parola per modificarla.",
+    "header_local_usage_stats": "Statistiche locali di utilizzo",
+    "stats_label_audio": "Audio elaborato",
+    "stats_label_sessions": "Sessioni",
+    "stats_label_words": "Parole",
+    "stats_label_est_tokens": "Token stim.",
+    "stats_local_note": "Salvato solo localmente su questo computer. Mai inviato, nessun limite.",
+    "btn_stats_reset": "Azzera",
+    "msg_stats_reset_title": "Azzerare le statistiche?",
+    "msg_stats_reset_desc": "Questo azzererà i contatori locali totali (audio elaborato, sessioni, parole e token stimati). I tuoi progetti e le impostazioni non verranno modificati.",
+    "tt_stats_est_tokens": "Stimato localmente dalle parole trascritte. Il conteggio esatto di Whisper varia in base alla lingua e al motore.",
+    "welcome_usage_pill": "{audio}  -  {sessions} sessioni  -  ~{tokens} token stim.",
+    "welcome_usage_pill_no_tokens": "{audio}  -  {sessions} sessioni",
+    "tt_welcome_usage_pill": "Statistiche locali totali (solo su questo computer, nessun limite). Clicca per i dettagli."
 }

@@ -790,5 +790,18 @@
     "msg_script_import_corrupt": "Could not read the selected script file. Check that it is a valid .txt, .docx, or .pdf document.",
     "msg_script_compare_failed": "Script comparison could not finish. Your existing markings were kept safe.",
     "sbs_active_title": "Side-by-Side View Active",
-    "sbs_active_desc": "Script on the left, your recording on the right. Click any timestamp to jump, or right-click a word to edit."
+    "sbs_active_desc": "Script on the left, your recording on the right. Click any timestamp to jump, or right-click a word to edit.",
+    "header_local_usage_stats": "Local Usage Stats",
+    "stats_label_audio": "Audio processed",
+    "stats_label_sessions": "Sessions",
+    "stats_label_words": "Words",
+    "stats_label_est_tokens": "Est. tokens",
+    "stats_local_note": "Stored locally on this computer only. Never uploaded, no limits.",
+    "btn_stats_reset": "Reset stats",
+    "msg_stats_reset_title": "Reset usage stats?",
+    "msg_stats_reset_desc": "This will reset your local all-time counters (audio processed, sessions, words, and estimated tokens) to zero. Your projects and settings will not be affected.",
+    "tt_stats_est_tokens": "Estimated locally from transcribed words. Exact Whisper tokenizer counts vary by language and engine.",
+    "welcome_usage_pill": "{audio}  -  {sessions} sessions  -  ~{tokens} est. tokens",
+    "welcome_usage_pill_no_tokens": "{audio}  -  {sessions} sessions",
+    "tt_welcome_usage_pill": "Local all-time stats (stored on this computer only, no limits). Click to view details."
 }

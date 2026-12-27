@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QStackedWidget,
     QLineEdit, QTextEdit, QSizePolicy, QGraphicsOpacityEffect, QFrame, QScrollArea
 )
-from PySide6.QtGui import QPixmap, QPainter, QColor, QPen, QLinearGradient
+from PySide6.QtGui import QPixmap, QPainter, QColor, QPen, QLinearGradient, QFontMetrics
 from PySide6.QtSvg import QSvgRenderer
 
 import config
@@ -1121,6 +1121,30 @@ class WelcomePageView(QWidget):
         self.btn_welcome_settings.clicked.connect(lambda: win._on_settings())
         self.btn_welcome_settings.show()
 
+        # ── 5. Subtle Local Usage Stats Pill (bottom-center, hidden at 0 sessions) ─
+        self._has_usage_stats = False
+        self._full_stats_pill_text = ""
+        self.btn_welcome_stats = QPushButton("", self)
+        self.btn_welcome_stats.setObjectName("btn_welcome_stats")
+        self.btn_welcome_stats.setFlat(True)
+        self.btn_welcome_stats.setCursor(Qt.PointingHandCursor)
+        self.btn_welcome_stats.setFocusPolicy(Qt.NoFocus)
+        self.btn_welcome_stats.setFixedHeight(config.S(26))
+        self.btn_welcome_stats.setStyleSheet(
+            f"QPushButton#btn_welcome_stats {{"
+            f"  background: transparent; border: none; color: #6e6e6e;"
+            f"  font-family: '{config.UI_FONT_NAME}';"
+            f"  font-size: {config.FS_PX(8.5)}px;"
+            f"  padding: 0px {config.S(8)}px;"
+            f"}}"
+            f"QPushButton#btn_welcome_stats:hover {{ color: #b0b0b0; }}"
+            f"QPushButton#btn_welcome_stats:pressed {{ color: #d0d0d0; }}"
+        )
+        self.btn_welcome_stats.clicked.connect(self._on_stats_pill_clicked)
+        self.btn_welcome_stats.installEventFilter(self)
+        self.btn_welcome_stats.hide()
+        self.refresh_usage_badge()
+
         win.welcome_mode_switch.on_change = self.switch_workspace_animated
 
         orig_set_current_index = win.welcome_stack.setCurrentIndex
@@ -1276,11 +1300,140 @@ class WelcomePageView(QWidget):
             cur_y = self._target_y(self._current_idx)
             self.welcome_root.move(0, cur_y)
         self.root_layout.activate()
+        self._layout_footer_widgets()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._layout_footer_widgets()
+
+    def _txt_safe(self, key: str, default: str = "", **kwargs) -> str:
+        win = self.win
+        if win is not None and hasattr(win, "txt"):
+            try:
+                val = win.txt(key)
+                if isinstance(val, str) and val and val != key:
+                    return val.format(**kwargs) if kwargs else val
+            except Exception:
+                pass
+        from gui.utils import _txt
+        lang = getattr(win, "lang", "en") if win is not None else "en"
+        return _txt(lang, key, default=default, **kwargs)
+
+    def _on_stats_pill_clicked(self):
+        win = self.win
+        if win is None or not hasattr(win, "_on_settings"):
+            return
+        try:
+            win._on_settings("about")
+        except TypeError:
+            win._on_settings()
+            dlg = getattr(win, "_settings_dialog", None)
+            if dlg is not None and hasattr(dlg, "open_section"):
+                dlg.open_section("about")
+
+    def eventFilter(self, obj, event):
+        if obj is getattr(self, "btn_welcome_stats", None):
+            etype = event.type()
+            tip = getattr(self.win, "shared_tooltip", None)
+            if etype == QEvent.Enter and tip is not None and self.btn_welcome_stats.isVisible():
+                tt_text = self._txt_safe(
+                    "tt_welcome_usage_pill",
+                    "Local all-time stats (stored on this computer only, no limits). Click to view details.",
+                )
+                try:
+                    tip.show_at(self.btn_welcome_stats, tt_text)
+                except Exception:
+                    pass
+            elif etype in (QEvent.Leave, QEvent.Hide, QEvent.MouseButtonPress) and tip is not None:
+                try:
+                    tip.hide()
+                except Exception:
+                    pass
+        return super().eventFilter(obj, event)
+
+    def refresh_usage_badge(self):
+        """Updates the discreet Welcome footer usage pill from local user.json stats."""
+        btn = getattr(self, "btn_welcome_stats", None)
+        if btn is None or not _is_valid_qobj(btn):
+            return
+        try:
+            from engine.usage_stats import (
+                format_audio_duration,
+                format_compact_count,
+                format_count,
+                get_usage_stats,
+            )
+            os_doc = getattr(getattr(self.win, "engine", None), "os_doc", None)
+            stats = get_usage_stats(os_doc)
+        except Exception:
+            self._has_usage_stats = False
+            self._full_stats_pill_text = ""
+            btn.hide()
+            return
+
+        self._has_usage_stats = bool(stats["sessions"] > 0)
+        if not self._has_usage_stats:
+            self._full_stats_pill_text = ""
+            btn.hide()
+            return
+
+        audio_s = format_audio_duration(stats["audio_seconds"])
+        sessions_s = format_count(stats["sessions"])
+        if stats["est_tokens"] > 0:
+            tokens_s = format_compact_count(stats["est_tokens"])
+            text = self._txt_safe(
+                "welcome_usage_pill",
+                "{audio}  -  {sessions} sessions  -  ~{tokens} est. tokens",
+                audio=audio_s,
+                sessions=sessions_s,
+                tokens=tokens_s,
+            )
+        else:
+            text = self._txt_safe(
+                "welcome_usage_pill_no_tokens",
+                "{audio}  -  {sessions} sessions",
+                audio=audio_s,
+                sessions=sessions_s,
+            )
+        self._full_stats_pill_text = text
+        btn.setText(text)
+        self._layout_footer_widgets()
+
+    def _layout_footer_widgets(self):
+        margin = config.S(16)
+        btn_s = config.S(40)
+        settings_y = self.height() - btn_s - margin
         if hasattr(self, 'btn_welcome_settings') and self.btn_welcome_settings:
             btn_s = self.btn_welcome_settings.width()
-            margin = config.S(16)
-            self.btn_welcome_settings.move(margin, self.height() - btn_s - margin)
+            settings_y = self.height() - btn_s - margin
+            self.btn_welcome_settings.move(margin, settings_y)
             self.btn_welcome_settings.raise_()
+
+        btn_stats = getattr(self, 'btn_welcome_stats', None)
+        if btn_stats is None or not _is_valid_qobj(btn_stats):
+            return
+        if not getattr(self, '_has_usage_stats', False):
+            btn_stats.hide()
+            return
+        full_text = getattr(self, '_full_stats_pill_text', '') or btn_stats.text()
+        left_bound = margin + btn_s + config.S(16)
+        right_bound = max(left_bound, self.width() - margin)
+        max_w = max(0, right_bound - left_bound)
+        can_show = max_w >= config.S(60)
+        btn_stats.setVisible(can_show)
+        if not can_show:
+            return
+        fm = QFontMetrics(btn_stats.font())
+        pad_h = config.S(18)
+        elided = fm.elidedText(full_text, Qt.ElideRight, max(0, max_w - pad_h))
+        btn_stats.setText(elided)
+        pill_w = min(max_w, fm.horizontalAdvance(elided) + pad_h)
+        pill_h = btn_stats.height()
+        centered_x = (self.width() - pill_w) // 2
+        pill_x = max(left_bound, min(centered_x, right_bound - pill_w))
+        pill_y = settings_y + (btn_s - pill_h) // 2
+        btn_stats.setGeometry(pill_x, pill_y, pill_w, pill_h)
+        btn_stats.raise_()
 
     def switch_workspace_animated(self, target_idx: int):
         if self._current_idx == target_idx and not self._is_animating:

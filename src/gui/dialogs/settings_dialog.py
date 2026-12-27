@@ -56,6 +56,7 @@ from gui.dialogs.settings_widgets import (
     SETTINGS_VIEWPORT_BG, SETTINGS_CARD_BG, SETTINGS_CARD_BORDER,
     SETTINGS_DIVIDER_COL, SETTINGS_INPUT_BG, SETTINGS_INPUT_BORDER,
     SVG_SHIELD, SVG_COFFEE, SVG_GRIP_DOTS, SVG_SEARCH_EMPTY, SVG_TRASH, SVG_CHEVRON_RIGHT,
+    SVG_LOCAL_STATS,
     SettingsPageHeader, SettingsSectionLabel, SettingsRowWidget, SettingsCard,
     SettingsSearchBar, SearchResultCard, AttachmentThumbCard, SupportDropZone,
     ScreenshotPreviewDialog, save_clipboard_image_temp, scope_transparent,
@@ -136,6 +137,50 @@ def _blend_hex(fg_hex: str, bg_hex: str, factor: float) -> str:
     g = int(round(bg.green() + (fg.green() - bg.green()) * t))
     b = int(round(bg.blue() + (fg.blue() - bg.blue()) * t))
     return f"#{r:02x}{g:02x}{b:02x}"
+
+
+class _IdeHoverTooltipFilter(QObject):
+    """Shows BadWords' styled IDETooltip on hover instead of native OS QToolTip."""
+
+    def __init__(self, dialog, text_getter, anchor_widget=None):
+        super().__init__(dialog)
+        self._dialog = dialog
+        self._text_getter = text_getter
+        self._anchor = anchor_widget
+
+    def _resolve_tip(self):
+        main_win = self._dialog._get_main_window() if hasattr(self._dialog, "_get_main_window") else None
+        tip = getattr(main_win, "shared_tooltip", None) if main_win is not None else None
+        if tip is None:
+            tip = getattr(self._dialog, "_local_ide_tooltip", None)
+            if tip is None:
+                from gui.widgets.labels import IDETooltip
+                tip = IDETooltip()
+                self._dialog._local_ide_tooltip = tip
+        return tip
+
+    def eventFilter(self, obj, event):
+        etype = event.type()
+        if etype == QEvent.Enter:
+            tip = self._resolve_tip()
+            text = self._text_getter() if callable(self._text_getter) else str(self._text_getter or "")
+            if tip is not None and text:
+                target = self._anchor if self._anchor is not None else obj
+                try:
+                    tip.show_at(target, text)
+                except Exception:
+                    pass
+        elif etype in (QEvent.Leave, QEvent.Hide, QEvent.MouseButtonPress):
+            main_win = self._dialog._get_main_window() if hasattr(self._dialog, "_get_main_window") else None
+            tip = (
+                getattr(main_win, "shared_tooltip", None) if main_win is not None else None
+            ) or getattr(self._dialog, "_local_ide_tooltip", None)
+            if tip is not None:
+                try:
+                    tip.hide()
+                except Exception:
+                    pass
+        return False
 
 
 class _CenteredPageHost(QWidget):
@@ -423,6 +468,7 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             }}
             QPushButton#btn_ghost_sm:hover {{ background-color: #2a2d2e; color: #ffffff; border-color: #666666; }}
             QPushButton#btn_ghost_sm:pressed {{ background-color: #1a1a1a; color: #aaaaaa; border-color: #444444; }}
+            QPushButton#btn_ghost_sm:disabled {{ background-color: transparent; color: #555555; border-color: #2d2d2d; }}
             {config.scrollbar_qss(8, bg=SETTINGS_VIEWPORT_BG)}
         """)
 
@@ -874,6 +920,8 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             self.category_list.setCurrentRow(self.TAB_ABOUT)
             self.stack.setCurrentIndex(self.TAB_ABOUT)
             self.w_footer.show()
+            if hasattr(self, "_refresh_usage_stats_ui"):
+                self._refresh_usage_stats_ui()
 
     def _navigate_to_target(self, page_idx: int, target_widget: QWidget = None):
         """Clears search if needed, switches to page_idx, centers target_widget vertically, and flashes green."""
@@ -1310,6 +1358,8 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                     btn.reset_state()
 
         self._initial_state = self._get_current_state_dict()
+        if hasattr(self, "_refresh_usage_stats_ui"):
+            self._refresh_usage_stats_ui()
         if getattr(self, '_ver_check_pending_on_show', False):
             self._ver_check_pending_on_show = False
             if hasattr(self, '_sync_ver_card_state') and hasattr(self, 'tgl_auto_check_updates'):
@@ -1490,6 +1540,8 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                 self._ensure_page_built(idx)
                 self.stack.setCurrentIndex(idx)
                 self._sync_footer_for_page(idx)
+                if idx == self.TAB_ABOUT and hasattr(self, '_refresh_usage_stats_ui'):
+                    self._refresh_usage_stats_ui()
 
             def _on_cat_clicked(item):
                 if hasattr(self, 'search_edit') and self.search_edit.text().strip():
@@ -1499,6 +1551,8 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                         self._ensure_page_built(row)
                         self.stack.setCurrentIndex(row)
                         self._sync_footer_for_page(row)
+                        if row == self.TAB_ABOUT and hasattr(self, '_refresh_usage_stats_ui'):
+                            self._refresh_usage_stats_ui()
 
             self.category_list.currentRowChanged.connect(_on_tab_changed)
             self.category_list.itemClicked.connect(_on_cat_clicked)
@@ -5056,7 +5110,151 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
             tab_key="tab_about", keywords_en="donate coffee support developer author github license",
         )
 
-        # Card 2: Privacy & Telemetry (with live animated dimming on geo when telemetry is OFF)
+        # Card 2: Local Usage Stats (purely local, read-only, zero limits)
+        layout.addSpacing(config.S(4))
+        layout.addWidget(SettingsSectionLabel(self.txt("header_local_usage_stats"), page_about))
+        card_stats = SettingsCard(parent=page_about)
+        card_stats.setObjectName("LocalUsageStatsCard")
+        card_stats.setStyleSheet(
+            f"QFrame#LocalUsageStatsCard {{ background-color: {SETTINGS_CARD_BG}; "
+            f"border: 1px solid {SETTINGS_CARD_BORDER}; border-radius: {config.S(8)}px; }}"
+        )
+
+        metrics_wrap = QWidget(card_stats)
+        metrics_wrap.setObjectName("LocalUsageStatsMetrics")
+        scope_transparent(metrics_wrap)
+        m_lay = QHBoxLayout(metrics_wrap)
+        m_lay.setContentsMargins(config.S(12), config.S(16), config.S(12), config.S(14))
+        m_lay.setSpacing(0)
+
+        def _make_stat_col(label_key: str, with_info_icon: bool = False):
+            col_w = QWidget(metrics_wrap)
+            col_w.setObjectName(f"stat_col_{label_key}")
+            col_w.setMinimumWidth(0)
+            scope_transparent(col_w)
+            col_lay = QVBoxLayout(col_w)
+            col_lay.setContentsMargins(config.S(8), 0, config.S(8), 0)
+            col_lay.setSpacing(config.S(4))
+            col_lay.setAlignment(Qt.AlignCenter)
+
+            val_lbl = QLabel("0", col_w)
+            val_lbl.setAlignment(Qt.AlignCenter)
+            val_lbl.setMinimumWidth(0)
+            val_lbl.setStyleSheet(
+                f"color: #ffffff; font-size: {config.FS_PX(13.5)}px; font-weight: bold; "
+                f"background: transparent; border: none;"
+            )
+            col_lay.addWidget(val_lbl)
+
+            if with_info_icon:
+                lbl_row = QWidget(col_w)
+                lbl_row.setObjectName("stat_lbl_row_tokens")
+                scope_transparent(lbl_row)
+                lr_lay = QHBoxLayout(lbl_row)
+                lr_lay.setContentsMargins(0, 0, 0, 0)
+                lr_lay.setSpacing(config.S(4))
+                lr_lay.setAlignment(Qt.AlignCenter)
+                key_lbl = QLabel(self.txt(label_key), lbl_row)
+                key_lbl.setAlignment(Qt.AlignCenter)
+                key_lbl.setWordWrap(True)
+                key_lbl.setMinimumWidth(0)
+                key_lbl.setStyleSheet(
+                    f"color: #8d8d8d; font-size: {config.FS_PX(9.0)}px; "
+                    f"background: transparent; border: none;"
+                )
+                lr_lay.addWidget(key_lbl, 0, Qt.AlignVCenter)
+                info_dot = QLabel(lbl_row)
+                info_sz = config.S(12)
+                info_dot.setFixedSize(info_sz, info_sz)
+                info_dot.setPixmap(get_vector_pixmap("info", size=info_sz, color="#787878"))
+                info_dot.setStyleSheet("background: transparent; border: none;")
+                lr_lay.addWidget(info_dot, 0, Qt.AlignVCenter)
+                col_lay.addWidget(lbl_row)
+            else:
+                key_lbl = QLabel(self.txt(label_key), col_w)
+                key_lbl.setAlignment(Qt.AlignCenter)
+                key_lbl.setWordWrap(True)
+                key_lbl.setMinimumWidth(0)
+                key_lbl.setStyleSheet(
+                    f"color: #8d8d8d; font-size: {config.FS_PX(9.0)}px; "
+                    f"background: transparent; border: none;"
+                )
+                col_lay.addWidget(key_lbl)
+            return col_w, val_lbl
+
+        def _make_v_divider():
+            div = QFrame(metrics_wrap)
+            div.setFrameShape(QFrame.VLine)
+            div.setFixedWidth(1)
+            div.setStyleSheet("background-color: #282828; border: none; margin: 4px 0px;")
+            return div
+
+        col_audio, self.lbl_stats_audio_val = _make_stat_col("stats_label_audio")
+        col_sessions, self.lbl_stats_sessions_val = _make_stat_col("stats_label_sessions")
+        col_words, self.lbl_stats_words_val = _make_stat_col("stats_label_words")
+        col_tokens, self.lbl_stats_tokens_val = _make_stat_col("stats_label_est_tokens", with_info_icon=True)
+
+        self._tokens_tt_filter = _IdeHoverTooltipFilter(
+            self,
+            lambda: self.txt("tt_stats_est_tokens"),
+            anchor_widget=col_tokens,
+        )
+        col_tokens.installEventFilter(self._tokens_tt_filter)
+        col_tokens.setCursor(Qt.WhatsThisCursor)
+
+        m_lay.addWidget(col_audio, 1)
+        m_lay.addWidget(_make_v_divider())
+        m_lay.addWidget(col_sessions, 1)
+        m_lay.addWidget(_make_v_divider())
+        m_lay.addWidget(col_words, 1)
+        m_lay.addWidget(_make_v_divider())
+        m_lay.addWidget(col_tokens, 1)
+        card_stats._lay.addWidget(metrics_wrap)
+
+        card_stats.add_divider()
+
+        footer_stats = QWidget(card_stats)
+        footer_stats.setObjectName("LocalUsageStatsFooter")
+        scope_transparent(footer_stats)
+        fs_lay = QHBoxLayout(footer_stats)
+        fs_lay.setContentsMargins(config.S(18), config.S(11), config.S(18), config.S(11))
+        fs_lay.setSpacing(config.S(10))
+
+        lbl_stats_ico = QLabel(footer_stats)
+        stats_ico_sz = config.S(15)
+        lbl_stats_ico.setFixedSize(stats_ico_sz, stats_ico_sz)
+        lbl_stats_ico.setPixmap(get_svg_icon(SVG_LOCAL_STATS, size=15).pixmap(stats_ico_sz, stats_ico_sz))
+        lbl_stats_ico.setStyleSheet("background: transparent; border: none;")
+        fs_lay.addWidget(lbl_stats_ico, 0, Qt.AlignVCenter)
+
+        lbl_stats_note = QLabel(self.txt("stats_local_note"), footer_stats)
+        lbl_stats_note.setWordWrap(True)
+        lbl_stats_note.setMinimumWidth(0)
+        lbl_stats_note.setStyleSheet(
+            f"color: #8f8f8f; font-size: {config.FS_PX(8.8)}px; background: transparent; border: none;"
+        )
+        fs_lay.addWidget(lbl_stats_note, 1, Qt.AlignVCenter)
+
+        self.btn_reset_usage_stats = QPushButton(self.txt("btn_stats_reset"), footer_stats)
+        self.btn_reset_usage_stats.setObjectName("btn_ghost_sm")
+        self.btn_reset_usage_stats.setFixedHeight(config.S(26))
+        self.btn_reset_usage_stats.setCursor(Qt.PointingHandCursor)
+        self.btn_reset_usage_stats.clicked.connect(self._on_reset_usage_stats_clicked)
+        fs_lay.addWidget(self.btn_reset_usage_stats, 0, Qt.AlignVCenter)
+
+        card_stats._lay.addWidget(footer_stats)
+        layout.addWidget(card_stats)
+        self._card_local_usage_stats = card_stats
+
+        self._register_search_entry(
+            self.TAB_ABOUT, card_stats,
+            title_key="header_local_usage_stats", desc_key="stats_local_note",
+            tab_key="tab_about",
+            keywords_en="usage stats statistics counter hours minutes sessions words tokens audio local all-time history",
+        )
+        self._refresh_usage_stats_ui()
+
+        # Card 3: Privacy & Telemetry (with live animated dimming on geo when telemetry is OFF)
         layout.addSpacing(config.S(4))
         layout.addWidget(SettingsSectionLabel(self.txt("header_privacy_telemetry"), page_about))
         card_priv = SettingsCard(parent=page_about)
@@ -5114,6 +5312,64 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
         layout.addWidget(card_priv)
         layout.addStretch(1)
         return page_about
+
+    def _refresh_usage_stats_ui(self):
+        """Refreshes the read-only local usage stats card from os_doc.user_data."""
+        lbl_audio = getattr(self, "lbl_stats_audio_val", None)
+        if lbl_audio is None or not _is_valid_qobj(lbl_audio):
+            return
+        try:
+            from engine.usage_stats import (
+                format_audio_duration,
+                format_count,
+                get_usage_stats,
+            )
+            os_doc = getattr(getattr(self, "engine", None), "os_doc", None)
+            stats = get_usage_stats(os_doc)
+        except Exception:
+            return
+
+        lbl_audio.setText(format_audio_duration(stats["audio_seconds"]))
+        lbl_sess = getattr(self, "lbl_stats_sessions_val", None)
+        if lbl_sess is not None and _is_valid_qobj(lbl_sess):
+            lbl_sess.setText(format_count(stats["sessions"]))
+        lbl_words = getattr(self, "lbl_stats_words_val", None)
+        if lbl_words is not None and _is_valid_qobj(lbl_words):
+            lbl_words.setText(format_count(stats["words"]))
+        lbl_tok = getattr(self, "lbl_stats_tokens_val", None)
+        if lbl_tok is not None and _is_valid_qobj(lbl_tok):
+            tok = stats["est_tokens"]
+            lbl_tok.setText(f"~{format_count(tok)}" if tok > 0 else "0")
+        has_data = bool(
+            stats["sessions"] > 0
+            or stats["audio_seconds"] > 0
+            or stats["words"] > 0
+            or stats["est_tokens"] > 0
+        )
+        btn_reset = getattr(self, "btn_reset_usage_stats", None)
+        if btn_reset is not None and _is_valid_qobj(btn_reset):
+            btn_reset.setEnabled(has_data)
+
+    def _on_reset_usage_stats_clicked(self):
+        """Confirms and resets local all-time usage stats without dirtying Settings state."""
+        msg_box = CustomMsgBox(
+            self,
+            self.txt("msg_stats_reset_title"),
+            self.txt("msg_stats_reset_desc"),
+            self.txt("btn_yes"),
+            self.txt("btn_no"),
+        )
+        if msg_box.exec() == QDialog.Accepted:
+            from engine.usage_stats import reset_usage_stats
+            os_doc = getattr(getattr(self, "engine", None), "os_doc", None)
+            reset_usage_stats(os_doc)
+            self._refresh_usage_stats_ui()
+            mw = self._get_main_window()
+            if mw is not None and hasattr(mw, "_refresh_welcome_usage_badge"):
+                try:
+                    mw._refresh_welcome_usage_badge()
+                except Exception:
+                    pass
 
     def _apply_auto_update_dim_opacity(self, val: float):
         self._curr_upd_op = float(val)

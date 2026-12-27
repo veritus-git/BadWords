@@ -124,6 +124,15 @@ SVG_TRASH = (
     '</svg>'
 )
 
+SVG_LOCAL_STATS = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
+    '<path d="M4 19.5h16" stroke="#7d7d7d" stroke-width="1.7" stroke-linecap="round"/>'
+    '<rect x="5.5" y="12.5" width="3" height="5" rx="0.8" fill="#23a559"/>'
+    '<rect x="10.5" y="8.5" width="3" height="9" rx="0.8" fill="#39d377"/>'
+    '<rect x="15.5" y="5" width="3" height="12.5" rx="0.8" fill="#23a559"/>'
+    '</svg>'
+)
+
 
 def scope_transparent(widget: QWidget, border_none: bool = True) -> QWidget:
     """Applies transparent styling scoped strictly to the widget's objectName so child QSS is preserved."""

@@ -790,5 +790,18 @@
     "msg_script_import_corrupt": "无法读取所选脚本文件。请确认它是有效的 .txt、.docx 或 .pdf 文档。",
     "msg_script_compare_failed": "脚本对比未能完成。您现有的标记已安全保留。",
     "sbs_active_title": "并排对比视图已开启",
-    "sbs_active_desc": "左侧为原脚本，右侧为录音转写。点击时间戳即可跳转，右键点击词语可编辑。"
+    "sbs_active_desc": "左侧为原脚本，右侧为录音转写。点击时间戳即可跳转，右键点击词语可编辑。",
+    "header_local_usage_stats": "本地使用统计",
+    "stats_label_audio": "已处理音频",
+    "stats_label_sessions": "会话数",
+    "stats_label_words": "词数",
+    "stats_label_est_tokens": "估算 token",
+    "stats_local_note": "仅保存在本机。绝不上传，无任何限制。",
+    "btn_stats_reset": "重置统计",
+    "msg_stats_reset_title": "重置使用统计？",
+    "msg_stats_reset_desc": "这将把本地累计计数（已处理音频、会话数、词数和估算 token）归零。你的项目和设置不会受到影响。",
+    "tt_stats_est_tokens": "根据转写词语在本地估算。Whisper 的实际 token 数量会因语言和引擎而异。",
+    "welcome_usage_pill": "{audio}  -  {sessions} 次会话  -  ~{tokens} 估算 token",
+    "welcome_usage_pill_no_tokens": "{audio}  -  {sessions} 次会话",
+    "tt_welcome_usage_pill": "本地累计统计（仅保存在本机，无限制）。点击查看详情。"
 }

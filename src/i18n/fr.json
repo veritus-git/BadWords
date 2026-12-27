@@ -790,5 +790,18 @@
     "msg_script_import_corrupt": "Impossible de lire le fichier de script sélectionné. Vérifiez qu'il s'agit d'un document .txt, .docx ou .pdf valide.",
     "msg_script_compare_failed": "La comparaison avec le script n'a pas pu aboutir. Vos marquages existants ont été conservés.",
     "sbs_active_title": "Vue côte à côte active",
-    "sbs_active_desc": "Script à gauche, votre enregistrement à droite. Cliquez sur un code temporel pour sauter ou faites un clic droit sur un mot pour le modifier."
+    "sbs_active_desc": "Script à gauche, votre enregistrement à droite. Cliquez sur un code temporel pour sauter ou faites un clic droit sur un mot pour le modifier.",
+    "header_local_usage_stats": "Statistiques locales d'utilisation",
+    "stats_label_audio": "Audio traité",
+    "stats_label_sessions": "Sessions",
+    "stats_label_words": "Mots",
+    "stats_label_est_tokens": "Tokens est.",
+    "stats_local_note": "Stocké uniquement localement sur cet ordinateur. Jamais envoyé, sans limites.",
+    "btn_stats_reset": "Réinitialiser",
+    "msg_stats_reset_title": "Réinitialiser les statistiques ?",
+    "msg_stats_reset_desc": "Cela remettra à zéro vos compteurs locaux cumulés (audio traité, sessions, mots et tokens estimés). Vos projets et paramètres ne seront pas modifiés.",
+    "tt_stats_est_tokens": "Estimé localement à partir des mots transcrits. Le nombre exact de tokens Whisper varie selon la langue et le moteur.",
+    "welcome_usage_pill": "{audio}  -  {sessions} sessions  -  ~{tokens} tokens est.",
+    "welcome_usage_pill_no_tokens": "{audio}  -  {sessions} sessions",
+    "tt_welcome_usage_pill": "Statistiques locales cumulées (sur cet ordinateur uniquement, sans limites). Cliquez pour voir les détails."
 }

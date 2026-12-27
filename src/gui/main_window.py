@@ -4582,7 +4582,20 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 if hasattr(self, '_panel_left') and l_vis: self._panel_left.show()
                 if hasattr(self, '_panel_right') and r_vis: self._panel_right.show()
             return
-            
+
+        # Note #029: Record purely local all-time usage stats once per completed run.
+        _is_fs_run = bool(getattr(self, '_next_analysis_is_fast_silence', False))
+        self._next_analysis_is_fast_silence = False
+        try:
+            from engine.usage_stats import record_analysis_usage as _record_usage
+            _os_doc = getattr(getattr(self, 'engine', None), 'os_doc', None)
+            _record_usage(_os_doc, words_data, is_fast_silence=_is_fs_run)
+            if hasattr(self, '_refresh_welcome_usage_badge'):
+                self._refresh_welcome_usage_badge()
+        except Exception as _ue:
+            from osdoc import log_error as _log_error
+            _log_error(f"Could not record local usage stats: {_ue}")
+
         self.go_to_page(2)
 
         # Sync Silence Panel Auto-threshold toggle & computed P10/P85 readout with finished pipeline metadata
@@ -4823,8 +4836,16 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
     def scroll_to_word_in_transcript(self, word_obj):
         return self._get_workspace_ctrl().scroll_to_word_in_transcript(word_obj)
 
-    def _on_settings(self):
-        return self._get_workspace_ctrl().on_settings()
+    def _on_settings(self, initial_section: str = None):
+        return self._get_workspace_ctrl().on_settings(initial_section=initial_section)
+
+    def _refresh_welcome_usage_badge(self):
+        wp = getattr(self, 'welcome_page', None)
+        if wp is not None and hasattr(wp, 'refresh_usage_badge'):
+            try:
+                wp.refresh_usage_badge()
+            except Exception:
+                pass
 
     # ------------------------------------------------------------------
     # Page navigation

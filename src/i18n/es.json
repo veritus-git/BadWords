@@ -790,5 +790,18 @@
     "msg_script_import_corrupt": "No se pudo leer el archivo de guion seleccionado. Comprueba que sea un documento .txt, .docx o .pdf válido.",
     "msg_script_compare_failed": "No se pudo completar la comparación con el guion. Tus marcas anteriores se mantuvieron intactas.",
     "sbs_active_title": "Vista lado a lado activa",
-    "sbs_active_desc": "Guion a la izquierda, tu grabación a la derecha. Haz clic en una marca de tiempo para saltar o clic derecho en una palabra para editar."
+    "sbs_active_desc": "Guion a la izquierda, tu grabación a la derecha. Haz clic en una marca de tiempo para saltar o clic derecho en una palabra para editar.",
+    "header_local_usage_stats": "Estadísticas locales de uso",
+    "stats_label_audio": "Audio procesado",
+    "stats_label_sessions": "Sesiones",
+    "stats_label_words": "Palabras",
+    "stats_label_est_tokens": "Tokens est.",
+    "stats_local_note": "Guardado solo localmente en este equipo. Nunca se sube, sin límites.",
+    "btn_stats_reset": "Restablecer",
+    "msg_stats_reset_title": "¿Restablecer estadísticas de uso?",
+    "msg_stats_reset_desc": "Esto pondrá a cero tus contadores locales acumulados (audio procesado, sesiones, palabras y tokens estimados). Tus proyectos y ajustes no se verán afectados.",
+    "tt_stats_est_tokens": "Estimado localmente a partir de las palabras transcritas. El recuento exacto de Whisper varía según el idioma y el motor.",
+    "welcome_usage_pill": "{audio}  -  {sessions} sesiones  -  ~{tokens} tokens est.",
+    "welcome_usage_pill_no_tokens": "{audio}  -  {sessions} sesiones",
+    "tt_welcome_usage_pill": "Estadísticas locales acumuladas (solo en este equipo, sin límites). Haz clic para ver detalles."
 }
