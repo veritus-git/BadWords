@@ -4,10 +4,11 @@ description: >-
   Default autonomous 3-agent delivery workflow for BadWords: deep read-only
   architecture audit (Main Agent), clean-context implementation (Hydrogen
   Medium/High subagent), and cold skeptical independent verification (fresh
-  Hydrogen High / Neon High subagent) in a quality loop with Discord reporting
-  and honest PO manual checklists. Activate automatically on every BadWords
-  bugfix, feature, refactor, or UI task unless the PO explicitly requests a
-  different mode in the chat.
+  Hydrogen Med/High or Neon High subagent) in a proportional quality loop with
+  mandatory Discord reporting, exact quota/token cost summary, fast regression
+  tests, and honest PO manual checklists. Activate automatically on every
+  BadWords bugfix, feature, refactor, or UI task unless the PO explicitly
+  requests a different mode in the chat.
 ---
 
 # BadWords Autonomous 3-Agent Delivery Workflow
@@ -19,7 +20,7 @@ or a multi-session `docs/PLAN_*.md` via `implementation-planning`).
 
 ---
 
-## Core Philosophy: Cold Realism, Zero Positivism
+## Core Philosophy: Cold Realism, Zero Positivism, Proportional Effort
 
 - Never claim a fix or algorithm is "great" or "stable" based on a single demo
   file or tests written solely by the author.
@@ -27,6 +28,8 @@ or a multi-session `docs/PLAN_*.md` via `implementation-planning`).
 - Be brutally honest about what automated checks **cannot** prove (live
   DaVinci Resolve behavior, real Windows 11 / macOS hardware, 144 Hz animation
   feel, live speaker audio).
+- **Match effort to scope**: never waste tokens or minutes running the entire
+  53-module test suite on a tiny isolated UI/slider fix.
 - **Quota rule**: If a `[QUOTA TELEMETRY]` notice reports `<= 20%` remaining
   quota, **NEVER** rush, **NEVER** lower code quality, and **NEVER** skip the
   independent Verifier. Keep clean logical checkpoints and avoid wasteful
@@ -34,13 +37,58 @@ or a multi-session `docs/PLAN_*.md` via `implementation-planning`).
 
 ---
 
+## Scope Tiers: Proportional Effort & Speed
+
+Classify every incoming task at the end of Phase 1 into one of two tiers:
+
+- **Tier S (Small / Localized - 1-2 files outside Red/Yellow Zone: single
+  widget, slider, QSS, i18n, isolated UI bug like `#030`)**:
+  - **Audit**: Read ONLY the touched files + direct callers (skip whole-repo
+    scans).
+  - **Implementer**: `Gemini Hydrogen (Medium)`.
+  - **Verifier**: Brand-new `Gemini Hydrogen (Medium)` (or `High` if non-trivial
+    state/signal logic).
+  - **Tests**: Run ONLY targeted tests (`python3 run_tests.py --changed` or
+    `python3 run_tests.py tests/test_<target>.py`) + syntax check on touched
+    files + 1-2 targeted PNGs (if visual). **NEVER** run the full 53-module
+    `run_tests.py` sweep on a Tier S fix!
+  - **Loop cap**: Max **2** rounds.
+- **Tier M/L (Medium / Large / Core - multi-file feature, Red/Yellow Zone,
+  algorithms, Resolve, threads/subprocesses, installer/updater, cementing a
+  Roadmap point)**:
+  - **Implementer**: `Gemini Hydrogen (High)` (or `Medium` for mechanical parts).
+  - **Verifier**: Brand-new `Gemini Hydrogen (High)` for panels/dialogs/tooling,
+    or **`Gemini Neon (High)`** for Red/Yellow Zone, core engines, concurrency,
+    Resolve, installer/updater.
+  - **Tests**: Run `python3 run_tests.py --changed` plus directly related core
+    regression suites (`compileall`, offscreen `gui` import, Cargo if Rust
+    changed). Run the **full** 53-module `run_tests.py --workers 2` ONLY for
+    cross-cutting refactors, Roadmap cementing milestones, or pre-release gates.
+  - **Loop cap**: Max **3** rounds.
+
+## Fast Regression Test Standard (Mandatory for Every New Test)
+
+- Every new test file in `tests/` MUST target **`< 3 seconds`** on RPi 5 (hard
+  cap **`< 8 seconds`** for Qt/FFmpeg integration).
+- Instantiate the tested widget/panel/engine directly (`SilencePanel`,
+  `JumpSlider`, `CompareEngine`) instead of booting a full `BadWordsGUI()`
+  window (if `MainWindow` wiring is genuinely needed, construct it ONCE in
+  `setUpClass`).
+- Never decode multi-minute `.dev_workspace/mockup_assets/demo.bws` repeatedly
+  or render repeated 2K PNGs inside unit tests - use tiny synthetic 1-2s
+  fixtures (`<= 2s` WAV) and compact widget sizes (`320x200`).
+- Never put real `time.sleep(> 0.05)` in unit tests - mock clocks/timers or
+  use short `10-20ms` waits.
+
+---
+
 ## Phase 1: Deep Audit & Architecture (Main Agent - Gemini Neon High)
 
 1. Read `docs/DEV_STATE.md` first, plus relevant sections of `docs/CEMENTED.md`,
    open reports in `raport/open/`, and relevant PO notes in `raport/notes/`.
-2. Inspect the full code and data flow **read-only** until you understand every
-   caller, state invariant, 3-Zone boundary (Red/Yellow/Green), and potential
-   side effect.
+2. Inspect the relevant code and data flow **read-only** (scoped to the task
+   for Tier S; deep cross-module for Tier M/L) until you understand callers,
+   state invariants, 3-Zone boundaries (Red/Yellow/Green), and side effects.
 3. **Autonomous Decision Authority (~95% of cases)**:
    - When there is a clear, safe best option that respects PO standards and
      cemented invariants, decide autonomously and proceed straight to Phase 2
@@ -55,16 +103,11 @@ or a multi-session `docs/PLAN_*.md` via `implementation-planning`).
        it protects,
      - two genuinely incompatible UX visions exist with high rework cost.
 5. **Draft the Implementation Brief** (concise, self-contained):
-   - Exact problem & root cause,
+   - Scope tier (`Tier S` or `Tier M/L`), exact problem & root cause,
    - Files to touch + 3-Zone / `# INVARIANT:` guards to preserve,
-   - Edge cases to handle + required unit/integration tests + 11-lang i18n
-     parity if any UI string changes,
+   - Edge cases + fast regression test requirements (`< 3s` target) + 11-lang
+     i18n parity if any UI string changes,
    - Visual QA targets if GUI/QSS changes.
-6. **Pick the Implementer Model**:
-   - `Gemini Hydrogen (Medium)`: small, well-scoped tasks (1-2 files, QSS/CSS,
-     localized UI fix, i18n, straightforward bugfix).
-   - `Gemini Hydrogen (High)`: multi-file logic, algorithms, threading/workers,
-     subprocesses, DaVinci Resolve Bridge, installer/updater, complex refactors.
 
 ---
 
@@ -74,16 +117,17 @@ Launch a fresh subagent using `invoke_subagent`:
 - `TypeName`: `"self"`
 - `Role`: `"Implementation Engineer"`
 - `Workspace`: `"inherit"`
-- `Model`: `"Gemini Hydrogen (Medium)"` or `"Gemini Hydrogen (High)"`
+- `Model`: `"Gemini Hydrogen (Medium)"` (Tier S / straightforward) or
+  `"Gemini Hydrogen (High)"` (Tier M/L / complex)
 - `Prompt`: Full self-contained brief from Phase 1. Instruct it to:
   1. Implement the plan cleanly respecting all BadWords rules (ASCII `-` only,
      license headers on new files, 11-lang i18n parity, zero system emojis,
      no blocking GUI > 15 ms).
-  2. Add/update meaningful regression tests covering both the fix and edge
-     cases.
-  3. Run targeted checks (`compileall`, relevant tests, offscreen GUI import)
-     and return an objective summary of files changed, commands run, and any
-     caveats (no self-congratulation).
+  2. Add/update fast regression tests (`< 3s` target on RPi 5) covering the fix
+     and edge cases.
+  3. Run targeted checks (`python3 run_tests.py --changed` or the specific test
+     file) and return an objective summary of files changed, commands run, and
+     any caveats (no self-congratulation).
 
 ---
 
@@ -96,10 +140,11 @@ confirmation alone. After Phase 2 finishes, spawn a **brand-new** subagent via
 - `TypeName`: `"self"`
 - `Role`: `"Skeptical QA Verifier"`
 - `Workspace`: `"inherit"`
-- `Model` (PO Decision 3A - Hybrid):
-  - `"Gemini Hydrogen (High)"` for standard UI, panels, dialogs, handlers,
-    docs, and tooling changes.
-  - `"Gemini Neon (High)"` for high-risk core areas:
+- `Model`:
+  - **Tier S**: `"Gemini Hydrogen (Medium)"` (or `"Gemini Hydrogen (High)"` if
+    tricky state/signal timing).
+  - **Tier M/L (Standard UI/panels/dialogs/tooling)**: `"Gemini Hydrogen (High)"`.
+  - **Tier M/L (High-risk core)**: `"Gemini Neon (High)"` for:
     - **Red Zone**: `src/osdoc.py`, `src/gui/components/mixins.py`,
       `src/api/resolve_bridge.py`, `setupfiles/BadWords Bridge.lua`
     - **Yellow Zone & Core Engines**: `src/algorithms.py`,
@@ -109,7 +154,8 @@ confirmation alone. After Phase 2 finishes, spawn a **brand-new** subagent via
     - Concurrency/subprocesses, installer/updater (`installer/`, `setupfiles/`).
 
 Give the Verifier **ONLY**:
-1. The user-facing goal and expected real-world behavior.
+1. The user-facing goal, scope tier (`Tier S` or `Tier M/L`), and acceptance
+   criteria.
 2. The changed files / `git diff` scope.
 3. Strict rules:
    - **Read-only on production code**: do NOT patch `src/` or `installer/`;
@@ -117,20 +163,24 @@ Give the Verifier **ONLY**:
    - **Anti-Positivism Cap**: NEVER award `> 6/10` if an algorithm/engine
      change was tested only on 1 demo file or only on tests written by the
      Implementer.
-   - **Regression & Breadth Check**:
-     - Run relevant test suites (`run_tests.py --workers 2` on RPi5 or full
-       affected suites + `compileall` + offscreen `gui` import + Cargo if
-       Rust changed).
-     - Test edge cases (empty inputs, long files, non-ASCII paths, mid-run
-       cancel, window close, different scales/languages).
+   - **Proportional Tests & Regression Breadth**:
+     - For **Tier S**, run ONLY `python3 run_tests.py --changed` (or explicit
+       affected test file(s)) + fast syntax check; NEVER waste time running the
+       full 53-module suite on a tiny localized fix.
+     - For **Tier M/L**, run `python3 run_tests.py --changed` + directly
+       affected core suites (`compileall`, offscreen `gui` import, Cargo if
+       Rust changed); run the full 53-module `run_tests.py --workers 2` ONLY
+       for cross-cutting refactors, cementing milestones, or pre-release gates.
+     - Flag any newly added test module slower than `8s` on RPi 5 as a `P1`
+       test-performance issue.
      - For algorithm/compare/silence/ASR changes: compare **BEFORE vs AFTER**
        across ALL available real `.bws` projects in `.dev_workspace/`
        (including `.dev_workspace/golden_corpus/` and
        `.dev_workspace/mockup_assets/demo.bws` when present) and explicitly
        flag ANY regression on ANY recording.
    - **Visual QA (for any GUI/QSS/layout change)**:
-     - Render RAW PNGs via `scripts/capture_ui.py` into `tests/artifacts/`
-       across affected states, scales, and languages, and inspect **every PNG**
+     - Render 1-2 targeted RAW PNGs (or full matrix for Tier M/L) via
+       `scripts/capture_ui.py` into `tests/artifacts/` and inspect **every PNG**
        with `read_file` for alignment, contrast, clipping, and BadWords dark
        theme fidelity.
 4. **Required Verifier Return Format**:
@@ -138,7 +188,7 @@ Give the Verifier **ONLY**:
      `P0`/`P1` issues) or `REJECT`.
    - **Findings**: grouped by `P0` (blocker), `P1` (major), `P2` (minor) with
      concrete evidence.
-   - **Empirical Proof**: exact commands, test counts, datasets, and BEFORE vs
+   - **Empirical Proof**: exact commands, test timings, datasets, and BEFORE vs
      AFTER metrics.
    - **Unverified Real-World Gaps**: honest list of everything automated tests
      could NOT verify.
@@ -147,7 +197,7 @@ Give the Verifier **ONLY**:
 
 ---
 
-## Phase 4: Quality Loop (Max 3 Rounds)
+## Phase 4: Quality Loop (Max 2 Rounds for Tier S / Max 3 Rounds for Tier M/L)
 
 - If Verifier returns **`PASS`** (`>= 8.5/10`, zero `P0`/`P1`) -> proceed to
   Phase 5.
@@ -158,21 +208,23 @@ Give the Verifier **ONLY**:
      if a `Medium` Implementer struggled with complexity).
   3. Once fixed, Main Agent spawns a **brand-new** clean-context Verifier for
      the next round (never reuse the previous Verifier).
-- **Circuit Breaker (Max 3 Rounds)**:
-  - If round 3 still fails to reach `PASS`, STOP the loop immediately.
+- **Circuit Breaker**:
+  - If the max round cap is reached without `PASS`, STOP the loop immediately.
   - Do NOT ship broken or half-verified changes.
   - Explain the exact impasse to the PO in chat AND send an amber/red alert
     via `discord_ask_po` / `discord_notify_po`.
 
 ---
 
-## Phase 5: Closeout, Discord Notification & Honest PO Handoff
+## Phase 5: Closeout, Mandatory Discord Report, Cost Summary & PO Handoff
 
 1. Follow `session-closeout` (and `crash-reports` / `reddit-devlog` unless PO
    opted out): update `docs/DEV_STATE.md`, resolve any fixed `raport/open/` or
    `raport/notes/` entries, prune `tests/artifacts/` files `>= 2 days` old,
    commit with a conventional message, and `git push all main`.
-2. Call MCP tool `discord_notify_po` (passing a concise `ticket_name` like
+2. **MANDATORY Discord Summary (`discord_notify_po`)**: At the end of **every**
+   completed task (Tier S and Tier M/L alike - never skip!), call MCP tool
+   `discord_notify_po` (passing a concise `ticket_name` like
    `030-panel-ciszy` or `10a-okno-statystyki` so the Bot opens/reuses a
    dedicated Discord ticket channel for this task) with:
    - `title`, `level="done"`, `ticket_name`, concise natural Polish `summary`,
@@ -181,6 +233,9 @@ Give the Verifier **ONLY**:
    - `manual_checklist` (exact natural-language step-by-step checks for PO),
    - `optional_po_help` (ONLY if genuinely high-value; omit otherwise),
    - `images` (key inspected PNG screenshots ONLY when visual changes occurred).
+   `discord_notify_po` automatically computes and attaches the exact session
+   **5h/weekly quota % spent + Main & Subagent token breakdown** (returned in
+   `session_cost`; you can also query `get_session_cost` directly).
    *(You may also call `discord_open_ticket` earlier if you need to ask a
    question mid-task via `discord_ask_po` or check late PO replies via
    `discord_read_replies`.)*
@@ -193,6 +248,9 @@ Give the Verifier **ONLY**:
    - **Dokladna checklista manualna dla Ciebie** (always included for code/UI
      changes, step-by-step clicks and expected screen behavior - even for
      things expected to work).
+   - **Zuzycie limitu i tokenow w tej sesji** (exact `%` spent from 5h and
+     weekly quota + Main & Subagent token breakdown from `session_cost` /
+     `get_session_cost`).
    - **Opcjonalne wsparcie od Ciebie** (ONLY when truly valuable - exact
      materials/instructions and what automated test capability it unlocks;
      omit completely otherwise).

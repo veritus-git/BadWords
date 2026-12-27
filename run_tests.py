@@ -12,10 +12,12 @@ Runs each test module in an isolated worker process in parallel by default so Qt
 widget state and timers never leak across modules and the full suite finishes in ~20-25s.
 
 Usage:
-    python3 run_tests.py                 # Parallel (default)
-    python3 run_tests.py --workers 4     # Limit worker processes
+    python3 run_tests.py                 # Parallel full suite (default)
+    python3 run_tests.py --changed       # Smart targeted run for git-modified files (fast!)
+    python3 run_tests.py --workers 2     # Limit worker processes (recommended on RPi 5)
     python3 run_tests.py --serial        # Single-process unittest run
     python3 run_tests.py --pattern "test_e*.py"
+    python3 run_tests.py tests/test_algorithms.py tests/test_data_contracts.py
 """
 
 import argparse
@@ -90,11 +92,95 @@ def _run_serial(pattern: str) -> int:
     return 1
 
 
-def _run_parallel(pattern: str, workers: int, verbose: bool) -> int:
-    all_files = sorted(glob.glob(os.path.join(TESTS_DIR, "test_*.py")))
-    test_files = [p for p in all_files if fnmatch.fnmatch(os.path.basename(p), pattern)]
+def _discover_changed_test_files(all_files: list[str]) -> list[str]:
+    """Select only test modules relevant to currently modified/untracked git files."""
+    try:
+        p1 = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=REPO_ROOT,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        raw_lines = (p1.stdout or "").splitlines()
+    except Exception:
+        return all_files
+
+    changed_paths: list[str] = []
+    for line in raw_lines:
+        if len(line) < 4:
+            continue
+        rel = line[3:].strip()
+        if " -> " in rel:
+            rel = rel.split(" -> ", 1)[1].strip()
+        rel = rel.strip('"')
+        if rel:
+            changed_paths.append(rel.replace("\\", "/"))
+
+    if not changed_paths:
+        return []
+
+    by_name = {os.path.basename(fp): fp for fp in all_files}
+    selected: set[str] = set()
+    stems_to_scan: set[str] = set()
+
+    for rel in changed_paths:
+        base = os.path.basename(rel)
+        if rel.startswith("tests/") and base in by_name:
+            selected.add(by_name[base])
+            continue
+        if rel.startswith("src/i18n/"):
+            for k in ("test_point4_i18n_theme_dialogs.py", "test_settings_and_version.py"):
+                if k in by_name:
+                    selected.add(by_name[k])
+            continue
+        if rel == "scripts/capture_ui.py":
+            if "test_mockup_capture_tool.py" in by_name:
+                selected.add(by_name["test_mockup_capture_tool.py"])
+            continue
+        if rel.startswith("scripts/build_website_docs") or rel.startswith("docs/guide/"):
+            if "test_docs_sync_builder.py" in by_name:
+                selected.add(by_name["test_docs_sync_builder.py"])
+            continue
+        if rel.startswith("scripts/release_dashboard"):
+            if "test_release_dashboard.py" in by_name:
+                selected.add(by_name["test_release_dashboard.py"])
+            continue
+        if rel.startswith("scripts/sync_website_release"):
+            if "test_website_release_sync.py" in by_name:
+                selected.add(by_name["test_website_release_sync.py"])
+            continue
+        if rel.endswith(".py") and (rel.startswith("src/") or rel.startswith("setupfiles/")):
+            stem = os.path.splitext(base)[0]
+            if stem and stem not in ("__init__", "config", "main", "main_window"):
+                stems_to_scan.add(stem)
+
+    if stems_to_scan:
+        # Match tests that directly import or reference changed module stems
+        for fp in all_files:
+            if fp in selected:
+                continue
+            try:
+                src_txt = open(fp, encoding="utf-8", errors="replace").read()
+            except OSError:
+                continue
+            for stem in stems_to_scan:
+                if stem in src_txt:
+                    selected.add(fp)
+                    break
+
+    if not selected and any(p.startswith(("src/", "setupfiles/")) for p in changed_paths):
+        for k in ("test_data_contracts.py", "test_algorithms.py", "test_settings_and_version.py"):
+            if k in by_name:
+                selected.add(by_name[k])
+
+    return sorted(selected)
+
+
+def _run_parallel(test_files: list[str], workers: int, verbose: bool) -> int:
     if not test_files:
-        print(f"No test files matched pattern {pattern!r} in {TESTS_DIR}")
+        print(f"No test files selected in {TESTS_DIR}")
         return 1
 
     env = os.environ.copy()
@@ -131,6 +217,12 @@ def _run_parallel(pattern: str, workers: int, verbose: bool) -> int:
             print(f"\n--- {r['name']} (rc={r['rc']}) ---")
             print(r["output"].rstrip())
 
+    if len(results) >= 5:
+        slowest = sorted(results, key=lambda r: r["elapsed"], reverse=True)[:5]
+        print("\n Slowest modules:")
+        for r in slowest:
+            print(f"   - {r['name']:50s} {r['elapsed']:5.2f}s ({r['tests_run']} tests)")
+
     print("\n" + "=" * 60)
     print(f" Modules: {len(results)} | Tests run: {total_tests} in {wall_elapsed:.2f}s ({max_workers} workers)")
     if not failed:
@@ -144,7 +236,9 @@ def _run_parallel(pattern: str, workers: int, verbose: bool) -> int:
 
 def main():
     parser = argparse.ArgumentParser(description="BadWords Automated Test Suite Runner")
+    parser.add_argument("files", nargs="*", help="Optional explicit test file paths/names to run")
     parser.add_argument("--serial", action="store_true", help="Run all tests sequentially in one Python process")
+    parser.add_argument("--changed", action="store_true", help="Run only tests related to currently git-modified files")
     parser.add_argument(
         "--workers",
         type=int,
@@ -155,18 +249,43 @@ def main():
     parser.add_argument("-v", "--verbose", action="store_true", help="Print full unittest output for passing modules too")
     args = parser.parse_args()
 
+    all_files = sorted(glob.glob(os.path.join(TESTS_DIR, "test_*.py")))
+    if args.files:
+        selected = []
+        for raw in args.files:
+            p = raw if os.path.isabs(raw) else os.path.join(REPO_ROOT, raw)
+            if not os.path.isfile(p):
+                alt = os.path.join(TESTS_DIR, os.path.basename(raw))
+                if os.path.isfile(alt):
+                    p = alt
+            if os.path.isfile(p):
+                selected.append(os.path.abspath(p))
+            else:
+                print(f"Warning: test file not found: {raw}")
+        test_files = sorted(set(selected))
+        mode_label = f"explicit ({len(test_files)} file(s), {args.workers} workers)"
+    elif args.changed:
+        test_files = _discover_changed_test_files(all_files)
+        if not test_files:
+            print("No test modules matched current git changes. Nothing to run [OK].")
+            sys.exit(0)
+        mode_label = f"changed ({len(test_files)} module(s), {args.workers} workers)"
+    else:
+        test_files = [p for p in all_files if fnmatch.fnmatch(os.path.basename(p), args.pattern)]
+        mode_label = "serial" if args.serial else f"parallel ({args.workers} workers)"
+
     print("=" * 60)
     print(" BadWords Automated Test Suite Runner")
     print("=" * 60)
     print(f"Python: {sys.version.split()[0]} ({sys.platform})")
     print(f"Root:   {REPO_ROOT}")
     print(f"Tests:  {TESTS_DIR}")
-    print(f"Mode:   {'serial' if args.serial else f'parallel ({args.workers} workers)'}")
+    print(f"Mode:   {mode_label}")
     print("=" * 60)
 
-    if args.serial:
+    if args.serial and not args.files and not args.changed:
         sys.exit(_run_serial(args.pattern))
-    sys.exit(_run_parallel(args.pattern, args.workers, args.verbose))
+    sys.exit(_run_parallel(test_files, args.workers, args.verbose))
 
 
 if __name__ == "__main__":

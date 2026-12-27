@@ -219,12 +219,10 @@ class TestMockupCaptureTool(unittest.TestCase):
 
     def test_bws_editor_custom_size_element_crop_sbs_and_export_ogg(self):
         with tempfile.TemporaryDirectory() as tmp:
-            demo_bws = ROOT / ".dev_workspace" / "mockup_assets" / "demo.bws"
-            if demo_bws.is_file():
-                bws_path = str(demo_bws)
-            else:
-                bws_path = os.path.join(tmp, "ci_sample.bws")
-                _make_synthetic_bws(bws_path)
+            # Always use a fast 6s synthetic .bws for the multi-capture checks so
+            # this module stays fast (<10s on RPi 5) instead of decoding 107s demo.bws 9 times.
+            bws_path = os.path.join(tmp, "ci_sample.bws")
+            _make_synthetic_bws(bws_path)
 
             out_editor = os.path.join(tmp, "editor_1440x900_raw.png")
             out_wt = os.path.join(tmp, "waveform_reddit.png")
@@ -251,11 +249,14 @@ class TestMockupCaptureTool(unittest.TestCase):
             self.assertEqual((img_ed.width(), img_ed.height()), (1920, 1080))
 
             # 1b) --inspect lists visible widgets, attr paths, and objectNames cleanly
+            #     (also verifies real demo.bws loading once when present locally)
+            demo_bws = ROOT / ".dev_workspace" / "mockup_assets" / "demo.bws"
+            inspect_bws = str(demo_bws) if demo_bws.is_file() else bws_path
             buf_ins = io.StringIO()
             with redirect_stdout(buf_ins):
                 rc_ins = capture_ui.main([
                     "--view", "editor",
-                    "--bws", bws_path,
+                    "--bws", inspect_bws,
                     "--inspect",
                 ])
             self.assertEqual(rc_ins, 0)
@@ -266,12 +267,20 @@ class TestMockupCaptureTool(unittest.TestCase):
             out_colors = os.path.join(tmp, "panel_colors_reddit.png")
             out_pill = os.path.join(tmp, "zoom_pill_reddit.png")
             self.assertEqual(
-                capture_ui.main(["--view", "editor", "--bws", bws_path, "--element", "panel_colors", "--mode", "reddit", "--out", out_colors]),
+                capture_ui.main([
+                    "--view", "editor", "--bws", bws_path,
+                    "--width", "1280", "--height", "720", "--scale", "100",
+                    "--element", "panel_colors", "--mode", "reddit", "--out", out_colors,
+                ]),
                 0,
             )
             self.assertFalse(QImage(out_colors).isNull())
             self.assertEqual(
-                capture_ui.main(["--view", "editor", "--bws", bws_path, "--element", "DockPillGroup#1", "--pad", "6", "--mode", "reddit", "--out", out_pill]),
+                capture_ui.main([
+                    "--view", "editor", "--bws", bws_path,
+                    "--width", "1280", "--height", "720", "--scale", "100",
+                    "--element", "DockPillGroup#1", "--pad", "6", "--mode", "reddit", "--out", out_pill,
+                ]),
                 0,
             )
             self.assertFalse(QImage(out_pill).isNull())
@@ -282,6 +291,7 @@ class TestMockupCaptureTool(unittest.TestCase):
                 "--bws", bws_path,
                 "--width", "1440",
                 "--height", "900",
+                "--scale", "100",
                 "--element", "waveform_timeline",
                 "--playhead", "2.0",
                 "--zoom", "3.0",
