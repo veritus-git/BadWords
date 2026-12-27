@@ -467,7 +467,7 @@ class TranscriptionCanvas(QWidget):
                 w.pop('_calc_w', None)
         self._calculate_layout()
 
-    def load_data(self, words_data):
+    def load_data(self, words_data, *, refresh_preview: bool = True):
         self._close_inline_editor(commit=False)
         if hasattr(self, '_stream_timer') and self._stream_timer.isActive():
             self._stream_timer.stop()
@@ -490,7 +490,7 @@ class TranscriptionCanvas(QWidget):
         if vbar:
             vbar.setValue(old_scroll_val)
 
-        if hasattr(self.main_window, '_refresh_cut_preview'):
+        if refresh_preview and hasattr(self.main_window, '_refresh_cut_preview'):
             self.main_window._refresh_cut_preview()
 
         self.update()
@@ -1524,7 +1524,13 @@ class TranscriptionCanvas(QWidget):
         import algorithms
         id_map = {wo['id']: wo for wo in self.words_data}
         layer_engine = getattr(self.main_window, '_calculate_visual_layer', None)
-        is_color_cut_fn = getattr(self.main_window, 'is_color_cut', None)
+        stats_ctrl = getattr(self.main_window, 'stats_ctrl', None)
+        if stats_ctrl is not None:
+            from gui.controllers.editor_stats_controller import is_status_auto_cut
+            auto_cut_set = stats_ctrl.get_active_auto_cut_set()
+            is_color_cut_fn = lambda st: is_status_auto_cut(st, auto_cut_set)
+        else:
+            is_color_cut_fn = getattr(self.main_window, 'is_color_cut', None)
 
         for w in matched_words:
             updates = algorithms.propagate_status_change(self.words_data, w['id'], status)
@@ -1598,7 +1604,13 @@ class TranscriptionCanvas(QWidget):
                         id_map = {wo['id']: wo for wo in self.words_data}
 
                         layer_engine = getattr(self.main_window, '_calculate_visual_layer', None)
-                        is_color_cut_fn = getattr(self.main_window, 'is_color_cut', None)
+                        stats_ctrl = getattr(self.main_window, 'stats_ctrl', None)
+                        if stats_ctrl is not None:
+                            from gui.controllers.editor_stats_controller import is_status_auto_cut
+                            auto_cut_set = stats_ctrl.get_active_auto_cut_set()
+                            is_color_cut_fn = lambda st: is_status_auto_cut(st, auto_cut_set)
+                        else:
+                            is_color_cut_fn = getattr(self.main_window, 'is_color_cut', None)
                         for wid, _raw in updates:
                             word_obj = id_map.get(wid)
                             if word_obj is None:

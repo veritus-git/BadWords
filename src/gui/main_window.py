@@ -74,6 +74,12 @@ from .components.search_overlay import SearchOverlayWidget
 from .components.mixins import FramelessWindowMixin, _HAS_QFRAMELESS, _BaseMainWindow
 from .components.titlebar import CustomTitleBar
 from .components.top_status_island import TopStatusIsland
+from .controllers.editor_stats_controller import (
+    EditorStatsController,
+    LEGEND_OP_KEYS,
+    LEGEND_CUT_KEYS,
+    LEGEND_MEANINGS,
+)
 from handlers.analysis_worker import AnalysisWorker
 from handlers.autosave_manager import AutoSaveManager
 from handlers.undo_manager import UndoManager
@@ -353,6 +359,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         self.frameless_init(is_popup=False)
 
         self._is_closing         = False
+        self.stats_ctrl          = EditorStatsController(self)
         self._ref_worker         = None
         self._timeline_worker    = None
         self._track_worker       = None
@@ -423,6 +430,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         self.lbl_legend_hint = None
         self.div_legend = None
         self._legend_signature = None
+        self.stats_ctrl.reset_pending_legend()
         if not (getattr(self, '_is_mac', False) and self.isFullScreen()):
             self.setMinimumSize(config.S(330), config.S(400))
         if hasattr(self, 'shared_tooltip') and self.shared_tooltip:
@@ -1097,6 +1105,9 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
             if ap_state and hasattr(self, 'audio_preview'):
                 self.audio_preview.restore_state_after_rebuild(ap_state)
+
+            if words_data and not (ap_state and ap_state.get("waveform")):
+                self._refresh_cut_preview()
 
             self.go_to_page(page_idx)
 
@@ -1976,22 +1987,9 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         self.text_script.clear()
 
     def _finalize_analysis_words(self, updated_words, pre_words=None, pre_manual=None):
-        """Updates visual layers while leaving inaudible tokens untouched, pushes Undo snapshot, and refreshes UI."""
-        for w in (updated_words or []):
-            if isinstance(w, dict) and not (w.get('is_inaudible') or w.get('type') == 'inaudible'):
-                self._calculate_visual_layer(w)
-        if pre_words and hasattr(self, 'undo_manager') and self.undo_manager:
-            self.undo_manager.push({
-                "type": "snapshot",
-                "changes": True,
-                "words_data": pre_words,
-                "manual_edits": pre_manual or {},
-            })
-        self.text_canvas.load_data(updated_words)
-        if hasattr(self, '_rebuild_segments_and_refresh_editor'):
-            self._rebuild_segments_and_refresh_editor()
-        elif hasattr(self, '_refresh_cut_preview'):
-            self._refresh_cut_preview()
+        return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).finalize_analysis_words(
+            updated_words, pre_words=pre_words, pre_manual=pre_manual
+        )
 
     def _on_analyze_compare(self):
         if getattr(self, '_analyze_thread', None) is not None and self._analyze_thread.isRunning():
@@ -2196,84 +2194,12 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 self._main_h_splitter.setSizes(self._sbs_left_sizes)
 
     def _on_cut_now_clicked(self, color_name):
-        # Always fetch the currently active timeline from DaVinci before cutting
-        rh = getattr(self.engine, 'resolve_handler', None)
-        if rh:
-            rh.get_current_timeline_name()
-                
-        localized_color_name = self.txt(f"resolve_color_{color_name.lower()}")
-        title = self.txt("msg_cut_color_title").format(color=localized_color_name)
-        desc = self.txt("msg_cut_color_desc")
-        
-        box = CustomMsgBox(self, title, desc, self.txt("btn_cut_new_timeline"), self.txt("btn_cut_current_timeline"), self.txt("btn_cancel"))
-        ret = box.exec()
-        if ret == 2: return
-        new_timeline = (ret == 1)
-        res = self.engine.api_delete_clips_by_color(color_name, new_timeline) or {}
-
-        # Always report the outcome: a silent 0-clip cut looked like "delete does nothing"
-        tl_name = res.get("timeline_name", "")
-        if not res.get("ok"):
-            msg_title = self.txt("msg_warning")
-            msg = self.txt("msg_cut_result_failed").format(error=res.get("error") or "?")
-        elif res.get("deleted", 0) == 0:
-            if self._offer_assemble_without(color_name, localized_color_name, tl_name):
-                return
-            msg_title = self.txt("msg_warning")
-            msg = self.txt("msg_cut_result_none").format(
-                color=localized_color_name, tl=tl_name,
-                assemble=self.txt("btn_assemble"), original=self.txt("titlebar_original"))
-        else:
-            msg_title = self.txt("msg_success")
-            msg = self.txt("msg_cut_result_deleted").format(count=res["deleted"], color=localized_color_name, tl=tl_name)
-        CustomMsgBox(self, msg_title, msg, self.txt("btn_ok")).exec()
+        return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).on_cut_now_clicked(color_name)
 
     def _offer_assemble_without(self, color_name, localized_color_name, tl_name):
-        """Nothing of this colour exists in Resolve yet (colours only reach Resolve via
-        Assemble, the step people miss). If BadWords has parts of that colour marked, offer
-        to assemble a new timeline without them in one step. Returns True if offered."""
-        if getattr(self, '_is_live_transcribing', False):
-            return False
-        canvas = getattr(self, 'text_canvas', None)
-        if not canvas or not canvas.words_data:
-            return False
-        is_silence = color_name.lower() == "tan"
-        auto_btn = getattr(self, 'color_cut_buttons', {}).get(color_name)
-        if not is_silence and auto_btn is None:
-            return False
-
-        # Count what an assembly would remove for this colour alone
-        probe = dict(self.engine.load_preferences() or {})
-        probe['auto_cut_colors'] = [] if is_silence else [color_name]
-        probe['silence_cut'] = is_silence
-        probe['silence_mark'] = False
-        rh = getattr(self.engine, 'resolve_handler', None)
-        fps = getattr(rh, 'fps', None) or 24.0
-        try:
-            _, cut_ops = self.engine.calculate_timeline_structure_with_cuts(
-                [dict(w) for w in canvas.words_data], fps, probe)
-        except Exception:
-            return False
-        if not cut_ops:
-            return False
-
-        if is_silence:
-            note = self.txt("msg_cut_offer_note_silence").format(setting=self.txt("lbl_detect_and_cut_silence"))
-        else:
-            note = self.txt("msg_cut_offer_note_auto").format(color=localized_color_name)
-        msg = self.txt("msg_cut_offer_assemble").format(
-            color=localized_color_name, tl=tl_name, assemble=self.txt("btn_assemble"),
-            count=len(cut_ops), note=note)
-        box = CustomMsgBox(self, self.txt("msg_warning"), msg,
-                           self.txt("btn_cut_assemble_without").format(color=localized_color_name),
-                           self.txt("btn_cancel"))
-        if box.exec() == 1:
-            if is_silence:
-                self.tgl_silence_cut.setChecked(True)
-            else:
-                auto_btn.setChecked(True)
-            self._on_assemble()
-        return True
+        return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).offer_assemble_without(
+            color_name, localized_color_name, tl_name
+        )
 
     def _on_analyze_standalone(self):
         if not hasattr(self, 'text_canvas') or not self.text_canvas.words_data:
@@ -2602,91 +2528,13 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         self._show_temporary_status(self.txt("msg_transcript_exported"))
 
     def _build_transcript_plaintext(self):
-        """Build a plain-text representation of the current transcript.
-        Segmented view → one line per segment.
-        Continuous view → one long paragraph.
-        Returns str or None if no data."""
-        if not hasattr(self, 'text_canvas') or not self.text_canvas.words_data:
-            return None
-
-        prefs = self.engine.load_preferences() or {}
-        view_mode = prefs.get('view_mode', 'segmented')
-        is_segmented = (view_mode == 'segmented')
-
-        lines = []
-        current_line_words = []
-
-        for w in self.text_canvas.words_data:
-            # Skip silence tokens and inaudible markers
-            if w.get('type') in ('silence', 'inaudible'):
-                continue
-            if w.get('is_inaudible'):
-                continue
-            # Skip hidden start words
-            if w.get('is_hidden_start') and not getattr(self, 'show_hidden_start', False):
-                continue
-
-            if is_segmented and w.get('is_segment_start') and current_line_words:
-                lines.append(' '.join(current_line_words))
-                current_line_words = []
-
-            text = w.get('text', '').strip()
-            if text:
-                current_line_words.append(text)
-
-        if current_line_words:
-            lines.append(' '.join(current_line_words))
-
-        if is_segmented:
-            return '\n'.join(lines)
-        else:
-            return ' '.join(lines)
+        return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).build_transcript_plaintext()
 
     def _on_export_transcript_txt(self):
-        """Export the transcript as a plain .txt file."""
-        text = self._build_transcript_plaintext()
-        if not text:
-            return
-
-        from PySide6.QtWidgets import QFileDialog
-        import os
-
-        saves_dir = getattr(self.engine.os_doc, 'saves_dir', os.path.join(self.engine.os_doc.install_dir, "saves"))
-        os.makedirs(saves_dir, exist_ok=True)
-
-        # Build default filename from source info
-        timeline_name = "Transcript"
-        snap = getattr(self, '_transcription_source', None)
-        if snap and snap.get('timeline_name'):
-            timeline_name = snap['timeline_name']
-        safe_name = "".join([c for c in timeline_name if c.isalpha() or c.isdigit() or c in ' -_']).rstrip()
-        default_filename = f"BadWords_{safe_name}_transcript.txt"
-
-        path, _ = QFileDialog.getSaveFileName(
-            self, self.txt("titlebar_export_txt"),
-            os.path.join(saves_dir, default_filename),
-            "Text Files (*.txt)"
-        )
-        if not path:
-            return
-
-        with open(path, 'w', encoding='utf-8') as f:
-            f.write(text)
-
-        # Brief notification
-        self._show_temporary_status(self.txt("msg_transcript_exported"))
+        return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).on_export_transcript_txt()
 
     def _on_copy_transcript_clipboard(self):
-        """Copy the transcript as plain text to the system clipboard."""
-        text = self._build_transcript_plaintext()
-        if not text:
-            return
-
-        clipboard = QApplication.clipboard()
-        clipboard.setText(text)
-
-        # Brief notification
-        self._show_temporary_status(self.txt("msg_transcript_copied"))
+        return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).on_copy_transcript_clipboard()
 
     def _show_temporary_status(self, msg, duration_ms=5000):
         """Shows a temporary message on lbl_analysis_duration, restoring previous text after timeout."""
@@ -3264,118 +3112,10 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             self.text_canvas.update()
 
     def _rebuild_segments_and_refresh_editor(self):
-        """Re-indexes word IDs, updates segment bounds, and refreshes canvas, waveform, and autosave."""
-        if not hasattr(self, 'text_canvas'):
-            return
-        words = getattr(self.text_canvas, 'words_data', None) or []
-        segments_data = []
-        current_seg = []
-
-        for idx, w in enumerate(words):
-            if not isinstance(w, dict):
-                continue
-            w['id'] = idx
-            if w.get('is_segment_start') and current_seg:
-                segments_data.append(current_seg)
-                current_seg = []
-            current_seg.append(w)
-        if current_seg:
-            segments_data.append(current_seg)
-
-        for seg in segments_data:
-            if not seg:
-                continue
-            real_toks = [x for x in seg if x.get('type') != 'silence']
-            s0 = float(real_toks[0].get('start', 0.0)) if real_toks else float(seg[0].get('start', 0.0))
-            e0 = float(real_toks[-1].get('end', s0)) if real_toks else float(seg[-1].get('end', s0))
-            for x in seg:
-                x['seg_start'] = s0
-                x['seg_end'] = e0
-
-        self.segments_data = segments_data
-        ch_idx = getattr(self, '_current_chapter_idx', -1)
-        chapters = getattr(self, '_chapters', None) or []
-        if 0 <= ch_idx < len(chapters):
-            chapters[ch_idx]['words'] = self._get_clean_words_data()
-
-        # INVARIANT (Point 9, Decision 3A): Rebuild live Side-by-Side rows whenever
-        # words_data topology changes (Undo/Redo snapshot, inline edit, split, delete, Compare)
-        # so SBS view never paints stale detached word dictionaries.
-        if getattr(self.text_canvas, 'is_sbs_mode', False):
-            import algorithms as _alg
-            _cur_script = self.text_script.toPlainText().strip() if hasattr(self, 'text_script') else ""
-            if _cur_script:
-                self.text_canvas.sbs_rows = _alg.build_side_by_side_alignment(_cur_script, words)
-
-        if hasattr(self.text_canvas, 'recalculate_layout'):
-            self.text_canvas.recalculate_layout()
-        else:
-            self.text_canvas._calculate_layout()
-        self.text_canvas.update()
-
-        if hasattr(self, 'waveform_timeline') and self.waveform_timeline:
-            self.waveform_timeline.set_words_data(words)
-        elif hasattr(self, '_refresh_cut_preview'):
-            self._refresh_cut_preview()
-
-        if getattr(self, 'autosave_manager', None) and hasattr(self, '_build_autosave_payload'):
-            self.autosave_manager.schedule(self._build_autosave_payload)
+        return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).rebuild_segments_and_refresh_editor()
 
     def _calculate_visual_layer(self, word_obj: dict) -> str:
-        """
-        Non-Destructive Two-Layer Engine.
-
-        BASE LAYER  - what the word 'is' permanently:
-            manual_status (if set by user) > hard auto (hallucination/is_bad) >
-            algo repeat > normal
-
-        OVERLAY LAYER - a transient algo highlight that floats on top:
-            active only when the matching toggle is ON and the user hasn't
-            manually painted over it (overlay_suppressed == False).
-
-        Manual painting sets overlay_suppressed=True so the user color shows.
-        Toggle reload sets overlay_suppressed=False so the overlay resurfaces
-        WITHOUT touching manual_status.
-        """
-        # --- BASE LAYER ---
-        # INVARIANT (Point 8, Decisions 3B & 4A):
-        # Base priority: manual_status (including Eraser 'normal') > unsuppressed hallucination/is_bad >
-        # unsuppressed auto-filler (when Auto-Fillers ON) > algo_status ('repeat' / 'bad') > 'normal'.
-        base = word_obj.get('manual_status')  # None means 'not set by user'
-        if base is None:
-            auto_filler_on = (
-                self.tgl_auto_filler.isChecked()
-                if hasattr(self, 'tgl_auto_filler')
-                else True
-            )
-            is_suppressed = bool(word_obj.get('overlay_suppressed', False))
-            if (word_obj.get('_is_hallucination') or word_obj.get('is_bad')) and not is_suppressed:
-                base = 'bad'
-            elif word_obj.get('is_filler') and auto_filler_on and not is_suppressed:
-                base = 'bad'
-            elif word_obj.get('algo_status') == 'repeat':
-                base = 'repeat'
-            elif word_obj.get('algo_status') == 'bad':
-                base = 'bad'
-            else:
-                base = 'normal'
-
-        # --- OVERLAY LAYER (toggle-gated, suppressed after manual paint) ---
-        # INVARIANT (Point 8, Decision 3B): Toggle reload (Mark inaudible / Show typos ON)
-        # clears overlay_suppressed so brown/green resurfaces on top without modifying manual_status.
-        overlay = None
-        if not word_obj.get('overlay_suppressed', False):
-            show_typos = hasattr(self, 'tgl_show_typos') and self.tgl_show_typos.isChecked()
-            mark_inaud = hasattr(self, 'tgl_mark_inaudible') and self.tgl_mark_inaudible.isChecked()
-            if show_typos and word_obj.get('algo_status') == 'typo':
-                overlay = 'typo'
-            elif mark_inaud and (word_obj.get('is_inaudible') or word_obj.get('type') == 'inaudible'):
-                overlay = 'inaudible'
-
-        final = overlay if overlay is not None else base
-        word_obj['status'] = final
-        word_obj['selected'] = final in ('bad', 'inaudible', 'typo', 'repeat')
-        return final
+        return EditorStatsController.calculate_visual_layer_for(self, word_obj)
 
     def _on_inaudible_toggled(self, is_checked: bool):
         if hasattr(self, 'text_canvas') and getattr(self.text_canvas, 'words_data', None):
@@ -4021,6 +3761,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             prx_conn, src_conn = None, None
             proxy_toggle = None
             btn_cut_now_proxy = None
+            proxy_icon_updater = None
             is_reserved_fav = False
 
             if target_id.startswith('cut_'):
@@ -4067,6 +3808,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                         b.setIconSize(QSize(config.S(20), config.S(20)))
                     
                     _update_proxy_icon(proxy_auto.isChecked())
+                    proxy_icon_updater = _update_proxy_icon
                     proxy_auto.toggled.connect(lambda checked, b=proxy_auto, fn=_update_proxy_icon: (fn(checked, b), self._save_auto_cut_prefs()))
                     
                     row_layout.addWidget(proxy_auto)
@@ -4113,6 +3855,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 'prx_conn': prx_conn,
                 'src_conn': src_conn,
                 'scissors_btn': btn_cut_now_proxy,
+                'update_icon': proxy_icon_updater,
                 'is_reserved': is_reserved_fav,
             }
             # Persist addition
@@ -4129,147 +3872,24 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 self.p_main.resizeEvent(None)
 
     def _update_assembly_file_mode(self, is_file_mode=None):
-        """Hides Resolve-only Scissors buttons and reserved Resolve colors in File Mode."""
-        if is_file_mode is None:
-            src = getattr(self, '_transcription_source', None) or {}
-            if src.get('source_type') in ('file', 'resolve'):
-                is_file = (src.get('source_type') == 'file')
-            else:
-                is_file = (getattr(self, 'current_source_type', 'resolve') == 'file')
-        else:
-            is_file = bool(is_file_mode)
-
-        for btn in getattr(self, '_assembly_scissors_buttons', []):
-            if btn is not None:
-                try:
-                    btn.setVisible(not is_file)
-                except RuntimeError:
-                    pass
-
-        div_res = getattr(self, '_assembly_reserved_divider', None)
-        if div_res is not None:
-            try:
-                div_res.setVisible(not is_file)
-            except RuntimeError:
-                pass
-
-        for rw in getattr(self, '_assembly_reserved_rows', []):
-            if rw is not None:
-                try:
-                    rw.setVisible(not is_file)
-                except RuntimeError:
-                    pass
-
-        any_visible_fav = False
-        for entry in (getattr(self, '_favorite_proxies', {}) or {}).values():
-            sc_btn = entry.get('scissors_btn')
-            if sc_btn is not None:
-                try:
-                    sc_btn.setVisible(not is_file)
-                except RuntimeError:
-                    pass
-            row_w = entry.get('row_widget')
-            vis = not (is_file and entry.get('is_reserved'))
-            if row_w is not None:
-                try:
-                    row_w.setVisible(vis)
-                except RuntimeError:
-                    pass
-            if vis:
-                any_visible_fav = True
-
-        if hasattr(self, 'lbl_pinned_favorites') and self.lbl_pinned_favorites is not None:
-            try:
-                self.lbl_pinned_favorites.setVisible(any_visible_fav)
-            except RuntimeError:
-                pass
-
-        if hasattr(self, '_p_assembly') and self._p_assembly is not None:
-            try:
-                self._p_assembly.adjust_spacings()
-            except Exception:
-                pass
-
+        return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).update_assembly_file_mode(is_file_mode)
 
     def _get_active_auto_cut_colors(self) -> list[str]:
-        """Returns the active project's auto_cut_colors synchronized with Assembly cut toggles."""
-        prefs = self.engine.load_preferences() or {}
-        raw = prefs.get('auto_cut_colors', getattr(config, 'DEFAULT_SETTINGS', {}).get('auto_cut_colors', ['Violet']))
-        auto_cut = list(raw) if isinstance(raw, list) else []
-        if hasattr(self, 'color_cut_buttons') and self.color_cut_buttons:
-            for c_name, btn in self.color_cut_buttons.items():
-                aliases = self._normalize_color_aliases(c_name)
-                if btn.isChecked():
-                    if not any(str(c).lower() in aliases for c in auto_cut):
-                        auto_cut.append(c_name)
-                else:
-                    auto_cut = [c for c in auto_cut if str(c).lower() not in aliases]
-        return auto_cut
+        return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).get_active_auto_cut_colors()
 
     def _apply_project_auto_cut_colors(self, colors_list: list[str], refresh_preview: bool = True):
-        """Sets active project auto_cut_colors across prefs, Assembly toggles, color legend, and timeline preview."""
-        norm_list = list(colors_list) if isinstance(colors_list, list) else []
-        prefs = self.engine.load_preferences() or {}
-        prefs['auto_cut_colors'] = list(norm_list)
-        self.engine.save_preferences(prefs)
-
-        if hasattr(self, 'color_cut_buttons') and self.color_cut_buttons:
-            for c_name, btn in self.color_cut_buttons.items():
-                aliases = self._normalize_color_aliases(c_name)
-                should_check = any(str(c).lower() in aliases for c in norm_list)
-                if btn.isChecked() != should_check:
-                    btn.blockSignals(True)
-                    try:
-                        btn.setChecked(should_check)
-                        if hasattr(btn, '_update_auto_icon') and callable(btn._update_auto_icon):
-                            btn._update_auto_icon(should_check, btn)
-                    finally:
-                        btn.blockSignals(False)
-
-        self._legend_signature = None
-        if refresh_preview:
-            self._refresh_cut_preview()
+        return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).apply_project_auto_cut_colors(
+            colors_list, refresh_preview=refresh_preview
+        )
 
     def _save_auto_cut_prefs(self):
-        if getattr(self, '_is_live_transcribing', False):
-            self._user_modified_auto_cut_during_stream = True
-        prefs = self.engine.load_preferences() or {}
-        auto_cut = list(prefs.get('auto_cut_colors', []))
-        if hasattr(self, 'color_cut_buttons'):
-            for c_name, btn in self.color_cut_buttons.items():
-                aliases = self._normalize_color_aliases(c_name)
-                if btn.isChecked():
-                    if not any(c.lower() in aliases for c in auto_cut):
-                        auto_cut.append(c_name)
-                else:
-                    auto_cut = [c for c in auto_cut if c.lower() not in aliases]
-        prefs['auto_cut_colors'] = auto_cut
-        self.engine.save_preferences(prefs)
-        self._refresh_cut_preview()
+        return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).save_auto_cut_prefs()
 
     def _save_top_toggles_prefs(self):
-        prefs = self.engine.load_preferences() or {}
-        if hasattr(self, 'tgl_show_inaudible'): prefs['show_inaudible'] = self.tgl_show_inaudible.isChecked()
-        if hasattr(self, 'tgl_show_typos'): prefs['show_typos'] = self.tgl_show_typos.isChecked()
-        if hasattr(self, 'tgl_mark_inaudible'): prefs['mark_inaudible'] = self.tgl_mark_inaudible.isChecked()
-        self.engine.save_preferences(prefs)
-        if hasattr(self, 'audio_preview') and hasattr(self.audio_preview, 'waveform_timeline'):
-            canvas = getattr(self, 'text_canvas', None)
-            words = canvas.words_data if canvas else []
-            self.audio_preview.waveform_timeline.set_words_data(words)
+        return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).save_top_toggles_prefs()
 
     def _save_silence_toggles_prefs(self):
-        prefs = self.engine.load_preferences() or {}
-        if hasattr(self, 'tgl_silence_cut'):
-            v_cut = self.tgl_silence_cut.isChecked()
-            prefs['silence_cut'] = v_cut
-            prefs['ui_tgl_silence_cut'] = v_cut
-        if hasattr(self, 'tgl_silence_mark'):
-            v_mark = self.tgl_silence_mark.isChecked()
-            prefs['silence_mark'] = v_mark
-            prefs['ui_tgl_silence_mark'] = v_mark
-        self.engine.save_preferences(prefs)
-        self._refresh_cut_preview()
+        return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).save_silence_toggles_prefs()
 
     def _trigger_silence_recompute(self):
         """Debounced trigger for FFmpeg silence detection when threshold changes."""
@@ -4387,300 +4007,44 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         worker.start()
 
     def _refresh_cut_preview(self):
-        """Recompute the waveform cut preview (and the silence readout) from current prefs."""
-        if hasattr(self, 'audio_preview') and hasattr(self.audio_preview, 'waveform_timeline'):
-            canvas = getattr(self, 'text_canvas', None)
-            words = canvas.words_data if canvas else []
-            self.audio_preview.waveform_timeline.set_words_data(words)
+        return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).refresh_cut_preview()
 
     def _update_silence_stats(self, surviving_ops, cut_ops, total_dur):
-        """Show how many pauses the current silence settings cut or mark, and how much time."""
-        lbl = getattr(self, 'lbl_silence_stats', None)
-        if lbl is None:
-            return
-        cut = self.tgl_silence_cut.isChecked() if hasattr(self, 'tgl_silence_cut') else False
-        mark = self.tgl_silence_mark.isChecked() if hasattr(self, 'tgl_silence_mark') else False
-        if cut:
-            spans = [(op['start_s'], op['end_s']) for op in cut_ops if op.get('cut_type') == 'silence_cut']
-            key = "lbl_silence_stats_cut"
-        elif mark:
-            spans = [(op['start_s'], op['end_s']) for op in surviving_ops if op.get('type') == 'silence_mark']
-            key = "lbl_silence_stats_mark"
-        else:
-            return
-        secs = sum(max(0.0, e - s) for s, e in spans)
-        pct = int(round(100.0 * secs / total_dur)) if total_dur > 0 else 0
-        lbl.setText(self.txt(key).format(
-            count=len(spans), removed=f"{int(secs // 60)}:{int(secs % 60):02d}", pct=pct))
-        lbl.update()
+        return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).update_silence_stats(
+            surviving_ops, cut_ops, total_dur
+        )
 
-    # ── Colour legend ───────────────────────────────────────────────────────
-    _LEGEND_OP_KEYS = {"bad": "Violet", "repeat": "Navy", "typo": "Olive",
-                       "inaudible": "Chocolate", "silence_mark": "Tan"}
-    _LEGEND_CUT_KEYS = {"red_cut": "Violet", "blue_cut": "Navy", "green_cut": "Olive",
-                        "inaudible_cut": "Chocolate", "silence_cut": "Tan"}
-    _LEGEND_MEANINGS = {"Violet": "legend_meaning_bad", "Navy": "legend_meaning_repeat",
-                        "Olive": "legend_meaning_typo", "Tan": "legend_meaning_silence",
-                        "Chocolate": "legend_meaning_inaudible"}
+    # -- Colour legend (delegated to EditorStatsController, Point 10A) --
+    _LEGEND_OP_KEYS = LEGEND_OP_KEYS
+    _LEGEND_CUT_KEYS = LEGEND_CUT_KEYS
+    _LEGEND_MEANINGS = LEGEND_MEANINGS
 
     def _legend_key(self, type_name, is_cut):
-        """Map an op type (kept) or cut_type (removed) to its Resolve colour name."""
-        t = str(type_name or "")
-        table = self._LEGEND_CUT_KEYS if is_cut else self._LEGEND_OP_KEYS
-        if t in table:
-            return table[t]
-        if is_cut and t.endswith("_cut"):
-            t = t[:-4]
-        if t.startswith("custom_"):
-            c = t.split("_", 1)[1].lower()
-            for name in config.RESOLVE_COLORS_HEX:
-                if name.lower() == c:
-                    return name
-        return None
+        from .controllers.editor_stats_controller import legend_key_for_op
+        return legend_key_for_op(type_name, is_cut)
 
     def _normalize_color_aliases(self, name: str) -> set:
-        s = str(name or '').lower().strip()
-        if s in ("violet", "red", "bad"):
-            return {"violet", "red", "bad"}
-        if s in ("navy", "blue", "repeat"):
-            return {"navy", "blue", "repeat"}
-        if s in ("olive", "green", "typo"):
-            return {"olive", "green", "typo"}
-        if s in ("chocolate", "inaudible", "brown"):
-            return {"chocolate", "inaudible", "brown"}
-        if s in ("tan", "silence_mark", "silence"):
-            return {"tan", "silence_mark", "silence"}
-        if s.startswith("custom_"):
-            c = s.split("_", 1)[1].lower()
-            return {s, c}
-        return {s}
+        from .controllers.editor_stats_controller import normalize_color_aliases
+        return normalize_color_aliases(name)
 
     def is_color_cut(self, status: str) -> bool:
-        if not status or status == 'normal':
-            return False
-        prefs = self.engine.load_preferences() or {}
-        raw_auto_cut = prefs.get('auto_cut_colors', [])
-        auto_cut_colors = [c.lower() for c in raw_auto_cut] if isinstance(raw_auto_cut, list) else []
-        auto_cut_set = set()
-        for c in auto_cut_colors:
-            auto_cut_set.update(self._normalize_color_aliases(c))
-        aliases = self._normalize_color_aliases(status)
-        return bool(aliases & auto_cut_set and 'normal' not in aliases and 'silence' not in aliases)
+        return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).is_color_cut(status)
 
     def _update_text_cut_preview(self, surviving_ops=None, cut_ops=None):
-        """Show in the text view what the next Assemble removes: words in cut categories
-        (bad, repeat, typo, inaudible, custom colors) are struck through and dimmed.
-        Silence cuts (pauses) NEVER strike through spoken words, and words whose colors
-        are NOT selected for cutting are NEVER struck through or dimmed!"""
-        canvas = getattr(self, 'text_canvas', None)
-        if canvas is None or not hasattr(canvas, 'set_cut_preview'):
-            return
-
-        prefs = self.engine.load_preferences() or {}
-        raw_auto_cut = prefs.get('auto_cut_colors', [])
-        auto_cut_colors = [c.lower() for c in raw_auto_cut] if isinstance(raw_auto_cut, list) else []
-
-        auto_cut_set = set()
-        for c in auto_cut_colors:
-            auto_cut_set.update(self._normalize_color_aliases(c))
-
-        mark_inaudible = hasattr(self, 'tgl_mark_inaudible') and self.tgl_mark_inaudible.isChecked() if hasattr(self, 'tgl_mark_inaudible') else False
-        show_typos = hasattr(self, 'tgl_show_typos') and self.tgl_show_typos.isChecked() if hasattr(self, 'tgl_show_typos') else True
-
-        preview = {}
-        for w in canvas.words_data or []:
-            if w.get('type') == 'silence' or 'id' not in w:
-                continue
-
-            if w.get('is_assembled_cut'):
-                preview[w['id']] = 'cut'
-                continue
-
-            # Determine effective status
-            is_inaudible_token = bool(w.get('is_inaudible') or w.get('type') == 'inaudible' or w.get('text') == '(...)')
-            status = w.get('status')
-            if not status:
-                status = 'inaudible' if is_inaudible_token else 'normal'
-            elif status == 'inaudible' and not mark_inaudible and (w.get('manual_status') != 'inaudible' or w.get('is_auto', False)):
-                if ('chocolate' in auto_cut_set or 'inaudible' in auto_cut_set or 'brown' in auto_cut_set):
-                    status = 'inaudible'
-                else:
-                    status = 'normal'
-            elif status == 'typo' and not show_typos and (w.get('manual_status') != 'typo' or w.get('is_auto', False)):
-                status = 'normal'
-
-            aliases = self._normalize_color_aliases(status)
-
-            if is_inaudible_token and ('chocolate' in auto_cut_set or 'inaudible' in auto_cut_set or 'brown' in auto_cut_set):
-                preview[w['id']] = 'cut'
-                continue
-
-            if aliases & auto_cut_set and 'normal' not in aliases and 'silence' not in aliases:
-                preview[w['id']] = 'cut'
-                continue
-
-        # Propagate cut status to all tokens in any consecutive inaudible run (ensures visible first (...) is struck through)
-        inaud_run = []
-        for w in canvas.words_data or []:
-            if w.get('is_inaudible') or w.get('type') == 'inaudible' or w.get('text') == '(...)':
-                inaud_run.append(w)
-            else:
-                if inaud_run:
-                    if any(preview.get(m['id']) == 'cut' for m in inaud_run) or ('chocolate' in auto_cut_set or 'inaudible' in auto_cut_set or 'brown' in auto_cut_set):
-                        for m in inaud_run:
-                            preview[m['id']] = 'cut'
-                    inaud_run = []
-        if inaud_run:
-            if any(preview.get(m['id']) == 'cut' for m in inaud_run) or ('chocolate' in auto_cut_set or 'inaudible' in auto_cut_set or 'brown' in auto_cut_set):
-                for m in inaud_run:
-                    preview[m['id']] = 'cut'
-
-        canvas.set_cut_preview(preview)
+        return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).update_text_cut_preview(
+            surviving_ops, cut_ops
+        )
 
     def _update_color_legend(self, surviving_ops, cut_ops):
-        """Summarise which colours the next Assemble keeps (as coloured clips) or leaves out.
-        Fed by the waveform preview, which runs the same cut calculation as Assemble."""
-        if not hasattr(self, 'legend_layout'):
-            return
-        stats = {}
-        for ops, is_cut, field in ((surviving_ops, False, 'type'), (cut_ops, True, 'cut_type')):
-            for op in ops:
-                key = self._legend_key(op.get(field), is_cut)
-                if not key:
-                    continue
-                st = stats.setdefault(key, [0, 0.0, 0, 0.0])
-                i = 2 if is_cut else 0
-                st[i] += 1
-                st[i + 1] += max(0.0, float(op.get('end_s', 0.0)) - float(op.get('start_s', 0.0)))
-        sig = tuple(sorted((k, v[0], round(v[1], 1), v[2], round(v[3], 1)) for k, v in stats.items()))
-        if sig == getattr(self, '_legend_signature', None):
-            return
-        self._legend_signature = sig
-        # Deferred: this can run inside a toggle handler of a row we are about to rebuild
-        QTimer.singleShot(0, lambda s=stats: self._render_color_legend(s))
+        return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).update_color_legend(
+            surviving_ops, cut_ops
+        )
 
     def _render_color_legend(self, stats):
-        import html
-        lay = getattr(self, 'legend_layout', None)
-        if lay is None:
-            return
-        while lay.count():
-            item = lay.takeAt(0)
-            w = item.widget()
-            if w:
-                w.setParent(None)
-                w.deleteLater()
-        matching_keys = [k for k in config.RESOLVE_COLORS_HEX if k in stats]
-        has_items = bool(matching_keys)
-        self._legend_has_items = has_items
-
-        show_headers = getattr(self, 'prefs', {}).get('show_panel_headers', True)
-        if hasattr(self, 'header_legend') and self.header_legend:
-            self.header_legend.setVisible(show_headers)
-        if hasattr(self, 'lbl_legend_title') and self.lbl_legend_title:
-            self.lbl_legend_title.setVisible(show_headers)
-        if hasattr(self, 'lbl_legend_hint') and self.lbl_legend_hint:
-            self.lbl_legend_hint.setVisible(has_items and show_headers)
-        if hasattr(self, 'div_legend') and self.div_legend:
-            self.div_legend.setVisible(has_items and show_headers)
-
-        if not has_items:
-            empty = QLabel(self.txt("legend_empty"))
-            empty.setWordWrap(True)
-            empty.setStyleSheet(f"color: #808080; font-size: {config.FS_PX(9)}px;")
-            lay.addWidget(empty)
-            return
-
-        markers = {}
-        for cm in (self.engine.load_preferences() or {}).get('custom_markers', []) or []:
-            if cm.get('name') and cm.get('color'):
-                markers.setdefault(cm['color'].lower(), []).append(cm['name'])
-        cut_buttons = getattr(self, 'color_cut_buttons', {})
-
-        def _dur(s):
-            return f"{int(s // 60)}:{int(s % 60):02d}"
-
-        # Ensure silence color (Tan) is ALWAYS rendered at the very bottom
-        keys_to_render = [k for k in config.RESOLVE_COLORS_HEX if k in stats and k != "Tan"]
-        if "Tan" in stats:
-            keys_to_render.append("Tan")
-
-        for key in keys_to_render:
-            hex_col = config.RESOLVE_COLORS_HEX[key]
-            kept_n, kept_s, cut_n, cut_s = stats[key]
-            name = self.txt(f"resolve_color_{key.lower()}")
-            if key in self._LEGEND_MEANINGS:
-                meaning = self.txt(self._LEGEND_MEANINGS[key])
-            else:
-                meaning = ", ".join(markers.get(key.lower(), [])) or self.txt("legend_meaning_custom")
-            parts = []
-            if kept_n:
-                parts.append(self.txt("legend_kept").format(count=kept_n, dur=_dur(kept_s)))
-            if cut_n:
-                parts.append(self.txt("legend_removed").format(count=cut_n, dur=_dur(cut_s)))
-            if name.lower() != key.lower():
-                parts.append(self.txt("legend_resolve_name").format(color=key))
-
-            row = QWidget()
-            h = QHBoxLayout(row)
-            h.setContentsMargins(0, 0, 0, 0)
-            h.setSpacing(config.S(8))
-            swatch = QLabel()
-            swatch.setFixedSize(config.S(12), config.S(12))
-            swatch.setStyleSheet(f"background: {hex_col}; border-radius: {config.S(2)}px;")
-            h.addWidget(swatch, 0, Qt.AlignTop)
-            text = QLabel(f"<b>{html.escape(name)}</b> · {html.escape(meaning)}"
-                          f"<br><span style='color:#808080'>{html.escape(' · '.join(parts))}</span>")
-            text.setWordWrap(True)
-            h.addWidget(text, 1)
-
-            if key == "Tan":
-                lbl_managed = QLabel(self.txt("legend_silence_managed", "(managed in Silence panel)"))
-                lbl_managed.setStyleSheet(f"color: #777777; font-size: {config.FS_PX(8.5)}px; font-style: italic;")
-                lbl_managed.setToolTip(self.txt("tt_legend_silence_managed", "Silence cutting is configured in the Silence panel."))
-                h.addWidget(lbl_managed, 0, Qt.AlignTop)
-            else:
-                prefs = self.engine.load_preferences() or {}
-                default_cut = getattr(config, 'DEFAULT_SETTINGS', {}).get('auto_cut_colors', ['Violet'])
-                raw_auto = prefs.get('auto_cut_colors', default_cut)
-                auto_cut_list = [str(c).lower() for c in raw_auto] if isinstance(raw_auto, list) else []
-                is_checked = (key.lower() in auto_cut_list)
-                if key in cut_buttons:
-                    is_checked = cut_buttons[key].isChecked()
-                elif key == "Violet" and ("red" in auto_cut_list or "bad" in auto_cut_list): is_checked = True
-                elif key == "Navy" and ("blue" in auto_cut_list or "repeat" in auto_cut_list): is_checked = True
-                elif key == "Olive" and ("green" in auto_cut_list or "typo" in auto_cut_list): is_checked = True
-                elif key == "Chocolate" and ("brown" in auto_cut_list or "inaudible" in auto_cut_list): is_checked = True
-
-                cb = QCheckBox(self.txt("legend_remove"))
-                cb.setChecked(is_checked)
-                cb.setToolTip(self.txt("tt_legend_remove"))
-                cb.toggled.connect(lambda c, k=key: self._on_legend_remove_toggled(k, c))
-                h.addWidget(cb, 0, Qt.AlignTop)
-            lay.addWidget(row)
+        return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).render_color_legend(stats)
 
     def _on_legend_remove_toggled(self, key, checked):
-        """Legend checkbox = the colour's auto-cut (A) button."""
-        prefs = self.engine.load_preferences() or {}
-        raw_auto_cut = list(prefs.get('auto_cut_colors', []))
-
-        # Normalize key and aliases
-        aliases = self._normalize_color_aliases(key)
-
-        if checked:
-            if not any(c.lower() in aliases for c in raw_auto_cut):
-                raw_auto_cut.append(key)
-        else:
-            raw_auto_cut = [c for c in raw_auto_cut if c.lower() not in aliases]
-
-        prefs['auto_cut_colors'] = raw_auto_cut
-        self.engine.save_preferences(prefs)
-
-        btn = getattr(self, 'color_cut_buttons', {}).get(key)
-        if btn is not None and btn.isChecked() != checked:
-            btn.setChecked(checked)
-
-        self._refresh_cut_preview()
+        return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).on_legend_remove_toggled(key, checked)
 
     def _on_assemble(self):
         if getattr(self, '_is_live_transcribing', False):

@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+#Copyright (c) 2026 Szymon Wolarz
+#Licensed under the MIT License. See LICENSE file in the project root for full license information.
+
+"""
+PACKAGE: gui.controllers
+ROLE: Green Zone Decoupled Controllers
+DESCRIPTION:
+Focused controllers extracted from BadWordsGUI to keep main_window.py modular.
+"""
+
+from .editor_stats_controller import (
+    EditorStatsController,
+    LEGEND_CUT_KEYS,
+    LEGEND_MEANINGS,
+    LEGEND_OP_KEYS,
+    build_auto_cut_alias_set,
+    build_safe_transcript_filename,
+    build_transcript_plaintext,
+    calculate_visual_layer_pure,
+    compute_legend_stats,
+    compute_silence_stats,
+    compute_text_cut_preview,
+    format_duration_short,
+    is_status_auto_cut,
+    legend_key_for_op,
+    normalize_color_aliases,
+    rebuild_word_segments,
+)
+
+__all__ = [
+    "EditorStatsController",
+    "LEGEND_CUT_KEYS",
+    "LEGEND_MEANINGS",
+    "LEGEND_OP_KEYS",
+    "build_auto_cut_alias_set",
+    "build_safe_transcript_filename",
+    "build_transcript_plaintext",
+    "calculate_visual_layer_pure",
+    "compute_legend_stats",
+    "compute_silence_stats",
+    "compute_text_cut_preview",
+    "format_duration_short",
+    "is_status_auto_cut",
+    "legend_key_for_op",
+    "normalize_color_aliases",
+    "rebuild_word_segments",
+]

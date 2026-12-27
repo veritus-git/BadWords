@@ -12,7 +12,7 @@
 
 ## Postęp prac (Checklista punktów 1-22)
 
-> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1 i 2 (Punkty 1-9) są w pełni zamknięte; kolejny otwarty krok to [**Punkt 10A**](#punkt-10a).*
+> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1 i 2 (Punkty 1-9) oraz Punkt 10A są w pełni zamknięte; kolejny otwarty krok to [**Punkt 10B**](#punkt-10b).*
 
 - [x] [**Punkt 1**](#punkt-1) - Start aplikacji, dobór środowiska Pythona i „samoleczenie” przy uruchomieniu *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 6)*
 - [x] [**Punkt 2**](#punkt-2) - Rozdzielenie trybu roboczego (DEV) od wersji dla użytkownika oraz porządek w plikach danych *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 8)*
@@ -23,7 +23,7 @@
 - [x] [**Punkt 7**](#punkt-7) - Pobieranie modeli AI, silnik ASR v2 (`whisper.cpp`/CUDA/MLX + ONNX) i strumieniowanie słów na żywo *(✅ ZAKOŃCZONO 2026-12-17 -> `docs/CEMENTED.md` Sekcja 15)*
 - [x] [**Punkt 8**](#punkt-8) - Wykrywanie powtórek, słów-wypełniaczy, fragmentów niezrozumiałych i ochrona ręcznych oznaczeń/kłódek *(✅ ZAKOŃCZONO 2026-12-18 -> `docs/CEMENTED.md` Sekcja 16)*
 - [x] [**Punkt 9**](#punkt-9) - Wczytywanie scenariuszy (DOCX/PDF/TXT), porównanie ze scenariuszem i widok obok siebie (Side-by-Side) z ochroną edycji słów *(✅ ZAKOŃCZONO 2026-12-22 -> `docs/CEMENTED.md` Sekcja 17)*
-- [ ] [**Punkt 10A**](#punkt-10a) - `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (cz. 1): statystyki cięć, legenda kolorów, podgląd przekreśleń, eksport tekstu i spójność z nową osią NLE
+- [x] [**Punkt 10A**](#punkt-10a) - Odchudzenie głównego okna (cz. 1): statystyki cięć, legenda kolorów, podgląd przekreśleń, eksport tekstu i spójność z nową osią NLE *(✅ ZAKOŃCZONO 2026-12-27 -> `docs/CEMENTED.md` Sekcja 18)*
 - [ ] [**Punkt 10B**](#punkt-10b) - `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (cz. 2): paski boczne, skróty klawiszowe (w tym oś NLE i edycja słów inline), obsługa zdarzeń i przyciski markerów
 - [ ] [**Punkt 10C**](#punkt-10c) - `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (cz. 3): zadania w tle (`whisper-server`, ONNX, proxy, fala), aktualizacje, komunikaty statusu i zamykanie
 - [ ] [**Punkt 11**](#punkt-11) - `[WYMAGA ADAPTACJI]` Ekran powitalny: przełączanie źródła, kolejka plików lokalnych, wybór ścieżek (Free 21.1+) i Szybka Cisza (bez selektora modelu)
@@ -46,7 +46,7 @@
 
 1. [**Etap 1 (v4.1): Fundamenty, start aplikacji i spójność systemowa**](#etap-1) - punkty 1-4 *(ukończono: 4/4 ✅)*
 2. [**Etap 2 (v4.2): Dźwięk, transkrypcja AI i analiza tekstu**](#etap-2) - punkty 5-9 *(ukończono: 5/5 ✅)*
-3. [**Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień**](#etap-3) - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 0/9)*
+3. [**Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień**](#etap-3) - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 1/9)*
 4. [**Etap 4 (v4.4): DaVinci Resolve, montaż osi czasu, eksport i zapis projektów**](#etap-4) - punkty 16-19 *(ukończono: 0/4)*
 5. [**Etap 5 (v4.5): Instalator, aktualizacje, zgłaszanie błędów i sprzątanie**](#etap-5) - punkty 20-22 *(ukończono: 0/3)*
 
@@ -453,14 +453,19 @@ Po mojej akceptacji i wdrożeniu: napisz testy regresyjne (tests/ + run_tests.py
 
 <a id="punkt-10a"></a>
 
-### 10A. `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (część 1): statystyki cięć, legenda kolorów, podgląd przekreśleń i eksport tekstu
+### 10A. ✅ [ZAKOŃCZONO 2026-12-27] Odchudzenie głównego okna (część 1): statystyki cięć, legenda kolorów, podgląd przekreśleń i eksport tekstu
 
-- **Status po 4.2.0:** `[WYMAGA ADAPTACJI]` - `main_window.py` urósł do ok. 6250 linii; doszły `_finalize_analysis_words`, ręczne nadpisania ciszy `meta_silence_overrides`, ukrywanie rzędów Resolve-only w trybie plikowym oraz odświeżanie nowej osi NLE `WaveformTimelineWidget` (bez podwójnego przeliczania naprawionego w S2).
-- **Co obejmuje:** Wydzielenie z głównego okna pierwszego dużego bloku niezwiązanego bezpośrednio z budową samego okna: przeliczania statystyk czasu i ciszy, odświeżania legendy kolorów i przełączników „Usuń”, wyliczania podglądu przekreśleń na tekście, szybkiego wycinania pojedynczym kolorem oraz eksportu i kopiowania czystego tekstu transkrypcji.
-- **Dlaczego to ważne:** Ten blok wywołuje się przy niemal każdym kliknięciu na słowo w edytorze i bezpośrednio łączy się z powolnym działaniem na bardzo długich nagraniach (otwarte zgłoszenie GitHub `#20`). Wydzielenie go na zewnątrz jest pierwszym krokiem przed zamknięciem `#20` w Punkcie 12B.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** To pierwsza z trzech bezpiecznych części rozbijania głównego okna na mniejsze, niezależne klocki bez zmiany działania widzianego przez użytkownika.
+> **Status:** ✅ **ZAKOŃCZONO I ZACEMENTOWANO (2026-12-27)**
+> **Co zostało naprawione i uporządkowane dla użytkownika:**
+> - Wydzielono cały blok statystyk ciszy, legendy kolorów, podglądu przekreśleń cięć, warstwy wizualnej słów, przełączników kolorów w panelu Montażu (w tym ukrywanie opcji tylko dla Resolve w trybie plikowym), szybkiego wycinania pojedynczym kolorem oraz eksportu/kopiowania czystego tekstu do osobnego modułu `src/gui/controllers/editor_stats_controller.py`, odchudzając `main_window.py` o **636 linii** (z zachowaniem 100% dotychczasowego zachowania i skrótów).
+> - Usunięto podwójne zapisywanie ustawień i podwójne przeliczanie osi cięć po kliknięciu „Usuń” w legendzie kolorów (oraz dodano pełną synchronizację przypiętych ulubionych przycisków i ochronę zmian podczas transkrypcji na żywo).
+> - Przyspieszono podgląd przekreśleń na długich nagraniach (pojedynczy przebieg po słowach zamiast podwójnego skanowania całej transkrypcji - `42,3 ms` na 40 000 słowach, brak podwójnego przeliczania układu/cięć po zakończeniu Compare/Standalone/Side-by-Side, brak wczytywania ustawień dla każdego pojedynczego słowa w serii podczas malowania myszą) oraz dodano czytelny format `G:MM:SS` w statystykach i legendzie dla materiałów powyżej 1 godziny.
+> - Zabezpieczono odświeżanie legendy kolorów przed wyścigiem i błędem po zmianie skali UI lub zamknięciu okna (scalanie szybkich aktualizacji w jedno przerysowanie + odtwarzanie legendy po zmianie skali), naprawiono czyszczenie starych liczników ciszy i kolorów po wyczyszczeniu/opróżnieniu transkrypcji oraz zabezpieczono eksport do `.txt` czytelnym oknem ostrzeżenia przy braku uprawnień/błędzie zapisu i bezpieczną nazwą pliku.
+> **Gdzie opisano szczegóły i testy:** `docs/CEMENTED.md` (Sekcja 18), `docs/DEV_STATE.md`, testy regresyjne i wydajnościowe w `tests/test_point10a_stats_legend_preview_export.py`.
 
-**Prompt do wklejenia:**
+<details>
+<summary>Archiwalny prompt zrealizowanego punktu 10A (punkt zamknięty - nie uruchamiaj ponownie)</summary>
+
 ```text
 Zrealizuj autonomicznie (workflow autonomous-delivery) punkt 10A planu cementowania (przekalibrowany po ASR v2, nowej osi NLE i stabilizacji S2/S3): Wydzielenie z głównego okna przeliczania statystyk, legendy kolorów, podglądu przekreśleń cięć i eksportu tekstu (bez zmiany działania dla użytkownika).
 
@@ -480,6 +485,8 @@ TRYB PRACY (domyślny workflow autonomous-delivery):
 - napisz testy dla liczników, legendy i eksportu tekstu (tests/ + run_tests.py + kontrola GUI), zweryfikuj na żywo spójność liczników przy klikaniu i cofaniu zmian, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 10A jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 - Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
+
+</details>
 
 ---
 

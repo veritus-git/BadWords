@@ -746,6 +746,13 @@ class WaveformTimelineWidget(QWidget):
                     "is_cut": False,
                     "color": RESOLVE_CLIP_COLORS["normal"],
                 }]
+            if self.main_window:
+                if hasattr(self.main_window, '_update_silence_stats'):
+                    self.main_window._update_silence_stats([], [], 0.0)
+                if hasattr(self.main_window, '_update_color_legend'):
+                    self.main_window._update_color_legend([], [])
+                if hasattr(self.main_window, '_update_text_cut_preview'):
+                    self.main_window._update_text_cut_preview([], [])
             self._cuts_version += 1
             self._words_cache_gen += 1
             self.segments_changed.emit()
@@ -762,16 +769,19 @@ class WaveformTimelineWidget(QWidget):
             prefs['mark_inaudible'] = self.main_window.tgl_mark_inaudible.isChecked()
         if hasattr(self.main_window, 'tgl_show_typos'):
             prefs['show_typos'] = self.main_window.tgl_show_typos.isChecked()
-        auto_cut = list(prefs.get('auto_cut_colors', []))
-        if hasattr(self.main_window, 'color_cut_buttons'):
-            for c_name, btn in self.main_window.color_cut_buttons.items():
-                aliases = self.main_window._normalize_color_aliases(c_name) if hasattr(self.main_window, '_normalize_color_aliases') else {c_name.lower()}
-                if btn.isChecked():
-                    if not any(c.lower() in aliases for c in auto_cut):
-                        auto_cut.append(c_name)
-                else:
-                    auto_cut = [c for c in auto_cut if c.lower() not in aliases]
-        prefs['auto_cut_colors'] = auto_cut
+        if hasattr(self.main_window, '_get_active_auto_cut_colors'):
+            prefs['auto_cut_colors'] = self.main_window._get_active_auto_cut_colors()
+        else:
+            auto_cut = list(prefs.get('auto_cut_colors', []))
+            if hasattr(self.main_window, 'color_cut_buttons'):
+                for c_name, btn in self.main_window.color_cut_buttons.items():
+                    aliases = self.main_window._normalize_color_aliases(c_name) if hasattr(self.main_window, '_normalize_color_aliases') else {c_name.lower()}
+                    if btn.isChecked():
+                        if not any(c.lower() in aliases for c in auto_cut):
+                            auto_cut.append(c_name)
+                    else:
+                        auto_cut = [c for c in auto_cut if c.lower() not in aliases]
+            prefs['auto_cut_colors'] = auto_cut
 
         fps = 60.0
         if hasattr(self.main_window.engine, 'resolve_handler') and self.main_window.engine.resolve_handler:
