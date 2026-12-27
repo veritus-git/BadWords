@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 import config
 from gui.components.mixins import FramelessWindowMixin, _BaseDialog, _HAS_QFRAMELESS
 from gui.components.titlebar import CustomTitleBar
-from gui.utils import _txt, _center_on_screen, fit_dialog_to_screen, get_vector_pixmap
+from gui.utils import _txt, _center_on_screen, fit_dialog_to_screen, get_vector_pixmap, is_valid_qobj, safe_emit
 
 
 def is_prerelease_version(ver: str) -> bool:
@@ -583,7 +583,7 @@ class UpdateCheckThread(QThread):
                 self.version_notes = list(UpdateCheckThread._cached_version_notes or [])
                 if self._parse_version(latest_display) > current_tuple:
                     log_info(f"[UpdateCheck] (cached) New version available: {latest_display}")
-                    self.update_available.emit(latest_display, gh_page, gl_page, release_notes)
+                    safe_emit(self, self.update_available, latest_display, gh_page, gl_page, release_notes)
                 else:
                     log_info(f"[UpdateCheck] (cached) Already up-to-date ({self._current}).")
             else:
@@ -602,7 +602,7 @@ class UpdateCheckThread(QThread):
                     self.version_notes = list(UpdateCheckThread._cached_version_notes or [])
                     if self._parse_version(latest_display) > current_tuple:
                         log_info(f"[UpdateCheck] (cached/lock) New version available: {latest_display}")
-                        self.update_available.emit(latest_display, gh_page, gl_page, release_notes)
+                        safe_emit(self, self.update_available, latest_display, gh_page, gl_page, release_notes)
                     else:
                         log_info(f"[UpdateCheck] (cached/lock) Already up-to-date ({self._current}).")
                 return
@@ -761,7 +761,7 @@ class UpdateCheckThread(QThread):
                     f"[UpdateCheck] New version available: {latest_display} "
                     f"(current: {self._current}, pre={target_is_prerelease}, entries={len(version_entries)})"
                 )
-                self.update_available.emit(latest_display, gh_page, self._GL_PAGE, popup_notes)
+                safe_emit(self, self.update_available, latest_display, gh_page, self._GL_PAGE, popup_notes)
             else:
                 log_info(f"[UpdateCheck] Already up-to-date ({self._current}).")
                 self.latest_is_prerelease = False
@@ -1313,6 +1313,31 @@ class UpdateNotifyDialog(FramelessWindowMixin, _BaseDialog):
 
         url_primary  = self._UPDATE_SCRIPT
         url_fallback = self._UPDATE_SCRIPT_GL
+        install_dir  = self._install_dir
+        is_win       = self._is_win
+        latest_ver   = self._latest_ver
+        current_ver  = self._current_ver
+
+        def _notify_done(success: bool, err: str) -> None:
+            # INVARIANT (#032): Never read widget state or raise from a worker
+            # thread if the WA_DeleteOnClose dialog was already destroyed.
+            if safe_emit(self, self._update_done, success, err):
+                return
+            from osdoc import log_info, log_error
+            if success:
+                log_info("[UpdateCheck] Auto-update completed successfully (dialog closed).")
+            else:
+                log_error(f"[UpdateCheck] Auto-update failed (dialog closed): {err}")
+                try:
+                    from startup.crash_report import is_technical_update_error, send_nonfatal_technical_report
+                    if is_technical_update_error(err):
+                        send_nonfatal_technical_report(
+                            "Updater failure (dialog)",
+                            err,
+                            extra_context={"target_version": latest_ver, "current_version": current_ver},
+                        )
+                except Exception:
+                    pass
 
         def _worker():
             tmp_script = None
@@ -1334,7 +1359,7 @@ class UpdateNotifyDialog(FramelessWindowMixin, _BaseDialog):
                         continue
 
                 if not script_content:
-                    self._update_done.emit(False, "Could not download update script from GitHub or GitLab.")
+                    _notify_done(False, "Could not download update script from GitHub or GitLab.")
                     return
 
                 fd, tmp_script = tempfile.mkstemp(suffix='.py', prefix='bw_update_')
@@ -1342,24 +1367,24 @@ class UpdateNotifyDialog(FramelessWindowMixin, _BaseDialog):
                     f.write(script_content)
 
                 sp_kwargs = {}
-                if self._is_win:
+                if is_win:
                     sp_kwargs['creationflags'] = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
                     si = subprocess.STARTUPINFO()
                     si.dwFlags |= getattr(subprocess, 'STARTF_USESHOWWINDOW', 1)
                     si.wShowWindow = getattr(subprocess, 'SW_HIDE', 0)
                     sp_kwargs['startupinfo'] = si
-                    venv_py = os.path.join(self._install_dir, 'venv', 'Scripts', 'pythonw.exe')
+                    venv_py = os.path.join(install_dir, 'venv', 'Scripts', 'pythonw.exe')
                     if not os.path.isfile(venv_py):
-                        venv_py = os.path.join(self._install_dir, 'venv', 'Scripts', 'python.exe')
+                        venv_py = os.path.join(install_dir, 'venv', 'Scripts', 'python.exe')
                 else:
-                    venv_py = os.path.join(self._install_dir, 'venv', 'bin', 'python3')
+                    venv_py = os.path.join(install_dir, 'venv', 'bin', 'python3')
 
                 if not os.path.isfile(venv_py):
                     venv_py = sys.executable
 
-                cmd = [venv_py, tmp_script, '--install-dir', self._install_dir]
-                if self._latest_ver and str(self._latest_ver).strip():
-                    cmd.extend(['--version', str(self._latest_ver).strip()])
+                cmd = [venv_py, tmp_script, '--install-dir', install_dir]
+                if latest_ver and str(latest_ver).strip():
+                    cmd.extend(['--version', str(latest_ver).strip()])
 
                 result = subprocess.run(
                     cmd,
@@ -1376,14 +1401,14 @@ class UpdateNotifyDialog(FramelessWindowMixin, _BaseDialog):
                     log_info(f'[Updater] {line}')
 
                 if result.returncode == 0:
-                    self._update_done.emit(True, "")
+                    _notify_done(True, "")
                 else:
-                    self._update_done.emit(False, f"Exit code {result.returncode}")
+                    _notify_done(False, f"Exit code {result.returncode}")
 
             except subprocess.TimeoutExpired:
-                self._update_done.emit(False, "Timeout (>10 min) - update may still be running.")
+                _notify_done(False, "Timeout (>10 min) - update may still be running.")
             except Exception as e:
-                self._update_done.emit(False, str(e))
+                _notify_done(False, str(e))
             finally:
                 if tmp_script and os.path.exists(tmp_script):
                     try: os.remove(tmp_script)
@@ -1393,13 +1418,22 @@ class UpdateNotifyDialog(FramelessWindowMixin, _BaseDialog):
 
     def _on_update_done(self, success: bool, error_msg: str):
         from osdoc import log_info, log_error
+        if not is_valid_qobj(self):
+            if success:
+                log_info("[UpdateCheck] Auto-update completed successfully (dialog closed).")
+            else:
+                log_error(f"[UpdateCheck] Auto-update failed (dialog closed): {error_msg}")
+            return
         if success:
             log_info("[UpdateCheck] Auto-update completed successfully.")
             self._lbl_status.setText(_txt(self._lang, 'update_notify_success'))
             self._lbl_status.setStyleSheet(f"color: #39ff7a; font-size: {config.FS_PX(10)}px; font-style: normal;")
             self._btn_primary.hide()
             self._btn_dismiss.setText(_txt(self._lang, 'btn_close'))
-            self._btn_dismiss.clicked.disconnect()
+            try:
+                self._btn_dismiss.clicked.disconnect()
+            except (RuntimeError, TypeError):
+                pass
             self._btn_dismiss.clicked.connect(self.accept)
             self._btn_dismiss.setEnabled(True)
         else:
@@ -1417,7 +1451,10 @@ class UpdateNotifyDialog(FramelessWindowMixin, _BaseDialog):
             self._lbl_status.setText(_txt(self._lang, 'update_notify_failed'))
             self._lbl_status.setStyleSheet(f"color: #ed4245; font-size: {config.FS_PX(10)}px; font-style: normal;")
             self._btn_primary.setText(_txt(self._lang, 'update_notify_win_btn'))
-            self._btn_primary.clicked.disconnect()
+            try:
+                self._btn_primary.clicked.disconnect()
+            except (RuntimeError, TypeError):
+                pass
             self._btn_primary.clicked.connect(lambda: self._open_url(self._gh_url))
             self._btn_primary.setEnabled(True)
             self._btn_dismiss.setEnabled(True)

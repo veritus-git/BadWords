@@ -28,6 +28,38 @@ _SHORTCUT_CTRL_RE = re.compile(r"\bCtrl\b")
 _SHORTCUT_ALT_RE = re.compile(r"\bAlt\b")
 
 
+def is_valid_qobj(obj) -> bool:
+    """Return True if a PySide6/Qt wrapper still backs a live C++ QObject."""
+    if obj is None:
+        return False
+    try:
+        from shiboken6 import isValid
+        return bool(isValid(obj))
+    except Exception:
+        return True
+
+
+def safe_emit(owner, signal, *args) -> bool:
+    """Emit a Qt signal from a background thread only if owner is still alive.
+
+    Returns True when emitted, False when owner/signal source has been deleted.
+    Re-raises unrelated RuntimeError instances when owner is still valid.
+    """
+    # INVARIANT (#032): Background worker threads must never emit directly on a
+    # QObject that can be closed/destroyed (e.g. WA_DeleteOnClose dialogs or
+    # closing windows); otherwise Qt raises RuntimeError: Signal source has
+    # been deleted, and naive except blocks re-emit and crash the thread.
+    if not is_valid_qobj(owner):
+        return False
+    try:
+        signal.emit(*args)
+        return True
+    except RuntimeError as exc:
+        if not is_valid_qobj(owner) or "deleted" in str(exc).lower():
+            return False
+        raise
+
+
 def localize_shortcut_text(text: str) -> str:
     """Formats shortcut strings for macOS display (Ctrl -> Cmd, Alt -> Option) while keeping Windows/Linux unchanged."""
     if not text or sys.platform != "darwin":

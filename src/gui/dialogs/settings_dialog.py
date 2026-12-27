@@ -17,16 +17,6 @@ Support diagnostics with thumbnail/lightbox image attachments, and an engaging A
 import os
 import sys
 
-def _is_valid_qobj(obj) -> bool:
-    """Return True if a PySide6/Qt wrapper still backs a live C++ QObject."""
-    if obj is None:
-        return False
-    try:
-        from shiboken6 import isValid
-        return bool(isValid(obj))
-    except Exception:
-        return True
-
 from PySide6.QtCore import (
     Qt, QPoint, QRect, QSize, QTimer, Signal, QObject, QVariantAnimation, QEasingCurve, QUrl, QEvent
 )
@@ -53,7 +43,8 @@ from gui.widgets.sliders import JumpSlider
 from gui.widgets.labels import QLabel
 from gui.widgets.text_edits import WrappingPlaceholderTextEdit
 from gui.widgets.delegates import MarqueeItemDelegate
-from gui.utils import _txt, _app_icon, _center_on_screen, get_svg_icon, create_info_icon, get_vector_pixmap
+from gui.utils import _txt, _app_icon, _center_on_screen, get_svg_icon, create_info_icon, get_vector_pixmap, is_valid_qobj, safe_emit
+_is_valid_qobj = is_valid_qobj
 from gui.vsync import track_window_screen
 
 from gui.dialogs.msgbox import CustomMsgBox
@@ -1846,6 +1837,26 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                 is_win = _card_engine.os_doc.is_win
                 from gui import UpdateNotifyDialog as _UND
                 urls = [_UND._UPDATE_SCRIPT, _UND._UPDATE_SCRIPT_GL]
+                target_ver = latest_ver
+                target_gh_url = gh_url
+                install_dir = getattr(_card_engine.os_doc, 'install_dir', '')
+                if hasattr(_card_engine.os_doc, 'get_venv_python_path'):
+                    venv_py = _card_engine.os_doc.get_venv_python_path()
+                elif is_win:
+                    venv_py = os.path.join(install_dir, 'venv', 'Scripts', 'pythonw.exe')
+                    if not os.path.isfile(venv_py):
+                        venv_py = os.path.join(install_dir, 'venv', 'Scripts', 'python.exe')
+                else:
+                    venv_py = os.path.join(install_dir, 'venv', 'bin', 'python3')
+                if not os.path.isfile(venv_py):
+                    venv_py = sys.executable
+                sp_kwargs = _card_engine.os_doc.get_subprocess_kwargs() if hasattr(_card_engine, 'os_doc') else {}
+                if not sp_kwargs and is_win:
+                    sp_kwargs['creationflags'] = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
+                    si = subprocess.STARTUPINFO()
+                    si.dwFlags |= getattr(subprocess, 'STARTF_USESHOWWINDOW', 1)
+                    si.wShowWindow = getattr(subprocess, 'SW_HIDE', 0)
+                    sp_kwargs['startupinfo'] = si
 
                 self._btn_ver_update.setEnabled(False)
                 self._btn_ver_update.setText(_txt(_card_lang(), 'update_notify_updating'))
@@ -1858,12 +1869,37 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                     done = Signal(bool, str)
                 _bridge = _Bridge(self)
 
+                def _notify_done(success: bool, err: str) -> None:
+                    # INVARIANT (#032): Settings dialog may be closed/deleted while updater runs.
+                    if safe_emit(_bridge, _bridge.done, success, err):
+                        return
+                    if success:
+                        log_info("[Updater] Card update succeeded (settings closed).")
+                    else:
+                        log_error(f"[Updater] Card update failed (settings closed): {err}")
+                        try:
+                            from startup.crash_report import is_technical_update_error, send_nonfatal_technical_report
+                            if is_technical_update_error(err):
+                                send_nonfatal_technical_report(
+                                    "Updater failure (settings)",
+                                    err,
+                                    extra_context={"target_version": target_ver},
+                                )
+                        except Exception:
+                            pass
+
                 def _on_done(success, err):
+                    if not _is_valid_qobj(self):
+                        return
+                    lbl_status = getattr(self, "_lbl_ver_status", None)
+                    btn_update = getattr(self, "_btn_ver_update", None)
                     if success:
                         log_info("[Updater] Card update succeeded.")
-                        self._lbl_ver_status.setText(_txt(_card_lang(), 'update_notify_success'))
-                        self._lbl_ver_status.setStyleSheet(f"color: #39ff7a; font-size: {config.FS_PX(9)}px; background: transparent;")
-                        self._btn_ver_update.hide()
+                        if _is_valid_qobj(lbl_status):
+                            lbl_status.setText(_txt(_card_lang(), 'update_notify_success'))
+                            lbl_status.setStyleSheet(f"color: #39ff7a; font-size: {config.FS_PX(9)}px; background: transparent;")
+                        if _is_valid_qobj(btn_update):
+                            btn_update.hide()
                     else:
                         log_error(f"[Updater] Card update failed: {err}")
                         try:
@@ -1872,21 +1908,23 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                                 send_nonfatal_technical_report(
                                     "Updater failure (settings)",
                                     err,
-                                    extra_context={"target_version": latest_ver},
+                                    extra_context={"target_version": target_ver},
                                 )
                         except Exception:
                             pass
-                        self._lbl_ver_status.setText(_txt(_card_lang(), 'update_notify_failed'))
-                        self._lbl_ver_status.setStyleSheet(f"color: #ed4245; font-size: {config.FS_PX(9)}px; background: transparent;")
-                        self._btn_ver_update.setText(_txt(_card_lang(), 'update_notify_win_btn'))
-                        self._btn_ver_update.setEnabled(True)
-                        try:
-                            self._btn_ver_update.clicked.disconnect()
-                        except Exception:
-                            pass
-                        from gui import UpdateNotifyDialog as _UND2
-                        self._btn_ver_update.clicked.connect(lambda: _UND2._open_url(gh_url))
-                        self._btn_ver_update.show()
+                        if _is_valid_qobj(lbl_status):
+                            lbl_status.setText(_txt(_card_lang(), 'update_notify_failed'))
+                            lbl_status.setStyleSheet(f"color: #ed4245; font-size: {config.FS_PX(9)}px; background: transparent;")
+                        if _is_valid_qobj(btn_update):
+                            btn_update.setText(_txt(_card_lang(), 'update_notify_win_btn'))
+                            btn_update.setEnabled(True)
+                            try:
+                                btn_update.clicked.disconnect()
+                            except Exception:
+                                pass
+                            from gui import UpdateNotifyDialog as _UND2
+                            btn_update.clicked.connect(lambda: _UND2._open_url(target_gh_url))
+                            btn_update.show()
 
                 _bridge.done.connect(_on_done)
 
@@ -1907,34 +1945,16 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                             except Exception:
                                 continue
                         if not content:
-                            _bridge.done.emit(False, "Could not download update script.")
+                            _notify_done(False, "Could not download update script.")
                             return
                         fd, tmp = tempfile.mkstemp(suffix='.py', prefix='bw_upd_')
                         with os.fdopen(fd, 'wb') as fh:
                             fh.write(content)
-                        install_dir = getattr(_card_engine.os_doc, 'install_dir', '')
-                        if hasattr(_card_engine.os_doc, 'get_venv_python_path'):
-                            venv_py = _card_engine.os_doc.get_venv_python_path()
-                        elif is_win:
-                            venv_py = os.path.join(install_dir, 'venv', 'Scripts', 'pythonw.exe')
-                            if not os.path.isfile(venv_py):
-                                venv_py = os.path.join(install_dir, 'venv', 'Scripts', 'python.exe')
-                        else:
-                            venv_py = os.path.join(install_dir, 'venv', 'bin', 'python3')
-                        if not os.path.isfile(venv_py):
-                            venv_py = sys.executable
                         cmd = [venv_py, tmp]
                         if install_dir:
                             cmd.extend(['--install-dir', install_dir])
-                        if latest_ver and str(latest_ver).strip():
-                            cmd.extend(['--version', str(latest_ver).strip()])
-                        sp_kwargs = _card_engine.os_doc.get_subprocess_kwargs() if hasattr(_card_engine, 'os_doc') else {}
-                        if not sp_kwargs and is_win:
-                            sp_kwargs['creationflags'] = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
-                            si = subprocess.STARTUPINFO()
-                            si.dwFlags |= getattr(subprocess, 'STARTF_USESHOWWINDOW', 1)
-                            si.wShowWindow = getattr(subprocess, 'SW_HIDE', 0)
-                            sp_kwargs['startupinfo'] = si
+                        if target_ver and str(target_ver).strip():
+                            cmd.extend(['--version', str(target_ver).strip()])
                         result = subprocess.run(
                             cmd, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -1943,13 +1963,13 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
                         for line in (result.stdout or '').splitlines():
                             log_info(f'[Updater] {line}')
                         if result.returncode == 0:
-                            _bridge.done.emit(True, "")
+                            _notify_done(True, "")
                         else:
-                            _bridge.done.emit(False, f"Exit code {result.returncode}")
+                            _notify_done(False, f"Exit code {result.returncode}")
                     except subprocess.TimeoutExpired:
-                        _bridge.done.emit(False, "Timeout (>10 min)")
+                        _notify_done(False, "Timeout (>10 min)")
                     except Exception as e:
-                        _bridge.done.emit(False, str(e))
+                        _notify_done(False, str(e))
                     finally:
                         if tmp:
                             try: os.remove(tmp)
@@ -4838,7 +4858,8 @@ class SettingsDialog(FramelessWindowMixin, _BaseMainWindow):
 
             def _thread_target():
                 success, msg = _worker()
-                signals.finished.emit(success, msg)
+                # INVARIANT (#032): Support dialog may be closed while upload thread runs.
+                safe_emit(signals, signals.finished, success, msg)
 
             def _on_finished(success, msg):
                 if not _is_valid_qobj(self):

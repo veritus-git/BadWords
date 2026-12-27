@@ -7273,20 +7273,55 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         On success: show a small non-modal notice asking user to restart.
         On failure: log only (no popup spam).
         """
-        import threading, subprocess, tempfile, urllib.request, ssl
+        import os, sys, threading, subprocess, tempfile, urllib.request, ssl
         from osdoc import log_info, log_error
+        from gui.utils import is_valid_qobj, safe_emit
 
         log_info(f"[AutoUpdate] Silent auto-update to {latest_ver} starting in background...")
 
-        is_win = self.engine.os_doc.is_win
-        urls   = [UpdateNotifyDialog._UPDATE_SCRIPT, UpdateNotifyDialog._UPDATE_SCRIPT_GL]
+        is_win      = self.engine.os_doc.is_win
+        urls        = [UpdateNotifyDialog._UPDATE_SCRIPT, UpdateNotifyDialog._UPDATE_SCRIPT_GL]
+        install_dir = getattr(self.engine.os_doc, 'install_dir', '')
+        if hasattr(self.engine.os_doc, 'get_venv_python_path'):
+            venv_py = self.engine.os_doc.get_venv_python_path()
+        elif is_win:
+            venv_py = os.path.join(install_dir, 'venv', 'Scripts', 'pythonw.exe')
+            if not os.path.isfile(venv_py):
+                venv_py = os.path.join(install_dir, 'venv', 'Scripts', 'python.exe')
+        else:
+            venv_py = os.path.join(install_dir, 'venv', 'bin', 'python3')
+        if not os.path.isfile(venv_py):
+            venv_py = sys.executable
+
+        sp_kwargs = self.engine.os_doc.get_subprocess_kwargs() if hasattr(self.engine, 'os_doc') else {}
+        if not sp_kwargs and is_win:
+            sp_kwargs['creationflags'] = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
+            si = subprocess.STARTUPINFO()
+            si.dwFlags |= getattr(subprocess, 'STARTF_USESHOWWINDOW', 1)
+            si.wShowWindow = getattr(subprocess, 'SW_HIDE', 0)
+            sp_kwargs['startupinfo'] = si
 
         # Signal bridge - safe cross-thread UI callback
         class _Bridge(QObject):
             done = Signal(bool, str)
         _bridge = _Bridge(self)
 
+        def _notify_done(success: bool, err: str) -> None:
+            # INVARIANT (#032): Main window may close/destroy _bridge while silent update runs.
+            if safe_emit(_bridge, _bridge.done, success, err):
+                return
+            if success:
+                log_info(f"[AutoUpdate] Update to {latest_ver} applied silently (window closed).")
+            else:
+                log_error(f"[AutoUpdate] Silent update failed (window closed): {err}")
+
         def _on_done(success, err):
+            if not is_valid_qobj(self) or getattr(self, "_is_closing", False):
+                if success:
+                    log_info(f"[AutoUpdate] Update to {latest_ver} applied silently (window closed).")
+                else:
+                    log_error(f"[AutoUpdate] Silent update failed (window closed): {err}")
+                return
             if success:
                 log_info(f"[AutoUpdate] Update to {latest_ver} applied silently. Restart to load new version.")
                 # Store flag - settings card will show "restart to apply" when opened
@@ -7310,7 +7345,6 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         def _worker():
             tmp = None
             try:
-                import sys, os
                 try:
                     import certifi
                     ctx = ssl.create_default_context(cafile=certifi.where())
@@ -7325,38 +7359,17 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                     except Exception:
                         continue
                 if not content:
-                    _bridge.done.emit(False, "Could not download update script.")
+                    _notify_done(False, "Could not download update script.")
                     return
-                import sys
                 fd, tmp = tempfile.mkstemp(suffix='.py', prefix='bw_autoupd_')
                 with os.fdopen(fd, 'wb') as fh:
                     fh.write(content)
-                install_dir = getattr(self.engine.os_doc, 'install_dir', '')
-                if hasattr(self.engine.os_doc, 'get_venv_python_path'):
-                    venv_py = self.engine.os_doc.get_venv_python_path()
-                elif is_win:
-                    venv_py = os.path.join(install_dir, 'venv', 'Scripts', 'pythonw.exe')
-                    if not os.path.isfile(venv_py):
-                        venv_py = os.path.join(install_dir, 'venv', 'Scripts', 'python.exe')
-                else:
-                    venv_py = os.path.join(install_dir, 'venv', 'bin', 'python3')
-                    
-                if not os.path.isfile(venv_py):
-                    venv_py = sys.executable
 
                 cmd = [venv_py, tmp]
                 if install_dir:
                     cmd.extend(['--install-dir', install_dir])
                 if latest_ver and str(latest_ver).strip():
                     cmd.extend(['--version', str(latest_ver).strip()])
-
-                sp_kwargs = self.engine.os_doc.get_subprocess_kwargs() if hasattr(self.engine, 'os_doc') else {}
-                if not sp_kwargs and is_win:
-                    sp_kwargs['creationflags'] = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
-                    si = subprocess.STARTUPINFO()
-                    si.dwFlags |= getattr(subprocess, 'STARTF_USESHOWWINDOW', 1)
-                    si.wShowWindow = getattr(subprocess, 'SW_HIDE', 0)
-                    sp_kwargs['startupinfo'] = si
 
                 result = subprocess.run(
                     cmd, stdin=subprocess.DEVNULL,
@@ -7365,12 +7378,12 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 )
                 for line in (result.stdout or '').splitlines():
                     log_info(f'[AutoUpdate] {line}')
-                _bridge.done.emit(result.returncode == 0,
-                                  f"Exit code {result.returncode}" if result.returncode != 0 else "")
+                _notify_done(result.returncode == 0,
+                             f"Exit code {result.returncode}" if result.returncode != 0 else "")
             except subprocess.TimeoutExpired:
-                _bridge.done.emit(False, "Timeout (>10 min)")
+                _notify_done(False, "Timeout (>10 min)")
             except Exception as e:
-                _bridge.done.emit(False, str(e))
+                _notify_done(False, str(e))
             finally:
                 if tmp:
                     try: os.remove(tmp)
