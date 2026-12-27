@@ -29,22 +29,36 @@ from .editor_stats_controller import (
     normalize_color_aliases,
     rebuild_word_segments,
 )
+from .workspace_controller import (
+    WorkspaceController,
+    clamp_window_rect_to_screen,
+    classify_marker_entries,
+    compute_sidebar_layout_order,
+    compute_sidebar_panel_width,
+    normalize_shortcut_sequence,
+)
 
 __all__ = [
     "EditorStatsController",
     "LEGEND_CUT_KEYS",
     "LEGEND_MEANINGS",
     "LEGEND_OP_KEYS",
+    "WorkspaceController",
     "build_auto_cut_alias_set",
     "build_safe_transcript_filename",
     "build_transcript_plaintext",
     "calculate_visual_layer_pure",
+    "clamp_window_rect_to_screen",
+    "classify_marker_entries",
     "compute_legend_stats",
+    "compute_sidebar_layout_order",
+    "compute_sidebar_panel_width",
     "compute_silence_stats",
     "compute_text_cut_preview",
     "format_duration_short",
     "is_status_auto_cut",
     "legend_key_for_op",
     "normalize_color_aliases",
+    "normalize_shortcut_sequence",
     "rebuild_word_segments",
 ]

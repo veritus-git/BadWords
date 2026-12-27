@@ -197,7 +197,10 @@ class SearchOverlayWidget(QFrame):
         if obj == self.parentWidget() and event.type() == QEvent.Resize:
             self._reposition()
         elif obj == self.search_input and event.type() == QEvent.KeyPress:
-            if event.key() == Qt.Key_Up:
+            if event.key() == Qt.Key_Escape:
+                self.close_search()
+                return True
+            elif event.key() == Qt.Key_Up:
                 self.prev_match()
                 return True
             elif event.key() == Qt.Key_Down:
@@ -377,7 +380,16 @@ class SearchOverlayWidget(QFrame):
             canvas.update()
             
         self.setProperty("expanded", False)
-        
+
+        from PySide6.QtWidgets import QApplication
+        focus_w = QApplication.focusWidget()
+        if focus_w is not None and (focus_w is self or self.isAncestorOf(focus_w)):
+            focus_w.clearFocus()
+            if canvas is not None and canvas.isVisible():
+                canvas.setFocus()
+        if self.main_window and hasattr(self.main_window, '_update_shortcut_enabled_states'):
+            self.main_window._update_shortcut_enabled_states()
+
         from PySide6.QtCore import QPropertyAnimation, QEasingCurve, QRect
         if getattr(self, '_anim', None) and self._anim.state() == QPropertyAnimation.Running:
             self._anim.stop()

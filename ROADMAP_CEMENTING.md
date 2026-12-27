@@ -12,7 +12,7 @@
 
 ## Postęp prac (Checklista punktów 1-22)
 
-> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1 i 2 (Punkty 1-9) oraz Punkt 10A są w pełni zamknięte; kolejny otwarty krok to [**Punkt 10B**](#punkt-10b).*
+> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1 i 2 (Punkty 1-9) oraz Punkty 10A-10B są w pełni zamknięte; kolejny otwarty krok to [**Punkt 10C**](#punkt-10c).*
 
 - [x] [**Punkt 1**](#punkt-1) - Start aplikacji, dobór środowiska Pythona i „samoleczenie” przy uruchomieniu *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 6)*
 - [x] [**Punkt 2**](#punkt-2) - Rozdzielenie trybu roboczego (DEV) od wersji dla użytkownika oraz porządek w plikach danych *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 8)*
@@ -24,7 +24,7 @@
 - [x] [**Punkt 8**](#punkt-8) - Wykrywanie powtórek, słów-wypełniaczy, fragmentów niezrozumiałych i ochrona ręcznych oznaczeń/kłódek *(✅ ZAKOŃCZONO 2026-12-18 -> `docs/CEMENTED.md` Sekcja 16)*
 - [x] [**Punkt 9**](#punkt-9) - Wczytywanie scenariuszy (DOCX/PDF/TXT), porównanie ze scenariuszem i widok obok siebie (Side-by-Side) z ochroną edycji słów *(✅ ZAKOŃCZONO 2026-12-22 -> `docs/CEMENTED.md` Sekcja 17)*
 - [x] [**Punkt 10A**](#punkt-10a) - Odchudzenie głównego okna (cz. 1): statystyki cięć, legenda kolorów, podgląd przekreśleń, eksport tekstu i spójność z nową osią NLE *(✅ ZAKOŃCZONO 2026-12-27 -> `docs/CEMENTED.md` Sekcja 18)*
-- [ ] [**Punkt 10B**](#punkt-10b) - `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (cz. 2): paski boczne, skróty klawiszowe (w tym oś NLE i edycja słów inline), obsługa zdarzeń i przyciski markerów
+- [x] [**Punkt 10B**](#punkt-10b) - Odchudzenie głównego okna (cz. 2): paski boczne, skróty klawiszowe (w tym oś NLE i edycja słów inline), obsługa zdarzeń i przyciski markerów *(✅ ZAKOŃCZONO 2026-12-27 -> `docs/CEMENTED.md` Sekcja 19)*
 - [ ] [**Punkt 10C**](#punkt-10c) - `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (cz. 3): zadania w tle (`whisper-server`, ONNX, proxy, fala), aktualizacje, komunikaty statusu i zamykanie
 - [ ] [**Punkt 11**](#punkt-11) - `[WYMAGA ADAPTACJI]` Ekran powitalny: przełączanie źródła, kolejka plików lokalnych, wybór ścieżek (Free 21.1+) i Szybka Cisza (bez selektora modelu)
 - [ ] [**Punkt 12A**](#punkt-12a) - `[WYMAGA ADAPTACJI]` Płótno transkrypcji: zaznaczanie, przekreślenia, wyszukiwarka, edycja inline/podział słów i Cofnij/Ponów
@@ -46,7 +46,7 @@
 
 1. [**Etap 1 (v4.1): Fundamenty, start aplikacji i spójność systemowa**](#etap-1) - punkty 1-4 *(ukończono: 4/4 ✅)*
 2. [**Etap 2 (v4.2): Dźwięk, transkrypcja AI i analiza tekstu**](#etap-2) - punkty 5-9 *(ukończono: 5/5 ✅)*
-3. [**Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień**](#etap-3) - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 1/9)*
+3. [**Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień**](#etap-3) - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 2/9)*
 4. [**Etap 4 (v4.4): DaVinci Resolve, montaż osi czasu, eksport i zapis projektów**](#etap-4) - punkty 16-19 *(ukończono: 0/4)*
 5. [**Etap 5 (v4.5): Instalator, aktualizacje, zgłaszanie błędów i sprzątanie**](#etap-5) - punkty 20-22 *(ukończono: 0/3)*
 
@@ -492,14 +492,19 @@ TRYB PRACY (domyślny workflow autonomous-delivery):
 
 <a id="punkt-10b"></a>
 
-### 10B. `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (część 2): paski boczne, skróty klawiszowe, obsługa zdarzeń i przyciski markerów
+### 10B. ✅ [ZAKOŃCZONO 2026-12-27] Odchudzenie głównego okna (część 2): paski boczne, skróty klawiszowe, obsługa zdarzeń i przyciski markerów
 
-- **Status po 4.2.0:** `[WYMAGA ADAPTACJI]` - Doszło ~9 nowych skrótów osi NLE (`J/K/L`, `Shift+Z`, `N`, `,`/`.`, `Home`/`End`, zoom/pan) oraz nowy edytor słów `InlineWordEditBox` wymagający pełnego blokowania skrótów podczas pisania (wstępnie załatanego w S3).
-- **Co obejmuje:** Wydzielenie z głównego okna drugiego niezależnego bloku: zarządzania paskami bocznymi i zapamiętywania ich układu, przełączania ekranów (Powitanie / Przetwarzanie / Edytor), budowania przycisków wyboru kolorów markerów, zarządzania wszystkimi skrótami klawiszowymi (w tym osi NLE i izolacji podczas pisania) oraz trybu „Zawsze na wierzchu” / maksymalizacji.
-- **Dlaczego to ważne:** Obsługa skrótów i pasków bocznych jest bardzo wrażliwa na kolejność kliknięć i różnice między Windows, Linux i macOS (`Ctrl` vs `Cmd`). Osobny, uporządkowany moduł od skrótów i układu okien da pewność, że nowe przyciski lub skróty nie zepsują pisania w polach tekstowych.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Drugi krok odchudzania głównego okna - pozwoli w przyszłości bez stresu dodawać nowe zakładki na pasku bocznym i nowe skróty.
+> **Status:** ✅ **ZAKOŃCZONO I ZACEMENTOWANO (2026-12-27)**
+> **Co zostało naprawione i uporządkowane dla użytkownika:**
+> - Wydzielono cały blok pasków bocznych i zapamiętywania ich układu, przełączania ekranów (Powitanie / Przetwarzanie / Edytor), przycisków markerów, wszystkich skrótów klawiszowych (w tym osi NLE i izolacji podczas pisania), obsługi zdarzeń oraz trybu „Zawsze na wierzchu” / maksymalizacji do osobnego modułu `src/gui/controllers/workspace_controller.py`, odchudzając `main_window.py` o kolejne **1 189 linii** (`7 022 -> 5 833` linii, z pełną zgodnością wsteczną).
+> - Uszczelniono blokadę skrótów edytora poza ekranem Edytora: na ekranach Powitania i Przetwarzania nie uruchamiają się już przypadkowo skróty wyszukiwarki, odtwarzania, osi NLE, markerów ani Cofnij/Ponów/Eksport, a skrót Ustawień (`Escape`) najpierw zamyka otwartą wyszukiwarkę zamiast otwierać Ustawienia.
+> - Naprawiono obsługę `Enter` i `Escape` podczas pisania w polach wieloliniowych scenariusza (`Enter` nie odbiera już fokusu), w wyszukiwarce transkrypcji (`Enter` / `Shift+Enter` pozwalają płynnie przeskakiwać między wynikami, `Escape` zamyka wyszukiwarkę i od razu przywraca skróty edytora nawet po kliknięciu lupki) oraz w `InlineWordEditBox` (kliknięcie krzyżyka `X` anuluje edycję bez przedwczesnego zatwierdzania).
+> - Zablokowano migotanie Play/Pauza przy przytrzymaniu spacji, zachowano aktywnie wybrany marker po zamknięciu Ustawień, zablokowano wybór nieaktywnych własnych markerów (zielony/niebieski) skrótem klawiszowym, usunięto ostatnie ukryte znaki emoji z awaryjnych etykiet pasków bocznych oraz naprawiono bezpieczne odpinanie sygnału fokusu przy zamykaniu okna.
+> **Gdzie opisano szczegóły i testy:** `docs/CEMENTED.md` (Sekcja 19), `docs/DEV_STATE.md`, testy regresyjne w `tests/test_point10b_workspace_sidebars_shortcuts.py`.
 
-**Prompt do wklejenia:**
+<details>
+<summary>Archiwalny prompt zrealizowanego punktu 10B (punkt zamknięty - nie uruchamiaj ponownie)</summary>
+
 ```text
 Zrealizuj autonomicznie (workflow autonomous-delivery) punkt 10B planu cementowania (przekalibrowany po nowej osi NLE i stabilizacji S2/S3): Wydzielenie z głównego okna zarządzania paskami bocznymi, przełączania ekranów, przycisków markerów i skrótów klawiszowych (w tym skrótów NLE i izolacji podczas pisania w InlineWordEditBox).
 
@@ -518,6 +523,8 @@ TRYB PRACY (domyślny workflow autonomous-delivery):
 - napisz testy (tests/ + run_tests.py + kontrola GUI), przetestuj na żywo zdarzenia klawiszy i zapamiętywanie układu paneli w oknie Qt, zrób zrzuty ekranu układu edytora z paskami i sam je obejrzyj, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 10B jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 - Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
+
+</details>
 
 ---
 

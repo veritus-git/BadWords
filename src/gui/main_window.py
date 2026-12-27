@@ -80,6 +80,10 @@ from .controllers.editor_stats_controller import (
     LEGEND_CUT_KEYS,
     LEGEND_MEANINGS,
 )
+from .controllers.workspace_controller import (
+    WorkspaceController,
+    compute_sidebar_panel_width,
+)
 from handlers.analysis_worker import AnalysisWorker
 from handlers.autosave_manager import AutoSaveManager
 from handlers.undo_manager import UndoManager
@@ -301,43 +305,6 @@ class WorkspaceWarningOverlay(QFrame):
         self.deleteLater()
         return self._result
 
-def compute_sidebar_panel_width(
-    win_w: int,
-    win_h: int,
-    screen_aspect: float,
-    content_min_w: int = 0,
-) -> int:
-    """
-    Computes responsive sidebar panel width from window size, display aspect ratio,
-    scaled design baseline, and central workspace protection.
-    # INVARIANT: Narrower display/window aspect ratios (16:10, 3:2, half-screen) narrow
-    # side panels instead of widening them, and two open panels never starve center canvas.
-    """
-    w = max(640, int(win_w or 1280))
-    h = max(480, int(win_h or 720))
-    win_aspect = float(w) / float(h)
-    scr_aspect = float(screen_aspect or 1.778)
-    eff_aspect = min(scr_aspect, win_aspect) if win_aspect < scr_aspect else scr_aspect
-
-    # Proportional base (280px at 1920px wide), bounded by scaled tokens
-    base_raw = int(round(w * (280.0 / 1920.0)))
-    base_w = max(config.S(210), min(config.S(340), base_raw))
-
-    if eff_aspect < 1.68:
-        # Narrower monitors (16:10 = 1.60, 3:2 = 1.50, 4:3 = 1.33, half-screen split)
-        aspect_mult = max(0.76, min(0.96, eff_aspect / (16.0 / 9.0)))
-    elif eff_aspect > 1.95:
-        # Ultrawide displays (21:9+): modest breathing room without bloating sidebars
-        aspect_mult = min(1.10, 1.0 + (eff_aspect - (16.0 / 9.0)) * 0.10)
-    else:
-        aspect_mult = 1.0
-
-    desired = int(round(base_w * aspect_mult))
-    min_cw = max(config.S(200), int(content_min_w or config.S(260)))
-    # Preserve at least 42% width for the central workspace when both panels are open
-    max_panel_w = max(config.S(180), int(w * 0.29))
-    return max(min(min_cw, max_panel_w), min(max_panel_w, max(desired, min(min_cw, max_panel_w))))
-
 
 class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
     """
@@ -360,6 +327,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
         self._is_closing         = False
         self.stats_ctrl          = EditorStatsController(self)
+        self.workspace_ctrl      = WorkspaceController(self)
         self._ref_worker         = None
         self._timeline_worker    = None
         self._track_worker       = None
@@ -420,6 +388,20 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         self._startup_skip_resolve_refresh = False
 
         self._settings_dialog = None
+
+    def _get_workspace_ctrl(self) -> WorkspaceController:
+        ctrl = getattr(self, 'workspace_ctrl', None)
+        if ctrl is None:
+            ctrl = WorkspaceController(self)
+            self.workspace_ctrl = ctrl
+        return ctrl
+
+    def _on_app_focus_changed(self, _old_w=None, _new_w=None):
+        """Bound slot connected to QApplication.focusChanged so closeEvent cleanly disconnects it."""
+        try:
+            self._update_shortcut_enabled_states()
+        except (RuntimeError, AttributeError):
+            pass
 
     def _init_workspace_ui(self, prefs: dict, is_rebuild: bool = False):
         """Constructs or cleanly reconstructs visual chrome/panels/pages without touching engine or Resolve."""
@@ -1170,93 +1152,13 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             self.audio_preview.update_seek_margins()
 
     def _update_open_panel_widths(self):
-        """Keeps open sidebar panel widths proportional to aspect ratio and never starves central canvas."""
-        if not hasattr(self, '_main_h_splitter') or self._main_h_splitter is None:
-            return
-        left_open = getattr(self, '_panel_left', None) is not None and self._panel_left.isVisible()
-        right_open = getattr(self, '_panel_right', None) is not None and self._panel_right.isVisible()
-        if not left_open and not right_open:
-            return
-        sizes = self._main_h_splitter.sizes()
-        if len(sizes) != 3:
-            return
-        orig_sizes = list(sizes)
-        win_w = max(640, self.width())
-        win_h = max(480, self.height())
-        screen = self.screen() or QGuiApplication.primaryScreen()
-        if screen:
-            sg = screen.geometry()
-            scr_aspect = float(sg.width()) / float(sg.height()) if sg.height() > 0 else (16.0 / 9.0)
-        else:
-            scr_aspect = float(win_w) / float(win_h)
-        min_center = max(config.S(300), int(win_w * 0.42))
-        avail_for_sides = max(0, win_w - min_center)
-        if left_open and right_open:
-            max_each = avail_for_sides // 2
-            sizes[0] = min(sizes[0], max_each) if sizes[0] > 0 else compute_sidebar_panel_width(win_w, win_h, scr_aspect)
-            sizes[2] = min(sizes[2], max_each) if sizes[2] > 0 else compute_sidebar_panel_width(win_w, win_h, scr_aspect)
-            sizes[1] = max(min_center, win_w - sizes[0] - sizes[2])
-        elif left_open and sizes[0] > avail_for_sides:
-            sizes[0] = avail_for_sides
-            sizes[1] = max(min_center, win_w - sizes[0])
-        elif right_open and sizes[2] > avail_for_sides:
-            sizes[2] = avail_for_sides
-            sizes[1] = max(min_center, win_w - sizes[2])
-        if sizes != orig_sizes:
-            self._main_h_splitter.setSizes(sizes)
+        return self._get_workspace_ctrl().update_open_panel_widths()
 
     def animate_script_edit_height(self, target_h: int, duration: int = 260):
-        if not hasattr(self, 'welcome_script_edit'):
-            return
-        if getattr(self, '_script_h_anim', None) and self._script_h_anim.state() == QVariantAnimation.Running:
-            self._script_h_anim.stop()
-
-        start_h = self.welcome_script_edit.height()
-        if start_h == target_h or duration <= 0:
-            self.welcome_script_edit.setFixedHeight(target_h)
-            return
-
-        anim = QVariantAnimation(self)
-        anim.setDuration(duration)
-        anim.setStartValue(start_h)
-        anim.setEndValue(target_h)
-        anim.setEasingCurve(QEasingCurve.InOutCubic)
-        anim.valueChanged.connect(lambda h: self.welcome_script_edit.setFixedHeight(int(h)))
-        def _on_finish():
-            self.welcome_script_edit.setFixedHeight(target_h)
-        anim.finished.connect(_on_finish)
-        self._script_h_anim = anim
-        anim.start()
+        return self._get_workspace_ctrl().animate_script_edit_height(target_h, duration)
 
     def _sync_script_edit_height(self, animated: bool = False, duration: int = 0):
-        if not hasattr(self, 'welcome_script_edit'):
-            return
-        try:
-            from PySide6.QtCore import QPoint
-            parent_ref = getattr(self, 'slider_widget', None)
-            ref_widget = getattr(self, 'tgl_more_accurate', None) or getattr(self, 'w_row_acc', None)
-            target_h = 0
-            if ref_widget and parent_ref and self.welcome_script_edit.parentWidget():
-                bottom_pt = ref_widget.mapTo(parent_ref, QPoint(0, ref_widget.height()))
-                top_y = self.welcome_script_edit.mapTo(parent_ref, QPoint(0, 0)).y()
-                if top_y <= 0:
-                    top_y = config.S(18) + config.S(4)
-                calc_h = bottom_pt.y() - top_y
-                if calc_h > config.S(50):
-                    target_h = calc_h
-
-            if not target_h:
-                is_standalone = getattr(self, 'is_standalone', True)
-                target_h = config.S(333) if is_standalone else config.S(267)
-
-            if target_h > config.S(50):
-                if animated and duration > 0:
-                    self.animate_script_edit_height(target_h, duration)
-                elif self.welcome_script_edit.height() != target_h:
-                    self.welcome_script_edit.setFixedHeight(target_h)
-        except Exception as e:
-            from osdoc import log_error
-            log_error(f"_sync_script_edit_height error: {e}")
+        return self._get_workspace_ctrl().sync_script_edit_height(animated, duration)
 
     def changeEvent(self, event):
         super().changeEvent(event)
@@ -1264,150 +1166,20 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             self._enforce_native_always_on_top()
 
     def _enforce_native_always_on_top(self):
-        try:
-            enable = bool(getattr(self, '_always_on_top_active', False))
-            if self.isVisible() and self.testAttribute(Qt.WA_WState_Created):
-                os_doc = getattr(getattr(self, 'engine', None), 'os_doc', None)
-                if os_doc:
-                    win_id = int(self.winId())
-                    if getattr(os_doc, 'is_win', False) and hasattr(os_doc, 'is_window_topmost'):
-                        if os_doc.is_window_topmost(win_id) != enable:
-                            os_doc.set_always_on_top(win_id, enable)
-                    elif enable:
-                        os_doc.set_always_on_top(win_id, True)
-        except Exception:
-            pass
+        return self._get_workspace_ctrl().enforce_native_always_on_top()
 
     def _apply_always_on_top(self, enable: bool):
-        enable = bool(enable)
-        self._always_on_top_active = enable
-        native_ok = False
-        try:
-            win_id = int(self.winId()) if self.testAttribute(Qt.WA_WState_Created) else 0
-            if win_id and hasattr(self, 'engine') and hasattr(self.engine, 'os_doc'):
-                native_ok = bool(self.engine.os_doc.set_always_on_top(win_id, enable))
-        except Exception:
-            native_ok = False
-
-        if not native_ok or not self.isVisible():
-            self.setWindowFlag(Qt.WindowStaysOnTopHint, enable)
-            if self.isVisible():
-                if self.isMaximized():
-                    self.showMaximized()
-                elif self.isFullScreen():
-                    self.showFullScreen()
-                else:
-                    self.show()
-                if self.testAttribute(Qt.WA_WState_Created) and hasattr(self, 'engine') and hasattr(self.engine, 'os_doc'):
-                    try:
-                        self.engine.os_doc.set_always_on_top(int(self.winId()), enable)
-                    except Exception:
-                        pass
-
-        dlg = getattr(self, '_settings_dialog', None)
-        if dlg is not None and hasattr(dlg, 'set_always_on_top_state'):
-            dlg.set_always_on_top_state(self._always_on_top_active)
+        return self._get_workspace_ctrl().apply_always_on_top(enable)
 
     def set_panel_headers_visible(self, visible: bool) -> None:
-        """Show or hide all sidebar panel headers (titles, descriptions, dividers)."""
-        if not hasattr(self, 'prefs') or not isinstance(self.prefs, dict):
-            self.prefs = {}
-        self.prefs['show_panel_headers'] = bool(visible)
-        alive_headers = []
-        for h in getattr(self, '_panel_headers', []):
-            if not h:
-                continue
-            try:
-                h.setVisible(bool(visible))
-                alive_headers.append(h)
-            except RuntimeError:
-                pass
-        self._panel_headers = alive_headers
-        has_items = getattr(self, '_legend_has_items', False)
-        for w_name, cond in (
-            ('header_legend', bool(visible)),
-            ('lbl_legend_title', bool(visible)),
-            ('lbl_legend_hint', bool(visible) and has_items),
-            ('div_legend', bool(visible) and has_items),
-        ):
-            w = getattr(self, w_name, None)
-            if w is not None:
-                try:
-                    w.setVisible(cond)
-                except RuntimeError:
-                    setattr(self, w_name, None)
-
+        return self._get_workspace_ctrl().set_panel_headers_visible(visible)
 
     # ------------------------------------------------------------------
     # UI Construction
     # ------------------------------------------------------------------
 
     def _build_sidebars(self, run_crash_check: bool = True):
-        """
-        Left and right vertical activity frames overlaying the main window.
-        """
-        self._sidebar_left = QFrame(self)
-        self._sidebar_left.setFixedWidth(config.SIDEBAR_WIDTH)
-        self._sidebar_left.setStyleSheet(f"QFrame {{ background-color: {config.SIDEBAR_BG}; border: none; }}")
-        left_layout = QVBoxLayout(self._sidebar_left)
-        left_layout.setContentsMargins(0, config.S(6), 0, config.S(6))
-        left_layout.setSpacing(config.S(6))
-        left_layout.setAlignment(Qt.AlignHCenter)
-        
-        self._drag_zone_left = SidebarDragZone(self._sidebar_left)
-        drag_layout_left = self._drag_zone_left.layout()
-        drag_layout_left.setAlignment(Qt.AlignTop | Qt.AlignHCenter)
-        left_layout.addWidget(self._drag_zone_left)
-        
-        self.btn_nav_script = SidebarButton("\U0001f4dd", self.txt("tool_script_analysis"), "script_analysis", tooltip_widget=self.shared_tooltip)
-        self.btn_nav_script.clicked.connect(lambda: self._toggle_activity("script_analysis"))
-        drag_layout_left.addWidget(self.btn_nav_script, 0, Qt.AlignHCenter)
-        
-        self.btn_nav_silence = SidebarButton("\U0001f507", self.txt("tool_silence"), "silence", tooltip_widget=self.shared_tooltip)
-        self.btn_nav_silence.clicked.connect(lambda: self._toggle_activity("silence"))
-        drag_layout_left.addWidget(self.btn_nav_silence, 0, Qt.AlignHCenter)
-
-        self.btn_nav_fillers = SidebarButton("\U0001f4ac", self.txt("tool_filler_words"), "fillers", tooltip_widget=self.shared_tooltip)
-        self.btn_nav_fillers.clicked.connect(lambda: self._toggle_activity("fillers"))
-        drag_layout_left.addWidget(self.btn_nav_fillers, 0, Qt.AlignHCenter)
-        
-        self.btn_nav_settings = SidebarButton("\u2699", self.txt("tool_settings"), "settings", tooltip_widget=self.shared_tooltip, is_draggable=False)
-        self.btn_nav_settings.clicked.connect(lambda: self._on_settings())
-        left_layout.addWidget(self.btn_nav_settings, 0, Qt.AlignHCenter)
-        
-        self._sidebar_left.hide()
-
-        self._sidebar_right = QFrame(self)
-        self._sidebar_right.setFixedWidth(config.SIDEBAR_WIDTH)
-        self._sidebar_right.setStyleSheet(f"QFrame {{ background-color: {config.SIDEBAR_BG}; border: none; }}")
-        right_layout = QVBoxLayout(self._sidebar_right)
-        right_layout.setContentsMargins(0, config.S(6), 0, config.S(6))
-        right_layout.setSpacing(config.S(6))
-        right_layout.setAlignment(Qt.AlignHCenter)
-        
-        self._drag_zone_right = SidebarDragZone(self._sidebar_right)
-        drag_layout_right = self._drag_zone_right.layout()
-        drag_layout_right.setAlignment(Qt.AlignTop | Qt.AlignHCenter)
-        right_layout.addWidget(self._drag_zone_right)
-        
-        self.btn_nav_main = SidebarButton("\U0001f6e0\ufe0f", self.txt("tool_main_panel"), "main_panel", tooltip_widget=self.shared_tooltip, is_right_side=True)
-        self.btn_nav_main.clicked.connect(lambda: self._toggle_activity("main_panel"))
-        drag_layout_right.addWidget(self.btn_nav_main, 0, Qt.AlignHCenter)
-        
-        self.btn_nav_assembly = SidebarButton("\u2699\ufe0f", self.txt("tool_assembly"), "assembly", tooltip_widget=self.shared_tooltip, is_right_side=True)
-        self.btn_nav_assembly.clicked.connect(lambda: self._toggle_activity("assembly"))
-        drag_layout_right.addWidget(self.btn_nav_assembly, 0, Qt.AlignHCenter)
-
-        self.btn_nav_colors = SidebarButton("\U0001f3a8", self.txt("tool_colors"), "colors", tooltip_widget=self.shared_tooltip, is_right_side=True)
-        self.btn_nav_colors.clicked.connect(lambda: self._toggle_activity("colors"))
-        drag_layout_right.addWidget(self.btn_nav_colors, 0, Qt.AlignHCenter)
-
-        self._sidebar_right.hide()
-        self._restore_sidebar_layout()
-        
-        if run_crash_check:
-            from PySide6.QtCore import QTimer
-            QTimer.singleShot(1000, self._check_crash_recovery)
+        return self._get_workspace_ctrl().build_sidebars(run_crash_check=run_crash_check)
 
         
     def _check_crash_recovery(self):
@@ -1453,442 +1225,36 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             pass
 
     def _build_central_workspace(self):
-        """
-        Main container incorporating sidebars, panels, and central stack using QHBoxLayout.
-        """
-        main_container = QWidget()
-        main_container.setObjectName("MainContainer")
-        main_container.setAttribute(Qt.WA_StyledBackground, True)
-        main_container.setStyleSheet(f"#MainContainer {{ background-color: {config.BG_COLOR}; }}")
-        main_layout = QHBoxLayout(main_container)
-        main_layout.setContentsMargins(0, 0, 0, 0)
-        main_layout.setSpacing(0)
-
-        # Build Panels
-        self._panel_left = QFrame()
-        self._panel_left.setMinimumWidth(config.S(150))
-        self._panel_left.setObjectName("leftPanel")
-        self._panel_left.setStyleSheet(f"QFrame#leftPanel {{ background-color: {config.BG_COLOR}; }} QFrame#ActivityPanel {{ background-color: #212121; border-radius: {config.S(6)}px; }}")
-        QVBoxLayout(self._panel_left).setContentsMargins(0, 0, 0, 0)
-        self._panel_left.hide()
-
-        self._stack = QStackedWidget()
-        self._stack.setObjectName("stack")
-        self._stack.setStyleSheet(f"QStackedWidget#stack {{ background-color: {config.BG_COLOR}; }}")
-        self._stack.addWidget(self._build_welcome_screen())   # index 0
-        self._stack.addWidget(self._build_page_processing())  # index 1
-        self._stack.addWidget(self._build_page_editor())      # index 2
-        self._stack.setCurrentIndex(0)
-
-        self._panel_right = QFrame()
-        self._panel_right.setMinimumWidth(config.S(150))
-        self._panel_right.setObjectName("rightPanel")
-        self._panel_right.setStyleSheet(f"QFrame#rightPanel {{ background-color: {config.BG_COLOR}; }} QFrame#ActivityPanel {{ background-color: #212121; border-radius: {config.S(6)}px; }}")
-        QVBoxLayout(self._panel_right).setContentsMargins(0, 0, 0, 0)
-        self._panel_right.hide()
-        
-        self.activities = {}
-        self.active_activity = None
-        self._build_activities()
-        
-        if hasattr(self, 'welcome_script_edit') and hasattr(self, 'text_script'):
-            def sync_scripts(source, target):
-                if source.toPlainText() != target.toPlainText():
-                    target.setPlainText(source.toPlainText())
-            
-            self.welcome_script_edit.textChanged.connect(lambda: sync_scripts(self.welcome_script_edit, self.text_script))
-            self.text_script.textChanged.connect(lambda: sync_scripts(self.text_script, self.welcome_script_edit))
-            if self.text_script.toPlainText():
-                self.welcome_script_edit.setPlainText(self.text_script.toPlainText())
-
-
-        # Splitter layout for panels and stack
-        self._main_h_splitter = GripSplitter(Qt.Horizontal)
-        self._main_h_splitter.setChildrenCollapsible(False)
-        self._main_h_splitter.addWidget(self._panel_left)
-        self._main_h_splitter.addWidget(self._stack)
-        self._main_h_splitter.addWidget(self._panel_right)
-        self._main_h_splitter.setStretchFactor(0, 0)
-        self._main_h_splitter.setStretchFactor(1, 1)
-        self._main_h_splitter.setStretchFactor(2, 0)
-
-        self._main_h_splitter.setHandleWidth(config.S(6))
-        self._main_h_splitter.setStyleSheet("QSplitter { border: none; background: transparent; }")
-
-        # Add everything to main layout in exact order
-        main_layout.addWidget(self._sidebar_left)
-        main_layout.addWidget(self._main_h_splitter)
-        main_layout.addWidget(self._sidebar_right)
-
-        # ── CSD: add content area under the title bar in the root frame ───────
-        self._root_layout.addWidget(main_container, 1)
-
-        # ── Full-width Bottom Media Preview & Playback Dock ──────────────────
-        from gui.components.audio_preview import AudioPreviewWidget
-        self.audio_preview = AudioPreviewWidget(self._root_frame, self)
-        self.waveform_timeline = getattr(self.audio_preview, 'waveform_timeline', None)
-        self._root_layout.addWidget(self.audio_preview, 0)
-        self._main_h_splitter.splitterMoved.connect(lambda *_: self.audio_preview.update_seek_margins())
-
-        self.setCentralWidget(self._root_frame)
-        self.go_to_page(0)
-
+        return self._get_workspace_ctrl().build_central_workspace()
 
     def _toggle_activity(self, activity_id: str):
-        target_btn = None
-        target_splitter = None
-        
-        for widget in self.findChildren(SidebarButton):
-            if widget.activity_id == activity_id:
-                target_btn = widget
-                target_splitter = self._panel_right if widget.is_right_side else self._panel_left
-                break
-                    
-        if not target_btn or not target_splitter:
-            return  # Activity button not found in sidebars
-
-        assert target_btn is not None
-        assert target_splitter is not None
-
-        activity_widget = self.activities[activity_id]
-        sidebar = self._sidebar_left if not target_btn.is_right_side else self._sidebar_right
-        
-        is_already_active = target_btn.is_active
-        
-        if is_already_active:
-            target_splitter.hide()
-            target_btn.set_active(False)
-            current_page = self._stack.currentWidget()
-            if current_page and hasattr(current_page, 'resizeEvent'):
-                current_page.resizeEvent(None)
-            if hasattr(self, 'audio_preview') and self.audio_preview:
-                self.audio_preview.update_seek_margins()
-                QTimer.singleShot(0, self.audio_preview.update_seek_margins)
-        else:
-            for widget in self.findChildren(SidebarButton):
-                if widget.is_right_side == target_btn.is_right_side:
-                    widget.set_active(False)
-                    
-            target_btn.set_active(True)
-            layout = target_splitter.layout()
-            
-            # Clear existing items safely
-            while layout.count():
-                item = layout.takeAt(0)
-                if item.widget():
-                    item.widget().hide()
-                    item.widget().setParent(None)
-                    
-            layout.addWidget(activity_widget)
-            activity_widget.show()
-            
-            was_hidden = not target_splitter.isVisible()
-            target_splitter.show()
-            if was_hidden:
-                sizes = self._main_h_splitter.sizes()
-                win_w = max(640, self.width())
-                win_h = max(480, self.height())
-
-                screen = self.screen() or QGuiApplication.primaryScreen()
-                if screen:
-                    s_geo = screen.geometry()
-                    screen_aspect = float(s_geo.width()) / float(s_geo.height()) if s_geo.height() > 0 else (16.0 / 9.0)
-                else:
-                    screen_aspect = float(win_w) / float(win_h)
-
-                min_content_w = config.S(250)
-                try:
-                    content_w = getattr(activity_widget, '_content_widget', activity_widget)
-                    if content_w and content_w.layout():
-                        min_content_w = max(min_content_w, content_w.layout().minimumSize().width())
-                except Exception:
-                    pass
-
-                target_w = compute_sidebar_panel_width(
-                    win_w=win_w,
-                    win_h=win_h,
-                    screen_aspect=screen_aspect,
-                    content_min_w=min_content_w,
-                )
-
-                if target_splitter == self._panel_left:
-                    diff = target_w - sizes[0]
-                    sizes[0] = target_w
-                    sizes[1] = max(0, sizes[1] - diff)
-                elif target_splitter == self._panel_right:
-                    diff = target_w - sizes[2]
-                    sizes[2] = target_w
-                    sizes[1] = max(0, sizes[1] - diff)
-                self._main_h_splitter.setSizes(sizes)
-                self._update_open_panel_widths()
-                current_page = self._stack.currentWidget()
-                if current_page and hasattr(current_page, 'resizeEvent'):
-                    current_page.resizeEvent(None)
-            if hasattr(self, 'audio_preview') and self.audio_preview:
-                self.audio_preview.update_seek_margins()
-                QTimer.singleShot(0, self.audio_preview.update_seek_margins)
+        return self._get_workspace_ctrl().toggle_activity(activity_id)
 
     def _save_sidebar_layout(self):
-        prefs = self.engine.load_preferences() or {}
-
-        left_order = []
-        for i in range(self._drag_zone_left.layout().count()):
-            w = self._drag_zone_left.layout().itemAt(i).widget()
-            if isinstance(w, SidebarButton): left_order.append(w.activity_id)
-
-        right_order = []
-        for i in range(self._drag_zone_right.layout().count()):
-            w = self._drag_zone_right.layout().itemAt(i).widget()
-            if isinstance(w, SidebarButton): right_order.append(w.activity_id)
-
-        prefs['sidebar_left'] = left_order
-        prefs['sidebar_right'] = right_order
-        self.engine.save_preferences(prefs)
+        return self._get_workspace_ctrl().save_sidebar_layout()
 
     def _restore_sidebar_layout(self):
-        prefs = self.engine.load_preferences() or {}
-        left_saved = prefs.get('sidebar_left', [])
-        right_saved = prefs.get('sidebar_right', [])
-
-        if not left_saved and not right_saved: return
-
-        # Zmapuj i wyczyść obecne przyciski
-        btns_map = {}
-        for dz in [self._drag_zone_left, self._drag_zone_right]:
-            layout = dz.layout()
-            for i in reversed(range(layout.count())):
-                w = layout.itemAt(i).widget()
-                if isinstance(w, SidebarButton):
-                    btns_map[w.activity_id] = w
-                    layout.removeWidget(w)
-
-        # Odtwórz poprawną kolejność dla lewej strony
-        for act_id in left_saved:
-            if act_id in btns_map:
-                btn = btns_map.pop(act_id)
-                btn.is_right_side = False
-                self._drag_zone_left.layout().addWidget(btn, 0, Qt.AlignHCenter)
-
-        # Odtwórz poprawną kolejność dla prawej strony (Colors na samym dole)
-        if 'colors' in right_saved and 'assembly' in right_saved:
-            if right_saved.index('colors') < right_saved.index('assembly'):
-                right_saved.remove('colors')
-                right_saved.append('colors')
-
-        for act_id in right_saved:
-            if act_id in btns_map:
-                btn = btns_map.pop(act_id)
-                btn.is_right_side = True
-                self._drag_zone_right.layout().addWidget(btn, 0, Qt.AlignHCenter)
-
-        # Resztki: przyciski prawe lądują na prawo, lewe na lewo
-        for btn in btns_map.values():
-            if getattr(btn, 'is_right_side', False):
-                self._drag_zone_right.layout().addWidget(btn, 0, Qt.AlignHCenter)
-            else:
-                btn.is_right_side = False
-                self._drag_zone_left.layout().addWidget(btn, 0, Qt.AlignHCenter)
+        return self._get_workspace_ctrl().restore_sidebar_layout()
 
     def _build_activities(self):
-        from gui.panels import (
-            build_script_panel, build_silence_panel, build_fillers_panel,
-            build_main_workspace_panel, build_assembly_panel, build_colors_panel
-        )
-        self._favorite_proxies = {}
-        self._pin_buttons = {}
+        return self._get_workspace_ctrl().build_activities()
 
-        self.activities["script_analysis"] = build_script_panel(self)
-        self.activities["silence"] = build_silence_panel(self)
-        self.activities["fillers"] = build_fillers_panel(self)
-        self.activities["main_panel"] = build_main_workspace_panel(self)
-        self.activities["colors"] = build_colors_panel(self)
-        self.activities["assembly"] = build_assembly_panel(self)
-
-        self.btn_analyze_standalone.installEventFilter(self)
-        self.btn_clear_transcript.installEventFilter(self)
-
-        # Signal Connections
-        self.btn_import_script.clicked.connect(self._on_import_script)
-        self.btn_clear_script.clicked.connect(self._on_clear_script)
-        self.btn_analyze_compare.clicked.connect(self._on_analyze_compare)
-        self.btn_side_by_side_compare.clicked.connect(self._on_side_by_side_compare)
-        self.btn_analyze_standalone.clicked.connect(self._on_analyze_standalone)
-        self.tgl_auto_filler.toggled.connect(self._on_auto_filler_toggled)
-        self.btn_assemble.assembleClicked.connect(self._on_assemble)
-        
     def _is_input_widget(self, w=None):
-        if w is None:
-            from PySide6.QtWidgets import QApplication
-            w = QApplication.focusWidget()
-        if w is None:
-            return False
-        from PySide6.QtWidgets import QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox, QComboBox
-        if isinstance(w, (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox, QComboBox)):
-            return True
-        cur = w
-        while cur is not None:
-            if cur.objectName() in ('InlineWordEditBox', 'InlineWordEdit', 'SearchContainer'):
-                return True
-            meta = cur.metaObject()
-            while meta:
-                cname = meta.className()
-                if any(k in cname for k in ('Edit', 'Input', 'Spin', 'Text', 'Search')):
-                    return True
-                meta = meta.superClass()
-            if cur is self:
-                break
-            cur = cur.parentWidget()
-        return False
+        return self._get_workspace_ctrl().is_input_widget(w)
 
     def _update_shortcut_enabled_states(self):
-        from PySide6.QtWidgets import QApplication
-        active_win = QApplication.activeWindow()
-        focus_w = QApplication.focusWidget()
-        settings_dlg = getattr(self, '_settings_dialog', None)
-        in_settings = bool(
-            settings_dlg is not None and (
-                (hasattr(settings_dlg, 'isVisible') and settings_dlg.isVisible() and active_win is settings_dlg)
-                or (focus_w is not None and (focus_w is settings_dlg or settings_dlg.isAncestorOf(focus_w)))
-            )
-        )
-        canvas = getattr(self, 'text_canvas', None)
-        in_inline = bool(
-            canvas is not None and (
-                getattr(canvas, '_inline_editor', None) is not None
-                or getattr(canvas, '_inline_container', None) is not None
-            )
-        )
-        in_other_win = bool(
-            (active_win is not None and active_win is not self)
-            or (focus_w is not None and focus_w.window() is not self)
-        )
-        active = self.isActiveWindow() and active_win is self
-        in_input = self._is_input_widget(focus_w)
-        enable_shortcuts = active and not in_input and not in_settings and not in_inline and not in_other_win
-
-        is_editor_page = bool(hasattr(self, '_stack') and self._stack.currentIndex() == 2)
-        if not enable_shortcuts or not is_editor_page:
-            self._cancel_cursor_follow()
-        editor_only = getattr(self, '_editor_only_shortcuts', ())
-        for sc in getattr(self, '_active_shortcuts', []):
-            try:
-                sc.setEnabled(enable_shortcuts and (is_editor_page or sc not in editor_only))
-            except RuntimeError:
-                pass
-
-        for attr in ('sc_undo', 'sc_redo', 'sc_redo_y', 'sc_redo_shift_z', 'sc_export'):
-            sc = getattr(self, attr, None)
-            if sc is not None:
-                try:
-                    sc.setEnabled(enable_shortcuts)
-                except RuntimeError:
-                    pass
+        return self._get_workspace_ctrl().update_shortcut_enabled_states()
 
     def _get_configured_shortcuts_dict(self) -> dict:
-        os_doc = getattr(getattr(self, 'engine', None), 'os_doc', None)
-        settings_dict = getattr(os_doc, 'settings', None) if os_doc is not None else None
-        if isinstance(settings_dict, dict) and isinstance(settings_dict.get('shortcuts'), dict):
-            return settings_dict.get('shortcuts', {})
-        if getattr(self, 'engine', None) is not None:
-            try:
-                prefs = self.engine.load_preferences() or {}
-                if isinstance(prefs.get('shortcuts'), dict):
-                    return prefs.get('shortcuts', {})
-            except Exception:
-                pass
-        return {}
+        return self._get_workspace_ctrl().get_configured_shortcuts_dict()
 
     def _cancel_cursor_follow(self) -> None:
-        if getattr(self, '_cursor_follow_active_key', None) is not None:
-            self._cursor_follow_active_key = None
-        wt = getattr(self, 'waveform_timeline', None)
-        if wt is not None and getattr(wt, '_cursor_follow_active', False):
-            try:
-                wt.end_cursor_follow()
-            except Exception:
-                pass
+        return self._get_workspace_ctrl().cancel_cursor_follow()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        etype = event.type()
-        if etype == QEvent.Type.WindowDeactivate:
-            self._cancel_cursor_follow()
-        elif etype == QEvent.Type.KeyRelease:
-            held_key = getattr(self, '_cursor_follow_active_key', None)
-            if held_key is not None:
-                if hasattr(event, 'isAutoRepeat') and event.isAutoRepeat():
-                    return True
-                try:
-                    kval = int(event.key())
-                    if kval == held_key or kval in (Qt.Key_Control, Qt.Key_Shift, Qt.Key_Alt, Qt.Key_Meta):
-                        if kval == held_key:
-                            self._cancel_cursor_follow()
-                            return True
-                        # If a modifier-based combo (e.g. Shift+C) lost its modifier, end follow too
-                        scs = self._get_configured_shortcuts_dict()
-                        c_seq = str(scs.get('timeline_playhead_to_cursor', 'C') or '').strip()
-                        if '+' in c_seq:
-                            self._cancel_cursor_follow()
-                except Exception:
-                    self._cancel_cursor_follow()
-        elif etype == QEvent.Type.KeyPress:
-            if not self.isActiveWindow() or QApplication.activeWindow() is not self:
-                return super().eventFilter(watched, event)
-            if self._is_input_widget():
-                return super().eventFilter(watched, event)
-            canvas = getattr(self, 'text_canvas', None)
-            if canvas is not None and (
-                getattr(canvas, '_inline_editor', None) is not None
-                or getattr(canvas, '_inline_container', None) is not None
-            ):
-                return super().eventFilter(watched, event)
-            try:
-                scs = self._get_configured_shortcuts_dict()
-                key_val = event.key()
-                mods = event.modifiers()
-                mod_val = mods.value if hasattr(mods, 'value') else int(mods)
-                kp_mask = Qt.KeypadModifier.value if hasattr(Qt.KeypadModifier, 'value') else int(Qt.KeypadModifier)
-                combo = key_val | (mod_val & ~kp_mask)
-                seq_str = QKeySequence(combo).toString()
-
-                # HF-07: Dynamic tap / hold Playhead-to-Cursor shortcut (default 'C')
-                is_editor_page = bool(hasattr(self, '_stack') and self._stack.currentIndex() == 2)
-                c_key = str(scs.get('timeline_playhead_to_cursor', 'C') or '').strip()
-                if is_editor_page and c_key and seq_str and seq_str.lower() == c_key.lower():
-                    wt = getattr(self, 'waveform_timeline', None)
-                    if wt is not None and wt.isVisible() and getattr(wt, '_duration', 0.0) > 0:
-                        if hasattr(event, 'isAutoRepeat') and event.isAutoRepeat():
-                            return True
-                        if getattr(self, '_cursor_follow_active_key', None) is None:
-                            self._cursor_follow_active_key = int(key_val)
-                            wt.begin_cursor_follow()
-                        return True
-
-                if hasattr(self, 'audio_preview') and getattr(self.audio_preview, 'is_preview_active', lambda: False)():
-                    play_key = scs.get('play_stop', 'Space')
-                    back_key = scs.get('skip_backward', 'Left')
-                    fwd_key  = scs.get('skip_forward', 'Right')
-
-                    if play_key and seq_str == play_key:
-                        self.audio_preview.toggle_play()
-                        return True
-                    elif back_key and seq_str == back_key:
-                        self.audio_preview.skip_backward()
-                        return True
-                    elif fwd_key and seq_str == fwd_key:
-                        self.audio_preview.skip_forward()
-                        return True
-            except Exception:
-                pass
-
-        elif etype == QEvent.Type.Enter:
-            if watched == getattr(self, 'btn_analyze_standalone', None):
-                self.shared_tooltip.show_at(watched, self.txt("tooltip_standalone"), is_right_side=False)
-            elif watched == getattr(self, 'btn_clear_transcript', None):
-                self.shared_tooltip.show_at(watched, self.txt("tooltip_clear_all_markings"), is_right_side=True)
-        elif etype == QEvent.Type.Leave:
-            if watched in (getattr(self, 'btn_analyze_standalone', None), getattr(self, 'btn_clear_transcript', None)):
-                self.shared_tooltip.hide()
-
+        handled = self._get_workspace_ctrl().handle_event_filter(watched, event)
+        if handled is not None:
+            return handled
         return super().eventFilter(watched, event)
 
 
@@ -5933,597 +5299,42 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
     # ------------------------------------------------------------------
 
     def _maximize_on_active_screen(self, show: bool = True):
-        """
-        Prepare 70% x 70% default normal geometry on the cursor's monitor,
-        and maximize cleanly across Windows, Linux, and macOS.
-        On macOS, first launch uses native desktop maximize (showMaximized(), no forced Fullscreen Space),
-        and subsequent launches restore Fullscreen Space, Maximized, or saved custom window geometry.
-        """
-        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
-        is_mac = (sys.platform == "darwin")
-        default_ratio = 0.80 if is_mac else 0.70
-
-        self.init_normal_geometry(
-            saved_w=None,
-            saved_h=None,
-            screen=screen,
-            ratio=default_ratio,
-            min_w=config.S(640),
-            min_h=config.S(460),
-            apply_geometry=True,
-            always_restore_default=False,
-        )
-
-        if is_mac:
-            from PySide6.QtCore import QRect
-            prefs = self.engine.load_preferences() or {}
-            self._mac_saved_fullscreen = bool(prefs.get("mac_window_fullscreen", False))
-            self._mac_saved_maximized = bool(prefs.get("mac_window_maximized", True))
-            saved_geo = prefs.get("mac_window_geometry")
-            if isinstance(saved_geo, (list, tuple)) and len(saved_geo) == 4:
-                try:
-                    gx, gy, gw, gh = [int(v) for v in saved_geo]
-                    if gw >= config.S(640) and gh >= config.S(460):
-                        cand = QRect(gx, gy, gw, gh)
-                        target_scr = None
-                        for s in QGuiApplication.screens():
-                            if s.availableGeometry().intersects(cand):
-                                target_scr = s
-                                break
-                        if target_scr is None:
-                            target_scr = screen
-                        if target_scr is not None:
-                            sg = target_scr.availableGeometry()
-                            w_clamped = min(gw, sg.width())
-                            h_clamped = min(gh, sg.height())
-                            x_clamped = max(sg.left(), min(gx, sg.left() + sg.width() - w_clamped))
-                            y_clamped = max(sg.top(), min(gy, sg.top() + sg.height() - h_clamped))
-                            clamped_rect = QRect(x_clamped, y_clamped, w_clamped, h_clamped)
-                            self.setGeometry(clamped_rect)
-                            self._default_normal_rect = clamped_rect
-                            self._default_normal_size = clamped_rect.size()
-                except Exception:
-                    pass
-            if show:
-                self.show_initial_window()
-        else:
-            if show:
-                self.showMaximized()
+        return self._get_workspace_ctrl().maximize_on_active_screen(show=show)
 
     def show_initial_window(self):
-        """Shows the main window cleanly at startup (macOS: Fullscreen / desktop Maximized / saved rect; Win/Linux: Maximized)."""
-        if sys.platform == "darwin":
-            if getattr(self, "_mac_saved_fullscreen", False):
-                self.show()
-                QTimer.singleShot(50, self.showFullScreen)
-            elif getattr(self, "_mac_saved_maximized", True):
-                self.showMaximized()
-            else:
-                self.show()
-        else:
-            self.showMaximized()
+        return self._get_workspace_ctrl().show_initial_window()
 
     # ------------------------------------------------------------------
     # Action handlers (stubs - logic added in later stages)
     # ------------------------------------------------------------------
 
     def _on_clear_transcript(self):
-        if not hasattr(self, 'text_canvas') or not self.text_canvas.words_data:
-            return
-            
-        msg_box = CustomMsgBox(self, self.txt("msg_clear_title"), self.txt("msg_clear_desc"), self.txt("btn_yes"), self.txt("btn_no"))
-        if msg_box.exec() == QDialog.Accepted:
-            undo_action = {"type": "paint", "changes": {}}
-            for w in self.text_canvas.words_data:
-                if w.get('type') == 'silence':
-                    continue
-                has_inaud = bool(w.get('is_inaudible') or w.get('type') == 'inaudible')
-                has_auto_base = bool(
-                    w.get('is_filler') or w.get('_is_hallucination') or w.get('is_bad')
-                )
-                needs_suppress = (has_inaud or has_auto_base) and not w.get('overlay_suppressed', False)
-
-                if (w.get('status') not in (None, 'normal') or w.get('manual_status') is not None or
-                    w.get('algo_status') is not None or w.get('is_auto') or w.get('selected') or needs_suppress):
-
-                    undo_action["changes"][w['id']] = {
-                        'status': w.get('status'),
-                        'manual_status': w.get('manual_status'),
-                        'algo_status': w.get('algo_status'),
-                        'is_auto': w.get('is_auto'),
-                        'selected': w.get('selected'),
-                        'overlay_suppressed': w.get('overlay_suppressed', False)
-                    }
-                    w['status'] = None
-                    w['manual_status'] = None
-                    w['algo_status'] = None
-                    w['is_auto'] = False
-                    w['selected'] = False
-                    # INVARIANT (Point 8, Decision 4A): Clear All suppresses fillers, hallucinations,
-                    # and inaudible overlays so every word genuinely clears to white (Undo-safe).
-                    if has_inaud or has_auto_base:
-                        w['overlay_suppressed'] = True
-
-                    self._calculate_visual_layer(w)
-
-            if hasattr(self, 'undo_manager') and undo_action["changes"]:
-                self.undo_manager.push(undo_action)
-
-            self.text_canvas.update()
-            if hasattr(self, '_refresh_cut_preview'):
-                self._refresh_cut_preview()
-            elif hasattr(self, 'waveform_timeline') and self.waveform_timeline:
-                self.waveform_timeline.set_words_data(self.text_canvas.words_data)
+        return self._get_workspace_ctrl().on_clear_transcript()
 
     def _on_add_custom_marker(self):
-        dlg = self._get_settings_dialog()
-        if hasattr(dlg, "open_section"):
-            dlg.open_section("custom_markers")
-        else:
-            markers_label = dlg.txt("tab_custom_markers")
-            for i in range(dlg.category_list.count()):
-                if dlg.category_list.item(i).text() == markers_label:
-                    dlg.stack.setCurrentIndex(i)
-                    dlg.category_list.setCurrentRow(i)
-                    break
-        if hasattr(dlg, 'present'):
-            dlg.present()
-        else:
-            dlg.show()
-            if dlg.isMinimized():
-                dlg.showNormal()
-            dlg.raise_()
-            dlg.activateWindow()
-        self._update_shortcut_enabled_states()
+        return self._get_workspace_ctrl().on_add_custom_marker()
 
     def _build_marker_radio_buttons(self):
-        # Clear layout
-        while self.markers_layout.count():
-            item = self.markers_layout.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
-                
-        def style_rb(rb, color):
-            ind_sz = config.S(15)
-            ind_rad = max(2, ind_sz // 2)
-            rb.setStyleSheet(f"""
-                QRadioButton {{
-                    color: {color};
-                    font-size: {config.FS_PX(11)}px;
-                    font-weight: bold;
-                    background: transparent;
-                    padding: {config.S(2)}px {config.S(5)}px;
-                }}
-                QRadioButton::indicator {{
-                    width: {ind_sz}px; height: {ind_sz}px;
-                    border-radius: {ind_rad}px;
-                    border: 2px solid #555;
-                    background: #1a1a1a;
-                }}
-                QRadioButton::indicator:checked {{
-                    border: 2px solid #555;
-                    background: qradialgradient(
-                        cx:0.5, cy:0.5, radius:0.5,
-                        fx:0.5, fy:0.5,
-                        stop:0 {color},
-                        stop:0.4 {color},
-                        stop:0.5 #1a1a1a,
-                        stop:1 #1a1a1a
-                    );
-                }}
-            """)
-
-        self.marker_btn_group = QButtonGroup(self)
-        
-        rb_red = MarqueeRadioButton(self.txt("rad_red_cut_filler"))
-        rb_red.setProperty("status_id", "bad")
-        style_rb(rb_red, config.WORD_BAD_BG)
-        
-        rb_blue = MarqueeRadioButton(self.txt("rad_blue_retake"))
-        rb_blue.setProperty("status_id", "repeat")
-        style_rb(rb_blue, config.WORD_REPEAT_BG)
-        
-        rb_green = MarqueeRadioButton(self.txt("rad_green_typo"))
-        rb_green.setProperty("status_id", "typo")
-        style_rb(rb_green, config.WORD_TYPO_BG)
-        
-        rb_eraser = MarqueeRadioButton(self.txt("rad_eraser_clear"))
-        rb_eraser.setProperty("status_id", "eraser")
-        ind_sz = config.S(15)
-        ind_rad = max(2, ind_sz // 2)
-        rb_eraser.setStyleSheet(f"""
-            QRadioButton {{
-                color: #aaaaaa; font-size: {config.FS_PX(11)}px; font-weight: bold;
-                background: transparent;
-                padding: {config.S(2)}px {config.S(5)}px;
-            }}
-            QRadioButton::indicator {{
-                width: {ind_sz}px; height: {ind_sz}px;
-                border-radius: {ind_rad}px;
-                border: 2px solid #555;
-                background: #1a1a1a;
-            }}
-            QRadioButton::indicator:checked {{
-                border: 2px solid #555;
-                background: qradialgradient(
-                    cx:0.5, cy:0.5, radius:0.5,
-                    fx:0.5, fy:0.5,
-                    stop:0 #aaaaaa,
-                    stop:0.4 #aaaaaa,
-                    stop:0.5 #1a1a1a,
-                    stop:1 #1a1a1a
-                );
-            }}
-        """)
-        
-        for rb in (rb_red, rb_blue, rb_green):
-            rb.setCursor(Qt.CursorShape.PointingHandCursor)
-            self.markers_layout.addWidget(rb)
-            self.marker_btn_group.addButton(rb)
-            
-        custom_markers = self.engine.load_preferences().get('custom_markers', [])
-        for cm in custom_markers:
-            name, color = cm.get("name", ""), cm.get("color", "")
-            if not name: continue
-            # Translate the color name for display; keep English key in status_id
-            translated_color = self.txt(f"resolve_color_{color.lower()}")
-            # Format: TranslatedColor (Name)
-            rb = MarqueeRadioButton(f"{translated_color} ({name})")
-            rb.setProperty("status_id", f"custom_{color}")
-            style_rb(rb, config.RESOLVE_COLORS_HEX.get(color, '#ffffff'))
-            rb.setCursor(Qt.CursorShape.PointingHandCursor)
-            if color.lower() in ["green", "blue"]:
-                rb.setEnabled(False)
-                rb.setToolTip(self.txt("tooltip_disabled_davinci_colors"))
-                style_rb(rb, '#666666')
-            self.markers_layout.addWidget(rb)
-            self.marker_btn_group.addButton(rb)
-
-        rb_eraser.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.markers_layout.addWidget(rb_eraser)
-        self.marker_btn_group.addButton(rb_eraser)
-            
-        self.rb_mark_bad       = rb_red
-        self.rb_mark_repeat    = rb_blue
-        self.rb_mark_typo      = rb_green
-        self.rb_mark_inaudible = rb_eraser  # closest available; no dedicated inaudible radio
-        rb_red.setChecked(True)
+        return self._get_workspace_ctrl().build_marker_radio_buttons()
 
     def _setup_hardcoded_shortcuts(self):
-        from PySide6.QtGui import QShortcut, QKeySequence
-        
-        # Export
-        self.sc_export = QShortcut(QKeySequence.Save, self, context=Qt.ApplicationShortcut)
-        self.sc_export.activated.connect(self._on_export_project)
-        
-        # Undo
-        self.sc_undo = QShortcut(QKeySequence.Undo, self, context=Qt.ApplicationShortcut)
-        self.sc_undo.activated.connect(self.undo_manager.undo)
-        
-        # Redo (OS Default)
-        self.sc_redo = QShortcut(QKeySequence.Redo, self, context=Qt.ApplicationShortcut)
-        self.sc_redo.activated.connect(self.undo_manager.redo)
-        
-        # Redo Explicit Overrides (ensures Ctrl+Y natively works on Linux even if OS wants Ctrl+Shift+Z)
-        self.sc_redo_y = QShortcut(QKeySequence("Ctrl+Y"), self, context=Qt.ApplicationShortcut)
-        self.sc_redo_y.activated.connect(self.undo_manager.redo)
-        
-        self.sc_redo_shift_z = QShortcut(QKeySequence("Ctrl+Shift+Z"), self, context=Qt.ApplicationShortcut)
-        self.sc_redo_shift_z.activated.connect(self.undo_manager.redo)
-
-        if getattr(self, '_is_mac', False):
-            self.sc_mac_prefs = QShortcut(QKeySequence.Preferences, self, context=Qt.ApplicationShortcut)
-            self.sc_mac_prefs.activated.connect(self._on_settings)
-            self.sc_mac_min = QShortcut(QKeySequence("Ctrl+M"), self, context=Qt.ApplicationShortcut)
-            self.sc_mac_min.activated.connect(self.showMinimized)
+        return self._get_workspace_ctrl().setup_hardcoded_shortcuts()
 
     def _apply_dynamic_shortcuts(self):
-        """
-        Build (or rebuilds) all dynamic QShortcuts from the saved preferences.
-        Clears previously registered shortcuts first to avoid duplicates.
-        'jump_to_word' and 'play_stop' are display-only and not registered.
-        """
-        from PySide6.QtGui import QShortcut, QKeySequence
-
-        # Remove previously registered dynamic shortcuts
-        for sc in getattr(self, '_active_shortcuts', []):
-            try:
-                sc.setEnabled(False)
-                sc.setKey(QKeySequence())
-                sc.setParent(None)
-                sc.deleteLater()
-            except RuntimeError:
-                pass
-        self._active_shortcuts = []
-        self._editor_only_shortcuts = set()
-
-        prefs = self.engine.load_preferences() or {}
-        shortcuts = {**config.DEFAULT_SETTINGS.get('shortcuts', {}), **prefs.get('shortcuts', {})}
-
-        # Keys that are informational only - never register as QShortcut
-        DISPLAY_ONLY_KEYS = {'jump_to_word'}
-
-        def _make(seq, slot, editor_only: bool = False):
-            """Helper: register one QShortcut with ApplicationShortcut context."""
-            if not seq or seq in ('', 'Ctrl+RMB'):
-                return
-            try:
-                sc = QShortcut(QKeySequence(seq), self, context=Qt.ApplicationShortcut)
-                sc.activated.connect(slot)
-                self._active_shortcuts.append(sc)
-                if editor_only:
-                    self._editor_only_shortcuts.add(sc)
-            except Exception:
-                pass
-
-        # search - open search overlay
-        _make(shortcuts.get('search', 'Ctrl+F'), self.search_overlay.toggle_search)
-
-        # open_settings - open settings dialog (default: Escape)
-        # Note: Escape also closes search; handled by priority in event chain
-        _make(shortcuts.get('open_settings', 'Escape'), self._on_settings)
-        
-        from PySide6.QtWidgets import QApplication
-        app = QApplication.instance()
-        if app and not getattr(self, '_focus_signal_connected', False):
-            def _on_focus_changed(_old_w, _new_w):
-                try:
-                    self._update_shortcut_enabled_states()
-                except (RuntimeError, AttributeError):
-                    pass
-            app.focusChanged.connect(_on_focus_changed)
-            self._focus_signal_connected = True
-
-        def safe_toggle_play():
-            if self._is_input_widget():
-                return
-            if hasattr(self, 'audio_preview') and self.audio_preview.is_preview_active():
-                self.audio_preview.toggle_play()
-
-        def safe_shuttle_reverse():
-            if self._is_input_widget():
-                return
-            if hasattr(self, 'audio_preview') and self.audio_preview.is_preview_active():
-                self.audio_preview.shuttle_reverse()
-
-        def safe_shuttle_stop():
-            if self._is_input_widget():
-                return
-            if hasattr(self, 'audio_preview') and self.audio_preview.is_preview_active():
-                self.audio_preview.shuttle_stop()
-
-        def safe_shuttle_forward():
-            if self._is_input_widget():
-                return
-            if hasattr(self, 'audio_preview') and self.audio_preview.is_preview_active():
-                self.audio_preview.shuttle_forward()
-
-        def safe_skip_backward():
-            if self._is_input_widget():
-                return
-            if hasattr(self, 'audio_preview') and self.audio_preview.is_preview_active():
-                self.audio_preview.skip_backward()
-
-        def safe_skip_forward():
-            if self._is_input_widget():
-                return
-            if hasattr(self, 'audio_preview') and self.audio_preview.is_preview_active():
-                self.audio_preview.skip_forward()
-
-        def _active_waveform():
-            if self._is_input_widget():
-                return None
-            wt = getattr(self, 'waveform_timeline', None)
-            if wt is not None and wt.isVisible() and getattr(wt, '_duration', 0.0) > 0:
-                return wt
-            return None
-
-        def safe_timeline_zoom_in():
-            wt = _active_waveform()
-            if wt is not None:
-                wt.zoom_in()
-
-        def safe_timeline_zoom_out():
-            wt = _active_waveform()
-            if wt is not None:
-                wt.zoom_out()
-
-        def safe_timeline_zoom_fit():
-            wt = _active_waveform()
-            if wt is not None:
-                wt.zoom_fit()
-
-        def safe_timeline_prev_word():
-            wt = _active_waveform()
-            if wt is not None:
-                wt.jump_to_adjacent_word(-1)
-
-        def safe_timeline_next_word():
-            wt = _active_waveform()
-            if wt is not None:
-                wt.jump_to_adjacent_word(1)
-
-        def safe_timeline_home():
-            wt = _active_waveform()
-            if wt is not None:
-                wt.jump_to_start(sync_resolve=False)
-
-        def safe_timeline_end():
-            wt = _active_waveform()
-            if wt is not None:
-                wt.jump_to_end(sync_resolve=False)
-
-        def safe_timeline_playhead_to_cursor():
-            wt = _active_waveform()
-            if wt is not None:
-                wt.jump_playhead_to_cursor(sync_resolve=False)
-
-        def safe_timeline_toggle_snap():
-            if self._is_input_widget():
-                return
-            if not hasattr(self, '_stack') or self._stack.currentIndex() != 2:
-                return
-            ap = getattr(self, 'audio_preview', None)
-            if ap is not None and hasattr(ap, 'btn_snap_magnet'):
-                ap.btn_snap_magnet.setChecked(not ap.btn_snap_magnet.isChecked())
-                ap.toggle_snap()
-            else:
-                wt = _active_waveform()
-                if wt is not None:
-                    wt.set_snap_enabled(not getattr(wt, '_snap_enabled', True))
-
-        _make(shortcuts.get('play_stop', 'Space'), safe_toggle_play)
-        _make(shortcuts.get('shuttle_reverse', 'J'), safe_shuttle_reverse)
-        _make(shortcuts.get('shuttle_stop', 'K'), safe_shuttle_stop)
-        _make(shortcuts.get('shuttle_forward', 'L'), safe_shuttle_forward)
-        _make(shortcuts.get('skip_backward', 'Left'), safe_skip_backward)
-        _make(shortcuts.get('skip_forward', 'Right'), safe_skip_forward)
-
-        # Configurable DaVinci Resolve 1:1 Timeline Shortcuts
-        sc_zoom_in = shortcuts.get('timeline_zoom_in', 'Ctrl+=')
-        _make(sc_zoom_in, safe_timeline_zoom_in)
-        if sc_zoom_in == 'Ctrl+=':
-            _make('Ctrl++', safe_timeline_zoom_in)
-        _make(shortcuts.get('timeline_zoom_out', 'Ctrl+-'), safe_timeline_zoom_out)
-        _make(shortcuts.get('timeline_zoom_fit', 'Shift+Z'), safe_timeline_zoom_fit)
-        # Note: timeline_playhead_to_cursor ('C') is handled dynamically in eventFilter for tap + hold-C
-        _make(shortcuts.get('timeline_toggle_snap', 'N'), safe_timeline_toggle_snap, editor_only=True)
-        _make(shortcuts.get('timeline_prev_word', ','), safe_timeline_prev_word)
-        _make(shortcuts.get('timeline_next_word', '.'), safe_timeline_next_word)
-        _make(shortcuts.get('timeline_go_start', 'Home'), safe_timeline_home)
-        _make(shortcuts.get('timeline_go_end', 'End'), safe_timeline_end)
-
-        # Marker shortcuts - click the corresponding radio button
-        def _check_rb(rb):
-            """Click (check) the given radio button if it exists."""
-            def _do():
-                if self._is_input_widget():
-                    return
-                try:
-                    rb.setChecked(True)
-                except RuntimeError:
-                    pass
-            return _do
-
-        if hasattr(self, 'rb_mark_bad'):
-            _make(shortcuts.get('mark_red', '1'),    _check_rb(self.rb_mark_bad))
-        if hasattr(self, 'rb_mark_repeat'):
-            _make(shortcuts.get('mark_blue', '2'),   _check_rb(self.rb_mark_repeat))
-        if hasattr(self, 'rb_mark_typo'):
-            _make(shortcuts.get('mark_green', '3'),  _check_rb(self.rb_mark_typo))
-        if hasattr(self, 'rb_mark_inaudible'):
-            _make(shortcuts.get('mark_eraser', '4'), _check_rb(self.rb_mark_inaudible))
-
-        # Custom marker shortcuts - each registered key selects the matching radio button
-        custom_markers = prefs.get('custom_markers', [])
-        for cm in custom_markers:
-            name  = cm.get('name', '')
-            color = cm.get('color', '')
-            if not name:
-                continue
-            s_key = f'custom_marker_{name}'
-            seq   = shortcuts.get(s_key, '')
-            if not seq:
-                continue
-            # Find the radio button with matching status_id
-            target_status_id = f'custom_{color}'
-            rb_target = None
-            if hasattr(self, 'marker_btn_group'):
-                for rb in self.marker_btn_group.buttons():
-                    try:
-                        if rb.property('status_id') == target_status_id \
-                                and rb.text().endswith(f'({name})'):
-                            rb_target = rb
-                            break
-                    except RuntimeError:
-                        pass
-            if rb_target is not None:
-                _make(seq, _check_rb(rb_target))
-
-        self._update_shortcut_enabled_states()
-
+        return self._get_workspace_ctrl().apply_dynamic_shortcuts()
 
     def scroll_to_word_in_transcript(self, word_obj):
-        """Locates word_obj in the transcript canvas, centers it vertically, and flashes an emerald halo."""
-        canvas = getattr(self, 'text_canvas', None)
-        if canvas is not None and hasattr(canvas, 'scroll_and_highlight_word'):
-            return canvas.scroll_and_highlight_word(word_obj)
-        return False
+        return self._get_workspace_ctrl().scroll_to_word_in_transcript(word_obj)
 
     def _on_settings(self):
-        """Open independent Settings window cleanly (non-modal so Alt+Tab works freely)."""
-        dlg = self._get_settings_dialog()
-        if hasattr(dlg, 'present'):
-            dlg.present()
-        else:
-            dlg.show()
-            if dlg.isMinimized():
-                dlg.showNormal()
-            dlg.raise_()
-            dlg.activateWindow()
-        self._update_shortcut_enabled_states()
-
-
-
+        return self._get_workspace_ctrl().on_settings()
 
     # ------------------------------------------------------------------
     # Page navigation
     # ------------------------------------------------------------------
 
     def go_to_page(self, index: int):
-        """
-        Switch the central QStackedWidget to *index*.
-        """
-        if index != 2:
-            self._cancel_cursor_follow()
-        self._stack.setCurrentIndex(index)
-        if hasattr(self, 'top_island') and getattr(self.top_island, 'isVisible', lambda: False)():
-            self.top_island._ensure_z_order()
-        if index != 2:
-            if hasattr(self, '_sidebar_left') and self._sidebar_left:
-                self._sidebar_left.hide()
-            if hasattr(self, '_sidebar_right') and self._sidebar_right:
-                self._sidebar_right.hide()
-            if hasattr(self, '_panel_left') and self._panel_left:
-                self._panel_left.hide()
-            if hasattr(self, '_panel_right') and self._panel_right:
-                self._panel_right.hide()
-            if hasattr(self, 'audio_preview') and self.audio_preview:
-                self.audio_preview.hide()
-            if hasattr(self, 'slider_seek') and self.slider_seek:
-                self.slider_seek.hide()
-            if hasattr(self, '_title_bar') and hasattr(self._title_bar, 'deactivate_transcription_mode'):
-                self._title_bar.deactivate_transcription_mode()
-            if getattr(self, '_is_mac', False):
-                if hasattr(self, '_mac_menu_project'):
-                    self._mac_menu_project.menuAction().setVisible(False)
-                    self._mac_menu_transcript.menuAction().setVisible(False)
-                    self._mac_menu_source.menuAction().setVisible(False)
-                    self._mac_menu_edits.menuAction().setVisible(False)
-        else:
-            if hasattr(self, '_sidebar_left') and self._sidebar_left:
-                self._sidebar_left.show()
-            if hasattr(self, '_sidebar_right') and self._sidebar_right:
-                self._sidebar_right.show()
-            if hasattr(self, 'audio_preview') and self.audio_preview:
-                self.audio_preview.check_audio_availability()
-                self.audio_preview.update_seek_geometry()
-            if hasattr(self, '_title_bar') and hasattr(self._title_bar, 'activate_transcription_mode'):
-                if getattr(self, '_transcription_source', None):
-                    self._title_bar.activate_transcription_mode()
-            if hasattr(self, 'btn_assemble'):
-                src = getattr(self, '_transcription_source', {}) or {}
-                is_file = (src.get('source_type') == 'file') if src.get('source_type') else (getattr(self, 'current_source_type', 'resolve') == 'file')
-                self.btn_assemble.set_export_mode(is_file)
-                if hasattr(self, '_update_assembly_file_mode'):
-                    self._update_assembly_file_mode(is_file)
-            if getattr(self, '_is_mac', False):
-                if hasattr(self, '_mac_menu_project'):
-                    self._mac_menu_project.menuAction().setVisible(True)
-                    self._mac_menu_transcript.menuAction().setVisible(True)
-                    self._mac_menu_source.menuAction().setVisible(True)
-                    self._mac_menu_edits.menuAction().setVisible(True)
-        self._update_shortcut_enabled_states()
+        return self._get_workspace_ctrl().go_to_page(index)
 
     # ------------------------------------------------------------------
     # Telemetry

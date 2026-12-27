@@ -12,10 +12,40 @@ Dim overlay, global event filters, and drag/drop zones for markers and sidebar.
 """
 
 from PySide6.QtCore import Qt, QTimer, QObject, QEvent, QRect, QPoint, QMimeData, QVariantAnimation, QEasingCurve
-from PySide6.QtWidgets import QWidget, QFrame, QVBoxLayout, QSizePolicy, QLineEdit, QApplication
+from PySide6.QtWidgets import (
+    QWidget, QFrame, QVBoxLayout, QSizePolicy, QLineEdit, QApplication,
+    QTextEdit, QPlainTextEdit, QAbstractButton,
+)
 from PySide6.QtGui import QCursor, QPainter, QPen, QColor, QDrag
 
+try:
+    import shiboken6
+    _shiboken_is_valid = shiboken6.isValid
+except Exception:
+    _shiboken_is_valid = None
+
 from gui.widgets.buttons import SidebarButton
+
+
+def _is_qt_valid(obj) -> bool:
+    if obj is None:
+        return False
+    if _shiboken_is_valid is not None:
+        try:
+            return bool(_shiboken_is_valid(obj))
+        except RuntimeError:
+            return False
+        except TypeError:
+            return True
+    return True
+
+
+_PROTECTED_ENTER_CONTAINERS = frozenset({
+    "InlineWordEditBox",
+    "InlineWordEdit",
+    "SearchContainer",
+    "SearchOverlay",
+})
 
 
 class GlobalAppFilter(QObject):
@@ -36,15 +66,21 @@ class GlobalAppFilter(QObject):
             # 1. Global Focus Management: clear focus from input on click anywhere outside
             if etype == QEvent.Type.MouseButtonPress:
                 focused = QApplication.focusWidget()
-                if focused:
+                # INVARIANT (Point 10B): Guard focused with shiboken6.isValid and walk up to 4
+                # ancestors for InlineWordEditBox so clicking X or any child never commits on focus-loss.
+                if _is_qt_valid(focused):
                     global_pos = QCursor.pos()
                     try:
-                        # If focus is inside InlineWordEditBox, treat the entire box (including the X cancel button)
-                        # as the active focus region so clicking X cancels cleanly instead of committing on focus-loss.
                         focus_region = focused
-                        p_w = focused.parentWidget()
-                        if p_w is not None and p_w.objectName() == "InlineWordEditBox":
-                            focus_region = p_w
+                        cur = focused
+                        for _ in range(4):
+                            p_w = cur.parentWidget() if _is_qt_valid(cur) else None
+                            if not _is_qt_valid(p_w):
+                                break
+                            if p_w.objectName() == "InlineWordEditBox":
+                                focus_region = p_w
+                                break
+                            cur = p_w
                         focused_global_rect = QRect(focus_region.mapToGlobal(QPoint(0, 0)), focus_region.size())
                         if not focused_global_rect.contains(global_pos):
                             focused.clearFocus()
@@ -57,10 +93,21 @@ class GlobalAppFilter(QObject):
                     except Exception:
                         pass
 
-            # 2. Enter/Return removes focus from focused input
-            if etype == QEvent.Type.KeyPress and isinstance(obj, QWidget) and obj.hasFocus():
+            # 2. Enter/Return removes focus from regular single-line inputs only
+            # INVARIANT (Point 10B): Never clearFocus on multiline editors, buttons, or inside
+            # InlineWordEditBox / InlineWordEdit / SearchContainer / SearchOverlay.
+            if etype == QEvent.Type.KeyPress and isinstance(obj, QWidget) and _is_qt_valid(obj) and obj.hasFocus():
                 if event.key() in (Qt.Key_Return, Qt.Key_Enter):
-                    obj.clearFocus()
+                    if not isinstance(obj, (QTextEdit, QPlainTextEdit, QAbstractButton)):
+                        protected = False
+                        cur = obj
+                        while _is_qt_valid(cur):
+                            if cur.objectName() in _PROTECTED_ENTER_CONTAINERS:
+                                protected = True
+                                break
+                            cur = cur.parentWidget()
+                        if not protected:
+                            obj.clearFocus()
 
             # 3. Tooltip handling via Enter/Leave for better reliability
             if etype == QEvent.Type.Enter:
@@ -88,7 +135,8 @@ class GlobalAppFilter(QObject):
         return False
 
     def _do_show(self):
-        if self.current_text and self.active_widget:
+        # INVARIANT (Point 10B): Verify active_widget is still alive and visible before showing tooltip.
+        if self.current_text and _is_qt_valid(self.active_widget) and self.active_widget.isVisible():
             self.shared_tooltip.show_global(self.current_text, self.current_pos)
 
 
