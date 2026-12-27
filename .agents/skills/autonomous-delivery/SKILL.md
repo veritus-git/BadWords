@@ -50,9 +50,9 @@ Classify every incoming task at the end of Phase 1 into one of two tiers:
   - **Audit (Main Agent)**: Read ONLY the last ~40 lines of `docs/DEV_STATE.md`
     (never all 76 KB!), plus ONLY the touched functions via `grep` / line
     ranges (target `<= 8` tool turns before delegating).
-  - **Implementer**: `Gemini Hydrogen (Medium)`.
-  - **Verifier**: Brand-new `Gemini Hydrogen (Medium)` (target `<= 10` calls;
-    chain commands with `&&`).
+  - **Implementer**: `Gemini Helium (Medium)` (via `nova_run_subagent` on `agy-nova` by default to save primary Atlas/Neon quota; native `invoke_subagent` fallback only if `Nova` is offline/low quota or parallel execution is needed).
+  - **Verifier**: Brand-new **`Gemini Helium (Medium)`** (target `<= 10` calls;
+    chain commands with `&&`, `read_only=true` on `nova_run_subagent`).
   - **Tests**: Run ONLY targeted tests (`python3 run_tests.py --changed` or
     `python3 run_tests.py tests/test_<target>.py`) + syntax check + 1-2
     targeted PNGs (if visual). **NEVER** run the full 53-module suite!
@@ -62,12 +62,14 @@ Classify every incoming task at the end of Phase 1 into one of two tiers:
   - **Audit (Main Agent)**: Targeted line-range reads (NEVER dump entire
     5,000-line files like `main_window.py` or `resolve_handler.py` into
     context; target `<= 12` tool turns before delegating).
-  - **Implementer**: `Gemini Hydrogen (High)` (or `Medium` for mechanical parts).
+  - **Implementer**: `Gemini Helium (High)` (or `Medium` for mechanical parts; default via `nova_run_subagent` on `agy-nova` when available to preserve primary Atlas/Neon quota).
   - **Verifier**:
     - Default (**90% of Tier M/L tasks**, including UI, handlers, Resolve
-      bugfixes, extraction, installer): Brand-new **`Gemini Hydrogen (High)`**
-      (target `<= 18` calls; chain commands with `&&`).
-    - **`Gemini Neon (High)`** Verifier ONLY for **core algorithmic/heuristic
+      bugfixes, extraction, installer): Brand-new **`Gemini Helium (High)`**
+      (empirically beat Hydrogen High on `fee53a3` A/B QA: caught 2 real P1 bugs
+      at lower quota cost; target `<= 18` calls; chain commands with `&&`,
+      `read_only=true` when delegated to `nova_run_subagent`).
+    - **`Gemini Neon (High)`** Verifier (native `invoke_subagent` on Atlas) ONLY for **core algorithmic/heuristic
       engines** (`script_compare.py`, `standalone_analyzer.py`, `asr_v2.py`,
       `silence_detector.py`, `assembler.py` frame math) or major Red-Zone /
       Roadmap cementing milestones!
@@ -132,12 +134,12 @@ Classify every incoming task at the end of Phase 1 into one of two tiers:
 
 ## Phase 2: Clean-Context Implementation (Subagent 1)
 
-Launch a fresh subagent using `invoke_subagent`:
-- `TypeName`: `"self"`
+Launch a fresh subagent (prefer MCP **`nova_run_subagent`** on `agy-nova` when available to save ~70-85% of primary Atlas/Neon quota; fall back to native `invoke_subagent` if `Nova` is unavailable/low quota or when parallel subagents are genuinely needed):
+- `TypeName`: `"self"` (if native)
 - `Role`: `"Implementation Engineer"`
-- `Workspace`: `"inherit"`
-- `Model`: `"Gemini Hydrogen (Medium)"` (Tier S / straightforward) or
-  `"Gemini Hydrogen (High)"` (Tier M/L / complex)
+- `Workspace`: `"inherit"` (or `workspace="/mnt/dump/BadWords"` on Nova)
+- `Model`: `"Gemini Helium (Medium)"` (Tier S / straightforward) or
+  `"Gemini Helium (High)"` (Tier M/L / complex)
 - `Prompt`: Full self-contained brief from Phase 1. Instruct it to:
   1. Implement the plan cleanly respecting all BadWords rules (ASCII `-` only,
      license headers on new files, 11-lang i18n parity, zero system emojis,
@@ -160,9 +162,9 @@ confirmation alone. After Phase 2 finishes, spawn a **brand-new** subagent via
 - `Role`: `"Skeptical QA Verifier"`
 - `Workspace`: `"inherit"`
 - `Model`:
-  - **Tier S**: `"Gemini Hydrogen (Medium)"`.
+  - **Tier S**: `"Gemini Helium (Medium)"`.
   - **Tier M/L (Default - 90% of tasks: UI, panels, handlers, Resolve fixes,
-    extraction, installer)**: `"Gemini Hydrogen (High)"`.
+    extraction, installer)**: `"Gemini Helium (High)"`.
   - **Tier M/L (Algorithmic / Core Engine / Cementing ONLY)**:
     `"Gemini Neon (High)"` strictly for core heuristic/algorithmic engines
     (`src/algorithms.py`, `src/engine/script_compare.py`,
