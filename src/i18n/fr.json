@@ -717,6 +717,7 @@
     "err_no_valid_media_clips": "Aucun fichier media valide n'a pu etre lu dans la file selectionnee.",
     "err_audio_extract_failed": "Impossible d'extraire l'audio des fichiers medias selectionnes. Verifiez que le fichier n'est pas corrompu et que FFmpeg fonctionne correctement.",
     "err_resolve_render_failed": "DaVinci Resolve n'a pas pu effectuer le rendu audio de la timeline. Verifiez qu'une piste audio active contient des clips et que l'espace disque est suffisant.",
+    "err_resolve_render_stalled": "DaVinci Resolve a cesse de progresser pendant le rendu audio de la timeline. Verifiez dans DaVinci Resolve qu'aucune boite de dialogue n'est ouverte ou que le rendu n'est pas en pause, puis reessayez.",
     "msg_proxy_initializing": "Initialisation du rendu...",
     "msg_proxy_cancelled": "Rendu proxy annule.",
     "btn_retry_proxy_render": "Relancer le rendu",

@@ -717,6 +717,7 @@
     "err_no_valid_media_clips": "No se pudieron leer archivos multimedia validos de la cola seleccionada.",
     "err_audio_extract_failed": "No se pudo extraer el audio de los archivos multimedia seleccionados. Verifica que el archivo no este danado y que FFmpeg funcione correctamente.",
     "err_resolve_render_failed": "DaVinci Resolve no pudo renderizar el audio de la linea de tiempo. Comprueba que tenga una pista de audio activa con clips y suficiente espacio libre en disco.",
+    "err_resolve_render_stalled": "DaVinci Resolve dejo de avanzar al renderizar el audio de la linea de tiempo. Revisa si hay algun cuadro de dialogo abierto o un trabajo de renderizado en pausa en DaVinci Resolve e intentalo de nuevo.",
     "msg_proxy_initializing": "Inicializando renderizado...",
     "msg_proxy_cancelled": "Renderizado proxy cancelado.",
     "btn_retry_proxy_render": "Reintentar render",

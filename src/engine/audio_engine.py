@@ -1210,15 +1210,24 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                         timeline_name=settings.get('timeline_name'),
                         track_indices=track_indices_for_render,
                         end_frame_override=end_frame_override,
+                        progress_callback=lambda p: update_progress(10 + int(max(0, min(100, p)) * 0.30)),
+                        is_cancelled_cb=self._is_analysis_cancelled,
                     )
 
             if not wav_path:
                 if not self._is_analysis_cancelled() and not getattr(self, "last_pipeline_error", None):
-                    err_msg = self.txt(
-                        "err_resolve_render_failed",
-                        "DaVinci Resolve could not render audio from the timeline. "
-                        "Please check that the timeline has an unmuted audio track with clips and enough free disk space.",
-                    )
+                    if getattr(self.resolve_handler, "last_render_audio_error", None) == "stalled":
+                        err_msg = self.txt(
+                            "err_resolve_render_stalled",
+                            "DaVinci Resolve stopped making progress while rendering timeline audio. "
+                            "Please check DaVinci Resolve for any open dialog or paused render job and try again.",
+                        )
+                    else:
+                        err_msg = self.txt(
+                            "err_resolve_render_failed",
+                            "DaVinci Resolve could not render audio from the timeline. "
+                            "Please check that the timeline has an unmuted audio track with clips and enough free disk space.",
+                        )
                     self.last_pipeline_error = (PipelineUserError(err_msg), "")
                 log_error("Fast Silence: render failed.")
                 return None, None
@@ -1543,14 +1552,23 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                         timeline_name=settings.get('timeline_name'),
                         track_indices=track_indices_for_render,
                         end_frame_override=end_frame_override_tx,
+                        progress_callback=lambda p: update_progress(10 + int(max(0, min(100, p)) * 0.45)),
+                        is_cancelled_cb=self._is_analysis_cancelled,
                     )
             if not wav_path:
                 if not self._is_analysis_cancelled() and not getattr(self, "last_pipeline_error", None):
-                    err_msg = self.txt(
-                        "err_resolve_render_failed",
-                        "DaVinci Resolve could not render audio from the timeline. "
-                        "Please check that the timeline has an unmuted audio track with clips and enough free disk space.",
-                    )
+                    if getattr(self.resolve_handler, "last_render_audio_error", None) == "stalled":
+                        err_msg = self.txt(
+                            "err_resolve_render_stalled",
+                            "DaVinci Resolve stopped making progress while rendering timeline audio. "
+                            "Please check DaVinci Resolve for any open dialog or paused render job and try again.",
+                        )
+                    else:
+                        err_msg = self.txt(
+                            "err_resolve_render_failed",
+                            "DaVinci Resolve could not render audio from the timeline. "
+                            "Please check that the timeline has an unmuted audio track with clips and enough free disk space.",
+                        )
                     self.last_pipeline_error = (PipelineUserError(err_msg), "")
                 log_error("Render failed.")
                 return None, None

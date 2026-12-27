@@ -717,6 +717,7 @@
     "err_no_valid_media_clips": "Aus der ausgewaehlten Warteschlange konnten keine gueltigen Mediendateien gelesen werden.",
     "err_audio_extract_failed": "Audio konnte aus den ausgewaehlten Mediendateien nicht extrahiert werden. Bitte pruefe, ob die Datei beschaedigt ist und FFmpeg korrekt funktioniert.",
     "err_resolve_render_failed": "DaVinci Resolve konnte kein Audio aus der Timeline rendern. Bitte pruefe, ob die Timeline eine nicht stummgeschaltete Audiospur mit Clips und genug freien Speicherplatz hat.",
+    "err_resolve_render_stalled": "DaVinci Resolve hat beim Rendern des Timeline-Audios keinen Fortschritt mehr gemacht. Bitte pruefe in DaVinci Resolve, ob ein Dialogfenster offen oder der Renderauftrag pausiert ist, und versuche es erneut.",
     "msg_proxy_initializing": "Render wird initialisiert...",
     "msg_proxy_cancelled": "Proxy-Render abgebrochen.",
     "btn_retry_proxy_render": "Render wiederholen",

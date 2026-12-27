@@ -717,6 +717,7 @@
     "err_no_valid_media_clips": "No valid media files could be read from the selected queue.",
     "err_audio_extract_failed": "Failed to extract audio from the selected media file(s). Please verify the file is not corrupted and FFmpeg is working properly.",
     "err_resolve_render_failed": "DaVinci Resolve could not render audio from the timeline. Please check that the timeline has an unmuted audio track with clips and enough free disk space.",
+    "err_resolve_render_stalled": "DaVinci Resolve stopped making progress while rendering timeline audio. Please check DaVinci Resolve for any open dialog or paused render job and try again.",
     "msg_proxy_initializing": "Initializing render...",
     "msg_proxy_cancelled": "Proxy render cancelled.",
     "btn_retry_proxy_render": "Retry render",

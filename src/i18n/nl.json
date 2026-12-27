@@ -717,6 +717,7 @@
     "err_no_valid_media_clips": "Er konden geen geldige mediabestanden uit de geselecteerde wachtrij worden gelezen.",
     "err_audio_extract_failed": "Audio extraheren uit de geselecteerde mediabestanden is mislukt. Controleer of het bestand niet beschadigd is en of FFmpeg goed werkt.",
     "err_resolve_render_failed": "DaVinci Resolve kon geen audio renderen vanaf de tijdlijn. Controleer of de tijdlijn een ingeschakeld audiospoor met clips en voldoende vrije schijfruimte heeft.",
+    "err_resolve_render_stalled": "DaVinci Resolve maakte geen voortgang meer tijdens het renderen van de tijdlijnaudio. Controleer in DaVinci Resolve of er een dialoogvenster openstaat of een rendertaak is gepauzeerd en probeer het opnieuw.",
     "msg_proxy_initializing": "Renderen initialiseren...",
     "msg_proxy_cancelled": "Proxy-render geannuleerd.",
     "btn_retry_proxy_render": "Opnieuw renderen",

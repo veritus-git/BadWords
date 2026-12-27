@@ -657,8 +657,14 @@ def decode_audio_16k(audio_path: str, ffmpeg_cmd: Optional[str] = None) -> np.nd
     if not audio_path or not os.path.isfile(audio_path):
         raise FileNotFoundError(f"Audio file not found: {audio_path}")
 
-    # 1. Fast zero-spawn path when already 16kHz mono 16-bit PCM WAV
-    if audio_path.lower().endswith(".wav"):
+    wav_size = 0
+    try:
+        wav_size = os.path.getsize(audio_path)
+    except OSError:
+        wav_size = 0
+
+    # 1. Fast zero-spawn path when already 16kHz mono 16-bit PCM WAV (<3.8 GiB to avoid 32-bit RIFF/RF64 issues)
+    if audio_path.lower().endswith(".wav") and wav_size < 3_800_000_000:
         try:
             with wave.open(audio_path, "rb") as wf:
                 if wf.getnchannels() == 1 and wf.getsampwidth() == 2 and wf.getframerate() == 16000:
@@ -693,28 +699,29 @@ def decode_audio_16k(audio_path: str, ffmpeg_cmd: Optional[str] = None) -> np.nd
     except Exception as exc:
         ffmpeg_err_tail = str(exc)
 
-    # 3. Pure-Python wave resampling fallback (e.g. 48kHz -> 16kHz PCM WAV)
-    try:
-        with wave.open(audio_path, "rb") as wf:
-            ch = wf.getnchannels()
-            sw = wf.getsampwidth()
-            sr_in = wf.getframerate()
-            raw = wf.readframes(wf.getnframes())
-            if sw == 2 and raw:
-                arr = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
-                if ch > 1:
-                    arr = arr.reshape(-1, ch).mean(axis=1)
-                if sr_in == 16000:
-                    return arr
-                if sr_in == 48000:
-                    trim = len(arr) - (len(arr) % 3)
-                    return arr[:trim].reshape(-1, 3).mean(axis=1).astype(np.float32)
-                x_old = np.linspace(0.0, 1.0, len(arr), endpoint=False)
-                n_new = max(1, int(round(len(arr) * 16000.0 / float(sr_in))))
-                x_new = np.linspace(0.0, 1.0, n_new, endpoint=False)
-                return np.interp(x_new, x_old, arr).astype(np.float32)
-    except Exception:
-        pass
+    # 3. Pure-Python wave resampling fallback (e.g. 48kHz -> 16kHz PCM WAV; skip >=3.8 GiB RIFF/RF64)
+    if wav_size < 3_800_000_000:
+        try:
+            with wave.open(audio_path, "rb") as wf:
+                ch = wf.getnchannels()
+                sw = wf.getsampwidth()
+                sr_in = wf.getframerate()
+                raw = wf.readframes(wf.getnframes())
+                if sw == 2 and raw:
+                    arr = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+                    if ch > 1:
+                        arr = arr.reshape(-1, ch).mean(axis=1)
+                    if sr_in == 16000:
+                        return arr
+                    if sr_in == 48000:
+                        trim = len(arr) - (len(arr) % 3)
+                        return arr[:trim].reshape(-1, 3).mean(axis=1).astype(np.float32)
+                    x_old = np.linspace(0.0, 1.0, len(arr), endpoint=False)
+                    n_new = max(1, int(round(len(arr) * 16000.0 / float(sr_in))))
+                    x_new = np.linspace(0.0, 1.0, n_new, endpoint=False)
+                    return np.interp(x_new, x_old, arr).astype(np.float32)
+        except Exception:
+            pass
 
     # 4. Last-resort faster_whisper.audio fallback if installed
     try:

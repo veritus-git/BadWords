@@ -726,18 +726,31 @@ class ResolveHandler:
                 except Exception:
                     pass
             import subprocess
-            ff_args = [ffmpeg_cmd, "-y"]
+            ff_args = [ffmpeg_cmd, "-y", "-nostdin"]
             for mp in matched:
                 ff_args.extend(["-i", mp])
             ff_args.extend([
                 "-filter_complex",
                 f"amix=inputs={len(matched)}:duration=longest:normalize=0",
-                "-c:a", "pcm_s16le", "-ar", "48000",
+                "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "1",
                 expected_wav,
             ])
+            total_mb = 0.0
+            try:
+                total_mb = sum(os.path.getsize(p) for p in matched) / (1024.0 * 1024.0)
+            except OSError:
+                total_mb = 0.0
+            merge_timeout = max(180, int(total_mb * 0.25) + 120)
             try:
                 kwargs = self.os_doc.get_subprocess_kwargs() if (getattr(self, "os_doc", None) and hasattr(self.os_doc, "get_subprocess_kwargs")) else {}
-                res = subprocess.run(ff_args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=120, **kwargs)
+                res = subprocess.run(
+                    ff_args,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                    timeout=merge_timeout,
+                    **kwargs,
+                )
                 if res.returncode == 0 and os.path.isfile(expected_wav) and os.path.getsize(expected_wav) > 0:
                     log_info(f"render_audio: merged {len(matched)} split Resolve audio files into {expected_wav}")
                     return expected_wav
@@ -748,11 +761,46 @@ class ResolveHandler:
         log_error(f"render_audio: Resolve produced no audio file matching '{unique_id}' in {export_path}")
         return None
 
-    def render_audio(self, unique_id, export_path, timeline_name=None, track_indices=None, end_frame_override=None, progress_callback=None):
+    @staticmethod
+    def _get_render_output_bytes(export_path: str, unique_id: str) -> int:
+        """Returns total size in bytes of existing files in export_path matching unique_id prefix."""
+        if not export_path or not unique_id:
+            return 0
+        total = 0
+        try:
+            for fn in os.listdir(export_path):
+                if fn.startswith(unique_id):
+                    fp = os.path.join(export_path, fn)
+                    try:
+                        if os.path.isfile(fp):
+                            total += os.path.getsize(fp)
+                    except OSError:
+                        pass
+        except OSError:
+            return 0
+        return total
+
+    def render_audio(
+        self,
+        unique_id,
+        export_path,
+        timeline_name=None,
+        track_indices=None,
+        end_frame_override=None,
+        progress_callback=None,
+        is_cancelled_cb=None,
+    ):
         """
         Renders audio from the specified timeline to a WAV file.
+        # INVARIANT (#032): Progress-based stall watchdog (no hardcoded 600s total timeout);
+        # StopRendering() before DeleteRenderJob(pid).
         """
+        self.last_render_audio_error = None
+
         if self.backend == 'bridge':
+            if is_cancelled_cb and is_cancelled_cb():
+                self.last_render_audio_error = "cancelled"
+                return None
             req_args = {
                 "unique_id": unique_id,
                 "export_path": export_path,
@@ -769,30 +817,44 @@ class ResolveHandler:
                     log_warn("render_audio: older Bridge detected, falling back to blocking RenderAudio.")
                     res = self.bridge_client.call("RenderAudio", req_args, timeout_secs=300.0)
                     if res and res.get("ok"):
-                        return self._resolve_rendered_audio_output(export_path, unique_id, res.get("file_path"))
+                        out = self._resolve_rendered_audio_output(export_path, unique_id, res.get("file_path"))
+                        if not out:
+                            self.last_render_audio_error = "failed"
+                        return out
                     log_error(f"render_audio (bridge legacy) failed: {res.get('error') if res else 'unknown'}")
+                    self.last_render_audio_error = "failed"
                     return None
 
                 if not start_res or not start_res.get("ok"):
                     log_error(f"render_audio (bridge start) failed: {start_res.get('error') if start_res else 'unknown'}")
+                    self.last_render_audio_error = "failed"
                     return None
 
                 job_id = start_res.get("job_id")
                 last_pct = -1
+                last_bytes = self._get_render_output_bytes(export_path, unique_id)
                 last_activity_ts = time.time()
                 inactivity_timeout_s = 300.0
                 ready_idle_since = None
+                not_in_prog_other_ticks = 0
                 consecutive_poll_errors = 0
 
                 while True:
-                    time.sleep(0.5)
+                    if self._sleep_interruptible(0.5, is_cancelled_cb):
+                        log_info("render_audio (bridge): cancelled by user.")
+                        try:
+                            self.bridge_client.call("CancelAudioRender", {"job_id": job_id}, timeout_secs=5.0)
+                        except Exception:
+                            pass
+                        self.last_render_audio_error = "cancelled"
+                        return None
+
                     try:
                         poll_res = self.bridge_client.call("PollAudioRender", {
                             "job_id": job_id,
                             "export_path": export_path,
                             "unique_id": unique_id,
                         }, timeout_secs=15.0)
-                        consecutive_poll_errors = 0
                     except Exception as poll_err:
                         consecutive_poll_errors += 1
                         log_warn(f"render_audio (bridge poll) error ({consecutive_poll_errors}/5): {poll_err}")
@@ -801,16 +863,32 @@ class ResolveHandler:
                                 self.bridge_client.call("CancelAudioRender", {"job_id": job_id}, timeout_secs=5.0)
                             except Exception:
                                 pass
+                            self.last_render_audio_error = "failed"
                             return None
                         continue
 
                     if not poll_res:
+                        consecutive_poll_errors += 1
+                        log_warn(f"render_audio (bridge poll) empty response ({consecutive_poll_errors}/5)")
+                        if consecutive_poll_errors >= 5:
+                            log_error("render_audio (bridge): 5 consecutive empty poll responses; cancelling.")
+                            try:
+                                self.bridge_client.call("CancelAudioRender", {"job_id": job_id}, timeout_secs=5.0)
+                            except Exception:
+                                pass
+                            self.last_render_audio_error = "failed"
+                            return None
                         continue
 
+                    consecutive_poll_errors = 0
                     state = str(poll_res.get("state", "")).lower()
                     pct = int(poll_res.get("progress") or 0)
                     if pct > last_pct:
                         last_pct = pct
+                        last_activity_ts = time.time()
+                    cur_bytes = self._get_render_output_bytes(export_path, unique_id)
+                    if cur_bytes > last_bytes:
+                        last_bytes = cur_bytes
                         last_activity_ts = time.time()
                     if progress_callback and "progress" in poll_res:
                         try:
@@ -819,31 +897,55 @@ class ResolveHandler:
                             pass
 
                     if state == "complete":
-                        return self._resolve_rendered_audio_output(export_path, unique_id, poll_res.get("file_path"))
+                        out = self._resolve_rendered_audio_output(export_path, unique_id, poll_res.get("file_path"))
+                        if not out:
+                            self.last_render_audio_error = "failed"
+                        return out
+                    if state == "cancelled":
+                        log_info("render_audio (bridge poll): job reported cancelled.")
+                        self.last_render_audio_error = "cancelled"
+                        return None
                     if state == "failed" or (poll_res.get("ok") is False and poll_res.get("error")):
                         log_error(f"render_audio (bridge poll) failed: {poll_res.get('error')}")
+                        self.last_render_audio_error = "failed"
                         return None
 
                     in_prog = bool(poll_res.get("in_progress"))
-                    if state in ("ready", "") and not in_prog:
-                        if ready_idle_since is None:
-                            ready_idle_since = time.time()
-                        elif (time.time() - ready_idle_since) >= 15.0:
-                            log_error("render_audio (bridge): job stayed Ready for 15s without starting; cancelling.")
-                            try:
-                                self.bridge_client.call("CancelAudioRender", {"job_id": job_id}, timeout_secs=5.0)
-                            except Exception:
-                                pass
-                            return None
+                    if not in_prog:
+                        if state in ("ready", "queued", ""):
+                            not_in_prog_other_ticks = 0
+                            if ready_idle_since is None:
+                                ready_idle_since = time.time()
+                            elif (time.time() - ready_idle_since) >= 15.0:
+                                log_error("render_audio (bridge): job stayed Ready/Queued for 15s without starting; cancelling.")
+                                try:
+                                    self.bridge_client.call("CancelAudioRender", {"job_id": job_id}, timeout_secs=5.0)
+                                except Exception:
+                                    pass
+                                self.last_render_audio_error = "stalled"
+                                return None
+                        else:
+                            ready_idle_since = None
+                            not_in_prog_other_ticks += 1
+                            if not_in_prog_other_ticks >= 3:
+                                log_error(f"render_audio (bridge): stopped unexpectedly in state '{state}' (in_progress=False); cancelling.")
+                                try:
+                                    self.bridge_client.call("CancelAudioRender", {"job_id": job_id}, timeout_secs=5.0)
+                                except Exception:
+                                    pass
+                                self.last_render_audio_error = "failed"
+                                return None
                     else:
                         ready_idle_since = None
-                        # No fixed 300s total cap while Resolve actively advances %; abort only on 300s inactivity
+                        not_in_prog_other_ticks = 0
+                        # No fixed total cap while Resolve actively advances % or grows output bytes; abort only on 300s inactivity
                         if (time.time() - last_activity_ts) >= inactivity_timeout_s:
-                            log_error(f"render_audio (bridge): stalled at {last_pct}% with no progress for {int(inactivity_timeout_s)}s; cancelling.")
+                            log_error(f"render_audio (bridge): stalled at {max(0, last_pct)}% with no progress for {int(inactivity_timeout_s)}s; cancelling.")
                             try:
                                 self.bridge_client.call("CancelAudioRender", {"job_id": job_id}, timeout_secs=5.0)
                             except Exception:
                                 pass
+                            self.last_render_audio_error = "stalled"
                             return None
             except Exception as e:
                 log_error(f"render_audio (bridge) error: {e}")
@@ -852,9 +954,12 @@ class ResolveHandler:
                         self.bridge_client.call("CancelAudioRender", {"job_id": job_id}, timeout_secs=3.0)
                     except Exception:
                         pass
+                if self.last_render_audio_error is None:
+                    self.last_render_audio_error = "failed"
             return None
 
         if not self.project or not self.timeline:
+            self.last_render_audio_error = "failed"
             return None
 
         target_file = os.path.join(export_path, f"{unique_id}.wav")
@@ -919,7 +1024,7 @@ class ResolveHandler:
                     mute_state_backup.clear()
 
             if not track_isolated:
-                log_error("Track isolation unavailable in this Resolve version — rendering all audio tracks instead.")
+                log_error("Track isolation unavailable in this Resolve version - rendering all audio tracks instead.")
 
         # ── 3. Configure render range and execute ─────────────────────────────
         render_ok = False
@@ -988,39 +1093,152 @@ class ResolveHandler:
                 pass
 
             pid = self.project.AddRenderJob()
-            started = self.project.StartRendering(pid)
-            if not started:
-                self.project.StartRendering()
+            if not pid:
+                log_error("render_audio: AddRenderJob() returned empty/None job ID.")
+                self.last_render_audio_error = "failed"
+                render_ok = False
+            else:
+                started = self.project.StartRendering(pid)
+                if not started:
+                    self.project.StartRendering()
 
-            # ── Unified render-status polling loop ────────────────────────────
-            # GetRenderJobStatus is unreliable for live audio render progress.
-            # It blocks the API thread and doesn't update fast enough.
-            # We revert to standard robust polling with shorter intervals.
-            time.sleep(0.1)
-            
-            # Max 10 min timeout for audio render
-            deadline = time.time() + 600.0
-            while self.project.IsRenderingInProgress() and time.time() < deadline:
-                time.sleep(0.1)
-                
-            status = self.project.GetRenderJobStatus(pid)
-            self.project.DeleteRenderJob(pid)
-            pid_deleted = True
+                # Progress-based stall watchdog: no fixed 600s total timeout while Resolve
+                # advances CompletionPercentage or writes output bytes; abort on >=300s stall.
+                inactivity_timeout_s = 300.0
+                last_pct = -1
+                last_emitted_pct = -1
+                last_bytes = self._get_render_output_bytes(export_path, unique_id)
+                last_activity_ts = time.time()
+                ready_idle_since = None
+                not_in_prog_rendering_ticks = 0
+                render_stalled = False
+                render_cancelled = False
 
-            render_ok = status.get("JobStatus") in ("Complete", "Completed") if isinstance(status, dict) else False
-            if not render_ok:
-                # Some Resolve versions omit JobStatus in the dict-treat non-empty as success
-                if isinstance(status, dict) and status and "JobStatus" not in status:
-                    render_ok = True
-                else:
-                    log_error(f"Render failed. Status: {status}")
+                while True:
+                    if is_cancelled_cb and is_cancelled_cb():
+                        log_info("render_audio: cancelled by user.")
+                        try:
+                            self.project.StopRendering()
+                        except Exception:
+                            pass
+                        render_cancelled = True
+                        self.last_render_audio_error = "cancelled"
+                        render_ok = False
+                        break
+
+                    in_prog = bool(self.project.IsRenderingInProgress())
+                    status = self.project.GetRenderJobStatus(pid)
+                    s_job = str(status.get("JobStatus") or status.get("Status") or "") if isinstance(status, dict) else ""
+
+                    if isinstance(status, dict) and "CompletionPercentage" in status:
+                        pct = max(0, min(100, int(status.get("CompletionPercentage") or 0)))
+                        if pct > last_pct:
+                            last_pct = pct
+                            last_activity_ts = time.time()
+                        if progress_callback and pct != last_emitted_pct:
+                            last_emitted_pct = pct
+                            try:
+                                progress_callback(pct)
+                            except Exception:
+                                pass
+
+                    cur_bytes = self._get_render_output_bytes(export_path, unique_id)
+                    if cur_bytes > last_bytes:
+                        last_bytes = cur_bytes
+                        last_activity_ts = time.time()
+
+                    if s_job in ("Complete", "Completed"):
+                        render_ok = True
+                        if progress_callback and last_emitted_pct < 100:
+                            try:
+                                progress_callback(100)
+                            except Exception:
+                                pass
+                        break
+                    if s_job in ("Cancelled", "Failed"):
+                        render_ok = False
+                        self.last_render_audio_error = "failed"
+                        log_error(f"Render failed. Status: {status}")
+                        break
+
+                    if not in_prog:
+                        if s_job == "" and isinstance(status, dict) and status and "JobStatus" not in status and "Status" not in status:
+                            render_ok = True
+                            break
+                        if s_job in ("Ready", "Queued", ""):
+                            if ready_idle_since is None:
+                                ready_idle_since = time.time()
+                            elif (time.time() - ready_idle_since) >= 15.0:
+                                log_error(f"render_audio: job stayed '{s_job or 'Ready'}' for 15s without starting; stopping and cancelling job.")
+                                try:
+                                    self.project.StopRendering()
+                                except Exception:
+                                    pass
+                                render_stalled = True
+                                self.last_render_audio_error = "stalled"
+                                render_ok = False
+                                break
+                        else:
+                            not_in_prog_rendering_ticks += 1
+                            if not_in_prog_rendering_ticks >= 3:
+                                recheck = self.project.GetRenderJobStatus(pid)
+                                s_recheck = str(recheck.get("JobStatus") or recheck.get("Status") or "") if isinstance(recheck, dict) else ""
+                                if s_recheck in ("Complete", "Completed"):
+                                    render_ok = True
+                                    if progress_callback and last_emitted_pct < 100:
+                                        try:
+                                            progress_callback(100)
+                                        except Exception:
+                                            pass
+                                else:
+                                    render_ok = False
+                                    self.last_render_audio_error = "failed"
+                                    log_error(f"Render failed (stopped unexpectedly). Status: {recheck}")
+                                break
+                    else:
+                        ready_idle_since = None
+                        not_in_prog_rendering_ticks = 0
+                        if (time.time() - last_activity_ts) >= inactivity_timeout_s:
+                            log_error(
+                                f"render_audio: stalled at {max(0, last_pct)}% with no progress for "
+                                f"{int(inactivity_timeout_s)}s; stopping and cancelling job."
+                            )
+                            try:
+                                self.project.StopRendering()
+                            except Exception:
+                                pass
+                            render_stalled = True
+                            self.last_render_audio_error = "stalled"
+                            render_ok = False
+                            break
+
+                    if self._sleep_interruptible(0.5, is_cancelled_cb):
+                        log_info("render_audio: cancelled by user.")
+                        try:
+                            self.project.StopRendering()
+                        except Exception:
+                            pass
+                        render_cancelled = True
+                        self.last_render_audio_error = "cancelled"
+                        render_ok = False
+                        break
+
+                self.project.DeleteRenderJob(pid)
+                pid_deleted = True
 
         except Exception as e:
             log_error(f"Render error: {e}")
+            if self.last_render_audio_error is None:
+                self.last_render_audio_error = "failed"
             render_ok = False
 
         finally:
             if pid and not pid_deleted:
+                if not render_ok:
+                    try:
+                        self.project.StopRendering()
+                    except Exception:
+                        pass
                 try:
                     self.project.DeleteRenderJob(pid)
                 except Exception:
@@ -1048,7 +1266,7 @@ class ResolveHandler:
                     except Exception:
                         pass
 
-            # ── Step B: Return to Edit page ──────────────────────────────────
+            # -- Step B: Return to Edit page --
             # Must happen AFTER SetRenderSettings (Step A) but BEFORE unmute (Step C).
             # SetTrackEnable only works correctly while on the Edit page.
             if self.resolve:
@@ -1061,8 +1279,8 @@ class ResolveHandler:
                 except Exception:
                     pass
 
-            # ── Step C: Restore muted tracks ─────────────────────────────────
-            # Now on Edit page — track enable/disable is reliable here.
+            # -- Step C: Restore muted tracks --
+            # Now on Edit page - track enable/disable is reliable here.
             if mute_state_backup and working_set_name:
                 try:
                     _set = getattr(render_timeline, working_set_name)
@@ -1073,7 +1291,7 @@ class ResolveHandler:
                 except Exception as restore_err:
                     log_error(f"Track restore via {working_set_name} failed: {restore_err}")
 
-            # ── Step D: Restore original timeline ──────────────────────────────
+            # -- Step D: Restore original timeline --
             if switched_timeline and original_timeline:
                 try:
                     self.project.SetCurrentTimeline(original_timeline)
@@ -1082,8 +1300,13 @@ class ResolveHandler:
                     log_error(f"Could not restore original timeline: {tl_err}")
 
         if not render_ok:
+            if self.last_render_audio_error is None:
+                self.last_render_audio_error = "failed"
             return None
-        return self._resolve_rendered_audio_output(export_path, unique_id, target_file)
+        resolved_out = self._resolve_rendered_audio_output(export_path, unique_id, target_file)
+        if not resolved_out and self.last_render_audio_error is None:
+            self.last_render_audio_error = "failed"
+        return resolved_out
 
     def has_complex_timeline_video(self, timeline_name: str = None) -> bool:
         """
@@ -1353,14 +1576,15 @@ class ResolveHandler:
                     cur_fmt = str(start_res.get("format") or "")
                     cur_codec = str(start_res.get("codec") or "")
                     cur_desc = str(start_res.get("desc") or "")
-                    deadline = time.time() + 600.0
                     ready_idle_since = None
                     last_pct = -1
                     last_emitted_pct = -1
                     last_progress_ts = time.time()
+                    consecutive_poll_errors = 0
+                    not_in_prog_other_ticks = 0
                     should_retry_next_codec = False
 
-                    while time.time() < deadline:
+                    while True:
                         if self._sleep_interruptible(self.PROXY_POLL_INTERVAL_SECONDS, is_cancelled_cb):
                             try:
                                 self.bridge_client.call("CancelVideoProxyRender", {"job_id": job_id}, timeout_secs=5.0)
@@ -1369,14 +1593,37 @@ class ResolveHandler:
                             self._cleanup_proxy_candidates(export_path, unique_id)
                             return None
 
-                        poll_res = self.bridge_client.call("PollVideoProxyRender", {
-                            "job_id": job_id,
-                            "export_path": export_path,
-                            "unique_id": unique_id,
-                        }, timeout_secs=10.0)
-                        if not poll_res:
+                        try:
+                            poll_res = self.bridge_client.call("PollVideoProxyRender", {
+                                "job_id": job_id,
+                                "export_path": export_path,
+                                "unique_id": unique_id,
+                            }, timeout_secs=10.0)
+                        except Exception as poll_err:
+                            consecutive_poll_errors += 1
+                            log_warn(f"render_timeline_video_proxy (bridge poll) error ({consecutive_poll_errors}/5): {poll_err}")
+                            if consecutive_poll_errors >= 5:
+                                try:
+                                    self.bridge_client.call("CancelVideoProxyRender", {"job_id": job_id}, timeout_secs=5.0)
+                                except Exception:
+                                    pass
+                                should_retry_next_codec = True
+                                break
                             continue
 
+                        if not poll_res:
+                            consecutive_poll_errors += 1
+                            log_warn(f"render_timeline_video_proxy (bridge poll) empty response ({consecutive_poll_errors}/5)")
+                            if consecutive_poll_errors >= 5:
+                                try:
+                                    self.bridge_client.call("CancelVideoProxyRender", {"job_id": job_id}, timeout_secs=5.0)
+                                except Exception:
+                                    pass
+                                should_retry_next_codec = True
+                                break
+                            continue
+
+                        consecutive_poll_errors = 0
                         state = str(poll_res.get("state", "")).lower()
                         pct = int(poll_res.get("progress") or 0)
                         if pct > last_pct:
@@ -1389,29 +1636,55 @@ class ResolveHandler:
                             except Exception:
                                 pass
 
-                        if state == "complete" and poll_res.get("file_path"):
-                            return poll_res.get("file_path")
-                        if state == "failed" or (poll_res.get("ok") is False and poll_res.get("error")):
-                            log_warn(f"render_timeline_video_proxy (bridge poll) failed (format={cur_fmt}, codec={cur_codec}): {poll_res.get('error')}")
+                        if state == "complete":
+                            if poll_res.get("file_path"):
+                                return poll_res.get("file_path")
+                            log_warn(f"render_timeline_video_proxy (bridge poll) completed without file_path (format={cur_fmt}, codec={cur_codec}) - switching codec.")
+                            should_retry_next_codec = True
+                            break
+                        if state in ("failed", "cancelled") or (poll_res.get("ok") is False and poll_res.get("error")):
+                            log_warn(f"render_timeline_video_proxy (bridge poll) {state or 'failed'} (format={cur_fmt}, codec={cur_codec}): {poll_res.get('error')}")
                             should_retry_next_codec = True
                             break
 
                         in_prog = bool(poll_res.get("in_progress"))
-                        if state in ("ready", "") and not in_prog:
-                            if ready_idle_since is None:
-                                ready_idle_since = time.time()
-                            elif time.time() - ready_idle_since >= 8.0:
-                                log_warn(f"render_timeline_video_proxy (bridge): job stayed Ready for 8s (format={cur_fmt}, codec={cur_codec}) - switching codec.")
+                        if not in_prog:
+                            if state in ("ready", "queued", ""):
+                                not_in_prog_other_ticks = 0
+                                if ready_idle_since is None:
+                                    ready_idle_since = time.time()
+                                elif time.time() - ready_idle_since >= 8.0:
+                                    log_warn(f"render_timeline_video_proxy (bridge): job stayed Ready/Queued for 8s (format={cur_fmt}, codec={cur_codec}) - switching codec.")
+                                    try:
+                                        self.bridge_client.call("CancelVideoProxyRender", {"job_id": job_id}, timeout_secs=5.0)
+                                    except Exception:
+                                        pass
+                                    should_retry_next_codec = True
+                                    break
+                            else:
+                                ready_idle_since = None
+                                not_in_prog_other_ticks += 1
+                                if not_in_prog_other_ticks >= 3:
+                                    log_warn(f"render_timeline_video_proxy (bridge): stopped unexpectedly in state '{state}' (in_progress=False, format={cur_fmt}, codec={cur_codec}) - switching codec.")
+                                    try:
+                                        self.bridge_client.call("CancelVideoProxyRender", {"job_id": job_id}, timeout_secs=5.0)
+                                    except Exception:
+                                        pass
+                                    should_retry_next_codec = True
+                                    break
+                        else:
+                            ready_idle_since = None
+                            not_in_prog_other_ticks = 0
+                            if last_pct < 100 and (time.time() - last_progress_ts) >= 30.0:
+                                log_warn(f"render_timeline_video_proxy (bridge): stalled at {last_pct}% for 30s (format={cur_fmt}, codec={cur_codec}) - cancelling & trying next codec.")
                                 try:
                                     self.bridge_client.call("CancelVideoProxyRender", {"job_id": job_id}, timeout_secs=5.0)
                                 except Exception:
                                     pass
                                 should_retry_next_codec = True
                                 break
-                        else:
-                            ready_idle_since = None
-                            if in_prog and last_pct < 100 and (time.time() - last_progress_ts) >= 30.0:
-                                log_warn(f"render_timeline_video_proxy (bridge): stalled at {last_pct}% for 30s (format={cur_fmt}, codec={cur_codec}) - cancelling & trying next codec.")
+                            elif last_pct >= 100 and (time.time() - last_progress_ts) >= 120.0:
+                                log_warn(f"render_timeline_video_proxy (bridge): stalled at 100% finalizing for 120s (format={cur_fmt}, codec={cur_codec}) - cancelling & trying next codec.")
                                 try:
                                     self.bridge_client.call("CancelVideoProxyRender", {"job_id": job_id}, timeout_secs=5.0)
                                 except Exception:
@@ -1426,12 +1699,6 @@ class ResolveHandler:
                             skip_descs.append(cur_desc)
                         continue
 
-                    if not should_retry_next_codec:
-                        log_error("render_timeline_video_proxy (bridge): timed out after 600s.")
-                        try:
-                            self.bridge_client.call("CancelVideoProxyRender", {"job_id": job_id}, timeout_secs=5.0)
-                        except Exception:
-                            pass
                     return None
                 except Exception as e:
                     log_error(f"render_timeline_video_proxy (bridge) error: {e}")
@@ -1673,14 +1940,14 @@ class ResolveHandler:
                         pass
 
                 if started and pid:
-                    deadline = time.time() + 600.0
                     ready_idle_since = None
+                    not_in_prog_other_ticks = 0
                     last_pct = -1
                     last_emitted_pct = -1
                     last_progress_ts = time.time()
                     runtime_failed = False
 
-                    while time.time() < deadline:
+                    while True:
                         if is_cancelled_cb and is_cancelled_cb():
                             try: self.project.StopRendering()
                             except Exception: pass
@@ -1707,17 +1974,42 @@ class ResolveHandler:
                             log_warn(f"render_timeline_video_proxy: native job {s_job} (format={f_arg}, codec={c_arg}) - switching codec.")
                             runtime_failed = True
                             break
-                        if not in_prog and s_job in ("Ready", ""):
-                            if ready_idle_since is None:
-                                ready_idle_since = time.time()
-                            elif time.time() - ready_idle_since >= 8.0:
-                                log_warn(f"render_timeline_video_proxy: native job stayed Ready for 8s (format={f_arg}, codec={c_arg}) - switching codec.")
-                                runtime_failed = True
-                                break
+                        if not in_prog:
+                            if s_job in ("Ready", "Queued", ""):
+                                not_in_prog_other_ticks = 0
+                                if ready_idle_since is None:
+                                    ready_idle_since = time.time()
+                                elif time.time() - ready_idle_since >= 8.0:
+                                    log_warn(f"render_timeline_video_proxy: native job stayed Ready/Queued for 8s (format={f_arg}, codec={c_arg}) - switching codec.")
+                                    runtime_failed = True
+                                    break
+                            else:
+                                ready_idle_since = None
+                                not_in_prog_other_ticks += 1
+                                if not_in_prog_other_ticks >= 3:
+                                    recheck = self.project.GetRenderJobStatus(pid)
+                                    s_recheck = str(recheck.get("JobStatus") or "") if isinstance(recheck, dict) else ""
+                                    if s_recheck in ("Complete", "Completed"):
+                                        break
+                                    log_warn(
+                                        f"render_timeline_video_proxy: native job stopped unexpectedly "
+                                        f"(status={s_recheck or s_job!r}, format={f_arg}, codec={c_arg}) - switching codec."
+                                    )
+                                    try: self.project.StopRendering()
+                                    except Exception: pass
+                                    runtime_failed = True
+                                    break
                         else:
                             ready_idle_since = None
-                            if in_prog and last_pct < 100 and (time.time() - last_progress_ts) >= 30.0:
+                            not_in_prog_other_ticks = 0
+                            if last_pct < 100 and (time.time() - last_progress_ts) >= 30.0:
                                 log_warn(f"render_timeline_video_proxy: native job stalled at {last_pct}% for 30s (format={f_arg}, codec={c_arg}) - cancelling & trying next codec.")
+                                try: self.project.StopRendering()
+                                except Exception: pass
+                                runtime_failed = True
+                                break
+                            elif last_pct >= 100 and (time.time() - last_progress_ts) >= 120.0:
+                                log_warn(f"render_timeline_video_proxy: native job stalled at 100% finalizing for 120s (format={f_arg}, codec={c_arg}) - cancelling & trying next codec.")
                                 try: self.project.StopRendering()
                                 except Exception: pass
                                 runtime_failed = True
@@ -2545,13 +2837,16 @@ class ResolveHandler:
         cache[ck] = count
         return count
 
+    MAX_DIRECT_AUDIO_SOURCES = 32
+    MAX_DIRECT_AUDIO_CLIPS = 64
+
     def get_direct_audio_info(self, timeline_name, track_indices=None):
         """
         Uses Resolve's scripting API to inspect the audio clips on the given timeline
         WITHOUT requiring an XML export.
         # INVARIANT (Decision 6A): Both Bridge (Free 21.1+) and Native paths reject direct extraction
         # and fall back to Resolve render if any clip has speed != 100%, Audio FX, disabled clip/track,
-        # or if the source container holds >=2 audio streams (e.g. OBS Game + Mic recordings).
+        # or if any source container holds >=2 audio streams (e.g. OBS Game + Mic recordings).
         """
         if self.backend == 'bridge':
             try:
@@ -2569,10 +2864,19 @@ class ResolveHandler:
                     raw_clips = res.get("clips", [])
                     if not raw_clips:
                         return None
-                    # Filter for AUDIO tracks only!
-                    audio_clips = [c for c in raw_clips if c.get("track_type") == "audio" and c.get("file_path")]
-                    if not audio_clips:
-                        # Fallback if no audio tracks found, try video clips
+                    # Filter for AUDIO tracks first! Every audio clip MUST have a valid file_path on disk.
+                    raw_audio_clips = [c for c in raw_clips if c.get("track_type") == "audio"]
+                    if raw_audio_clips:
+                        for c in raw_audio_clips:
+                            fp = c.get("file_path") or ""
+                            if not fp or not os.path.isfile(fp):
+                                log_info(
+                                    f"get_direct_audio_info (bridge): audio clip missing valid file_path '{fp}' - falling back to render."
+                                )
+                                return None
+                        audio_clips = raw_audio_clips
+                    else:
+                        # Fallback if no audio tracks found, try video clips with valid file_path
                         audio_clips = [c for c in raw_clips if c.get("file_path")]
                     if not audio_clips:
                         return None
@@ -2593,19 +2897,36 @@ class ResolveHandler:
                             log_info(f"get_direct_audio_info (bridge): Audio FX '{fx_str}' - falling back to render.")
                             return None
 
-                    source_paths = set(c.get("file_path", "") for c in audio_clips if c.get("file_path"))
-                    if len(source_paths) != 1:
-                        return None
-                    source_file = next(iter(source_paths))
-                    if not os.path.isfile(source_file):
-                        return None
-                    # Decision 6A: Multi-stream source container (e.g. OBS Game + Mic) -> let Resolve render exact track
-                    if self._count_source_audio_streams(source_file) >= 2:
+                    ordered_sources = []
+                    seen_sources = set()
+                    for c in audio_clips:
+                        fp = c.get("file_path") or ""
+                        if not fp:
+                            continue
+                        norm_fp = os.path.normcase(os.path.abspath(fp))
+                        if norm_fp not in seen_sources:
+                            seen_sources.add(norm_fp)
+                            ordered_sources.append(fp)
+
+                    if not (1 <= len(ordered_sources) <= self.MAX_DIRECT_AUDIO_SOURCES):
                         log_info(
-                            f"get_direct_audio_info (bridge): multi-stream source file '{os.path.basename(source_file)}' "
-                            f"(>=2 audio streams) - falling back to Resolve render for exact track selection."
+                            f"get_direct_audio_info (bridge): {len(ordered_sources)} source file(s) "
+                            f"(limit 1..{self.MAX_DIRECT_AUDIO_SOURCES}) - falling back to render."
                         )
                         return None
+
+                    for fp in ordered_sources:
+                        if not os.path.isfile(fp):
+                            log_info(f"get_direct_audio_info (bridge): source not on disk '{fp}' - falling back to render.")
+                            return None
+                        # Decision 6A: Multi-stream source container (e.g. OBS Game + Mic) -> let Resolve render exact track
+                        if self._count_source_audio_streams(fp) >= 2:
+                            log_info(
+                                f"get_direct_audio_info (bridge): multi-stream source file '{os.path.basename(fp)}' "
+                                f"(>=2 audio streams) - falling back to Resolve render for exact track selection."
+                            )
+                            return None
+
                     fps = self._exact_resolve_fps(float(res.get("fps") or self.fps or 24.0))
                     tl_start_frame = int(
                         res.get("tl_start_frame")
@@ -2613,15 +2934,25 @@ class ResolveHandler:
                         else (res.get("start_frame") if res.get("start_frame") is not None else (self.bridge_start_frame or 0))
                     )
 
-                    # Deduplicate parallel audio tracks (e.g. A1 + A2 stereo pair covering same time)
+                    # Deduplicate parallel audio tracks (e.g. A1 + A2 stereo pair from the SAME file).
+                    # Simultaneous clips from DIFFERENT files keep distinct keys and trigger overlap -> render.
                     seen_intervals = set()
                     unique_clips = []
                     for c in audio_clips:
-                        key = (c.get("start_frame"), c.get("duration"), c.get("left_offset"))
+                        fp = c.get("file_path") or ""
+                        norm_fp = os.path.normcase(os.path.abspath(fp)) if fp else ""
+                        key = (c.get("start_frame"), c.get("duration"), c.get("left_offset"), norm_fp)
                         if key in seen_intervals:
                             continue
                         seen_intervals.add(key)
                         unique_clips.append(c)
+
+                    if len(unique_clips) > self.MAX_DIRECT_AUDIO_CLIPS:
+                        log_info(
+                            f"get_direct_audio_info (bridge): {len(unique_clips)} clips exceed cap "
+                            f"({self.MAX_DIRECT_AUDIO_CLIPS}) - falling back to render."
+                        )
+                        return None
 
                     # Resolve 0-based timeline start frames (supports both absolute start_frame + tl_start_frame and explicit rel_start_frame)
                     raw_starts = [int(c.get("start_frame", 0) or 0) for c in unique_clips]
@@ -2653,12 +2984,18 @@ class ResolveHandler:
                         }
                         for c in unique_clips
                     ]
-                    mode = "single_uncut" if len(clips_seconds) == 1 else "single_source_multicopy"
+                    if len(ordered_sources) > 1:
+                        mode = "multi_source"
+                    elif len(clips_seconds) == 1:
+                        mode = "single_uncut"
+                    else:
+                        mode = "single_source_multicopy"
                     return {
                         "mode": mode,
-                        "source_file": source_file,
+                        "source_file": ordered_sources[0],
+                        "source_files": ordered_sources,
                         "clips": clips_seconds,
-                        "fps": fps
+                        "fps": fps,
                     }
             except Exception as e:
                 log_error(f"get_direct_audio_info (bridge) error: {e}")
@@ -2694,7 +3031,9 @@ class ResolveHandler:
                 return None
 
             tl_start_frame = int(target_tl.GetStartFrame())
-            source_paths   = set()
+            ordered_sources = []
+            seen_sources = set()
+            seen_clip_keys = set()
             collected_clips = []  # {src_in_f, src_out_f, tl_start_f, file_path}
 
             for ai in check_tracks:
@@ -2752,49 +3091,64 @@ class ResolveHandler:
                             log_info(f"get_direct_audio_info: clip on A{ai} has no file path - render required.")
                             return None
 
-                        if not os.path.exists(fp):
+                        if not os.path.isfile(fp):
                             log_info(f"get_direct_audio_info: source not on disk: '{fp}' - render required.")
                             return None
 
-                        source_paths.add(fp)
+                        norm_fp = os.path.normcase(os.path.abspath(fp))
+                        if norm_fp not in seen_sources:
+                            seen_sources.add(norm_fp)
+                            ordered_sources.append(fp)
 
                         # -- Clip geometry (all in frames) --
-                        abs_start   = int(item.GetStart())
-                        duration    = int(item.GetDuration())
-                        src_in_f    = int(item.GetLeftOffset())  # offset from media head
+                        abs_start = int(item.GetStart())
+                        duration = int(item.GetDuration())
+                        src_in_f = int(item.GetLeftOffset())  # offset from media head
+                        tl_rel_start = abs_start - tl_start_frame
 
-                        clip_key = (abs_start, duration, src_in_f, fp)
-                        if any(c["src_in_f"] == src_in_f and (c["src_out_f"] - c["src_in_f"]) == duration and c["tl_start_f"] == (abs_start - tl_start_frame) for c in collected_clips):
+                        # Deduplicate only identical intervals from the SAME normalized file path
+                        clip_key = (tl_rel_start, duration, src_in_f, norm_fp)
+                        if clip_key in seen_clip_keys:
                             continue
+                        seen_clip_keys.add(clip_key)
 
                         collected_clips.append({
                             "src_in_f":   src_in_f,
                             "src_out_f":  src_in_f + duration,
-                            "tl_start_f": abs_start - tl_start_frame,  # 0-based
+                            "tl_start_f": tl_rel_start,  # 0-based
                             "file_path":  fp,
                         })
 
                     except Exception as ci_err:
                         log_error(f"get_direct_audio_info: skipping clip on A{ai}: {ci_err}")
-                        return None  # conservative: any error → render
+                        return None  # conservative: any error -> render
 
             if not collected_clips:
                 log_info("get_direct_audio_info: no clips found.")
                 return None
 
-            if len(source_paths) != 1:
-                log_info(f"get_direct_audio_info: {len(source_paths)} source files — render required.")
-                return None
-
-            source_file = next(iter(source_paths))
-
-            # Decision 6A: Multi-stream source container (e.g. OBS Game + Mic) -> let Resolve render exact track
-            if self._count_source_audio_streams(source_file) >= 2:
+            if not (1 <= len(ordered_sources) <= self.MAX_DIRECT_AUDIO_SOURCES):
                 log_info(
-                    f"get_direct_audio_info: multi-stream source file '{os.path.basename(source_file)}' "
-                    f"(>=2 audio streams) - render required for exact track selection."
+                    f"get_direct_audio_info: {len(ordered_sources)} source files "
+                    f"(limit 1..{self.MAX_DIRECT_AUDIO_SOURCES}) - render required."
                 )
                 return None
+
+            if not (1 <= len(collected_clips) <= self.MAX_DIRECT_AUDIO_CLIPS):
+                log_info(
+                    f"get_direct_audio_info: {len(collected_clips)} clips "
+                    f"(limit 1..{self.MAX_DIRECT_AUDIO_CLIPS}) - render required."
+                )
+                return None
+
+            # Decision 6A: Multi-stream source container (e.g. OBS Game + Mic) -> let Resolve render exact track
+            for fp in ordered_sources:
+                if self._count_source_audio_streams(fp) >= 2:
+                    log_info(
+                        f"get_direct_audio_info: multi-stream source file '{os.path.basename(fp)}' "
+                        f"(>=2 audio streams) - render required for exact track selection."
+                    )
+                    return None
 
             # Sort by timeline position
             collected_clips.sort(key=lambda c: c["tl_start_f"])
@@ -2804,13 +3158,13 @@ class ResolveHandler:
                 end_f = collected_clips[i]["tl_start_f"] + (collected_clips[i]["src_out_f"] - collected_clips[i]["src_in_f"])
                 next_start_f = collected_clips[i+1]["tl_start_f"]
                 if end_f > next_start_f:
-                    log_info("get_direct_audio_info: overlapping clips detected across tracks — render required.")
+                    log_info("get_direct_audio_info: overlapping clips detected across tracks - render required.")
                     return None
 
             # Convert frame counts to seconds for FFmpeg
             clips_seconds = [
                 {
-                    "src_in_s":   c["src_in_f"]  / fps,
+                    "src_in_s":   c["src_in_f"] / fps,
                     "duration_s": (c["src_out_f"] - c["src_in_f"]) / fps,
                     "tl_start_s": float(max(0, c["tl_start_f"])) / fps,
                     "file_path":  c["file_path"],
@@ -2818,13 +3172,22 @@ class ResolveHandler:
                 for c in collected_clips
             ]
 
-            mode = "single_uncut" if len(clips_seconds) == 1 else "single_source_multicopy"
-            log_info(f"get_direct_audio_info: mode={mode}, clips={len(clips_seconds)}, fps={fps}, source='{source_file}'")
+            if len(ordered_sources) > 1:
+                mode = "multi_source"
+            elif len(clips_seconds) == 1:
+                mode = "single_uncut"
+            else:
+                mode = "single_source_multicopy"
+            log_info(
+                f"get_direct_audio_info: mode={mode}, sources={len(ordered_sources)}, "
+                f"clips={len(clips_seconds)}, fps={fps}, primary='{ordered_sources[0]}'"
+            )
             return {
-                "mode":        mode,
-                "source_file": source_file,
-                "clips":       clips_seconds,
-                "fps":         fps,
+                "mode":         mode,
+                "source_file":  ordered_sources[0],
+                "source_files": ordered_sources,
+                "clips":        clips_seconds,
+                "fps":          fps,
             }
 
         except Exception as e:

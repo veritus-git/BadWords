@@ -254,9 +254,14 @@ class WaveformExtractor:
         # 2. Extract raw audio data
         audio_data = None
         sr = 16000
+        file_size = 0
+        try:
+            file_size = os.path.getsize(file_path)
+        except OSError:
+            file_size = 0
 
-        # Fast path: standard 16-bit PCM WAV reading via python built-in wave module
-        if file_path.lower().endswith(".wav"):
+        # Fast path: standard 16-bit PCM WAV reading via python built-in wave module (<3.8 GiB)
+        if file_path.lower().endswith(".wav") and file_size < 3_800_000_000:
             try:
                 import wave
                 with wave.open(file_path, "rb") as wf:
@@ -285,6 +290,7 @@ class WaveformExtractor:
                 "-ar", "16000",
                 "pipe:1",
             ]
+            ff_timeout = max(60, int((file_size / (1024.0 * 1024.0)) * 0.15) + 60)
             try:
                 res = subprocess.run(
                     cmd,
@@ -292,7 +298,7 @@ class WaveformExtractor:
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
                     check=True,
-                    timeout=60,
+                    timeout=ff_timeout,
                     **get_subprocess_kwargs()
                 )
                 if res.stdout:

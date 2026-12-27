@@ -717,6 +717,7 @@
     "err_no_valid_media_clips": "Nie udało się odczytać żadnych poprawnych plików multimedialnych z wybranej kolejki.",
     "err_audio_extract_failed": "Nie udało się wyodrębnić dźwięku z wybranych plików multimedialnych. Sprawdź, czy plik nie jest uszkodzony i czy FFmpeg działa poprawnie.",
     "err_resolve_render_failed": "DaVinci Resolve nie mógł wyrenderować dźwięku z osi czasu. Sprawdź, czy oś czasu ma niewyciszoną ścieżkę audio z klipami oraz wystarczająco wolnego miejsca na dysku.",
+    "err_resolve_render_stalled": "DaVinci Resolve przestał postępować podczas renderowania dźwięku z osi czasu. Sprawdź w DaVinci Resolve, czy nie jest otwarte okno dialogowe lub wstrzymane zadanie renderowania, i spróbuj ponownie.",
     "msg_proxy_initializing": "Inicjalizowanie renderu...",
     "msg_proxy_cancelled": "Anulowano renderowanie proxy.",
     "btn_retry_proxy_render": "Ponów render",

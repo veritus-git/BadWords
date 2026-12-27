@@ -717,6 +717,7 @@
     "err_no_valid_media_clips": "无法从所选队列中读取有效的媒体文件。",
     "err_audio_extract_failed": "无法从所选媒体文件中提取音频。请确认文件未损坏且 FFmpeg 运行正常。",
     "err_resolve_render_failed": "DaVinci Resolve 无法渲染时间线音频。请检查时间线是否包含未静音的音频轨道和片段，并确保磁盘空间充足。",
+    "err_resolve_render_stalled": "DaVinci Resolve 在渲染时间线音频时停止响应。请检查 DaVinci Resolve 中是否有未关闭的弹窗或暂停的渲染任务，然后重试。",
     "msg_proxy_initializing": "正在初始化渲染...",
     "msg_proxy_cancelled": "已取消代理渲染。",
     "btn_retry_proxy_render": "重试渲染",

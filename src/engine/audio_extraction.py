@@ -295,14 +295,16 @@ class AudioExtractionMixin:
         Supports:
           single_uncut            -> simple -ss / -t trim
           single_source_multicopy -> filter_complex atrim+concat per clip
+          multi_source            -> filter_complex atrim+concat across multiple source files
 
         Returns True on success, False on failure.
         """
-        mode        = source_info.get("mode")
-        source_file = source_info.get("source_file")
-        clips       = source_info.get("clips", [])  # [{src_in_s, duration_s}, ...]
+        mode         = source_info.get("mode")
+        source_file  = source_info.get("source_file")
+        source_files = source_info.get("source_files") or ([source_file] if source_file else [])
+        clips        = source_info.get("clips", [])  # [{src_in_s, duration_s, tl_start_s, file_path}, ...]
 
-        if not source_file or not clips:
+        if not clips or (not source_file and not source_files and not any(c.get("file_path") for c in clips)):
             log_error("_extract_audio_direct: missing source_file or clips.")
             return False
 
@@ -315,16 +317,20 @@ class AudioExtractionMixin:
             first_tl_start_s = max(0.0, float(clips[0].get("tl_start_s", 0.0) or 0.0))
             if len(clips) == 1 and first_tl_start_s <= 0.001:
                 # Single uncut clip at timeline start: direct trim (zero overhead)
-                c   = clips[0]
-                in_s  = c["src_in_s"]
+                c = clips[0]
+                clip_fp = c.get("file_path") or source_file or (source_files[0] if source_files else None)
+                if not clip_fp or not os.path.isfile(clip_fp):
+                    log_error(f"_extract_audio_direct: source file missing on disk: '{clip_fp}'")
+                    return False
+                in_s = c["src_in_s"]
                 dur_s = c["duration_s"]
                 log_info(f"[DirectAudio] single_uncut: in={in_s:.3f}s dur={dur_s:.3f}s")
 
                 cmd = [
                     self.ffmpeg_cmd, "-y", "-nostdin",
-                    "-i",  source_file,
+                    "-i", clip_fp,
                     "-ss", f"{in_s:.6f}",
-                    "-t",  f"{dur_s:.6f}",
+                    "-t", f"{dur_s:.6f}",
                     "-vn",
                     "-map", "0:a:0",
                     "-ar", "48000",
@@ -334,18 +340,40 @@ class AudioExtractionMixin:
                 ]
 
             else:
-                # Multi-clip or offset/gapped concat via filter_complex (48 kHz mono silence gaps)
-                log_info(f"[DirectAudio] {mode or 'filter_complex'}: {len(clips)} clip(s)")
+                # Multi-clip, multi-source, or offset/gapped concat via filter_complex (48 kHz mono silence gaps)
+                valid_clips = []
+                input_files = []
+                file_to_idx = {}
+                for c in clips:
+                    dur_s = max(0.0, float(c.get("duration_s", 0.0) or 0.0))
+                    if dur_s <= 0.0:
+                        continue
+                    clip_fp = c.get("file_path") or source_file or (source_files[0] if source_files else None)
+                    if not clip_fp or not os.path.isfile(clip_fp):
+                        log_error(f"_extract_audio_direct: source file missing on disk: '{clip_fp}'")
+                        return False
+                    norm_fp = os.path.normcase(os.path.abspath(clip_fp))
+                    if norm_fp not in file_to_idx:
+                        file_to_idx[norm_fp] = len(input_files)
+                        input_files.append(clip_fp)
+                    valid_clips.append((c, file_to_idx[norm_fp]))
+
+                if not valid_clips:
+                    log_error("_extract_audio_direct: no valid positive-duration clips.")
+                    return False
+
+                log_info(
+                    f"[DirectAudio] {mode or 'filter_complex'}: {len(valid_clips)} clip(s) "
+                    f"from {len(input_files)} file(s)"
+                )
 
                 filter_parts = []
                 concat_labels = []
                 cursor_s = 0.0
                 gap_idx = 0
-                for idx, c in enumerate(clips):
+                for idx, (c, in_idx) in enumerate(valid_clips):
                     in_s = max(0.0, float(c.get("src_in_s", 0.0) or 0.0))
                     dur_s = max(0.0, float(c.get("duration_s", 0.0) or 0.0))
-                    if dur_s <= 0.0:
-                        continue
                     raw_tl_s = c.get("tl_start_s")
                     tl_start_s = max(0.0, float(raw_tl_s)) if raw_tl_s is not None else cursor_s
                     gap_s = tl_start_s - cursor_s
@@ -353,7 +381,8 @@ class AudioExtractionMixin:
                         g_lbl = f"[g{gap_idx}]"
                         gap_idx += 1
                         filter_parts.append(
-                            f"anullsrc=r=48000:cl=mono,atrim=duration={gap_s:.6f},asetpts=PTS-STARTPTS{g_lbl}"
+                            f"anullsrc=r=48000:cl=mono,atrim=duration={gap_s:.6f},asetpts=PTS-STARTPTS,"
+                            f"aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=mono{g_lbl}"
                         )
                         concat_labels.append(g_lbl)
                         cursor_s += gap_s
@@ -361,31 +390,30 @@ class AudioExtractionMixin:
                     end_s = in_s + dur_s
                     s_lbl = f"[s{idx}]"
                     filter_parts.append(
-                        f"[0:a:0]atrim=start={in_s:.6f}:end={end_s:.6f},"
-                        f"asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=mono{s_lbl}"
+                        f"[{in_idx}:a:0]atrim=start={in_s:.6f}:end={end_s:.6f},"
+                        f"asetpts=PTS-STARTPTS,aresample=48000,"
+                        f"aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=mono{s_lbl}"
                     )
                     concat_labels.append(s_lbl)
                     cursor_s += dur_s
-
-                if not concat_labels:
-                    log_error("_extract_audio_direct: no valid positive-duration clips.")
-                    return False
 
                 expected_dur_s = max(expected_dur_s, cursor_s)
                 n = len(concat_labels)
                 filter_parts.append(f"{''.join(concat_labels)}concat=n={n}:v=0:a=1[out]")
                 filter_complex = ";".join(filter_parts)
 
-                cmd = [
-                    self.ffmpeg_cmd, "-y", "-nostdin",
-                    "-i",  source_file,
+                cmd = [self.ffmpeg_cmd, "-y", "-nostdin"]
+                for fp in input_files:
+                    cmd.extend(["-i", fp])
+                cmd.extend([
+                    "-vn",
                     "-filter_complex", filter_complex,
                     "-map", "[out]",
                     "-ar", "48000",
                     "-ac", "1",
                     "-c:a", "pcm_s16le",
                     output_wav_path,
-                ]
+                ])
 
             ok_ff, err_tail = self._run_ffmpeg_with_progress(
                 cmd,
@@ -437,16 +465,31 @@ class AudioExtractionMixin:
             return []
 
     def _get_audio_duration(self, wav_path):
-        """Return audio duration in seconds via Python wave module, ffprobe, or ffmpeg fallback."""
+        """Return audio duration in seconds via Python wave module (when <3.8 GiB & header consistent), ffprobe, or ffmpeg fallback."""
+        file_size = 0
         try:
-            import wave
-            with wave.open(wav_path, 'rb') as wf:
-                framerate = wf.getframerate()
-                nframes = wf.getnframes()
-                if framerate > 0 and nframes > 0:
-                    return float(nframes) / float(framerate)
-        except Exception:
-            pass
+            file_size = os.path.getsize(wav_path)
+        except OSError:
+            file_size = 0
+
+        if 0 < file_size < 3_800_000_000:
+            try:
+                import wave
+                with wave.open(wav_path, 'rb') as wf:
+                    framerate = wf.getframerate()
+                    nframes = wf.getnframes()
+                    nch = wf.getnchannels()
+                    sampwidth = wf.getsampwidth()
+                    expected_bytes = int(nframes) * int(nch) * int(sampwidth)
+                    if (
+                        framerate > 0
+                        and nframes > 0
+                        and expected_bytes > 0
+                        and abs(file_size - expected_bytes) <= max(10_000_000, int(file_size * 0.05))
+                    ):
+                        return float(nframes) / float(framerate)
+            except Exception:
+                pass
 
         try:
             ffprobe = self.os_doc.get_ffprobe_cmd() if hasattr(self.os_doc, "get_ffprobe_cmd") else None
@@ -678,6 +721,7 @@ class AudioExtractionMixin:
                 timeline_name=inspect_tl_name,
                 track_indices=track_indices,
                 end_frame_override=end_frame_override,
+                is_cancelled_cb=getattr(self, "_is_analysis_cancelled", None),
             )
             if wav_path and os.path.exists(wav_path) and os.path.getsize(wav_path) > 0:
                 if hasattr(self.os_doc, "register_active_temp_path"):
