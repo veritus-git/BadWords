@@ -474,8 +474,15 @@ class CanvasLayoutMixin:
             })
 
     def _calculate_layout(self, *, close_inline: bool = True):
-        if close_inline and not getattr(self, '_inline_relayout_active', False):
-            self._close_inline_editor(commit=False)
+        self._in_layout_calc = True
+        try:
+            if close_inline and not getattr(self, '_inline_relayout_active', False):
+                self._close_inline_editor(commit=False, relayout=False)
+            self._calculate_layout_impl()
+        finally:
+            self._in_layout_calc = False
+
+    def _calculate_layout_impl(self):
         if not hasattr(self, 'words_data') or not self.words_data:
             self._cached_visible_words = []
             self._hidden_marker_hitboxes = []

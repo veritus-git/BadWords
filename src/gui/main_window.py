@@ -1706,16 +1706,20 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
         def _on_ok(updated_words):
             _cleanup_worker()
-            self._finalize_analysis_words(updated_words, pre_words=pre_words, pre_manual=pre_manual)
-            if hasattr(self, '_show_transcript_view'):
-                self._show_transcript_view()
-            if hasattr(self, 'editor_view_stack') and self.editor_view_stack is not None:
-                QTimer.singleShot(
-                    150,
-                    lambda: self.editor_view_stack.setCurrentIndex(0)
-                    if hasattr(self, 'editor_view_stack') and is_valid_qobj(self.editor_view_stack)
-                    else None,
-                )
+            if getattr(self, '_is_closing', False) or not is_valid_qobj(self):
+                return
+            try:
+                self._finalize_analysis_words(updated_words, pre_words=pre_words, pre_manual=pre_manual)
+            except Exception as exc:
+                from osdoc import log_error
+                log_error(f"[StandaloneWorker] Finalize failed: {exc}")
+            finally:
+                if not getattr(self, '_is_closing', False) and is_valid_qobj(self):
+                    if hasattr(self, '_show_transcript_view'):
+                        self._show_transcript_view()
+                    evs = getattr(self, 'editor_view_stack', None)
+                    if evs is not None and is_valid_qobj(evs):
+                        evs.setCurrentIndex(0)
 
         def _on_err(err_msg):
             _cleanup_worker()

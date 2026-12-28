@@ -774,7 +774,7 @@ class CanvasInlineEditMixin:
                 pass
         self._close_inline_editor(commit=True)
 
-    def _close_inline_editor(self, commit: bool = True) -> None:
+    def _close_inline_editor(self, commit: bool = True, relayout: bool = True) -> None:
         ed = getattr(self, '_inline_editor', None)
         container = getattr(self, '_inline_container', None)
         word_obj = getattr(self, '_inline_edit_word', None)
@@ -805,7 +805,7 @@ class CanvasInlineEditMixin:
                 ed.deleteLater()
             if commit and word_obj is not None:
                 did_relayout = bool(self.apply_word_edit_or_split(word_obj, new_text))
-            if had_reserve and not did_relayout:
+            if relayout and had_reserve and not did_relayout and not getattr(self, '_in_layout_calc', False):
                 self.recalculate_layout()
                 self.update()
         finally:

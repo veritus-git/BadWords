@@ -235,8 +235,11 @@ class CanvasPainterMixin:
         expand_search = config.S(6)
         expand_normal = config.S(3)
         bridge_pad = config.S(5)
+        inline_edit_wid = getattr(self, '_inline_edit_word_id', None)
         for w in visible_words:
             if '_rect' not in w or w.get('is_script_word') or w.get('is_script_bg'):
+                continue
+            if inline_edit_wid is not None and w.get('id') == inline_edit_wid:
                 continue
             bg, _, _ = get_base_bg_fg(w)
             brush = w.get('_search_brush', bg)
@@ -259,6 +262,8 @@ class CanvasPainterMixin:
             w1 = visible_words[i]
             w2 = visible_words[i + 1]
             if '_rect' not in w1 or '_rect' not in w2:
+                continue
+            if inline_edit_wid is not None and (w1.get('id') == inline_edit_wid or w2.get('id') == inline_edit_wid):
                 continue
             if w1['_rect'].y() != w2['_rect'].y():
                 continue
@@ -314,6 +319,9 @@ class CanvasPainterMixin:
         p.setFont(active_font)
 
         cut_items = []
+
+        inline_edit_wid = getattr(self, '_inline_edit_word_id', None)
+        ctx_menu_wid = getattr(self, '_context_menu_word_id', None)
 
         for w in visible_words:
             if w.get('is_script_bg'):
@@ -394,7 +402,7 @@ class CanvasPainterMixin:
                 loc_rect = w['_rect'].adjusted(-lx, -ly, lx, ly)
                 p.drawRoundedRect(loc_rect, config.S(5), config.S(5))
                 p.restore()
-            elif getattr(self, '_context_menu_word_id', None) is not None and w.get('id') == self._context_menu_word_id:
+            elif ctx_menu_wid is not None and w.get('id') == ctx_menu_wid:
                 p.save()
                 p.setRenderHint(QPainter.Antialiasing, True)
                 p.setBrush(QColor(255, 255, 255, 28))
@@ -404,6 +412,13 @@ class CanvasPainterMixin:
                 p.drawRoundedRect(ctx_rect, config.S(3), config.S(3))
                 p.restore()
 
+            if inline_edit_wid is not None and w.get('id') == inline_edit_wid:
+                if cut_items and cut_items[-1] is not None:
+                    cut_items.append(None)
+                if alpha < 1.0:
+                    p.setOpacity(1.0)
+                continue
+
             preview_state = cut_preview.get(w.get('id'))
             is_cut = w.get('is_assembled_cut') or preview_state == 'cut'
             if w.get('is_assembled_cut'):
@@ -411,17 +426,10 @@ class CanvasPainterMixin:
             elif is_cut and not w.get('_audio_active'):
                 final_fg = QColor("#8a8a8a")
 
-            inline_wid = getattr(self, '_inline_edit_word_id', None)
-            is_being_edited = (
-                inline_wid is not None
-                and w.get('id') == inline_wid
-                and getattr(self, '_inline_container', None) is not None
-            )
-            if not is_being_edited:
-                p.setPen(final_fg)
-                adx = config.S(20)
-                draw_rect = w['_rect'].adjusted(-adx, 0, adx, 0) if w.get('_audio_active') else w['_rect']
-                p.drawText(draw_rect, Qt.AlignCenter, w.get('_display_text', w.get('text', '')))
+            p.setPen(final_fg)
+            adx = config.S(20)
+            draw_rect = w['_rect'].adjusted(-adx, 0, adx, 0) if w.get('_audio_active') else w['_rect']
+            p.drawText(draw_rect, Qt.AlignCenter, w.get('_display_text', w.get('text', '')))
 
             if is_cut:
                 cut_items.append({
