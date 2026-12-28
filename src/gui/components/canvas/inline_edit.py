@@ -1217,12 +1217,12 @@ class CanvasInlineEditMixin:
         lbl.setStyleSheet(f"""
             QLabel#ContextMenuSectionHeader {{
                 background: transparent;
-                color: #7a8490;
+                color: #7e8896;
                 font-family: "{config.UI_FONT_NAME}";
-                font-size: {max(8, int(round(config.FS_PX(8.5))))}px;
+                font-size: {max(8, int(round(config.FS_PX(8.0))))}px;
                 font-weight: bold;
-                letter-spacing: 0.4px;
-                padding: {config.S(5)}px {config.S(12)}px {config.S(3)}px {config.S(12)}px;
+                letter-spacing: 0.5px;
+                padding: {config.S(4)}px {config.S(12)}px {config.S(6)}px {config.S(10)}px;
             }}
         """)
         wa.setDefaultWidget(lbl)
@@ -1230,23 +1230,28 @@ class CanvasInlineEditMixin:
         return wa
 
     def _style_context_menu(self, menu: QMenu) -> None:
+        icon_left = config.S(10)
+        text_left = config.S(22)
         menu.setStyleSheet(f"""
             QMenu {{
-                background-color: #1e1e1e;
-                color: #e6e6e6;
-                border: 1px solid #323232;
-                border-radius: {config.S(6)}px;
-                padding: {config.S(4)}px;
+                background-color: #1c1e21;
+                color: #e6e9ed;
+                border: 1px solid #32363d;
+                border-radius: {config.S(8)}px;
+                padding: {config.S(6)}px;
+                font-family: "{config.UI_FONT_NAME}";
+                font-size: {max(10, int(round(config.FS_PX(9.5))))}px;
             }}
             QMenu::icon {{
-                padding-left: {config.S(8)}px;
+                position: absolute;
+                left: {icon_left}px;
             }}
             QMenu::item {{
-                padding: {config.S(6)}px {config.S(14)}px {config.S(6)}px {config.S(10)}px;
-                border-radius: {config.S(4)}px;
+                padding: {config.S(7)}px {config.S(16)}px {config.S(7)}px {text_left}px;
+                border-radius: {config.S(5)}px;
             }}
             QMenu::item:selected {{
-                background-color: #263c32;
+                background-color: #253b31;
                 color: #ffffff;
             }}
             QMenu::item:disabled {{
@@ -1255,8 +1260,8 @@ class CanvasInlineEditMixin:
             }}
             QMenu::separator {{
                 height: 1px;
-                background: #2c2c2c;
-                margin: {config.S(4)}px {config.S(6)}px;
+                background: #2d3138;
+                margin: {config.S(6)}px {config.S(8)}px;
             }}
         """)
 
@@ -1272,6 +1277,7 @@ class CanvasInlineEditMixin:
         txt_fn = getattr(mw, 'txt', lambda _k, d='': d)
         is_inaud = bool(word_obj.get('is_inaudible') or word_obj.get('type') == 'inaudible')
         edit_locked = self._is_word_edit_locked_streaming()
+        ico_sz = max(13, config.S(14))
 
         header_txt = txt_fn("ctx_section_text_correction", "TEXT CORRECTION (AUDIO UNCHANGED)")
         menu.addAction(self._make_menu_section_header(menu, header_txt))
@@ -1282,17 +1288,19 @@ class CanvasInlineEditMixin:
             else txt_fn("ctx_edit_word", "Edit word")
         )
         act_edit = menu.addAction(edit_label)
+        act_edit.setIcon(get_vector_icon("edit_pencil", size=ico_sz, color="#9aa4b2"))
         act_edit.setData("edit")
         act_edit.setEnabled(not edit_locked)
         act_edit.triggered.connect(lambda _=False, w=word_obj: self.open_inline_word_editor(w, split_mode=False))
 
         act_split = menu.addAction(txt_fn("ctx_split_word", "Split word (add space)"))
+        act_split.setIcon(get_vector_icon("split_word", size=ico_sz, color="#9aa4b2"))
         act_split.setData("split")
         act_split.setEnabled(not edit_locked)
         act_split.triggered.connect(lambda _=False, w=word_obj: self.open_inline_word_editor(w, split_mode=True))
 
         act_del = menu.addAction(txt_fn("ctx_delete_word", "Hide from text (keeps audio)"))
-        act_del.setIcon(get_vector_icon("eye_off", size=max(12, config.S(14)), color="#9aa4b2"))
+        act_del.setIcon(get_vector_icon("eye_off", size=ico_sz, color="#9aa4b2"))
         act_del.setData("delete")
         act_del.setEnabled(not edit_locked)
         act_del.triggered.connect(lambda _=False, w=word_obj: self.delete_word_from_transcript(w))
@@ -1301,12 +1309,14 @@ class CanvasInlineEditMixin:
             act_hint = menu.addAction(
                 txt_fn("tt_edit_word_locked_streaming", "Word text editing unlocks after transcription finishes")
             )
+            act_hint.setIcon(get_vector_icon("lock_closed", size=ico_sz, color="#6a6a6a"))
             act_hint.setData("streaming_hint")
             act_hint.setEnabled(False)
 
         menu.addSeparator()
 
         act_jump = menu.addAction(txt_fn("ctx_jump_to_waveform", "Jump to waveform"))
+        act_jump.setIcon(get_vector_icon("waveform_bars", size=ico_sz, color="#9aa4b2"))
         act_jump.setData("jump")
         act_jump.triggered.connect(lambda _=False, w=word_obj: self._jump_word_to_waveform(w))
 
@@ -1363,11 +1373,12 @@ class CanvasInlineEditMixin:
         txt_fn = getattr(mw, 'txt', lambda _k, d='': d)
         edit_locked = self._is_word_edit_locked_streaming()
         entries = list((marker or {}).get('entries') or [])
+        ico_sz = max(13, config.S(14))
 
         header_txt = txt_fn("ctx_hidden_header", "HIDDEN FROM TEXT (AUDIO UNCHANGED)")
         menu.addAction(self._make_menu_section_header(menu, header_txt))
 
-        restore_icon = get_vector_icon("restore", size=max(12, config.S(14)), color="#5ce192")
+        restore_icon = get_vector_icon("restore", size=ico_sz, color="#5ce192")
 
         if len(entries) == 1:
             ent = entries[0]
@@ -1416,6 +1427,7 @@ class CanvasInlineEditMixin:
 
         menu.addSeparator()
         act_hide_markers = menu.addAction(txt_fn("ctx_hide_hidden_markers", "Hide markers in text"))
+        act_hide_markers.setIcon(get_vector_icon("eye_off", size=ico_sz, color="#9aa4b2"))
         act_hide_markers.setData("hide_markers")
 
         def _hide_markers(_=False):

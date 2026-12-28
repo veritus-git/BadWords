@@ -15,7 +15,7 @@ RTL/LTR continuous strikethroughs, and selection overlays.
 
 import time
 
-from PySide6.QtCore import QRect, QRectF, Qt
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen, QRadialGradient, QTransform
 
 import config
@@ -436,7 +436,7 @@ class CanvasPainterMixin:
                 p.setPen(QPen(run.get('color') or QColor("#8a8a8a"), strike_w))
                 p.drawLine(run['start_x'], run['mid_y'], run['end_x'], run['mid_y'])
 
-        # PASS 3.6: Option 1 subtle micro-markers for non-destructively hidden words
+        # PASS 3.6: Option 1 subtle 3-dash vertical bar micro-markers for non-destructively hidden words
         marker_hitboxes = getattr(self, '_hidden_marker_hitboxes', None)
         if marker_hitboxes:
             hovered_m_idx = getattr(self, '_hovered_hidden_marker_idx', -1)
@@ -453,31 +453,48 @@ class CanvasPainterMixin:
                 mh = max(8.0, bot_y - top_y)
                 cached_m = getattr(self, '_cached_metrics', None)
                 if cached_m is not None:
+                    asc = float(cached_m.ascent())
                     desc = float(cached_m.descent())
-                    tick_bot = top_y + max(float(config.S(8)), mh - max(float(config.S(3)), desc + float(config.S(1))))
+                    line_mid = top_y + (mh - desc) * 0.56
+                    bar_h = max(float(config.S(11)), min(mh * 0.64, asc * 0.92))
                 else:
-                    tick_bot = bot_y - max(float(config.S(3)), mh * 0.22)
-                tick_top = tick_bot - max(float(config.S(6)), mh * 0.42)
+                    line_mid = top_y + mh * 0.46
+                    bar_h = max(float(config.S(11)), mh * 0.64)
+                bar_top = line_mid - bar_h * 0.5
+                bar_bot = line_mid + bar_h * 0.5
+
+                # 3 explicit symmetric vertical rounded segments (avoids Qt DashLine phase jitter)
+                total_h = max(6.0, bar_bot - bar_top)
+                gap_h = max(1.8, total_h * 0.16)
+                dash_h = max(1.4, (total_h - 2.0 * gap_h) / 3.0)
+
                 if is_hov:
-                    halo_half_w = max(4.5, float(config.S(4.5)))
+                    halo_half_w = min(
+                        max(3.5, float(config.S(4.0))),
+                        max(3.5, (float(m_rect.width()) - 1.0) / 2.0),
+                    )
                     halo_w = halo_half_w * 2.0
-                    halo_rect = QRectF(cx - halo_half_w, tick_top - float(config.S(4)), halo_w, (tick_bot - tick_top) + float(config.S(6)))
+                    halo_pad_y = max(2.0, float(config.S(2.5)))
+                    halo_rect = QRectF(
+                        cx - halo_half_w,
+                        bar_top - halo_pad_y,
+                        halo_w,
+                        total_h + halo_pad_y * 2.0,
+                    )
                     p.setPen(Qt.NoPen)
-                    p.setBrush(QColor(92, 225, 146, 38))
+                    p.setBrush(QColor(92, 225, 146, 36))
                     p.drawRoundedRect(halo_rect, halo_half_w, halo_half_w)
-                    p.setPen(QPen(QColor(92, 225, 146, 195), max(1.2, float(config.S(1.2)))))
-                    p.drawLine(int(round(cx)), int(round(tick_top)), int(round(cx)), int(round(tick_bot)))
-                    dot_r = max(2.2, float(config.S(2.6)))
-                    p.setPen(Qt.NoPen)
-                    p.setBrush(QColor("#5ce192"))
-                    p.drawEllipse(QRectF(cx - dot_r, tick_top - dot_r, dot_r * 2.0, dot_r * 2.0))
+                    pen_col = QColor("#5ce192")
+                    pen_w = max(1.6, float(config.S(1.7)))
                 else:
-                    p.setPen(QPen(QColor("#5e6670"), max(1.0, float(config.S(1.0)))))
-                    p.drawLine(int(round(cx)), int(round(tick_top)), int(round(cx)), int(round(tick_bot)))
-                    dot_r = max(1.8, float(config.S(2.1)))
-                    p.setPen(Qt.NoPen)
-                    p.setBrush(QColor("#838c99"))
-                    p.drawEllipse(QRectF(cx - dot_r, tick_top - dot_r, dot_r * 2.0, dot_r * 2.0))
+                    pen_col = QColor("#788290")
+                    pen_w = max(1.4, float(config.S(1.5)))
+
+                p.setPen(QPen(pen_col, pen_w, Qt.SolidLine, Qt.RoundCap))
+                for d_i in range(3):
+                    seg_y0 = bar_top + d_i * (dash_h + gap_h)
+                    seg_y1 = seg_y0 + dash_h
+                    p.drawLine(QPointF(cx, seg_y0), QPointF(cx, seg_y1))
             p.restore()
 
         # PASS 4: Active Underlines

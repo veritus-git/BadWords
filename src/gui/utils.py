@@ -236,15 +236,35 @@ _VECTOR_SVGS = {
     ),
     "eye_off": (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
-        '<path d="M10.6 10.6a2 2 0 0 0 2.8 2.8" stroke="{color}" stroke-width="1.9" stroke-linecap="round"/>'
-        '<path d="M9.9 5.2A9.7 9.7 0 0 1 12 5c5.2 0 9.1 3.7 10 7-.4 1.3-1.2 2.7-2.4 3.8M6.6 6.7C4.5 8 2.9 9.9 2 12c.9 3.3 4.8 7 10 7 1.9 0 3.7-.5 5.2-1.3" stroke="{color}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>'
-        '<path d="M3 3l18 18" stroke="{color}" stroke-width="1.9" stroke-linecap="round"/>'
+        '<path d="M10.6 10.6a2 2 0 0 0 2.8 2.8" stroke="{color}" stroke-width="1.85" stroke-linecap="round"/>'
+        '<path d="M9.9 5.2A9.7 9.7 0 0 1 12 5c5.2 0 9.1 3.7 10 7-.4 1.3-1.2 2.7-2.4 3.8M6.6 6.7C4.5 8 2.9 9.9 2 12c.9 3.3 4.8 7 10 7 1.9 0 3.7-.5 5.2-1.3" stroke="{color}" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>'
+        '<path d="M3 3l18 18" stroke="{color}" stroke-width="1.85" stroke-linecap="round"/>'
         '</svg>'
     ),
     "restore": (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
-        '<path d="M4 12a8 8 0 1 0 2.3-5.6L4 8.7" stroke="{color}" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"/>'
-        '<path d="M4 4.5v4.2h4.2" stroke="{color}" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"/>'
+        '<path d="M4 12a8 8 0 1 0 2.3-5.6L4 8.7" stroke="{color}" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>'
+        '<path d="M4 4.5v4.2h4.2" stroke="{color}" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>'
+        '</svg>'
+    ),
+    "edit_pencil": (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
+        '<path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" '
+        'stroke="{color}" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>'
+        '<path d="M15 5l4 4" stroke="{color}" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>'
+        '</svg>'
+    ),
+    "split_word": (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
+        '<path d="M12 4v16" stroke="{color}" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>'
+        '<path d="M8 8l-4 4 4 4" stroke="{color}" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>'
+        '<path d="M16 8l4 4-4 4" stroke="{color}" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>'
+        '</svg>'
+    ),
+    "waveform_bars": (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
+        '<path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" '
+        'stroke="{color}" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>'
         '</svg>'
     ),
 }

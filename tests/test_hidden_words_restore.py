@@ -961,5 +961,48 @@ class TestHiddenWordsRestore(unittest.TestCase):
         self._assert_hide_restore_permutations(mw, 6, [0, 1, 2, 3])
 
 
+    def test_context_menu_icons_present_and_vectors_valid(self):
+        from gui.utils import get_vector_icon
+
+        for icon_name in ("edit_pencil", "split_word", "waveform_bars", "eye_off", "restore"):
+            ico = get_vector_icon(icon_name, size=14, color="#9aa4b2")
+            self.assertFalse(ico.isNull(), f"Icon '{icon_name}' should not be null")
+            pm = ico.pixmap(14, 14)
+            self.assertFalse(pm.isNull(), f"Pixmap for '{icon_name}' should not be null")
+
+        mw = self._make_mw()
+        canvas = mw.text_canvas
+        word_menu = canvas.build_word_context_menu(canvas.words_data[1])
+        word_actions = [a for a in word_menu.actions() if not a.isSeparator() and not isinstance(a, QWidgetAction)]
+        self.assertGreaterEqual(len(word_actions), 4)
+        for act in word_actions:
+            self.assertFalse(act.icon().isNull(), f"Word menu action '{act.text()}' missing icon")
+
+        # Streaming locked hint also gets lock_closed icon
+        mw._is_live_transcribing = True
+        locked_menu = canvas.build_word_context_menu(canvas.words_data[1])
+        locked_actions = [a for a in locked_menu.actions() if not a.isSeparator() and not isinstance(a, QWidgetAction)]
+        for act in locked_actions:
+            self.assertFalse(act.icon().isNull(), f"Locked menu action '{act.text()}' missing icon")
+        mw._is_live_transcribing = False
+
+        # Marker menu actions (single and multi-entry)
+        self.assertTrue(canvas.delete_word_from_transcript(canvas.words_data[1]))
+        marker = canvas._hidden_marker_hitboxes[0]
+        m_menu = canvas.build_hidden_marker_menu(marker)
+        m_actions = [a for a in m_menu.actions() if not a.isSeparator() and not isinstance(a, QWidgetAction)]
+        self.assertGreaterEqual(len(m_actions), 2)
+        for act in m_actions:
+            self.assertFalse(act.icon().isNull(), f"Marker menu action '{act.text()}' missing icon")
+
+        self.assertTrue(canvas.delete_word_from_transcript(canvas.words_data[1]))
+        marker_multi = canvas._hidden_marker_hitboxes[0]
+        mm_menu = canvas.build_hidden_marker_menu(marker_multi)
+        mm_actions = [a for a in mm_menu.actions() if not a.isSeparator() and not isinstance(a, QWidgetAction)]
+        self.assertGreaterEqual(len(mm_actions), 4)
+        for act in mm_actions:
+            self.assertFalse(act.icon().isNull(), f"Multi-marker menu action '{act.text()}' missing icon")
+
+
 if __name__ == "__main__":
     unittest.main()
