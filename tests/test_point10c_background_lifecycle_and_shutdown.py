@@ -700,8 +700,12 @@ class TestPoint10CStartupProxySilenceAndShutdown(unittest.TestCase):
                 def __init__(self, *_a, **_kw):
                     super().__init__()
                     self.ev = threading.Event()
+                    self.cancelled = False
 
                 def cancel(self):
+                    self.cancelled = True
+
+                def release(self):
                     self.ev.set()
 
                 def run(self):
@@ -731,6 +735,7 @@ class TestPoint10CStartupProxySilenceAndShutdown(unittest.TestCase):
                 # Calling retire twice on running w1 must NOT duplicate w1 in _retiring_workers
                 ctrl.retire_background_worker(w1)
                 ctrl.retire_background_worker(w1)
+                self.assertTrue(w1.cancelled)
                 self.assertEqual(win._retiring_workers.count(w1), 1)
                 win._resolve_proxy_worker = None
 
@@ -738,13 +743,13 @@ class TestPoint10CStartupProxySilenceAndShutdown(unittest.TestCase):
                 ctrl.maybe_start_resolve_timeline_proxy("TL1")
                 w2 = win._resolve_proxy_worker
                 self.assertIsNot(w1, w2)
-                w1.cancel()
+                w1.release()
                 self.assertTrue(w1.wait(2000))
                 _pump_events(20)
                 self.assertTrue(win._is_rendering_resolve_proxy)
 
                 # Finishing w2 unlocks cleanly
-                w2.cancel()
+                w2.release()
                 self.assertTrue(w2.wait(2000))
                 _pump_events(20)
                 self.assertFalse(win._is_rendering_resolve_proxy)
