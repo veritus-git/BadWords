@@ -42,6 +42,14 @@ Inspect **EVERY** generated PNG with `read_file` before reporting PASS. Check ex
 
 If any flaw is visible in a PNG, fix it and re-render + re-inspect until clean.
 
+### Focused Screenshots for PO / Discord Reports
+
+When attaching PNGs to `discord_notify_po` (or showing changed UI to the PO):
+- Attach PNGs **only** when the UI/visuals actually changed. Never attach a generic full-window screenshot just to fill an attachment slot.
+- Always crop tightly (`--element <alias|panel_*|attr.path|objectName[#idx]>` + `--pad`, or `--crop x,y,w,h`) onto the **exact control, panel, dialog, or state that changed**.
+- For visual bugfixes, attach a clear **BEFORE vs AFTER** pair whenever feasible.
+- Pass `image_captions` (1 concise Polish sentence per image, matching `images` order) naming the exact widget/area and what visibly changed.
+
 ## 4. Artifact Hygiene
 
 At the end of every UI session, prune old temporary PNGs/files (`>= 2 days` old) from `tests/artifacts/`:

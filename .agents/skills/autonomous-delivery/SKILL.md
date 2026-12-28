@@ -251,7 +251,8 @@ Give the Verifier **ONLY**:
    - `risks_and_gaps` (honest unverified areas),
    - `manual_checklist` (exact natural-language step-by-step checks for PO),
    - `optional_po_help` (ONLY if genuinely high-value; omit otherwise),
-   - `images` (key inspected PNG screenshots ONLY when visual changes occurred).
+   - `images` (focused, tightly cropped PNGs showing ONLY the exact changed UI element/panel/dialog, BEFORE/AFTER pair for visual fixes; omit when no UI changed),
+   - `image_captions` (1 short Polish sentence per attached image naming what visibly changed).
    `discord_notify_po` automatically computes and attaches the exact session
    **5h/weekly quota % spent + Main & Subagent token breakdown** (returned in
    `session_cost`; you can also query `get_session_cost` directly).
