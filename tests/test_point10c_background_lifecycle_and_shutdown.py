@@ -428,6 +428,8 @@ class TestPoint10CTopStatusIslandAndStatus(unittest.TestCase):
                 config.apply_ui_scaling(mode=orig_mode, pct=orig_pct)
 
             clicks = []
+            island.grab()
+            self.assertFalse(island._stop_rect.isNull())
             island.cancel_requested.connect(lambda: clicks.append(True))
             center = island._stop_rect.center()
             ev = QMouseEvent(

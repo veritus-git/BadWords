@@ -37,6 +37,33 @@ def _is_valid_qobj(obj) -> bool:
         return True
 
 
+def _is_thread_running(worker) -> bool:
+    """Safe QThread.isRunning() check ignoring unconfigured MagicMock auto-attributes."""
+    if worker is None:
+        return False
+    try:
+        return worker.isRunning() is True
+    except Exception:
+        return False
+
+
+def _bump_analysis_launch_gen(win) -> int:
+    cur = getattr(win, "_analysis_launch_gen", 0)
+    if not isinstance(cur, int) or isinstance(cur, bool):
+        cur = 0
+    nxt = cur + 1
+    try:
+        win._analysis_launch_gen = nxt
+    except Exception:
+        pass
+    return nxt
+
+
+def _get_analysis_launch_gen(win) -> int:
+    cur = getattr(win, "_analysis_launch_gen", 0)
+    return cur if (isinstance(cur, int) and not isinstance(cur, bool)) else 0
+
+
 def _resolve_main_window_symbol(name: str, fallback_factory):
     """
     Resolve a symbol through sys.modules['gui.main_window'] first so existing
@@ -638,6 +665,10 @@ class WelcomeController:
     def on_fast_silence(self):
         """Fast Silence Cut: validates source, paints Page 1 immediately, then launches worker async."""
         win = self.win
+        if getattr(win, "_is_closing", False):
+            return
+        if _is_thread_running(getattr(win, "_analysis_worker", None)):
+            return
         CustomMsgBox = _resolve_main_window_symbol(
             "CustomMsgBox",
             lambda: __import__("gui.dialogs.msgbox", fromlist=["CustomMsgBox"]).CustomMsgBox,
@@ -729,10 +760,13 @@ class WelcomeController:
         if hasattr(win, "btn_cancel_analysis"):
             win.btn_cancel_analysis.setText(win.txt("btn_cancel", "Cancel"))
             win.btn_cancel_analysis.show()
+        launch_gen = _bump_analysis_launch_gen(win)
         win.repaint()
 
         def _launch_fast_silence_async():
-            if getattr(win, "_is_closing", False):
+            if getattr(win, "_is_closing", False) or not _is_valid_qobj(win):
+                return
+            if _get_analysis_launch_gen(win) != launch_gen:
                 return
             _p = win.engine.load_preferences() or {}
             fs_auto_on = (
@@ -796,6 +830,12 @@ class WelcomeController:
             }
             win._fs_settings = settings
 
+            prev_aw = getattr(win, "_analysis_worker", None)
+            if prev_aw is not None:
+                if hasattr(win, "_retire_background_worker"):
+                    win._retire_background_worker(prev_aw)
+                win._analysis_worker = None
+
             reset_fn = getattr(win.engine, "reset_analysis_cancel", None)
             if callable(reset_fn):
                 reset_fn()
@@ -827,9 +867,35 @@ class WelcomeController:
         )
 
         if not words_data:
+            lc = getattr(win, "lifecycle_ctrl", None)
+            if lc is not None and hasattr(lc, "release_completed_worker"):
+                lc.release_completed_worker("_analysis_worker")
+            else:
+                aw = getattr(win, "_analysis_worker", None)
+                if aw is not None and _is_thread_running(aw) and hasattr(win, "_retire_background_worker"):
+                    win._retire_background_worker(aw)
+                win._analysis_worker = None
+            if hasattr(win, "_stop_processing_hints"):
+                win._stop_processing_hints()
+            for _w_attr in ("_proxy_worker", "_resolve_proxy_worker", "_clips_probe_worker"):
+                _w = getattr(win, _w_attr, None)
+                if _w is not None:
+                    if hasattr(win, "_retire_background_worker"):
+                        win._retire_background_worker(_w)
+                    setattr(win, _w_attr, None)
+            if hasattr(win, "btn_cancel_analysis") and _is_valid_qobj(win.btn_cancel_analysis):
+                win.btn_cancel_analysis.hide()
+            if hasattr(win, "bar_processing") and _is_valid_qobj(win.bar_processing):
+                win.bar_processing.set_value(0)
             dlg = CustomMsgBox(win, win.txt("msg_fast_silence"), win.txt("msg_no_silence_segments_detec"), win.txt("btn_ok"))
             dlg.exec()
             win.go_to_page(0)
+            if hasattr(win, "_pre_analysis_panels_state"):
+                l_vis, r_vis = win._pre_analysis_panels_state
+                if hasattr(win, "_panel_left") and l_vis:
+                    win._panel_left.show()
+                if hasattr(win, "_panel_right") and r_vis:
+                    win._panel_right.show()
             if hasattr(win, "welcome_stack"):
                 win.welcome_stack.setCurrentIndex(1)
             return
