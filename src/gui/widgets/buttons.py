@@ -834,8 +834,11 @@ class SidebarButton(QPushButton):
         self.is_right_side = is_right_side
         self.is_draggable = is_draggable
         self.tooltip_widget = tooltip_widget
+        self._bw_tooltip_managed = True
         self.drag_start_pos = None
-        
+
+        from gui.widgets.tooltip import TOOLTIP_DELAY_MS
+        self._tooltip_delay_ms = TOOLTIP_DELAY_MS
         self.tooltip_timer = QTimer(self)
         self.tooltip_timer.setSingleShot(True)
         self.tooltip_timer.timeout.connect(self._show_tooltip)
@@ -871,21 +874,44 @@ class SidebarButton(QPushButton):
                 }}
             """)
 
+    def _hide_tooltip(self):
+        self.tooltip_timer.stop()
+        from gui.widgets.tooltip import _is_qt_valid, resolve_tooltip_widget
+        tip = self.tooltip_widget if _is_qt_valid(self.tooltip_widget) else resolve_tooltip_widget(self, create=False)
+        if _is_qt_valid(tip):
+            tip.hide()
+
     def enterEvent(self, event):
-        self.tooltip_timer.start(750)
+        from gui.widgets.tooltip import _is_qt_valid
+        if _is_qt_valid(self.tooltip_widget) and self.tooltip_widget.isVisible():
+            self.tooltip_timer.stop()
+            self._show_tooltip()
+        else:
+            self.tooltip_timer.start(self._tooltip_delay_ms)
         super().enterEvent(event)
 
     def leaveEvent(self, event):
-        self.tooltip_timer.stop()
-        if self.tooltip_widget:
-            self.tooltip_widget.hide()
+        self._hide_tooltip()
         super().leaveEvent(event)
 
+    def hideEvent(self, event):
+        self._hide_tooltip()
+        super().hideEvent(event)
+
+    def wheelEvent(self, event):
+        self._hide_tooltip()
+        super().wheelEvent(event)
+
     def _show_tooltip(self):
-        if self.tooltip_widget:
-            self.tooltip_widget.show_at(self, self.custom_tooltip_text, self.is_right_side)
+        if not self.isVisible():
+            return
+        from gui.widgets.tooltip import _is_qt_valid, resolve_tooltip_widget
+        tip = self.tooltip_widget if _is_qt_valid(self.tooltip_widget) else resolve_tooltip_widget(self)
+        if _is_qt_valid(tip) and self.custom_tooltip_text:
+            tip.show_at(self, self.custom_tooltip_text, self.is_right_side)
 
     def mousePressEvent(self, event):
+        self._hide_tooltip()
         if event.button() == Qt.LeftButton:
             self.drag_start_pos = event.position().toPoint()
         super().mousePressEvent(event)

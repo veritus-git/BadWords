@@ -497,18 +497,29 @@ class SourceHeaderWidget(QWidget):
         else:
             tip_key = "tt_source_info_free"
 
-        tip = self.win.txt(tip_key) if hasattr(self.win, 'txt') else ""
         is_mas_active = bool(
             (rh and hasattr(rh, 'is_mas_sandbox_active') and rh.is_mas_sandbox_active() is True)
             or (is_installed and bool(ed_info.get("is_mas", False)))
         )
+        tip = self.win.txt(tip_key) if hasattr(self.win, 'txt') else ""
         if is_mas_active and hasattr(self.win, 'txt'):
             mas_note = self.win.txt("tt_source_info_mas_note")
             if mas_note and mas_note != "tt_source_info_mas_note":
-                tip = f"{tip}<br><br>{mas_note}" if tip else mas_note
+                tip = f"{tip} {mas_note}".strip() if tip else mas_note
         if hasattr(self, 'info_icon') and self.info_icon:
+            from gui.widgets.tooltip import set_tooltip_spec
+            from gui.widgets.tooltip_specs import build_combined_source_info_spec
             self.info_icon.show()
             self.info_icon.custom_tooltip_text = tip or ""
+            _txt_fn = self.win.txt if hasattr(self.win, 'txt') else (lambda k: "")
+            _base_key = tip_key
+            _incl_mas = is_mas_active
+            set_tooltip_spec(
+                self.info_icon,
+                lambda bk=_base_key, tf=_txt_fn, im=_incl_mas: build_combined_source_info_spec(
+                    bk, tf, include_mas_note=im
+                ),
+            )
 
         # Update stop bridge buttons visibility
         is_resolve_mode = (getattr(self.win, 'current_source_type', 'file') == 'resolve')
@@ -1141,7 +1152,11 @@ class WelcomePageView(QWidget):
             f"QPushButton#btn_welcome_stats:pressed {{ color: #d0d0d0; }}"
         )
         self.btn_welcome_stats.clicked.connect(self._on_stats_pill_clicked)
+        self.btn_welcome_stats._bw_tooltip_managed = True
         self.btn_welcome_stats.installEventFilter(self)
+        self._stats_tt_timer = QTimer(self)
+        self._stats_tt_timer.setSingleShot(True)
+        self._stats_tt_timer.timeout.connect(self._show_stats_tooltip)
         self.btn_welcome_stats.hide()
         self.refresh_usage_badge()
 
@@ -1331,24 +1346,39 @@ class WelcomePageView(QWidget):
             if dlg is not None and hasattr(dlg, "open_section"):
                 dlg.open_section("about")
 
+    def _show_stats_tooltip(self):
+        btn = getattr(self, "btn_welcome_stats", None)
+        tip = getattr(self.win, "shared_tooltip", None)
+        if btn is None or tip is None or not btn.isVisible():
+            return
+        tt_text = self._txt_safe(
+            "tt_welcome_usage_pill",
+            "Local all-time stats (stored on this computer only, no limits). Click to view details.",
+        )
+        try:
+            tip.show_at(btn, tt_text)
+        except Exception:
+            pass
+
     def eventFilter(self, obj, event):
         if obj is getattr(self, "btn_welcome_stats", None):
+            from gui.widgets.tooltip import TOOLTIP_DELAY_MS
             etype = event.type()
             tip = getattr(self.win, "shared_tooltip", None)
             if etype == QEvent.Enter and tip is not None and self.btn_welcome_stats.isVisible():
-                tt_text = self._txt_safe(
-                    "tt_welcome_usage_pill",
-                    "Local all-time stats (stored on this computer only, no limits). Click to view details.",
-                )
-                try:
-                    tip.show_at(self.btn_welcome_stats, tt_text)
-                except Exception:
-                    pass
-            elif etype in (QEvent.Leave, QEvent.Hide, QEvent.MouseButtonPress) and tip is not None:
-                try:
-                    tip.hide()
-                except Exception:
-                    pass
+                if tip.isVisible():
+                    self._stats_tt_timer.stop()
+                    self._show_stats_tooltip()
+                else:
+                    self._stats_tt_timer.start(TOOLTIP_DELAY_MS)
+            elif etype in (QEvent.Leave, QEvent.Hide, QEvent.MouseButtonPress, QEvent.Wheel):
+                if hasattr(self, "_stats_tt_timer"):
+                    self._stats_tt_timer.stop()
+                if tip is not None:
+                    try:
+                        tip.hide()
+                    except Exception:
+                        pass
         return super().eventFilter(obj, event)
 
     def refresh_usage_badge(self):

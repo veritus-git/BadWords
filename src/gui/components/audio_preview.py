@@ -1213,15 +1213,8 @@ class AudioPreviewWidget(QFrame):
         tip = getattr(mw, "shared_tooltip", None) if mw is not None else None
         if tip is not None:
             return tip
-        if self._local_vol_tooltip is None:
-            try:
-                from gui.widgets.labels import IDETooltip
-                self._local_vol_tooltip = IDETooltip()
-                self._local_vol_tooltip.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-                self._local_vol_tooltip.setWindowFlag(Qt.WindowTransparentForInput, True)
-            except Exception:
-                self._local_vol_tooltip = None
-        return self._local_vol_tooltip
+        from gui.widgets.tooltip import resolve_tooltip_widget
+        return resolve_tooltip_widget(self)
 
     def _show_vol_tooltip(self, val: int) -> None:
         sl = getattr(self, "slider_vol", None)

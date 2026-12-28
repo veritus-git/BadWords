@@ -164,7 +164,8 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
         self.setWindowModality(Qt.ApplicationModal)
         self.setWindowIcon(_app_icon())
 
-        self._local_tooltip = IDETooltip()
+        from gui.widgets.tooltip import resolve_tooltip_widget
+        self._local_tooltip = resolve_tooltip_widget(parent_gui if parent_gui is not None else self)
         parent_w = parent or parent_gui
 
         self._init_metadata()
@@ -367,6 +368,7 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
         self.info_fmt.setFixedSize(config.S(16), config.S(20))
         self.info_fmt.setAlignment(Qt.AlignCenter)
         self.info_fmt.setCursor(Qt.PointingHandCursor)
+        self.info_fmt._bw_tooltip_managed = True
 
         fmt_inner_layout = QHBoxLayout(self.combo_fmt)
         fmt_inner_layout.setContentsMargins(0, 0, config.S(8), 0)
@@ -374,21 +376,61 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
         fmt_inner_layout.addStretch()
         fmt_inner_layout.addWidget(self.info_fmt, 0, Qt.AlignRight | Qt.AlignVCenter)
 
-        def _on_fmt_enter(e):
+        from PySide6.QtCore import QTimer
+        from gui.widgets.tooltip import TOOLTIP_DELAY_MS, resolve_tooltip_widget
+
+        _fmt_tt_timer = QTimer(self.info_fmt)
+        _fmt_tt_timer.setSingleShot(True)
+        _fmt_tt_timer.setInterval(TOOLTIP_DELAY_MS)
+
+        def _fmt_tip_widget():
+            return getattr(self.parent_gui, 'shared_tooltip', None) or resolve_tooltip_widget(self)
+
+        def _show_fmt_tip():
+            if not self.info_fmt.isVisible():
+                return
             txt = getattr(self.info_fmt, 'custom_tooltip_text', '')
             if txt:
-                tip = getattr(self.parent_gui, 'shared_tooltip', None) or getattr(self, '_local_tooltip', None)
+                tip = _fmt_tip_widget()
                 if tip:
                     tip.show_global(txt, QCursor.pos())
 
-        def _on_fmt_leave(e):
-            tip = getattr(self.parent_gui, 'shared_tooltip', None) or getattr(self, '_local_tooltip', None)
+        def _hide_fmt_tip():
+            _fmt_tt_timer.stop()
+            tip = _fmt_tip_widget()
             if tip:
                 tip.hide()
 
+        _fmt_tt_timer.timeout.connect(_show_fmt_tip)
+
+        def _on_fmt_enter(e):
+            tip = _fmt_tip_widget()
+            if tip is not None and tip.isVisible():
+                _fmt_tt_timer.stop()
+                _show_fmt_tip()
+            else:
+                _fmt_tt_timer.start(TOOLTIP_DELAY_MS)
+
+        def _on_fmt_leave(e):
+            _hide_fmt_tip()
+
+        def _on_fmt_hide(e):
+            _hide_fmt_tip()
+            type(self.info_fmt).hideEvent(self.info_fmt, e)
+
+        def _on_fmt_wheel(e):
+            _hide_fmt_tip()
+            type(self.info_fmt).wheelEvent(self.info_fmt, e)
+
+        def _on_fmt_press(e):
+            _hide_fmt_tip()
+            self.combo_fmt.click()
+
         self.info_fmt.enterEvent = _on_fmt_enter
         self.info_fmt.leaveEvent = _on_fmt_leave
-        self.info_fmt.mousePressEvent = lambda e: self.combo_fmt.click()
+        self.info_fmt.hideEvent = _on_fmt_hide
+        self.info_fmt.wheelEvent = _on_fmt_wheel
+        self.info_fmt.mousePressEvent = _on_fmt_press
         c_lay.addLayout(r_fmt)
 
         # ── 2. Sequence Name ──────────────────────────────────────────────────

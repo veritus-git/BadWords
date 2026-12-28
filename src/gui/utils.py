@@ -459,7 +459,7 @@ def create_info_icon(
 ):
     """
     Unified (i) information icon factory with HiDPI scaling, smooth continuous opacity dimming,
-    vector SVG fallback (zero emojis), and instant shared_tooltip / IDETooltip hover.
+    vector SVG fallback (zero emojis), and unified delayed IDETooltip hover.
     """
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QCursor, QPainter
@@ -512,34 +512,93 @@ def create_info_icon(
         tt_text = _txt("en", tooltip_key) or tooltip_key
 
     info.custom_tooltip_text = tt_text
+    info._bw_tooltip_key = tooltip_key
+    info._bw_tooltip_managed = True
     info.setToolTip(tt_text)
     info.setCursor(Qt.WhatsThisCursor)
 
+    from PySide6.QtCore import QTimer
+    from gui.widgets.tooltip import (
+        TOOLTIP_DELAY_MS,
+        format_tooltip_key,
+        get_tooltip_spec,
+        resolve_tooltip_widget,
+    )
+
+    _tt_timer = QTimer(info)
+    _tt_timer.setSingleShot(True)
+    _tt_timer.setInterval(TOOLTIP_DELAY_MS)
+    info._bw_tooltip_timer = _tt_timer
+
     def _resolve_tip():
-        if tooltip_widget is not None:
+        if tooltip_widget is not None and is_valid_qobj(tooltip_widget):
             return tooltip_widget
-        if parent is not None:
-            win = parent.window() if hasattr(parent, "window") else parent
-            tip = getattr(win, "shared_tooltip", None) or getattr(parent, "shared_tooltip", None) or getattr(parent, "_local_tooltip", None)
-            if tip is not None:
-                return tip
-        w = info.window() if hasattr(info, "window") else None
-        return getattr(w, "shared_tooltip", None) or getattr(w, "_local_tooltip", None)
+        return resolve_tooltip_widget(info)
+
+    def _resolve_content():
+        spec = get_tooltip_spec(info)
+        if spec is not None:
+            return spec
+        if tooltip_key:
+            _fn = txt_fn if callable(txt_fn) else (
+                parent.txt if (parent is not None and hasattr(parent, "txt")) else (lambda k: _txt("en", k))
+            )
+            spec = format_tooltip_key(tooltip_key, _fn)
+            if spec is not None:
+                return spec
+        return getattr(info, "custom_tooltip_text", "") or ""
+
+    def _show_now():
+        if not is_valid_qobj(info) or not info.isVisible():
+            return
+        if not info.isEnabled() or getattr(info, "_dimmed", False):
+            return
+        tip = _resolve_tip()
+        content = _resolve_content()
+        if tip and content:
+            tip.show_global(content, QCursor.pos())
+
+    def _hide_now():
+        _tt_timer.stop()
+        tip = _resolve_tip()
+        if tip:
+            try:
+                tip.hide()
+            except Exception:
+                pass
+
+    _tt_timer.timeout.connect(_show_now)
 
     def _on_enter(e):
         if not info.isEnabled() or getattr(info, "_dimmed", False):
             return
         tip = _resolve_tip()
-        if tip:
-            tip.show_global(info.custom_tooltip_text, QCursor.pos())
+        if tip is not None and tip.isVisible():
+            _tt_timer.stop()
+            _show_now()
+        else:
+            _tt_timer.start(TOOLTIP_DELAY_MS)
 
     def _on_leave(e):
-        tip = _resolve_tip()
-        if tip:
-            tip.hide()
+        _hide_now()
+
+    def _on_hide(e):
+        _hide_now()
+        type(info).hideEvent(info, e)
+
+    def _on_press(e):
+        _hide_now()
+        type(info).mousePressEvent(info, e)
+
+    def _on_wheel(e):
+        _hide_now()
+        type(info).wheelEvent(info, e)
 
     info.enterEvent = _on_enter
     info.leaveEvent = _on_leave
+    info.hideEvent = _on_hide
+    info.mousePressEvent = _on_press
+    info.wheelEvent = _on_wheel
     return info
 
 

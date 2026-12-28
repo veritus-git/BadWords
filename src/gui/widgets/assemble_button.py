@@ -169,46 +169,89 @@ class AssembleSplitButton(QFrame):
         self._color_anim.valueChanged.connect(self._on_anim_color)
         self._color_anim.finished.connect(self._on_anim_finished)
 
-        # Event filters for instant tooltip on hover when locked
+        # Event filters for delayed unified tooltip on hover when locked
+        from gui.widgets.tooltip import TOOLTIP_DELAY_MS
+        self._bw_tooltip_managed = True
+        self.btn_main._bw_tooltip_managed = True
+        self.btn_arrow._bw_tooltip_managed = True
+        self._locked_tt_delay_ms = TOOLTIP_DELAY_MS
+        self._locked_tt_active = False
+        self._locked_tt_timer = QTimer(self)
+        self._locked_tt_timer.setSingleShot(True)
+        self._locked_tt_timer.timeout.connect(self._flush_locked_tooltip)
         self.installEventFilter(self)
         self.btn_main.installEventFilter(self)
         self.btn_arrow.installEventFilter(self)
 
+    def _schedule_locked_tooltip(self):
+        if getattr(self, '_is_assemble_enabled', True):
+            return
+        from gui.widgets.tooltip import _is_qt_valid, resolve_tooltip_widget
+        tip = getattr(self.parent_gui, 'shared_tooltip', None)
+        if not _is_qt_valid(tip):
+            tip = resolve_tooltip_widget(self)
+        if _is_qt_valid(tip) and tip.isVisible():
+            if getattr(self, '_locked_tt_active', False):
+                return
+            self._locked_tt_timer.stop()
+            self._flush_locked_tooltip()
+        else:
+            self._locked_tt_active = False
+            self._locked_tt_timer.start(self._locked_tt_delay_ms)
+
+    def _flush_locked_tooltip(self):
+        if not getattr(self, '_is_assemble_enabled', True) and self.isVisible():
+            from gui.widgets.tooltip import _is_qt_valid, resolve_tooltip_widget
+            tip = getattr(self.parent_gui, 'shared_tooltip', None)
+            if not _is_qt_valid(tip):
+                tip = resolve_tooltip_widget(self)
+            if _is_qt_valid(tip):
+                tt_text = (
+                    self.parent_gui.txt("tt_assembly_locked_transcription")
+                    if hasattr(self.parent_gui, 'txt')
+                    else "This option is locked until transcription is complete"
+                )
+                from PySide6.QtGui import QCursor
+                tip.show_global(tt_text, QCursor.pos())
+                self._locked_tt_active = True
+
     def _show_locked_tooltip(self):
-        if not getattr(self, '_is_assemble_enabled', True) and hasattr(self.parent_gui, 'shared_tooltip'):
-            tt_text = (
-                self.parent_gui.txt("tt_assembly_locked_transcription")
-                if hasattr(self.parent_gui, 'txt')
-                else "This option is locked until transcription is complete"
-            )
-            from PySide6.QtGui import QCursor
-            self.parent_gui.shared_tooltip.show_global(tt_text, QCursor.pos())
+        self._schedule_locked_tooltip()
 
     def _hide_locked_tooltip(self):
-        if hasattr(self.parent_gui, 'shared_tooltip'):
-            self.parent_gui.shared_tooltip.hide()
+        self._locked_tt_active = False
+        if hasattr(self, '_locked_tt_timer') and self._locked_tt_timer is not None:
+            self._locked_tt_timer.stop()
+        from gui.widgets.tooltip import _is_qt_valid, resolve_tooltip_widget
+        tip = getattr(self.parent_gui, 'shared_tooltip', None)
+        if not _is_qt_valid(tip):
+            tip = resolve_tooltip_widget(self, create=False)
+        if _is_qt_valid(tip):
+            tip.hide()
 
     def eventFilter(self, obj, event):
         from PySide6.QtCore import QEvent
         if not getattr(self, '_is_assemble_enabled', True):
-            if event.type() in (QEvent.Enter, QEvent.MouseMove):
-                self._show_locked_tooltip()
-            elif event.type() in (QEvent.Leave, QEvent.MouseButtonPress):
+            if event.type() == QEvent.Enter:
+                self._schedule_locked_tooltip()
+            elif event.type() in (QEvent.Leave, QEvent.MouseButtonPress, QEvent.Hide, QEvent.Wheel):
                 self._hide_locked_tooltip()
         return super().eventFilter(obj, event)
 
     def enterEvent(self, event):
         if not getattr(self, '_is_assemble_enabled', True):
-            self._show_locked_tooltip()
+            self._schedule_locked_tooltip()
         super().enterEvent(event)
 
     def leaveEvent(self, event):
         self._hide_locked_tooltip()
         super().leaveEvent(event)
 
+    def hideEvent(self, event):
+        self._hide_locked_tooltip()
+        super().hideEvent(event)
+
     def mouseMoveEvent(self, event):
-        if not getattr(self, '_is_assemble_enabled', True):
-            self._show_locked_tooltip()
         super().mouseMoveEvent(event)
 
     def _on_main_click(self):

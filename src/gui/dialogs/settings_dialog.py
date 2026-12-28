@@ -1306,6 +1306,7 @@ class SettingsDialog(
             return None
         getter = text_getter if text_getter is not None else (lambda w=widget: w.toolTip() if _is_valid_qobj(w) else "")
         flt = _IdeHoverTooltipFilter(self, getter, anchor_widget=anchor)
+        widget._bw_tooltip_managed = True
         widget.setAttribute(Qt.WA_AlwaysShowToolTips, True)
         widget.installEventFilter(flt)
         filters = getattr(self, "_ide_tooltip_filters", None)

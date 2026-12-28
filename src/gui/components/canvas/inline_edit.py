@@ -269,14 +269,8 @@ class CanvasInlineEditMixin:
         tip = getattr(mw, 'shared_tooltip', None) if mw is not None else None
         if tip is not None and hasattr(tip, 'show_global'):
             return tip
-        tip = getattr(self, '_local_tooltip', None)
-        if tip is None:
-            from gui.widgets.labels import IDETooltip
-            tip = IDETooltip()
-            tip.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-            tip.setWindowFlag(Qt.WindowTransparentForInput, True)
-            self._local_tooltip = tip
-        return tip
+        from gui.widgets.tooltip import resolve_tooltip_widget
+        return resolve_tooltip_widget(self)
 
     def _hide_canvas_tooltip(self) -> None:
         mw = getattr(self, 'main_window', None)
@@ -286,12 +280,14 @@ class CanvasInlineEditMixin:
                 tip.hide()
             except Exception:
                 pass
-        local_tip = getattr(self, '_local_tooltip', None)
-        if local_tip is not None:
-            try:
-                local_tip.hide()
-            except Exception:
-                pass
+            return
+        try:
+            from gui.widgets.tooltip import resolve_tooltip_widget
+            fallback = resolve_tooltip_widget(self)
+            if fallback is not None:
+                fallback.hide()
+        except Exception:
+            pass
 
     def _sync_mw_transcript_menu(self) -> None:
         mw = getattr(self, 'main_window', None)
@@ -1335,8 +1331,9 @@ class CanvasInlineEditMixin:
                         tip_w = tip.width()
                         tip_h = tip.height()
                         menu_tl = menu.mapToGlobal(QPoint(0, 0))
+                        from gui.widgets.tooltip import TOOLTIP_EDGE_MARGIN
                         gap = config.S(6)
-                        edge_margin = config.S(8)
+                        edge_margin = config.S(TOOLTIP_EDGE_MARGIN)
                         x = menu_tl.x() + menu.width() + gap
                         y = menu.mapToGlobal(QPoint(0, geo.top())).y()
                         scr = QGuiApplication.screenAt(menu.mapToGlobal(geo.center())) or QGuiApplication.primaryScreen()

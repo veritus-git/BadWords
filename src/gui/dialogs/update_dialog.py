@@ -1375,31 +1375,64 @@ class UpdateNotifyDialog(FramelessWindowMixin, _BaseDialog):
             if can_prev:
                 prev_v = self._version_entries[self._active_ver_idx - 1]["version"]
                 self._btn_tooltips[self._btn_ver_prev] = f"v{prev_v}"
+                self._btn_ver_prev._bw_tooltip_managed = True
             if can_next:
                 next_v = self._version_entries[self._active_ver_idx + 1]["version"]
                 self._btn_tooltips[self._btn_ver_next] = f"v{next_v}"
+                self._btn_ver_next._bw_tooltip_managed = True
 
     def _get_tooltip(self):
+        from gui.widgets.tooltip import resolve_tooltip_widget
         mw = self.parentWidget()
         tip = getattr(mw, "shared_tooltip", None) if mw is not None else None
-        if tip is None:
-            if self._local_tooltip is None:
-                from gui.widgets.labels import IDETooltip
-                self._local_tooltip = IDETooltip()
-            tip = self._local_tooltip
-        return tip
+        return tip if tip is not None else resolve_tooltip_widget(self)
+
+    def _ensure_ver_tooltip_timer(self):
+        from PySide6.QtCore import QTimer
+        from gui.widgets.tooltip import TOOLTIP_DELAY_MS
+        t = getattr(self, "_ver_tt_timer", None)
+        if t is None:
+            t = QTimer(self)
+            t.setSingleShot(True)
+            t.setInterval(TOOLTIP_DELAY_MS)
+            t.timeout.connect(self._flush_ver_tooltip)
+            self._ver_tt_timer = t
+            self._ver_tt_target = None
+        return t
+
+    def _flush_ver_tooltip(self):
+        obj = getattr(self, "_ver_tt_target", None)
+        if obj is None or not obj.isVisible() or not obj.isEnabled():
+            return
+        txt = self._btn_tooltips.get(obj)
+        if txt:
+            self._get_tooltip().show_at(obj, txt)
+
+    def _hide_ver_tooltip(self):
+        t = getattr(self, "_ver_tt_timer", None)
+        if t is not None:
+            t.stop()
+        self._ver_tt_target = None
+        tip = self._get_tooltip()
+        if tip is not None:
+            tip.hide()
 
     def eventFilter(self, obj, event):
         from PySide6.QtCore import QEvent
+        from gui.widgets.tooltip import TOOLTIP_DELAY_MS
         if obj in (getattr(self, "_btn_ver_prev", None), getattr(self, "_btn_ver_next", None)):
             if event.type() == QEvent.Enter and obj.isEnabled():
                 txt = self._btn_tooltips.get(obj)
                 if txt:
-                    self._get_tooltip().show_at(obj, txt)
-            elif event.type() in (QEvent.Leave, QEvent.MouseButtonPress, QEvent.Hide):
-                tip = getattr(self.parentWidget(), "shared_tooltip", None) or self._local_tooltip
-                if tip is not None:
-                    tip.hide()
+                    self._ver_tt_target = obj
+                    tip = self._get_tooltip()
+                    if tip is not None and tip.isVisible():
+                        self._ensure_ver_tooltip_timer().stop()
+                        tip.show_at(obj, txt)
+                    else:
+                        self._ensure_ver_tooltip_timer().start(TOOLTIP_DELAY_MS)
+            elif event.type() in (QEvent.Leave, QEvent.MouseButtonPress, QEvent.Hide, QEvent.Wheel):
+                self._hide_ver_tooltip()
         return super().eventFilter(obj, event)
 
     def _on_update_now(self):

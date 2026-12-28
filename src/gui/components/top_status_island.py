@@ -94,6 +94,15 @@ class TopStatusIsland(QWidget):
         self._dismiss_timer.setSingleShot(True)
         self._dismiss_timer.timeout.connect(self.slide_out)
 
+        # Unified stop-button tooltip timer
+        from gui.widgets.tooltip import TOOLTIP_DELAY_MS
+        self._bw_tooltip_managed = True
+        self._stop_tooltip_delay_ms = TOOLTIP_DELAY_MS
+        self._stop_tooltip_timer = QTimer(self)
+        self._stop_tooltip_timer.setSingleShot(True)
+        self._stop_tooltip_timer.setInterval(TOOLTIP_DELAY_MS)
+        self._stop_tooltip_timer.timeout.connect(self._show_stop_tooltip)
+
         # Parent event filter for window resize
         if parent_frame:
             parent_frame.installEventFilter(self)
@@ -165,12 +174,37 @@ class TopStatusIsland(QWidget):
             max_w = min(max_w, max(float(config.S(220)), float(self.parent_frame.width()) - float(config.S(80))))
         return max(float(config.S(160)), min(max_w, total_w))
 
-    def _hide_stop_tooltip(self) -> None:
+    def _show_stop_tooltip(self) -> None:
+        if not self._stop_hovered or self._state != "working" or not self.isVisible():
+            return
         try:
-            from gui.widgets.tooltips import shared_tooltip
-            shared_tooltip.hide_tooltip()
+            from PySide6.QtGui import QCursor
+            from gui.widgets.tooltip import resolve_tooltip_widget
+            tip_widget = getattr(self.main_window, "shared_tooltip", None) or resolve_tooltip_widget(self)
+            tip_text = (
+                self.main_window.txt("tt_stop_transcription", "Cancel transcription")
+                if hasattr(self.main_window, "txt")
+                else "Cancel transcription"
+            )
+            if tip_widget is not None and tip_text:
+                tip_widget.show_global(tip_text, QCursor.pos())
         except Exception:
             pass
+
+    def _hide_stop_tooltip(self) -> None:
+        try:
+            if hasattr(self, "_stop_tooltip_timer") and self._stop_tooltip_timer is not None:
+                self._stop_tooltip_timer.stop()
+            from gui.widgets.tooltip import resolve_tooltip_widget
+            tip_widget = getattr(self.main_window, "shared_tooltip", None) or resolve_tooltip_widget(self)
+            if tip_widget is not None:
+                tip_widget.hide()
+        except Exception:
+            pass
+
+    def hideEvent(self, event):
+        self._hide_stop_tooltip()
+        super().hideEvent(event)
 
     def mouseMoveEvent(self, event):
         if self._state == "working" and not self._stop_rect.isNull():
@@ -180,16 +214,7 @@ class TopStatusIsland(QWidget):
                 self._stop_hovered = hit
                 self.setCursor(Qt.PointingHandCursor if hit else Qt.ArrowCursor)
                 if hit:
-                    try:
-                        from gui.widgets.tooltips import shared_tooltip
-                        tip = (
-                            self.main_window.txt("tt_stop_transcription", "Cancel transcription")
-                            if hasattr(self.main_window, "txt")
-                            else "Cancel transcription"
-                        )
-                        shared_tooltip.show_tooltip(self, tip)
-                    except Exception:
-                        pass
+                    self._stop_tooltip_timer.start(self._stop_tooltip_delay_ms)
                 else:
                     self._hide_stop_tooltip()
                 self.update()

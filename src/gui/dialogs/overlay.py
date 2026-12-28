@@ -25,6 +25,7 @@ except Exception:
     _shiboken_is_valid = None
 
 from gui.widgets.buttons import SidebarButton
+from gui.widgets.tooltip import TOOLTIP_DELAY_MS, get_tooltip_spec
 
 
 def _is_qt_valid(obj) -> bool:
@@ -109,27 +110,49 @@ class GlobalAppFilter(QObject):
                         if not protected:
                             obj.clearFocus()
 
-            # 3. Tooltip handling via Enter/Leave for better reliability
-            if etype == QEvent.Type.Enter:
-                if isinstance(obj, QWidget):
-                    text = obj.toolTip()
-                    if text:
-                        self.current_text = text
+            # 3. Unified tooltip handling (respects _bw_tooltip_managed widgets, suppresses native OS QToolTip)
+            if etype == QEvent.Type.ToolTip:
+                if isinstance(obj, QWidget) and _is_qt_valid(obj):
+                    if getattr(obj, "_bw_tooltip_managed", False):
+                        return True
+                    if obj == self.active_widget or get_tooltip_spec(obj) is not None or bool(obj.toolTip()):
+                        return True
+            elif etype == QEvent.Type.Enter:
+                if isinstance(obj, QWidget) and _is_qt_valid(obj):
+                    if getattr(obj, "_bw_tooltip_managed", False):
+                        self.tooltip_timer.stop()
+                        self.active_widget = None
+                        self.current_text = ""
+                        return False
+                    spec = get_tooltip_spec(obj)
+                    content = spec if spec is not None else obj.toolTip()
+                    if content:
+                        self.current_text = content
                         self.current_pos = QCursor.pos()
                         self.active_widget = obj
-                        self.tooltip_timer.start(750)
+                        if self.shared_tooltip is not None and _is_qt_valid(self.shared_tooltip) and self.shared_tooltip.isVisible():
+                            self.tooltip_timer.stop()
+                            self._do_show()
+                        else:
+                            self.tooltip_timer.start(TOOLTIP_DELAY_MS)
             elif etype == QEvent.Type.MouseMove and self.active_widget == obj:
                 self.current_pos = QCursor.pos()
-            elif etype in (QEvent.Type.Leave, QEvent.Type.Hide,
-                           QEvent.Type.MouseButtonPress, QEvent.Type.WindowDeactivate):
-                if obj == self.active_widget or self.active_widget is None:
+            elif etype in (
+                QEvent.Type.Leave,
+                QEvent.Type.Hide,
+                QEvent.Type.MouseButtonPress,
+                QEvent.Type.Wheel,
+                QEvent.Type.FocusOut,
+                QEvent.Type.KeyPress,
+                QEvent.Type.WindowDeactivate,
+                QEvent.Type.Destroy,
+            ):
+                if obj == self.active_widget or (etype == QEvent.Type.WindowDeactivate):
                     self.tooltip_timer.stop()
-                    if hasattr(self, 'shared_tooltip'):
+                    if _is_qt_valid(getattr(self, "shared_tooltip", None)):
                         self.shared_tooltip.hide()
                     self.active_widget = None
                     self.current_text = ""
-            elif etype == QEvent.Type.ToolTip and self.active_widget == obj:
-                return True
         except RuntimeError:
             pass
         return False
@@ -137,7 +160,8 @@ class GlobalAppFilter(QObject):
     def _do_show(self):
         # INVARIANT (Point 10B): Verify active_widget is still alive and visible before showing tooltip.
         if self.current_text and _is_qt_valid(self.active_widget) and self.active_widget.isVisible():
-            self.shared_tooltip.show_global(self.current_text, self.current_pos)
+            if _is_qt_valid(self.shared_tooltip):
+                self.shared_tooltip.show_global(self.current_text, self.current_pos or QCursor.pos())
 
 
 class SidebarDragZone(QFrame):

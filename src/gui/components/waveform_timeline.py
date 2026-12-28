@@ -235,13 +235,15 @@ class WaveformTimelineWidget(QWidget):
         self._auto_lock_timer.timeout.connect(self._commit_pending_locks)
 
         # BadWords custom tooltip state (never uses native system QToolTip)
+        from gui.widgets.tooltip import TOOLTIP_DELAY_MS
+        self._bw_tooltip_managed = True
         self._local_tooltip = None
         self._tooltip_pending_text: str = ""
         self._tooltip_pending_pos: Optional[QPoint] = None
         self._tooltip_active_key: Optional[str] = None
         self._tooltip_timer = QTimer(self)
         self._tooltip_timer.setSingleShot(True)
-        self._tooltip_timer.setInterval(260)
+        self._tooltip_timer.setInterval(TOOLTIP_DELAY_MS)
         self._tooltip_timer.timeout.connect(self._flush_bw_tooltip)
 
         # Pre-rendered cache
@@ -313,15 +315,8 @@ class WaveformTimelineWidget(QWidget):
         tip = getattr(mw, "shared_tooltip", None) if mw is not None else None
         if tip is not None:
             return tip
-        if self._local_tooltip is None:
-            try:
-                from gui.widgets.labels import IDETooltip
-                self._local_tooltip = IDETooltip()
-                self._local_tooltip.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-                self._local_tooltip.setWindowFlag(Qt.WindowTransparentForInput, True)
-            except Exception:
-                self._local_tooltip = None
-        return self._local_tooltip
+        from gui.widgets.tooltip import resolve_tooltip_widget
+        return resolve_tooltip_widget(self)
 
     def _schedule_bw_tooltip(self, key: str, text: str, global_pos: QPoint) -> None:
         if not text:

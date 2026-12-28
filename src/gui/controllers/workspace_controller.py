@@ -428,6 +428,8 @@ class WorkspaceController:
         win.activities["colors"] = build_colors_panel(win)
         win.activities["assembly"] = build_assembly_panel(win)
 
+        win.btn_analyze_standalone._bw_tooltip_managed = True
+        win.btn_clear_transcript._bw_tooltip_managed = True
         win.btn_analyze_standalone.installEventFilter(win)
         win.btn_clear_transcript.installEventFilter(win)
 
@@ -1478,15 +1480,48 @@ class WorkspaceController:
             except Exception:
                 pass
         elif etype == QEvent.Type.Enter:
-            if watched == getattr(win, 'btn_analyze_standalone', None):
-                win.shared_tooltip.show_at(watched, win.txt("tooltip_standalone"), is_right_side=False)
-            elif watched == getattr(win, 'btn_clear_transcript', None):
-                win.shared_tooltip.show_at(watched, win.txt("tooltip_clear_all_markings"), is_right_side=True)
-        elif etype == QEvent.Type.Leave:
+            btn_standalone = getattr(win, 'btn_analyze_standalone', None)
+            btn_clear = getattr(win, 'btn_clear_transcript', None)
+            if watched in (btn_standalone, btn_clear):
+                from PySide6.QtCore import QTimer
+                from gui.widgets.tooltip import TOOLTIP_DELAY_MS
+                if getattr(self, '_action_tt_timer', None) is None:
+                    self._action_tt_timer = QTimer(win)
+                    self._action_tt_timer.setSingleShot(True)
+                    self._action_tt_timer.timeout.connect(self._flush_action_tooltip)
+                self._action_tt_target = watched
+                self._action_tt_key = "tooltip_standalone" if watched == btn_standalone else "tooltip_clear_all_markings"
+                self._action_tt_right = (watched == btn_clear)
+                tip = getattr(win, 'shared_tooltip', None)
+                if tip is not None and tip.isVisible():
+                    self._action_tt_timer.stop()
+                    self._flush_action_tooltip()
+                else:
+                    self._action_tt_timer.start(TOOLTIP_DELAY_MS)
+        elif etype in (QEvent.Type.Leave, QEvent.Type.Hide, QEvent.Type.MouseButtonPress, QEvent.Type.Wheel):
             if watched in (getattr(win, 'btn_analyze_standalone', None), getattr(win, 'btn_clear_transcript', None)):
-                win.shared_tooltip.hide()
+                t = getattr(self, '_action_tt_timer', None)
+                if t is not None:
+                    t.stop()
+                self._action_tt_target = None
+                tip = getattr(win, 'shared_tooltip', None)
+                if tip is not None:
+                    tip.hide()
 
         return None
+
+    def _flush_action_tooltip(self):
+        win = self.win
+        watched = getattr(self, '_action_tt_target', None)
+        tip = getattr(win, 'shared_tooltip', None)
+        if watched is None or tip is None:
+            return
+        try:
+            if not watched.isVisible():
+                return
+            tip.show_at(watched, win.txt(self._action_tt_key), is_right_side=self._action_tt_right)
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     # Always-on-Top, Maximization & Window Helpers

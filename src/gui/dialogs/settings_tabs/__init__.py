@@ -101,41 +101,75 @@ def _blend_hex(fg_hex: str, bg_hex: str, factor: float) -> str:
 
 
 class _IdeHoverTooltipFilter(QObject):
-    """Shows BadWords' styled IDETooltip on hover/ToolTip event instead of native OS QToolTip."""
+    """Shows BadWords' unified IDETooltip after TOOLTIP_DELAY_MS instead of native OS QToolTip."""
 
     def __init__(self, dialog, text_getter, anchor_widget=None):
         super().__init__(dialog)
+        from PySide6.QtCore import QTimer
+        from gui.widgets.tooltip import TOOLTIP_DELAY_MS
         self._dialog = dialog
         self._text_getter = text_getter
         self._anchor = anchor_widget
+        self._active_obj = None
+        self._delay_ms = TOOLTIP_DELAY_MS
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._flush_show)
 
-    def _resolve_tip(self):
+    def _resolve_tip(self, obj=None, create: bool = True):
+        from gui.widgets.tooltip import _is_qt_valid, resolve_tooltip_widget
         main_win = self._dialog._get_main_window() if hasattr(self._dialog, "_get_main_window") else None
         tip = getattr(main_win, "shared_tooltip", None) if main_win is not None else None
-        if tip is None:
-            tip = getattr(self._dialog, "_local_ide_tooltip", None)
-            if tip is None:
-                from gui.widgets.labels import IDETooltip
-                tip = IDETooltip()
-                self._dialog._local_ide_tooltip = tip
-        return tip
+        if _is_qt_valid(tip):
+            return tip
+        return resolve_tooltip_widget(obj if obj is not None else self._dialog, create=create)
+
+    def _resolve_content(self, obj):
+        from gui.widgets.tooltip import get_tooltip_spec
+        spec = get_tooltip_spec(obj)
+        if spec is not None:
+            return spec
+        if self._anchor is not None:
+            spec = get_tooltip_spec(self._anchor)
+            if spec is not None:
+                return spec
+        return self._text_getter() if callable(self._text_getter) else str(self._text_getter or "")
 
     def _show_for(self, obj):
-        tip = self._resolve_tip()
-        text = self._text_getter() if callable(self._text_getter) else str(self._text_getter or "")
-        if tip is not None and text:
-            target = self._anchor if self._anchor is not None else obj
-            try:
-                tip.show_at(target, text)
-            except Exception:
-                pass
+        from PySide6.QtGui import QCursor
+        import config as _cfg
+        from gui.widgets.tooltip import _is_qt_valid
+        tip = self._resolve_tip(obj)
+        content = self._resolve_content(obj)
+        if not _is_qt_valid(tip) or not content:
+            return
+        target = self._anchor if self._anchor is not None else obj
+        try:
+            if target is not None and target.width() > _cfg.S(120):
+                tip.show_global(content, QCursor.pos())
+            else:
+                tip.show_at(target, content)
+        except Exception:
+            pass
+
+    def _flush_show(self):
+        obj = self._active_obj
+        if obj is None:
+            return
+        try:
+            if not obj.isVisible():
+                return
+        except RuntimeError:
+            self._active_obj = None
+            return
+        self._show_for(obj)
 
     def _hide(self):
-        main_win = self._dialog._get_main_window() if hasattr(self._dialog, "_get_main_window") else None
-        tip = (
-            getattr(main_win, "shared_tooltip", None) if main_win is not None else None
-        ) or getattr(self._dialog, "_local_ide_tooltip", None)
-        if tip is not None:
+        self._timer.stop()
+        self._active_obj = None
+        from gui.widgets.tooltip import _is_qt_valid
+        tip = self._resolve_tip(create=False)
+        if _is_qt_valid(tip):
             try:
                 tip.hide()
             except Exception:
@@ -147,8 +181,21 @@ class _IdeHoverTooltipFilter(QObject):
             self._show_for(obj)
             return True
         if etype == QEvent.Enter:
-            self._show_for(obj)
-        elif etype in (QEvent.Leave, QEvent.Hide, QEvent.MouseButtonPress):
+            self._active_obj = obj
+            from gui.widgets.tooltip import _is_qt_valid
+            tip = self._resolve_tip(obj, create=False)
+            if _is_qt_valid(tip) and tip.isVisible():
+                self._timer.stop()
+                self._show_for(obj)
+            else:
+                self._timer.start(self._delay_ms)
+        elif etype in (
+            QEvent.Leave,
+            QEvent.Hide,
+            QEvent.MouseButtonPress,
+            QEvent.Wheel,
+            QEvent.WindowDeactivate,
+        ):
             self._hide()
         return False
 
