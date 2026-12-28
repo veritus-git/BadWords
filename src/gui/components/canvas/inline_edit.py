@@ -870,20 +870,19 @@ class CanvasInlineEditMixin:
         font_family = active_font.family() or config.UI_FONT_NAME
 
         line_h = max(metrics.height(), orig_rect.height())
-        pad_x = max(config.S(2), int(round(line_h * 0.1)))
+        pad_x = max(config.S(5), int(round(line_h * 0.22)))
         btn_sz = max(config.S(14), int(round(line_h * 0.72)))
         ico_sz = max(config.S(8), int(round(btn_sz * 0.56)))
         spacing = max(config.S(2), config.S(3))
-        extra_w = btn_sz + spacing + pad_x * 2 + config.S(6)
+        extra_w = btn_sz + spacing + pad_x * 2 + config.S(8)
 
         box = _InlineEditBox(self)
         box.setObjectName("InlineWordEditBox")
         box.setStyleSheet(f"""
             QFrame#InlineWordEditBox {{
-                background-color: {config.BG_COLOR};
-                border: none;
-                border-bottom: 1.5px solid #2ecc71;
-                border-radius: 0px;
+                background-color: #131313;
+                border: 1px solid #383838;
+                border-radius: {max(config.S(3), 3)}px;
             }}
         """)
         lay = QHBoxLayout(box)
@@ -904,13 +903,13 @@ class CanvasInlineEditMixin:
         ed.setStyleSheet(f"""
             QLineEdit#InlineWordEdit {{
                 background: transparent;
-                color: #f0f6fa;
+                color: #e8ecef;
                 border: none;
                 padding: 0px;
                 font-family: "{font_family}";
                 font-size: {font_px}px;
-                selection-background-color: #2f614d;
-                selection-color: #ffffff;
+                selection-background-color: #3a3f44;
+                selection-color: #f0f6fa;
             }}
         """)
         lay.addWidget(ed, 1)
@@ -920,7 +919,7 @@ class CanvasInlineEditMixin:
         btn_cancel.setFocusPolicy(Qt.ClickFocus)
         btn_cancel.setCursor(Qt.PointingHandCursor)
         btn_cancel.setFixedSize(btn_sz, btn_sz)
-        btn_cancel.setIcon(get_vector_icon("close_x", size=ico_sz, color="#777777"))
+        btn_cancel.setIcon(get_vector_icon("close_x", size=ico_sz, color="#7d838a"))
         btn_cancel.setIconSize(QSize(ico_sz, ico_sz))
         btn_cancel.setToolTip(
             self.main_window.txt("tt_cancel_inline_edit", "Cancel (Esc)")

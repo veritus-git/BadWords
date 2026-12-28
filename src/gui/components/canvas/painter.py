@@ -229,6 +229,15 @@ class CanvasPainterMixin:
                         continue
                     p.drawRect(QRectF(0, rect.top() - 5, self.width(), rect.height() + 10))
 
+        inline_wid = getattr(self, '_inline_edit_word_id', None)
+        has_inline_box = (
+            inline_wid is not None
+            and getattr(self, '_inline_container', None) is not None
+        )
+
+        def is_word_being_edited(w):
+            return has_inline_box and w.get('id') == inline_wid
+
         p.setPen(Qt.NoPen)
         # PASS 1: Base backgrounds
         pill_rad = config.S(5)
@@ -237,7 +246,7 @@ class CanvasPainterMixin:
         bridge_pad = config.S(5)
         inline_edit_wid = getattr(self, '_inline_edit_word_id', None)
         for w in visible_words:
-            if '_rect' not in w or w.get('is_script_word') or w.get('is_script_bg'):
+            if '_rect' not in w or w.get('is_script_word') or w.get('is_script_bg') or is_word_being_edited(w):
                 continue
             if inline_edit_wid is not None and w.get('id') == inline_edit_wid:
                 continue
@@ -261,7 +270,7 @@ class CanvasPainterMixin:
         for i in range(len(visible_words) - 1):
             w1 = visible_words[i]
             w2 = visible_words[i + 1]
-            if '_rect' not in w1 or '_rect' not in w2:
+            if '_rect' not in w1 or '_rect' not in w2 or is_word_being_edited(w1) or is_word_being_edited(w2):
                 continue
             if inline_edit_wid is not None and (w1.get('id') == inline_edit_wid or w2.get('id') == inline_edit_wid):
                 continue
@@ -377,6 +386,14 @@ class CanvasPainterMixin:
                     p.setOpacity(1.0)
                 continue
 
+            is_being_edited = is_word_being_edited(w)
+            if is_being_edited:
+                if cut_items and cut_items[-1] is not None:
+                    cut_items.append(None)
+                if alpha < 1.0:
+                    p.setOpacity(1.0)
+                continue
+
             _, fg, _ = get_base_bg_fg(w)
             final_fg = w.get('_search_fg', fg)
 
@@ -405,8 +422,8 @@ class CanvasPainterMixin:
             elif ctx_menu_wid is not None and w.get('id') == ctx_menu_wid:
                 p.save()
                 p.setRenderHint(QPainter.Antialiasing, True)
-                p.setBrush(QColor(255, 255, 255, 28))
-                p.setPen(QPen(QColor(255, 255, 255, 78), 1.0))
+                p.setBrush(QColor(255, 255, 255, 34))
+                p.setPen(Qt.NoPen)
                 cx_pad, cy_pad = config.S(3), config.S(1)
                 ctx_rect = w['_rect'].adjusted(-cx_pad, -cy_pad, cx_pad, cy_pad)
                 p.drawRoundedRect(ctx_rect, config.S(3), config.S(3))

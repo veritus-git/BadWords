@@ -243,8 +243,13 @@ class TestPre424PoFixes(unittest.TestCase):
         orig_w1_left = w1["_rect"].left()
         ed = canvas.open_inline_word_editor(w0)
         self.assertIsNotNone(ed)
-        self.assertIn("border-radius: 0px", canvas._inline_container.styleSheet())
-        self.assertIn("border-bottom: 1.5px solid #2ecc71", canvas._inline_container.styleSheet())
+        box_qss = canvas._inline_container.styleSheet()
+        ed_qss = ed.styleSheet()
+        self.assertIn("background-color: #131313", box_qss)
+        self.assertIn("border: 1px solid #383838", box_qss)
+        self.assertNotIn("#2ecc71", box_qss)
+        self.assertIn("selection-background-color: #3a3f44", ed_qss)
+        self.assertNotIn("#2f614d", ed_qss)
         ed.setText("Supercalifragilisticexpialidocious")
         self.app.processEvents()
         self.assertGreater(w1["_rect"].left(), orig_w1_left)
@@ -253,6 +258,44 @@ class TestPre424PoFixes(unittest.TestCase):
         canvas._close_inline_editor(commit=False)
         self.assertIsNone(getattr(canvas, "_inline_edit_word_id", None))
         self.assertEqual(canvas.words_data[0]["text"], "Hi")
+
+        # RMB context-menu highlight must draw with Qt.NoPen (borderless) and uniform soft translucent fill
+        from PySide6.QtGui import QImage, QColor
+        canvas._context_menu_word_id = w1["id"]
+        ctx_r = w1["_rect"].adjusted(-config.S(3), -config.S(1), config.S(3), config.S(1))
+        img_ctx = QImage(canvas.size(), QImage.Format_ARGB32)
+        img_ctx.fill(QColor(config.BG_COLOR))
+        canvas.render(img_ctx)
+        # Compare border edge pixel with interior pixel away from glyphs (top row of highlight rect)
+        top_edge_px = img_ctx.pixelColor(ctx_r.center().x(), ctx_r.top() + 1)
+        corner_bg_px = img_ctx.pixelColor(max(0, ctx_r.left() - 6), max(0, ctx_r.top() - 6))
+        self.assertGreater(top_edge_px.red(), corner_bg_px.red())
+        # Verify painter source uses Qt.NoPen for _context_menu_word_id
+        painter_src = (SRC_DIR / "gui" / "components" / "canvas" / "painter.py").read_text(encoding="utf-8")
+        ctx_block = painter_src.split("elif ctx_menu_wid is not None", 1)[1][:400]
+        self.assertIn("p.setPen(Qt.NoPen)", ctx_block)
+        self.assertNotIn("QPen(QColor(255, 255, 255", ctx_block)
+        canvas._context_menu_word_id = None
+
+        # Editing an _audio_active word must NOT draw a white playback pill behind/around the pocket
+        w0["_audio_active"] = True
+        ed_act = canvas.open_inline_word_editor(w0)
+        self.assertIsNotNone(ed_act)
+        img_act = QImage(canvas.size(), QImage.Format_ARGB32)
+        img_act.fill(QColor(config.BG_COLOR))
+        canvas.render(img_act)
+        # Check pixels just outside the inline editor box where the old white _audio_active pill used to peek out
+        box_geo = canvas._inline_container.geometry()
+        for px, py in (
+            (max(0, box_geo.left() - 2), box_geo.center().y()),
+            (min(img_act.width() - 1, box_geo.right() + 2), box_geo.center().y()),
+            (box_geo.center().x(), max(0, box_geo.top() - 2)),
+            (box_geo.center().x(), min(img_act.height() - 1, box_geo.bottom() + 2)),
+        ):
+            col = img_act.pixelColor(px, py)
+            self.assertLess(col.red(), 120, f"White pill peeked at ({px},{py}): {col.name()}")
+        canvas._close_inline_editor(commit=False)
+        w0.pop("_audio_active", None)
         mw.close()
 
     # ------------------------------------------------------------------
