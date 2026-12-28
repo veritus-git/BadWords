@@ -3,6 +3,23 @@
 All notable changes to the **BadWords** project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [4.2.4] - 2026-12-28
+### Added
+- **Standalone v6.1 Retake Detection Engine**: Replaced scriptless analysis with a language-agnostic acoustic + sequence engine (+50.8% real mistakes caught, false cuts 34 -> 0 across 8 EN+PL clips), added a sensitivity selector in `Settings -> Editor & Canvas`, and moved all Standalone runs to a background worker with Compare's progress bar.
+- **Script Compare v2.5 & DOCX/PDF/TXT Import**: Added real DOCX/PDF/TXT script import, bidirectional number/year/decimal/percent and Slavic numeral inflection matching (`dwa`/`dwoch`, `2026`, `23.976`), CJK boundaries, phonetic typo/swap guards, muted `[B-ROLL]`/`[PAUSE]` director cues, latest-complete-take preference, and a clean Side-by-Side sidebar card.
+- **Non-Destructive Hide Words & Restore Dialog**: Right-clicking a word can now hide it from transcript text only (keeping audio/video untouched), leaving subtle dashed vertical restore markers on the canvas and the new `Hidden words` dialog in the `Transcript` menu.
+- **Kept-Only Transcript Text Export & Copy**: Added options in the `Transcript` menu (and macOS native menu) to export or copy plain text excluding words marked in cut colors.
+- **Local All-Time Usage Stats (`#029`) & Unified `IDETooltip` Engine**: Added private offline counters in `Settings -> About` and a discreet Welcome screen pill (`user.json`), and rebuilt tooltips with symmetric padding, multi-monitor clamping, and 867 clean keys across 11 locales.
+- **Multi-Stream Audio, Quiet Waveform Boost & Windows 11 SAC Mode (`#22`)**: Added P10/P85 silence auto-threshold ignoring 20 ms clicks, visual waveform gain for quiet clips, audio track selector, unified CUDA/Vulkan/MLX/CPU hardware detection (`mlx_cpu` safe fallback, offline-first loading), Windows 11 Smart App Control safe setup, automated `SHA256SUMS.txt`, and GitHub build provenance attestation.
+
+### Changed
+- **Sharp Charcoal RMB Menu & Recessed Inline Editor Pocket**: Restyled transcript context menus to flat `0px` `#1e1e1e` charcoal with cohesive SVG icons and a borderless right-click word highlight; replaced the floating edit box with a carved `#131313` inline pocket (`#2b2b2b` border) that reflows neighboring words and hides the active playback pill while editing.
+- **Internal Modularization**: Split `main_window.py`, `settings_dialog.py`, `transcription_canvas.py`, and `buttons.py` into focused controllers and subpackages for safer future updates.
+
+### Fixed
+- **Long-Audio Low-RAM OOM (`#034`) & Resolve Long-Render Timeout (`#23`)**: Cut silence/VAD buffer RAM spikes by ~96-97% with disk-backed memmap decoding; replaced the hardcoded 10-minute DaVinci Resolve render cap with progress-based watchdogs, multi-file direct audio extraction, and `>4 GB` WAV safety.
+- **Editor, Silence & Dialog Polish**: Separated `Chocolate` (`inaudible`) from `Brown` so cutting `inaudible` strikes through both transcript and waveform; fixed `Assemble` drawer open animation, silence threshold double-dimming (`#030`), update dialog background close crash (`#032`), Cancel -> Re-Analyze, kept-word strikethrough bridging, long status hint wrapping, multi-monitor dropdown clamping, `Escape` shortcut capture cancel, and removed `Disabled` from LMB selection mode.
+
 ## [4.2.3] - 2026-12-09
 ### Added
 - **Formatted Markdown Release Notes & `< vX.Y.Z >` History Switcher**: Rebuilt the update dialog to render structured Markdown release notes (headings, inline code pills, callouts, green links), fetch curated per-tag notes across skipped versions, and switch through missed updates with `< vX.Y.Z >`.

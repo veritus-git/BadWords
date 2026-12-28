@@ -34,7 +34,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="preload" as="image" href="/assets/img/hero-workspace.webp?v=20261209b" fetchpriority="high" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/assets/css/styles.css?v=202612221119" />
+  <link rel="stylesheet" href="/assets/css/styles.css?v=20261228a" />
 
   <script type="application/ld+json">
   {
@@ -53,7 +53,7 @@
         "applicationCategory": "MultimediaApplication",
         "applicationSubCategory": "Video Editing",
         "operatingSystem": "Windows, macOS, Linux",
-        "softwareVersion": "4.2.3",
+        "softwareVersion": "4.2.4",
         "license": "https://opensource.org/licenses/MIT",
         "url": "https://badwords.dev/",
         "downloadUrl": "https://badwords.dev/download",
@@ -206,7 +206,7 @@
         <div class="hero-header">
           <a href="/changelog" class="hero-badge">
             <span class="hero-badge-dot" aria-hidden="true"></span>
-            <span data-bw-version="4.2.3" data-bw-tpl="v{ver} - MIT Open Source">v4.2.3 - MIT Open Source</span><span class="hide-xs"> - Windows, macOS &amp; Linux</span>
+            <span data-bw-version="4.2.4" data-bw-tpl="v{ver} - MIT Open Source">v4.2.4 - MIT Open Source</span><span class="hide-xs"> - Windows, macOS &amp; Linux</span>
           </a>
 
           <h1 class="h1-hero">
@@ -237,7 +237,7 @@
           <button
             type="button"
             data-lightbox-src="/assets/img/hero-workspace.webp?v=20261209b"
-            data-lightbox-caption="BadWords v4.2.3 - Script Comparison, Color-Coded Transcript &amp; Interactive Waveform Timeline"
+            data-lightbox-caption="BadWords v4.2.4 - Script Comparison, Color-Coded Transcript &amp; Interactive Waveform Timeline"
             aria-label="Open BadWords workspace screenshot fullscreen"
             class="lightbox-trigger tilt-shot"
           >
@@ -331,13 +331,13 @@
             <div class="release-intro">
               <div>
                 <p class="eyebrow">What's New</p>
-                <h2 class="h2-section" style="font-size:1.85rem;" data-bw-version="4.2.3" data-bw-tpl="Latest Release: v{ver}">Latest Release: v4.2.3</h2>
+                <h2 class="h2-section" style="font-size:1.85rem;" data-bw-version="4.2.4" data-bw-tpl="Latest Release: v{ver}">Latest Release: v4.2.4</h2>
                 <div class="release-meta-row mt-3">
-                  <span class="release-ver-tag" data-bw-version="4.2.3" data-bw-tpl="v{ver}">v4.2.3</span>
-                  <span class="mono-meta">Released <span data-bw-release-date>22.12.2026</span></span>
+                  <span class="release-ver-tag" data-bw-version="4.2.4" data-bw-tpl="v{ver}">v4.2.4</span>
+                  <span class="mono-meta">Released <span data-bw-release-date>28.12.2026</span></span>
                 </div>
                 <p class="sublead mt-4">
-                  <span data-bw-release-summary>Fixed an issue with automatic preview proxy generation for single local videos, formatted Markdown release notes with a version switcher, a DaVinci Resolve cancelled-render crash fix, and an updated English User Guide and website.</span>
+                  <span data-bw-release-summary>Major rough-cut upgrade: smarter scriptless retake detection (+50.8% catches, 0 false cuts on EN+PL tests), Script Compare v2.5, ~96% lower long-audio RAM, unlimited-length Resolve renders, non-destructive hide words, recessed inline editing, clean kept-only transcript text export, Windows 11 SAC safe mode, and key polish fixes.</span>
                 </p>
               </div>
 
@@ -352,19 +352,23 @@
               <ul class="release-list" data-bw-release-list>
                 <li>
                   <span class="bullet-dot"></span>
-                  <span><strong>Single-Video Proxy Auto-Start:</strong> Dropping a single local video into File Mode now checks its resolution against your <code class="kbd">Generate Proxy For</code> setting and starts generating a smooth preview proxy automatically instead of getting stuck on "Initializing..." indefinitely.</span>
+                  <span><strong>Smarter Retake Detection (No Script Needed):</strong> Rebuilt Standalone analysis with language-agnostic acoustic + sequence matching (+50.8% more real mistakes caught and 0 false cuts on my EN+PL test set). It now runs in the background with a progress bar so the editor stays responsive, plus a sensitivity selector in Settings.</span>
                 </li>
                 <li>
                   <span class="bullet-dot"></span>
-                  <span><strong>Localized Preview Controls:</strong> Fixed the Video Preview <code class="kbd">Cancel</code> button and local proxy hint bar so they translate cleanly across all 11 UI languages.</span>
+                  <span><strong>Upgraded Script Compare &amp; Side-by-Side:</strong> Paste in or import DOCX, PDF, and text scripts directly. Better matching for spoken numbers, years, decimals, percentages, and inflections (e.g. <code class="kbd">2026</code>, <code class="kbd">23.976</code>, <code class="kbd">dwa</code>/<code class="kbd">dwoch</code>), CJK scripts, word swaps, phonetic typos, and muted <code class="kbd">[B-ROLL]</code>/<code class="kbd">[PAUSE]</code> director cues, and keep the latest complete take.</span>
                 </li>
                 <li>
                   <span class="bullet-dot"></span>
-                  <span><strong>Formatted Update Notes &amp; Version Switcher:</strong> The update dialog now renders crisp Markdown release notes and lets you browse skipped versions with the <code class="kbd">&lt; vX.Y.Z &gt;</code> switcher.</span>
+                  <span><strong>Long Recordings &amp; DaVinci Resolve Stability:</strong> Slashed peak long-audio RAM spikes by <strong>96-97%</strong> in silence/VAD processing, removed the old 10-minute render timeout in DaVinci Resolve (now watches live progress), added multi-file direct audio extraction, and hardened <code class="kbd">&gt;4 GB</code> WAV handling.</span>
                 </li>
                 <li>
                   <span class="bullet-dot"></span>
-                  <span><strong>DaVinci Resolve Render Crash Fix:</strong> Cancelled or failed DaVinci Resolve audio renders now display a clear error message instead of crashing silently.</span>
+                  <span><strong>Hide Words Without Touching Audio &amp; Cleaner Editing:</strong> Right-click any word to hide it from the transcript only (keeping audio/video unchanged) with subtle dashed restore markers and the new <strong>Hidden words</strong> dialog. Rebuilt the right-click menu with sharp charcoal styling and borderless word highlight, and replaced the clunky floating edit box with a recessed dark-grey inline pocket that moves neighboring words aside.</span>
+                </li>
+                <li>
+                  <span class="bullet-dot"></span>
+                  <span><strong>Smarter Silence &amp; Multi-Stream Audio:</strong> Upgraded P10/P85 auto-threshold to protect quiet speech and ignore 20 ms clicks, added visual auto-gain for quiet waveforms, multi-stream track selection, and better FFmpeg discovery across Windows, macOS, and Linux.</span>
                 </li>
               </ul>
             </div>
@@ -896,7 +900,7 @@
             <li><a href="/download/windows">Windows Setup</a></li>
             <li><a href="/download/mac">macOS Setup</a></li>
             <li><a href="/download/linux">Linux Setup</a></li>
-            <li><a href="/docs">Documentation (v4.2.3)</a></li>
+            <li><a href="/docs">Documentation (v4.2.4)</a></li>
           </ul>
         </div>
         <div>
@@ -913,7 +917,7 @@
         </div>
       </div>
       <div class="footer-bottom">
-        <span>BadWords v4.2.3 - MIT Open Source (c) 2026 Szymon Wolarz</span>
+        <span>BadWords v4.2.4 - MIT Open Source (c) 2026 Szymon Wolarz</span>
         <span>Not affiliated with Blackmagic Design.</span>
       </div>
     </div>
@@ -929,6 +933,6 @@
     </div>
   </div>
 
-  <script src="/assets/js/main.js?v=202612221119" defer></script>
+  <script src="/assets/js/main.js?v=20261228a" defer></script>
 </body>
 </html>

@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BadWords Changelog (v1.0.0 - v4.2.3) - Releases</title>
-  <meta name="description" content="Complete BadWords release history from v1.0.0 to v4.2.3 matching GitHub CHANGELOG.md: standalone mode, ASR v2, waveform editor, Resolve Lua Bridge, and DPI scaling." />
+  <title>BadWords Changelog (v1.0.0 - v4.2.4) - Releases</title>
+  <meta name="description" content="Complete BadWords release history from v1.0.0 to v4.2.4 matching GitHub CHANGELOG.md: standalone mode, ASR v2, waveform editor, Resolve Lua Bridge, and DPI scaling." />
   <meta name="keywords" content="BadWords changelog, BadWords releases, BadWords version history, DaVinci Resolve AI plugin updates" />
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
   <link rel="canonical" href="https://badwords.dev/changelog" />
 
   <meta property="og:type" content="website" />
-  <meta property="og:title" content="Changelog (v1.0.0 - v4.2.3) - BadWords" />
+  <meta property="og:title" content="Changelog (v1.0.0 - v4.2.4) - BadWords" />
   <meta property="og:description" content="Full release timeline of BadWords across v4, v3, v2, and v1." />
   <meta property="og:url" content="https://badwords.dev/changelog" />
   <meta property="og:image" content="https://badwords.dev/assets/img/og-image.png?v=20261209a" />
@@ -21,7 +21,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/assets/css/styles.css?v=202612221119" />
+  <link rel="stylesheet" href="/assets/css/styles.css?v=20261228a" />
 
   <script type="application/ld+json">
   {
@@ -79,7 +79,7 @@
         <p class="eyebrow">Complete Release History (2026)</p>
         <h1 class="h1-page">BadWords Changelog</h1>
         <p class="lead">
-          Complete release history matching <a href="https://github.com/veritus-git/BadWords/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer" class="text-emerald">CHANGELOG.md</a> from v1.0.0 to v4.2.3. All tags and binaries are archived on <a href="https://github.com/veritus-git/BadWords/releases" target="_blank" rel="noopener noreferrer" class="text-emerald">GitHub Releases</a>.
+          Complete release history matching <a href="https://github.com/veritus-git/BadWords/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer" class="text-emerald">CHANGELOG.md</a> from v1.0.0 to v4.2.4. All tags and binaries are archived on <a href="https://github.com/veritus-git/BadWords/releases" target="_blank" rel="noopener noreferrer" class="text-emerald">GitHub Releases</a>.
         </p>
       </div>
     </section>
@@ -87,7 +87,33 @@
     <section class="section section-alt">
       <div class="container">
         <div id="changelogList" class="mx-auto" style="max-width:56rem; display:flex; flex-direction:column; gap:1.35rem;">
-        <article class="card card-lg card-accent" data-release-major="4" data-release-version="4.2.3">
+        <article class="card card-lg card-accent" data-release-major="4" data-release-version="4.2.4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="h3-card" style="font-size:1.32rem;">v4.2.4</h2>
+            <span class="mono-meta text-emerald">2026-12-28</span>
+          </div>
+          <p class="eyebrow" style="margin-top:1rem;">Added</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Standalone v6.1 Retake Detection Engine:</strong> Replaced scriptless analysis with a language-agnostic acoustic + sequence engine (+50.8% real mistakes caught, false cuts 34 -&gt; 0 across 8 EN+PL clips), added a sensitivity selector in <code class="kbd">Settings -&gt; Editor &amp; Canvas</code>, and moved all Standalone runs to a background worker with Compare's progress bar.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Script Compare v2.5 &amp; DOCX/PDF/TXT Import:</strong> Added real DOCX/PDF/TXT script import, bidirectional number/year/decimal/percent and Slavic numeral inflection matching (<code class="kbd">dwa</code>/<code class="kbd">dwoch</code>, <code class="kbd">2026</code>, <code class="kbd">23.976</code>), CJK boundaries, phonetic typo/swap guards, muted <code class="kbd">[B-ROLL]</code>/<code class="kbd">[PAUSE]</code> director cues, latest-complete-take preference, and a clean Side-by-Side sidebar card.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Non-Destructive Hide Words &amp; Restore Dialog:</strong> Right-clicking a word can now hide it from transcript text only (keeping audio/video untouched), leaving subtle dashed vertical restore markers on the canvas and the new <code class="kbd">Hidden words</code> dialog in the <code class="kbd">Transcript</code> menu.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Kept-Only Transcript Text Export &amp; Copy:</strong> Added options in the <code class="kbd">Transcript</code> menu (and macOS native menu) to export or copy plain text excluding words marked in cut colors.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Local All-Time Usage Stats (#029) &amp; Unified IDETooltip Engine:</strong> Added private offline counters in <code class="kbd">Settings -&gt; About</code> and a discreet Welcome screen pill (<code class="kbd">user.json</code>), and rebuilt tooltips with symmetric padding, multi-monitor clamping, and 867 clean keys across 11 locales.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Multi-Stream Audio, Quiet Waveform Boost &amp; Windows 11 SAC Mode (#22):</strong> Added P10/P85 silence auto-threshold ignoring 20 ms clicks, visual waveform gain for quiet clips, audio track selector, unified CUDA/Vulkan/MLX/CPU hardware detection (<code class="kbd">mlx_cpu</code> safe fallback, offline-first loading), Windows 11 Smart App Control safe setup, automated <code class="kbd">SHA256SUMS.txt</code>, and GitHub build provenance attestation.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Changed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Sharp Charcoal RMB Menu &amp; Recessed Inline Editor Pocket:</strong> Restyled transcript context menus to flat <code class="kbd">0px</code> <code class="kbd">#1e1e1e</code> charcoal with cohesive SVG icons and a borderless right-click word highlight; replaced the floating edit box with a carved <code class="kbd">#131313</code> inline pocket (<code class="kbd">#2b2b2b</code> border) that reflows neighboring words and hides the active playback pill while editing.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Internal Modularization:</strong> Split <code class="kbd">main_window.py</code>, <code class="kbd">settings_dialog.py</code>, <code class="kbd">transcription_canvas.py</code>, and <code class="kbd">buttons.py</code> into focused controllers and subpackages for safer future updates.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Fixed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Long-Audio Low-RAM OOM (#034) &amp; Resolve Long-Render Timeout (#23):</strong> Cut silence/VAD buffer RAM spikes by ~96-97% with disk-backed memmap decoding; replaced the hardcoded 10-minute DaVinci Resolve render cap with progress-based watchdogs, multi-file direct audio extraction, and <code class="kbd">&gt;4 GB</code> WAV safety.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Editor, Silence &amp; Dialog Polish:</strong> Separated <code class="kbd">Chocolate</code> (<code class="kbd">inaudible</code>) from <code class="kbd">Brown</code> so cutting <code class="kbd">inaudible</code> strikes through both transcript and waveform; fixed <code class="kbd">Assemble</code> drawer open animation, silence threshold double-dimming (<code class="kbd">#030</code>), update dialog background close crash (<code class="kbd">#032</code>), Cancel -&gt; Re-Analyze, kept-word strikethrough bridging, long status hint wrapping, multi-monitor dropdown clamping, <code class="kbd">Escape</code> shortcut capture cancel, and removed <code class="kbd">Disabled</code> from LMB selection mode.</span></div></li>
+          </ul>
+        </article>
+
+        <article class="card card-lg" data-release-major="4" data-release-version="4.2.3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h2 class="h3-card" style="font-size:1.32rem;">v4.2.3</h2>
             <span class="mono-meta text-emerald">2026-12-09</span>
@@ -683,7 +709,7 @@
             <li><a href="/download/windows">Windows Setup</a></li>
             <li><a href="/download/mac">macOS Setup</a></li>
             <li><a href="/download/linux">Linux Setup</a></li>
-            <li><a href="/docs">Documentation (v4.2.3)</a></li>
+            <li><a href="/docs">Documentation (v4.2.4)</a></li>
           </ul>
         </div>
         <div>
@@ -700,11 +726,11 @@
         </div>
       </div>
       <div class="footer-bottom">
-        <span>BadWords v4.2.3 - MIT Open Source (c) 2026 Szymon Wolarz</span>
+        <span>BadWords v4.2.4 - MIT Open Source (c) 2026 Szymon Wolarz</span>
         <span>Not affiliated with Blackmagic Design.</span>
       </div>
     </div>
   </footer>
-  <script src="/assets/js/main.js?v=202612221119" defer></script>
+  <script src="/assets/js/main.js?v=20261228a" defer></script>
 </body>
 </html>
