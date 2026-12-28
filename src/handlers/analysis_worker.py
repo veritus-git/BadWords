@@ -13,7 +13,9 @@ Background thread processing analysis jobs without freezing the GUI.
 
 import inspect
 import os
+import time
 import traceback
+import zipfile
 from PySide6.QtCore import QThread, Signal
 
 
@@ -266,9 +268,12 @@ class BackgroundProxyWorker(QThread):
 
     def cancel(self):
         self._is_cancelled = True
+        self.requestInterruption()
+
+    def _is_cancelled_now(self) -> bool:
+        return bool(self._is_cancelled or self.isInterruptionRequested())
 
     def _cleanup_partial_output(self):
-        import os
         if self.output_proxy_mp4 and os.path.exists(self.output_proxy_mp4):
             try:
                 os.remove(self.output_proxy_mp4)
@@ -280,14 +285,17 @@ class BackgroundProxyWorker(QThread):
 
     def run(self):
         try:
-            import os
+            if self._is_cancelled_now():
+                self._cleanup_partial_output()
+                self.proxy_cancelled.emit()
+                return
             clips = self.clips_info
             if not clips and self.source_files and hasattr(self.engine, "probe_media_files"):
                 clips = self.engine.probe_media_files(self.source_files)
                 self.engine.current_clips_info = clips
                 if clips and clips[0].get("fps"):
                     self.target_fps = float(clips[0].get("fps") or self.target_fps)
-            if self._is_cancelled:
+            if self._is_cancelled_now():
                 self._cleanup_partial_output()
                 self.proxy_cancelled.emit()
                 return
@@ -297,19 +305,19 @@ class BackgroundProxyWorker(QThread):
                 os_doc.register_proxy_temp_path(self.output_proxy_mp4)
 
             def _on_progress(pct: int):
-                if not self._is_cancelled:
+                if not self._is_cancelled_now():
                     self.progress.emit(int(pct))
 
             ok = self.engine.generate_preview_proxy(
                 clips,
                 self.output_proxy_mp4,
                 target_fps=self.target_fps,
-                is_cancelled_cb=lambda: self._is_cancelled,
+                is_cancelled_cb=self._is_cancelled_now,
                 target_height=self.target_height,
                 allow_single_clip=self.allow_single_clip,
                 progress_callback=_on_progress,
             )
-            if self._is_cancelled:
+            if self._is_cancelled_now():
                 self._cleanup_partial_output()
                 self.proxy_cancelled.emit()
                 return
@@ -319,7 +327,7 @@ class BackgroundProxyWorker(QThread):
                 self._cleanup_partial_output()
                 self.proxy_failed.emit("Proxy generation returned False")
         except Exception as e:
-            if self._is_cancelled:
+            if self._is_cancelled_now():
                 self._cleanup_partial_output()
                 self.proxy_cancelled.emit()
             else:
@@ -343,9 +351,12 @@ class ResolveTimelineProxyWorker(QThread):
 
     def cancel(self):
         self._is_cancelled = True
+        self.requestInterruption()
+
+    def _is_cancelled_now(self) -> bool:
+        return bool(self._is_cancelled or self.isInterruptionRequested())
 
     def _cleanup_partial_outputs(self):
-        import os
         os_doc = getattr(self.engine, "os_doc", None)
         for ext in (".mp4", ".mov", ".avi", ".mkv", ".mxf"):
             for name in (self.unique_id, f"{self.unique_id}_muxed"):
@@ -360,18 +371,21 @@ class ResolveTimelineProxyWorker(QThread):
 
     def run(self):
         try:
-            import os
+            if self._is_cancelled_now():
+                self._cleanup_partial_outputs()
+                self.proxy_cancelled.emit()
+                return
             handler = getattr(self.engine, 'resolve_handler', None)
             if not handler:
                 self.proxy_failed.emit("Resolve handler not available")
                 return
 
             def on_progress(p):
-                if not self._is_cancelled:
+                if not self._is_cancelled_now():
                     self.progress.emit(p)
 
             self._cleanup_partial_outputs()
-            if self._is_cancelled:
+            if self._is_cancelled_now():
                 self.proxy_cancelled.emit()
                 return
 
@@ -390,12 +404,12 @@ class ResolveTimelineProxyWorker(QThread):
                 self.export_path,
                 self.unique_id,
                 progress_callback=on_progress,
-                is_cancelled_cb=lambda: self._is_cancelled,
+                is_cancelled_cb=self._is_cancelled_now,
                 cleanup_existing=True,
                 proxy_resolution=proxy_res,
                 proxy_codec=proxy_codec,
             )
-            if self._is_cancelled:
+            if self._is_cancelled_now():
                 self._cleanup_partial_outputs()
                 self.proxy_cancelled.emit()
                 return
@@ -418,7 +432,7 @@ class ResolveTimelineProxyWorker(QThread):
                                 pass
                             if os_doc and hasattr(os_doc, "unregister_proxy_temp_path"):
                                 os_doc.unregister_proxy_temp_path(res_path)
-                if self._is_cancelled:
+                if self._is_cancelled_now():
                     self._cleanup_partial_outputs()
                     self.proxy_cancelled.emit()
                     return
@@ -427,12 +441,244 @@ class ResolveTimelineProxyWorker(QThread):
                 self._cleanup_partial_outputs()
                 self.proxy_failed.emit("Rendered proxy file not produced")
         except Exception as e:
-            if self._is_cancelled:
+            if self._is_cancelled_now():
                 self._cleanup_partial_outputs()
                 self.proxy_cancelled.emit()
             else:
                 self._cleanup_partial_outputs()
                 self.proxy_failed.emit(str(e))
+
+
+class ProjectImportWorker(QThread):
+    """Loads .bws / JSON projects, checks media, builds assembly audio, and matches Resolve timelines off the GUI thread."""
+
+    status_updated = Signal(str)
+    finished_success = Signal(dict, dict)
+    finished_error = Signal(str)
+
+    def __init__(self, engine, file_path):
+        super().__init__()
+        self.engine = engine
+        self.file_path = file_path
+        self._is_cancelled = False
+
+    def cancel(self):
+        self._is_cancelled = True
+        self.requestInterruption()
+
+    def _is_cancelled_now(self) -> bool:
+        return bool(self._is_cancelled or self.isInterruptionRequested())
+
+    def run(self):
+        try:
+            if self._is_cancelled_now():
+                return
+            self.status_updated.emit("Loading project...")
+            bws_extras = None
+
+            is_zip = False
+            try:
+                is_zip = os.path.isfile(self.file_path) and zipfile.is_zipfile(self.file_path)
+            except Exception:
+                pass
+
+            if is_zip or os.path.isdir(self.file_path) or self.file_path.endswith('.bws'):
+                state, _, bws_extras = self.engine.load_bws(self.file_path)
+            else:
+                state, _ = self.engine.load_project_state(self.file_path)
+
+            if self._is_cancelled_now():
+                return
+
+            # Heal legacy/damaged clips_info (e.g. duration=0.0 or missing) off the GUI thread
+            try:
+                imp_words = state.get('words_data', []) or []
+                imp_src = state.get('transcription_source') or (state.get('settings') or {}).get('transcription_source') or {}
+                imp_clips = imp_words[0].get('clips_info') if (imp_words and isinstance(imp_words[0], dict)) else None
+                imp_files = imp_src.get('source_files') or ([imp_src['source_file']] if imp_src.get('source_file') else [])
+                needs_heal = (
+                    (not imp_clips and imp_src.get('source_type') == 'file' and bool(imp_files))
+                    or any(float(c.get("duration") or 0.0) <= 0.0 for c in (imp_clips or []) if isinstance(c, dict))
+                )
+                if needs_heal and hasattr(self.engine, 'heal_clips_info'):
+                    imp_prefs = self.engine.load_preferences() if hasattr(self.engine, 'load_preferences') else {}
+                    healed_clips = self.engine.heal_clips_info(
+                        imp_clips,
+                        words_data=imp_words,
+                        source_files=imp_files,
+                        prefs=imp_prefs,
+                    )
+                    if healed_clips and imp_words and isinstance(imp_words[0], dict):
+                        imp_words[0]['clips_info'] = healed_clips
+            except Exception:
+                pass
+
+            if self._is_cancelled_now():
+                return
+
+            missing_media = []
+            if bws_extras and bws_extras.get("media_inventory"):
+                self.status_updated.emit("Checking media...")
+                missing_media, _ = self.engine.verify_media_inventory(bws_extras["media_inventory"])
+
+            if self._is_cancelled_now():
+                return
+
+            if bws_extras and bws_extras.get("assembly_recipe") and bws_extras.get("audio_path"):
+                self.status_updated.emit("Preparing audio...")
+                temp_dir = self.engine.os_doc.get_temp_folder()
+                out_path = os.path.join(temp_dir, f"bws_assembled_{int(time.time())}.flac")
+                self.engine.execute_assembly_recipe(bws_extras["assembly_recipe"], bws_extras["audio_path"], out_path)
+
+            if self._is_cancelled_now():
+                return
+
+            target_name = (state.get('transcription_source') or (state.get('settings') or {}).get('transcription_source') or {}).get("timeline_name", "")
+
+            found_tl = None
+            is_exact = False
+            exists_by_name = False
+            rh = getattr(self.engine, 'resolve_handler', None)
+            if bws_extras and bws_extras.get("timeline_fingerprint") and rh and rh.is_connected():
+                self.status_updated.emit("Matching timeline...")
+                try:
+                    found_tl, is_exact = rh.find_timeline_by_fingerprint(
+                        bws_extras["timeline_fingerprint"], preferred_name=target_name
+                    )
+                    if not (found_tl and is_exact) and target_name:
+                        exists_by_name = rh.timeline_exists(target_name)
+                except Exception as _fe:
+                    from osdoc import log_error as _le
+                    _le(f"ProjectImportWorker: fingerprint matching error: {_fe}")
+
+            if self._is_cancelled_now():
+                return
+
+            meta = {
+                "bws_extras": bws_extras,
+                "missing_media": missing_media,
+                "target_name": target_name,
+                "found_tl": found_tl,
+                "is_exact": is_exact,
+                "exists_by_name": exists_by_name,
+            }
+            self.finished_success.emit(state, meta)
+        except Exception as e:
+            if not self._is_cancelled_now():
+                self.finished_error.emit(str(e))
+
+
+class ClipsProbeWorker(QThread):
+    """Probes multi-clip media layout and Resolve clip geometry off the GUI thread."""
+
+    ready = Signal(list, object)
+
+    def __init__(self, engine, is_file: bool, sfiles: list, tl_name: str, t_indices: list):
+        super().__init__()
+        self._engine = engine
+        self._is_file = bool(is_file)
+        self._sfiles = list(sfiles or [])
+        self._tl_name = tl_name
+        self._t_indices = list(t_indices or [])
+        self._is_cancelled = False
+
+    def cancel(self):
+        self._is_cancelled = True
+        self.requestInterruption()
+
+    def _is_cancelled_now(self) -> bool:
+        return bool(self._is_cancelled or self.isInterruptionRequested())
+
+    def run(self):
+        if self._is_cancelled_now():
+            return
+        layout = []
+        clips_info = None
+        try:
+            if self._is_file and self._sfiles:
+                clips_info = self._engine.probe_media_files(self._sfiles)
+                if self._is_cancelled_now():
+                    return
+                self._engine.current_clips_info = clips_info
+                if len(self._sfiles) > 1:
+                    cur_t = 0.0
+                    for c in (clips_info or []):
+                        if self._is_cancelled_now():
+                            return
+                        dur = float(c.get("duration", 0.0))
+                        name = c.get("name") or os.path.basename(c.get("path", ""))
+                        layout.append({
+                            "name": name,
+                            "start": cur_t,
+                            "end": cur_t + dur,
+                            "start_s": cur_t,
+                            "end_s": cur_t + dur,
+                        })
+                        cur_t += dur
+            elif not self._is_file and getattr(self._engine, 'resolve_handler', None):
+                layout = self._engine.resolve_handler.get_timeline_clips_layout(self._tl_name, self._t_indices) or []
+        except Exception as e:
+            if not self._is_cancelled_now():
+                from osdoc import log_warn
+                log_warn(f"ClipsProbeWorker: {e}")
+        if not self._is_cancelled_now():
+            self.ready.emit(layout, clips_info)
+
+
+class SilenceDetectWorker(QThread):
+    """Runs FFmpeg silence detection asynchronously when silence threshold settings change."""
+
+    detected = Signal(list, dict)
+
+    def __init__(self, engine, wav, thresh, min_dur, pad, auto_on, vad_on):
+        super().__init__()
+        self.engine = engine
+        self.wav = wav
+        self.thresh = thresh
+        self.min_dur = min_dur
+        self.pad = pad
+        self.auto_on = auto_on
+        self.vad_on = vad_on
+        self._is_cancelled = False
+
+    def cancel(self):
+        self._is_cancelled = True
+        self.requestInterruption()
+
+    def _is_cancelled_now(self) -> bool:
+        return bool(self._is_cancelled or self.isInterruptionRequested())
+
+    def run(self):
+        try:
+            if self._is_cancelled_now():
+                return
+            from engine.silence_detector import postprocess_silence_ranges
+            dur = self.engine._get_audio_duration(self.wav)
+            if self._is_cancelled_now():
+                return
+            raw_silences, sil_meta = self.engine.detect_silence_v2(
+                self.wav,
+                threshold_db=self.thresh,
+                min_dur=self.min_dur,
+                auto_threshold=self.auto_on,
+                use_vad_guard=self.vad_on,
+                total_duration_hint=dur,
+                is_cancelled_cb=self._is_cancelled_now,
+            )
+            if self._is_cancelled_now():
+                return
+            padded = postprocess_silence_ranges(
+                raw_silences,
+                duration_s=dur,
+                pad_s=self.pad,
+            )
+            if not self._is_cancelled_now():
+                self.detected.emit(padded, sil_meta or {})
+        except Exception as e:
+            if not self._is_cancelled_now():
+                from osdoc import log_error
+                log_error(f"SilenceDetectWorker error: {e}")
+                self.detected.emit([], {})
 
 
 

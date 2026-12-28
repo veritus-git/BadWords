@@ -12,7 +12,7 @@
 
 ## Postęp prac (Checklista punktów 1-22)
 
-> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1 i 2 (Punkty 1-9) oraz Punkty 10A, 10B, 11, 12A i 15 są w pełni zamknięte; kolejny otwarty krok to [**Punkt 10C**](#punkt-10c).*
+> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1 i 2 (Punkty 1-9) oraz Punkty 10A, 10B, 10C, 11, 12A i 15 są w pełni zamknięte; kolejny otwarty krok to [**Punkt 12B**](#punkt-12b).*
 
 - [x] [**Punkt 1**](#punkt-1) - Start aplikacji, dobór środowiska Pythona i „samoleczenie” przy uruchomieniu *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 6)*
 - [x] [**Punkt 2**](#punkt-2) - Rozdzielenie trybu roboczego (DEV) od wersji dla użytkownika oraz porządek w plikach danych *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 8)*
@@ -25,7 +25,7 @@
 - [x] [**Punkt 9**](#punkt-9) - Wczytywanie scenariuszy (DOCX/PDF/TXT), porównanie ze scenariuszem i widok obok siebie (Side-by-Side) z ochroną edycji słów *(✅ ZAKOŃCZONO 2026-12-22 -> `docs/CEMENTED.md` Sekcja 17)*
 - [x] [**Punkt 10A**](#punkt-10a) - Odchudzenie głównego okna (cz. 1): statystyki cięć, legenda kolorów, podgląd przekreśleń, eksport tekstu i spójność z nową osią NLE *(✅ ZAKOŃCZONO 2026-12-27 -> `docs/CEMENTED.md` Sekcja 18)*
 - [x] [**Punkt 10B**](#punkt-10b) - Odchudzenie głównego okna (cz. 2): paski boczne, skróty klawiszowe (w tym oś NLE i edycja słów inline), obsługa zdarzeń i przyciski markerów *(✅ ZAKOŃCZONO 2026-12-27 -> `docs/CEMENTED.md` Sekcja 19)*
-- [ ] [**Punkt 10C**](#punkt-10c) - `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (cz. 3): zadania w tle (`whisper-server`, ONNX, proxy, fala), aktualizacje, komunikaty statusu i zamykanie
+- [x] [**Punkt 10C**](#punkt-10c) - Odchudzenie głównego okna (cz. 3): zadania w tle (`whisper-server`, ONNX, proxy, fala), aktualizacje, komunikaty statusu i zamykanie *(✅ ZAKOŃCZONO 2026-12-28 -> `docs/CEMENTED.md` Sekcja 23)*
 - [x] [**Punkt 11**](#punkt-11) - Ekran powitalny: przełączanie źródła, kolejka plików lokalnych, wybór ścieżek (Free 21.1+) i Szybka Cisza (bez selektora modelu) *(✅ ZAKOŃCZONO 2026-12-27 -> `docs/CEMENTED.md` Sekcja 20)*
 - [x] [**Punkt 12A**](#punkt-12a) - Płótno transkrypcji: zaznaczanie, przekreślenia, wyszukiwarka, edycja inline/podział słów i Cofnij/Ponów *(✅ ZAKOŃCZONO 2026-12-28 -> `docs/CEMENTED.md` Sekcja 21)*
 - [ ] [**Punkt 12B**](#punkt-12b) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Wydajność edycji i przeliczania cięć na wielogodzinnych nagraniach (zgłoszenie GitHub `#20`)
@@ -46,7 +46,7 @@
 
 1. [**Etap 1 (v4.1): Fundamenty, start aplikacji i spójność systemowa**](#etap-1) - punkty 1-4 *(ukończono: 4/4 ✅)*
 2. [**Etap 2 (v4.2): Dźwięk, transkrypcja AI i analiza tekstu**](#etap-2) - punkty 5-9 *(ukończono: 5/5 ✅)*
-3. [**Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień**](#etap-3) - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 5/9)*
+3. [**Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień**](#etap-3) - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 6/9)*
 4. [**Etap 4 (v4.4): DaVinci Resolve, montaż osi czasu, eksport i zapis projektów**](#etap-4) - punkty 16-19 *(ukończono: 0/4)*
 5. [**Etap 5 (v4.5): Instalator, aktualizacje, zgłaszanie błędów i sprzątanie**](#etap-5) - punkty 20-22 *(ukończono: 0/3)*
 
@@ -530,14 +530,19 @@ TRYB PRACY (domyślny workflow autonomous-delivery):
 
 <a id="punkt-10c"></a>
 
-### 10C. `[WYMAGA ADAPTACJI]` Odchudzenie głównego okna (część 3): zadania w tle, sprawdzanie aktualizacji, komunikaty statusu i zamykanie
+### 10C. ✅ [ZAKOŃCZONO 2026-12-28] Odchudzenie głównego okna (część 3): zadania w tle, sprawdzanie aktualizacji, komunikaty statusu i zamykanie
 
-- **Status po 4.2.0:** `[WYMAGA ADAPTACJI]` - Doszły nowe procesy tła ASR v2 (`whisper-server`, pobieranie ONNX), non-blocking proxy Resolve oraz `WaveformWorker`. S1A/S3 załatają krytyczne zamykanie i reset sesji, a 10C scali zarządzanie cyklem życia wszystkich wątków i zamykaniem w czysty menedżer.
-- **Co obejmuje:** Wydzielenie z głównego okna trzeciego, ostatniego bloku pomocniczego: uruchamiania, anulowania i odbierania wyników zadań w tle (analiza ASR v2, Szybka Cisza, wideo podglądu w tle, wczytywanie projektu w tle), obsługi tymczasowych komunikatów na górnej wyspie statusu, wywołania sprawdzenia telemetrii i aktualizacji po starcie oraz procedury bezpiecznego zamykania programu.
-- **Dlaczego to ważne:** Gdy w jednym pliku mieszają się kliknięcia użytkownika z odbieraniem wyników pracy w tle i zamykaniem wątków/procesów potomnych przy wyjściu z programu, łatwo o zawieszenie, procesy zombie lub utratę stanu.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Po tym punkcie główne okno stanie się lekkim szkieletem łączącym panele, dokładnie tak jak wymagają zasady projektu.
+> **Status:** ✅ **ZAKOŃCZONO I ZACEMENTOWANO (2026-12-28)** -> `docs/CEMENTED.md` Sekcja 23
+> **Co zostało naprawione i uporządkowane dla użytkownika:**
+> - Wydzielono całą obsługę zadań w tle (ASR v2, Szybka Cisza, proxy dla plików i DaVinci Resolve, import `.bws`, przeliczanie ciszy), górną wyspę statusu, sekwencyjne sprawdzenia po starcie oraz bezpieczne zamykanie aplikacji (`closeEvent`) do osobnego modułu `src/gui/controllers/background_lifecycle_controller.py`, odchudzając `main_window.py` z **5 498** do **2 867 linii** (`-2 631` linii).
+> - Naprawiono brakujący `import time` przy imporcie `.bws` z przepisem audio (`ProjectImportWorker`), blokadę startu proxy Resolve podczas aktywnej analizy (`_analysis_worker`), wyścig odblokowywania przycisku **Montuj** przez starszy wycofywany render proxy, podwójne kliknięcia/anulowanie przed startem analizy oraz tłumienie przestarzałych wyników przy szybkim przeciąganiu suwaków ciszy.
+> - Uporządkowano górną wyspę statusu (`TopStatusIsland`): znika błąd nieznikającego/niewidocznego zielonego komunikatu zakończenia i błędu, skalowana ikona wykrzyknika `!` dla `75%-200%`, czyste zamykanie timerów/animacji przy zmianie skali i wyjściu z programu.
+> - Zastąpiono nakładające się okienka startowe ściśle sekwencyjną kolejką (Telemetria/migracja -> Odzyskiwanie po awarii -> Aktualizacje, z odroczeniem okienka aktualizacji podczas ładowania) oraz uszczelniono `AutoSaveManager.stop()` i kolejność zamykania wątków/procesów potomnych (najpierw anulowanie analizy i proxy, potem zatrzymanie procesów i mostka Resolve, rozłączenie sygnałów, bezpieczne odpięcie `QMediaPlayer` przed kasowaniem proxy na Windowsie i zapis `.clean_exit`).
+> **Gdzie opisano szczegóły i testy:** `docs/CEMENTED.md` (Sekcja 23), `docs/DEV_STATE.md`, testy w `tests/test_point10c_background_lifecycle_and_shutdown.py` (`12/12 PASS` w `1,61 s`), chłodna weryfikacja `Gemini Neon (High)` (`8.8/10 PASS`, Runda 2).
 
-**Prompt do wklejenia:**
+<details>
+<summary>Archiwalny prompt zrealizowanego punktu 10C (punkt zamknięty - nie uruchamiaj ponownie)</summary>
+
 ```text
 Zrealizuj autonomicznie (workflow autonomous-delivery) punkt 10C planu cementowania (przekalibrowany po ASR v2 i stabilizacji S1A/S3/S5): Wydzielenie z głównego okna obsługi zadań w tle (ASR v2, Szybka Cisza, non-blocking proxy Resolve, wczytywanie .bws), górnych komunikatów statusu, uruchamiania sprawdzeń po starcie oraz bezpiecznego zamykania aplikacji.
 
@@ -556,6 +561,8 @@ TRYB PRACY (domyślny workflow autonomous-delivery):
 - napisz testy (tests/ + run_tests.py + kontrola GUI), przetestuj na żywo cykl startu/anulowania/zamykania wątków w tle oraz wygeneruj i obejrzyj zrzuty ekranu górnej wyspy statusu, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 10C jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 - Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
+
+</details>
 
 ---
 

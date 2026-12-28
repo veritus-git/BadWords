@@ -228,7 +228,7 @@ class TestS6BBetaChannelSemverAndFlows(unittest.TestCase):
     def test_all_three_update_paths_forward_target_version_to_updater(self):
         for rel_path in (
             "src/gui/dialogs/update_dialog.py",
-            "src/gui/main_window.py",
+            "src/gui/controllers/background_lifecycle_controller.py",
         ):
             src = (ROOT / rel_path).read_text(encoding="utf-8")
             ast.parse(src, filename=rel_path)
@@ -236,6 +236,9 @@ class TestS6BBetaChannelSemverAndFlows(unittest.TestCase):
                 "'--version'" in src or '"--version"' in src,
                 f"Missing '--version' updater arg in {rel_path}",
             )
+        mw_src = (ROOT / "src/gui/main_window.py").read_text(encoding="utf-8")
+        ast.parse(mw_src, filename="src/gui/main_window.py")
+        self.assertIn("do_silent_auto_update(", mw_src)
         gen_src = (ROOT / "src/gui/dialogs/settings_tabs/general_tab.py").read_text(encoding="utf-8")
         ast.parse(gen_src, filename="src/gui/dialogs/settings_tabs/general_tab.py")
         self.assertIn("run_inline_updater_script(", gen_src)

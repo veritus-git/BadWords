@@ -260,8 +260,10 @@ class TopStatusIsland(QWidget):
 
     def show_progress(self, title: str, percent: int = -1):
         """Display the island with active spinning indicator and percentage."""
+        if hasattr(self, "_dismiss_timer") and self._dismiss_timer is not None:
+            self._dismiss_timer.stop()
         self._state = "working"
-        cleaned_title = re.sub(r'[\s:•–-]*\d+%\s*$', '', title).strip()
+        cleaned_title = re.sub(r'[\s:\u2022\u2013\u2014-]*\d+%\s*$', '', str(title or "")).strip()
         self._title_text = cleaned_title
         self._percent_text = f"{percent}%" if percent >= 0 else ""
 
@@ -277,9 +279,9 @@ class TopStatusIsland(QWidget):
         self._ensure_z_order()
 
         target_y = self._get_titlebar_bottom_y()
+        if self._pos_anim.state() == QVariantAnimation.Running:
+            self._pos_anim.stop()
         if self._pos_y < target_y:
-            if self._pos_anim.state() == QVariantAnimation.Running:
-                self._pos_anim.stop()
             self._pos_anim.setStartValue(target_y - self._island_height)
             self._pos_anim.setEndValue(target_y)
             self._pos_anim.setEasingCurve(QEasingCurve.OutCubic)
@@ -302,7 +304,7 @@ class TopStatusIsland(QWidget):
 
     def set_status(self, text: str):
         """Update the main title text, stripping any redundant trailing percentage."""
-        cleaned = re.sub(r'[\s:•–-]*\d+%\s*$', '', text).strip()
+        cleaned = re.sub(r'[\s:\u2022\u2013\u2014-]*\d+%\s*$', '', str(text or "")).strip()
         self._title_text = cleaned
         self._ensure_z_order()
         new_w = max(float(config.S(215)), self._calculate_target_width())
@@ -313,7 +315,13 @@ class TopStatusIsland(QWidget):
 
     def set_completed(self, message: str = ""):
         """Switch to completion state with green vector checkmark and auto-dismiss."""
+        if hasattr(self, "_dismiss_timer") and self._dismiss_timer is not None:
+            self._dismiss_timer.stop()
         self._state = "completed"
+        self._stop_hovered = False
+        self._stop_rect = QRectF()
+        self._hide_stop_tooltip()
+        self.setCursor(Qt.ArrowCursor)
         if self._spinner_timer.isActive():
             self._spinner_timer.stop()
 
@@ -321,12 +329,30 @@ class TopStatusIsland(QWidget):
             self.main_window.txt("msg_transcription_complete") if hasattr(self.main_window, 'txt') else "Complete"
         )
         self._percent_text = ""
-        self._ensure_z_order()
         new_w = max(float(config.S(215)), self._calculate_target_width())
         self._target_width = new_w
         self._current_width = new_w
         self.setFixedWidth(int(self._current_width))
-        self._reposition()
+
+        was_hidden = not self.isVisible()
+        if was_hidden:
+            self.show()
+        self._ensure_z_order()
+
+        target_y = self._get_titlebar_bottom_y()
+        if self._pos_anim.state() == QVariantAnimation.Running:
+            self._pos_anim.stop()
+        if was_hidden and self._pos_y < target_y:
+            start_y = target_y - self._island_height
+            self._pos_y = start_y
+            self._pos_anim.setStartValue(start_y)
+            self._pos_anim.setEndValue(target_y)
+            self._pos_anim.setEasingCurve(QEasingCurve.OutCubic)
+            self._pos_anim.start()
+            self._reposition()
+        else:
+            self._pos_y = target_y
+            self._reposition()
         self.update()
 
         # Auto-slide out after 2.5 seconds
@@ -334,6 +360,8 @@ class TopStatusIsland(QWidget):
 
     def set_error(self, err_msg: str):
         """Switch to error state with localized warning prefix and bounded single-line text."""
+        if hasattr(self, "_dismiss_timer") and self._dismiss_timer is not None:
+            self._dismiss_timer.stop()
         self._state = "error"
         self._stop_hovered = False
         self._stop_rect = QRectF()
@@ -361,8 +389,11 @@ class TopStatusIsland(QWidget):
         self.setFixedWidth(int(self._current_width))
         if self._pos_anim.state() == QVariantAnimation.Running:
             self._pos_anim.stop()
+        if not self.isVisible():
+            self.show()
         self._pos_y = self._get_titlebar_bottom_y()
         self._reposition()
+        self._ensure_z_order()
         self.update()
         self._dismiss_timer.start(4000)
 
@@ -379,6 +410,10 @@ class TopStatusIsland(QWidget):
 
     def slide_out(self):
         """Smoothly slide the island back up behind the title bar."""
+        if hasattr(self, "_dismiss_timer") and self._dismiss_timer is not None:
+            self._dismiss_timer.stop()
+        if not self.isVisible() and self._state == "idle":
+            return
         self._stop_hovered = False
         self._hide_stop_tooltip()
         self._ensure_z_order()
@@ -389,6 +424,35 @@ class TopStatusIsland(QWidget):
         self._pos_anim.setEndValue(target_y)
         self._pos_anim.setEasingCurve(QEasingCurve.InCubic)
         self._pos_anim.start()
+
+    def stop_and_cleanup(self) -> None:
+        """Stops all timers/animations and removes event filters cleanly before teardown or scale rebuild."""
+        for tmr_attr in ("_spinner_timer", "_dismiss_timer", "_stop_tooltip_timer"):
+            tmr = getattr(self, tmr_attr, None)
+            if tmr is not None:
+                try:
+                    tmr.stop()
+                except Exception:
+                    pass
+        for anim_attr in ("_width_anim", "_pos_anim"):
+            anim = getattr(self, anim_attr, None)
+            if anim is not None:
+                try:
+                    anim.stop()
+                except Exception:
+                    pass
+        self._hide_stop_tooltip()
+        pf = getattr(self, "parent_frame", None)
+        if pf is not None:
+            try:
+                from gui.utils import is_valid_qobj
+                if is_valid_qobj(pf):
+                    pf.removeEventFilter(self)
+            except Exception:
+                pass
+        self._state = "idle"
+        self._stop_hovered = False
+        self._stop_rect = QRectF()
 
     # --- Vector Rendering (QPainter) ---
     # Shaped 1:1 like AudioToggleTab (inverted trapezoid with curved shoulders)
@@ -485,11 +549,11 @@ class TopStatusIsland(QWidget):
             p.drawPath(check_path)
 
         elif self._state == "error":
-            err_pen = QPen(QColor("#e74c3c"), config.S(1.6), Qt.SolidLine, Qt.RoundCap)
+            err_pen = QPen(QColor("#e74c3c"), max(1.1, float(config.S(1.6))), Qt.SolidLine, Qt.RoundCap)
             p.setPen(err_pen)
             p.drawEllipse(QPointF(icon_cx, icon_cy), icon_r, icon_r)
-            p.drawLine(QPointF(icon_cx, icon_cy - icon_r + 2.5), QPointF(icon_cx, icon_cy + 0.5))
-            p.drawPoint(QPointF(icon_cx, icon_cy + icon_r - 2.0))
+            p.drawLine(QPointF(icon_cx, icon_cy - icon_r * 0.48), QPointF(icon_cx, icon_cy + icon_r * 0.12))
+            p.drawPoint(QPointF(icon_cx, icon_cy + icon_r * 0.52))
 
         # 4. Text layout (minimalist: text + green % + optional vector stop X)
         cur_x = start_x + icon_w + icon_gap

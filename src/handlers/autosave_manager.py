@@ -30,9 +30,13 @@ class AutoSaveManager:
         self._save_lock = threading.Lock()
         self._worker_running = False
         self._resave_pending = False
+        self._stopped = False
+        self._save_thread = None
 
     def schedule(self, data_packet_fn):
         """Schedule an auto-save. data_packet_fn is called only when save fires."""
+        if getattr(self, "_stopped", False):
+            return
         self._pending_packet_fn = data_packet_fn
         if self._worker_running:
             self._resave_pending = True
@@ -40,9 +44,48 @@ class AutoSaveManager:
         if not self._timer.isActive():
             self._timer.start(self._DEBOUNCE_MS)
 
+    def stop(self, wait_timeout_s: float = 0.5) -> None:
+        """Stops debounce timer and waits briefly for any in-flight atomic .bws save to finish."""
+        import threading
+        self._stopped = True
+        self._pending_packet_fn = None
+        self._resave_pending = False
+        tmr = getattr(self, "_timer", None)
+        if tmr is not None:
+            try:
+                from shiboken6 import isValid as _is_valid
+                tmr_valid = bool(_is_valid(tmr))
+            except Exception:
+                tmr_valid = True
+            if tmr_valid:
+                try:
+                    if tmr.isActive():
+                        tmr.stop()
+                except Exception:
+                    pass
+        th = getattr(self, "_save_thread", None)
+        timeout = max(0.0, float(wait_timeout_s))
+        if th is not None and th is not threading.current_thread() and th.is_alive():
+            try:
+                th.join(timeout=timeout)
+            except Exception:
+                pass
+        elif self._worker_running:
+            acquired = False
+            try:
+                acquired = self._save_lock.acquire(timeout=timeout)
+            except Exception:
+                acquired = False
+            finally:
+                if acquired:
+                    try:
+                        self._save_lock.release()
+                    except Exception:
+                        pass
+
     def _do_save(self):
-        """Execute auto-save in background thread — invisible to user."""
-        if not self._pending_packet_fn:
+        """Execute auto-save in background thread - invisible to user."""
+        if getattr(self, "_stopped", False) or not self._pending_packet_fn:
             return
         if self._worker_running:
             self._resave_pending = True
@@ -56,15 +99,25 @@ class AutoSaveManager:
         except Exception:
             return
         import threading
+        if getattr(self, "_stopped", False):
+            return
         self._worker_running = True
         self._resave_pending = False
-        threading.Thread(target=self._save_worker, args=(packet, bws_extras), daemon=True).start()
+        th = threading.Thread(target=self._save_worker, args=(packet, bws_extras), daemon=True)
+        self._save_thread = th
+        if getattr(self, "_stopped", False):
+            self._worker_running = False
+            self._save_thread = None
+            return
+        th.start()
 
     def _save_worker(self, packet, bws_extras=None):
         import json, time, os
         import config
         with self._save_lock:
             try:
+                if getattr(self, "_stopped", False):
+                    return
                 bws_extras = bws_extras or {}
                 # Try to grab audio path if available
                 audio_path = bws_extras.get("audio_path")
@@ -102,11 +155,23 @@ class AutoSaveManager:
                 log_error(f"AutoSave failed: {e}")
             finally:
                 self._worker_running = False
-                if self._resave_pending and self._pending_packet_fn:
+                if (
+                    not getattr(self, "_stopped", False)
+                    and self._resave_pending
+                    and self._pending_packet_fn
+                ):
                     self._resave_pending = False
-                    try:
-                        from PySide6.QtCore import QMetaObject, Qt
-                        QMetaObject.invokeMethod(self._timer, "start", Qt.QueuedConnection)
-                    except Exception:
-                        pass
+                    tmr = getattr(self, "_timer", None)
+                    if tmr is not None:
+                        try:
+                            from shiboken6 import isValid as _is_valid
+                            tmr_valid = bool(_is_valid(tmr))
+                        except Exception:
+                            tmr_valid = True
+                        if tmr_valid:
+                            try:
+                                from PySide6.QtCore import QMetaObject, Qt
+                                QMetaObject.invokeMethod(tmr, "start", Qt.QueuedConnection)
+                            except Exception:
+                                pass
 
