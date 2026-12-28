@@ -1985,10 +1985,15 @@ class AudioPreviewWidget(QFrame):
             )
         else:
             self.video_preview_widget.show_proxy_disabled_banner(False)
+            from gui.controllers.background_lifecycle_controller import is_analysis_busy
+            aw = getattr(self.main_window, "_analysis_worker", None)
             analyze_t = getattr(self.main_window, "analyze_thread", None)
-            is_transcribing = bool(
-                getattr(self.main_window, "_is_live_transcribing", False)
-                or (analyze_t is not None and analyze_t.isRunning())
+            aw_running = bool(aw is not None and callable(getattr(aw, "isRunning", None)) and aw.isRunning() is True)
+            at_running = bool(analyze_t is not None and callable(getattr(analyze_t, "isRunning", None)) and analyze_t.isRunning() is True)
+            is_transcribing = is_analysis_busy(
+                bool(getattr(self.main_window, "_is_live_transcribing", False)),
+                aw_running,
+                at_running,
             )
             has_proxy_worker = bool(
                 getattr(self.main_window, "_resolve_proxy_worker", None)

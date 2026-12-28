@@ -29,6 +29,7 @@ class AutoSaveManager:
         self._DEBOUNCE_MS = 3000
         self._save_lock = threading.Lock()
         self._worker_running = False
+        self._worker_thread = None
         self._resave_pending = False
 
     def schedule(self, data_packet_fn):
@@ -40,8 +41,25 @@ class AutoSaveManager:
         if not self._timer.isActive():
             self._timer.start(self._DEBOUNCE_MS)
 
+    def stop(self, wait_timeout_s: float = 0.5) -> None:
+        """Stops debounce timer, clears pending save callbacks, and deterministically joins any active save thread."""
+        try:
+            if getattr(self, "_timer", None) is not None and self._timer.isActive():
+                self._timer.stop()
+        except Exception:
+            pass
+        self._pending_packet_fn = None
+        self._resave_pending = False
+        wt = getattr(self, "_worker_thread", None)
+        if wt is not None:
+            try:
+                if wt.is_alive():
+                    wt.join(timeout=max(0.0, float(wait_timeout_s)))
+            except Exception:
+                pass
+
     def _do_save(self):
-        """Execute auto-save in background thread — invisible to user."""
+        """Execute auto-save in background thread - invisible to user."""
         if not self._pending_packet_fn:
             return
         if self._worker_running:
@@ -58,10 +76,12 @@ class AutoSaveManager:
         import threading
         self._worker_running = True
         self._resave_pending = False
-        threading.Thread(target=self._save_worker, args=(packet, bws_extras), daemon=True).start()
+        t = threading.Thread(target=self._save_worker, args=(packet, bws_extras), daemon=True)
+        self._worker_thread = t
+        t.start()
 
     def _save_worker(self, packet, bws_extras=None):
-        import json, time, os
+        import json, time, os, threading
         import config
         with self._save_lock:
             try:
@@ -102,6 +122,8 @@ class AutoSaveManager:
                 log_error(f"AutoSave failed: {e}")
             finally:
                 self._worker_running = False
+                if getattr(self, "_worker_thread", None) is threading.current_thread():
+                    self._worker_thread = None
                 if self._resave_pending and self._pending_packet_fn:
                     self._resave_pending = False
                     try:

@@ -228,7 +228,7 @@ class TestS6BBetaChannelSemverAndFlows(unittest.TestCase):
     def test_all_three_update_paths_forward_target_version_to_updater(self):
         for rel_path in (
             "src/gui/dialogs/update_dialog.py",
-            "src/gui/main_window.py",
+            "src/gui/controllers/background_lifecycle_controller.py",
         ):
             src = (ROOT / rel_path).read_text(encoding="utf-8")
             ast.parse(src, filename=rel_path)

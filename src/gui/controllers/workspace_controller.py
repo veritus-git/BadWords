@@ -326,9 +326,6 @@ class WorkspaceController:
         win._sidebar_right.hide()
         win._restore_sidebar_layout()
 
-        if run_crash_check:
-            QTimer.singleShot(1000, win._check_crash_recovery)
-
     def build_central_workspace(self):
         """Main container incorporating sidebars, panels, central stack, and bottom media preview."""
         win = self.win
