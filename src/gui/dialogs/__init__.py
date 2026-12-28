@@ -17,6 +17,7 @@ from .crash_report_dialog import CrashReportConsentDialog
 from .msgbox import CustomMsgBox
 from .update_dialog import UpdateCheckThread, UpdateNotifyDialog
 from .marker_dialog import MarkerDialog
+from .hidden_words_dialog import HiddenWordsDialog
 from .unsaved_changes_dialog import UnsavedChangesDialog
 from .settings_dialog import SettingsDialog
 from .export_dialog import ExportDialog
@@ -33,6 +34,7 @@ __all__ = [
     "UpdateCheckThread",
     "UpdateNotifyDialog",
     "MarkerDialog",
+    "HiddenWordsDialog",
     "UnsavedChangesDialog",
     "SettingsDialog",
     "ExportDialog",

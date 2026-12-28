@@ -118,7 +118,8 @@ class _FakeMainWindow(QMainWindow):
             "ctx_expand_inaudible": "Transcribe (...)",
             "ctx_split_word": "Split word (add space)",
             "ctx_jump_to_waveform": "Jump to waveform",
-            "ctx_delete_word": "Delete from transcript",
+            "ctx_delete_word": "Hide from text (keeps audio)",
+            "ctx_section_text_correction": "TEXT CORRECTION (AUDIO UNCHANGED)",
             "ctx_show_in_transcript": "Show '{word}' in transcript",
             "ctx_lock_boundary": "Lock boundary",
             "ctx_unlock_boundary": "Unlock boundary",
@@ -452,17 +453,18 @@ class TestWaveformAndWordEditing(unittest.TestCase):
         mw.text_canvas.words_data = words
         mw._rebuild_segments_and_refresh_editor()
 
-        # Verify RMB context menu actions include Delete from transcript (2A/3B)
+        # Verify Variant A RMB context menu actions (text correction section + Jump to waveform)
         target_w = mw.text_canvas.words_data[1]
         menu = mw.text_canvas.build_word_context_menu(target_w)
-        labels = [a.text() for a in menu.actions() if not a.isSeparator()]
+        labels = [a.text() for a in menu.actions() if not a.isSeparator() and a.text()]
         self.assertEqual(
             labels,
-            ["Edit word", "Split word (add space)", "Jump to waveform", "Delete from transcript"],
+            ["Edit word", "Split word (add space)", "Hide from text (keeps audio)", "Jump to waveform"],
         )
 
         inaud_menu = mw.text_canvas.build_word_context_menu(mw.text_canvas.words_data[2])
-        self.assertEqual(inaud_menu.actions()[0].text(), "Transcribe (...)")
+        inaud_edit = next(a for a in inaud_menu.actions() if a.data() == "edit")
+        self.assertEqual(inaud_edit.text(), "Transcribe (...)")
 
         # Trigger "Jump to waveform" and verify seek + zoom
         jump_act = next(a for a in inaud_menu.actions() if a.data() == "jump")

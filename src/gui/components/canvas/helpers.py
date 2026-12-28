@@ -437,3 +437,92 @@ def collect_inaudible_run_indices(words_data: list, center_idx: int) -> list:
             break
 
     return list(range(start, end + 1))
+
+
+def natural_word_start(word: dict) -> float:
+    """Returns a word's un-stitched natural start timestamp for ordering and seam grouping."""
+    if not isinstance(word, dict):
+        return 0.0
+    return float(word.get('hidden_stitch_orig_start', word.get('start', 0.0)))
+
+
+def natural_word_end(word: dict) -> float:
+    """Returns a word's un-stitched natural end timestamp for ordering and gap calculation."""
+    if not isinstance(word, dict):
+        return 0.0
+    return float(word.get('hidden_stitch_orig_end', word.get('end', word.get('start', 0.0))))
+
+
+def group_hidden_words_by_seam(visible_words: list, hidden_words: list) -> list:
+    """Groups meta_hidden_words entries into visual seams between adjacent visible words.
+
+    Returns a list of seam dicts sorted by seam_index:
+        {
+            "seam_index": int,
+            "prev_word": dict | None,
+            "next_word": dict | None,
+            "entries": list[dict],
+            "start": float,
+            "end": float,
+        }
+    Skips non-transcript layout placeholders (script words/bg/placeholders and separators).
+    """
+    if not hidden_words:
+        return []
+
+    real_vis = [
+        w for w in (visible_words or [])
+        if isinstance(w, dict)
+        and w.get('type') != 'silence'
+        and not w.get('is_script_word')
+        and not w.get('is_script_bg')
+        and not w.get('is_script_placeholder')
+        and not ('_separator_y' in w and '_rect' not in w and 'text' not in w)
+    ]
+
+    valid_hidden = [h for h in hidden_words if isinstance(h, dict)]
+    if not valid_hidden:
+        return []
+
+    valid_hidden.sort(key=lambda h: (float(h.get('start', 0.0)), float(h.get('end', 0.0))))
+
+    buckets = {}
+    n_vis = len(real_vis)
+    for entry in valid_hidden:
+        if n_vis == 0:
+            seam_idx = 0
+        else:
+            h_start = float(entry.get('start', 0.0))
+            stitch_mode = entry.get('stitch_mode')
+            neighbor_id = entry.get('neighbor_id')
+            seam_idx = n_vis
+            for i, vw in enumerate(real_vis):
+                vw_start = natural_word_start(vw)
+                if vw_start > h_start + 1e-6:
+                    seam_idx = i
+                    break
+                if abs(vw_start - h_start) <= 1e-6:
+                    if stitch_mode == 'next' and neighbor_id is not None and vw.get('id') == neighbor_id:
+                        seam_idx = i
+                        break
+                    if stitch_mode == 'next' and i == 0:
+                        seam_idx = 0
+                        break
+        buckets.setdefault(seam_idx, []).append(entry)
+
+    groups = []
+    for seam_idx in sorted(buckets.keys()):
+        entries = buckets[seam_idx]
+        prev_w = real_vis[seam_idx - 1] if 0 < seam_idx <= n_vis else None
+        next_w = real_vis[seam_idx] if 0 <= seam_idx < n_vis else None
+        starts = [float(e.get('start', 0.0)) for e in entries]
+        ends = [float(e.get('end', e.get('start', 0.0))) for e in entries]
+        groups.append({
+            "seam_index": seam_idx,
+            "prev_word": prev_w,
+            "next_word": next_w,
+            "entries": entries,
+            "start": min(starts) if starts else 0.0,
+            "end": max(ends) if ends else 0.0,
+        })
+    return groups

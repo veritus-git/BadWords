@@ -309,10 +309,14 @@ def rebuild_word_segments(words_data: list) -> list[list[dict]]:
     """Re-indexes dict word IDs sequentially, groups segments, and updates seg_start/seg_end."""
     segments_data: list[list[dict]] = []
     current_seg: list[dict] = []
+    id_remap: dict = {}
 
     for idx, w in enumerate(words_data or []):
         if not isinstance(w, dict):
             continue
+        old_id = w.get('id')
+        if old_id is not None:
+            id_remap[old_id] = idx
         w['id'] = idx
         if w.get('is_segment_start') and current_seg:
             segments_data.append(current_seg)
@@ -320,6 +324,18 @@ def rebuild_word_segments(words_data: list) -> list[list[dict]]:
         current_seg.append(w)
     if current_seg:
         segments_data.append(current_seg)
+
+    # Keep meta_hidden_words neighbor_id references synchronized with sequential IDs
+    # so out-of-order restores never alias a different surviving word.
+    if words_data and isinstance(words_data[0], dict):
+        hidden_list = words_data[0].get('meta_hidden_words')
+        if isinstance(hidden_list, list):
+            for h in hidden_list:
+                if not isinstance(h, dict):
+                    continue
+                old_nid = h.get('neighbor_id')
+                if old_nid is not None:
+                    h['neighbor_id'] = id_remap.get(old_nid)
 
     for seg in segments_data:
         if not seg:

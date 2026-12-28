@@ -20,6 +20,7 @@ from .helpers import (
     detect_rtl_mode,
     filter_visible_words,
     format_segment_timestamp,
+    group_hidden_words_by_seam,
     merge_manual_marks_into_words,
 )
 
@@ -373,10 +374,111 @@ class CanvasLayoutMixin:
         if not event.oldSize().isValid() or event.oldSize().width() != event.size().width():
             self._calculate_layout()
 
+    def _get_hidden_marker_seam_next_ids(self, visible_words: list, prefs: dict) -> set:
+        """Returns id(w) of visible words that immediately follow a hidden-word seam."""
+        if not bool((prefs or {}).get('show_hidden_word_markers', True)):
+            return set()
+        if not self.words_data or not isinstance(self.words_data[0], dict):
+            return set()
+        hidden_words = self.words_data[0].get('meta_hidden_words')
+        if not isinstance(hidden_words, list) or not hidden_words:
+            return set()
+        groups = group_hidden_words_by_seam(visible_words, hidden_words)
+        return {
+            id(g['next_word'])
+            for g in groups
+            if isinstance(g.get('prev_word'), dict) and isinstance(g.get('next_word'), dict)
+        }
+
+    def _compute_hidden_word_markers(self, visible_words: list, prefs: dict, is_rtl: bool, space_w: int, line_height: int, is_sbs: bool = False) -> None:
+        """Computes non-intrusive micro-marker hitboxes in inter-word gaps without altering _cached_visible_words."""
+        self._hidden_marker_hitboxes = []
+        self._hovered_hidden_marker_idx = -1
+        if not bool((prefs or {}).get('show_hidden_word_markers', True)):
+            return
+        if not self.words_data or not isinstance(self.words_data[0], dict):
+            return
+        hidden_words = self.words_data[0].get('meta_hidden_words')
+        if not isinstance(hidden_words, list) or not hidden_words:
+            return
+
+        groups = group_hidden_words_by_seam(visible_words, hidden_words)
+        if not groups:
+            return
+
+        margin_x = config.S(20)
+        marker_gap = config.S(6)
+        min_x_clamp = max(config.S(4), margin_x - config.S(10))
+        max_x_clamp = max(min_x_clamp, self.width() - config.S(4))
+        row_tol = max(4, line_height // 3)
+        edge_step = max(config.S(4), marker_gap // 2 + config.S(1))
+
+        for grp in groups:
+            prev_w = grp.get('prev_word')
+            next_w = grp.get('next_word')
+            pr = prev_w.get('_rect') if isinstance(prev_w, dict) else None
+            nr = next_w.get('_rect') if isinstance(next_w, dict) else None
+
+            if pr is not None and nr is not None and abs(pr.top() - nr.top()) <= row_tol:
+                if nr.left() >= pr.right() - 2:
+                    mx = (pr.right() + nr.left()) // 2
+                    gap_w = max(0, nr.left() - pr.right())
+                elif pr.left() >= nr.right() - 2:
+                    mx = (nr.right() + pr.left()) // 2
+                    gap_w = max(0, pr.left() - nr.right())
+                else:
+                    mx = (pr.right() + nr.left()) // 2
+                    gap_w = 0
+                top_y = min(pr.top(), nr.top())
+                bot_y = max(pr.bottom(), nr.bottom())
+                half_w = max(config.S(4), min(config.S(7), gap_w // 2))
+            elif nr is not None:
+                mx = (nr.right() + edge_step) if is_rtl else (nr.left() - edge_step)
+                top_y = nr.top()
+                bot_y = nr.bottom()
+                half_w = max(config.S(3), min(config.S(5), edge_step - 1))
+            elif pr is not None:
+                mx = (pr.left() - edge_step) if is_rtl else (pr.right() + edge_step)
+                top_y = pr.top()
+                bot_y = pr.bottom()
+                half_w = max(config.S(3), min(config.S(5), edge_step - 1))
+            else:
+                continue
+
+            if is_sbs:
+                sbs_min = max(min_x_clamp, self.width() // 2 + config.S(2))
+                mx = max(sbs_min, min(max_x_clamp, int(mx)))
+            else:
+                mx = max(min_x_clamp, min(max_x_clamp, int(mx)))
+
+            # Keep hitbox strictly inside the gap between adjacent same-row word rects
+            rx_left = int(mx - half_w)
+            rx_right = int(mx + half_w)
+            if pr is not None and nr is not None and abs(pr.top() - nr.top()) <= row_tol:
+                if nr.left() > pr.right() + 2:
+                    rx_left = max(rx_left, pr.right() + 1)
+                    rx_right = min(rx_right, nr.left() - 1)
+                elif pr.left() > nr.right() + 2:
+                    rx_left = max(rx_left, nr.right() + 1)
+                    rx_right = min(rx_right, pr.left() - 1)
+            hit_w = max(2, rx_right - rx_left)
+
+            mh = max(config.S(16), int(bot_y - top_y))
+            self._hidden_marker_hitboxes.append({
+                "rect": QRect(rx_left, int(top_y), hit_w, mh),
+                "cx": int(mx),
+                "top_y": int(top_y),
+                "bot_y": int(top_y + mh),
+                "entries": grp["entries"],
+                "seam_index": grp["seam_index"],
+            })
+
     def _calculate_layout(self):
         self._close_inline_editor(commit=False)
         if not hasattr(self, 'words_data') or not self.words_data:
             self._cached_visible_words = []
+            self._hidden_marker_hitboxes = []
+            self._hovered_hidden_marker_idx = -1
             return
 
         words_to_clean = []
@@ -427,6 +529,22 @@ class CanvasLayoutMixin:
             show_inaudible = True
             if hasattr(self.main_window, 'tgl_show_inaudible'):
                 show_inaudible = self.main_window.tgl_show_inaudible.isChecked()
+
+            sbs_marker_gap = config.S(6)
+            sbs_pre_vis = []
+            for r_pre in self.sbs_rows:
+                for tok_pre in r_pre.get("transcript_tokens", []):
+                    ow_pre = tok_pre.get("original_word")
+                    if not ow_pre:
+                        continue
+                    if not show_inaudible and (
+                        tok_pre.get("is_inaudible")
+                        or ow_pre.get('is_inaudible')
+                        or ow_pre.get('type') == 'inaudible'
+                    ):
+                        continue
+                    sbs_pre_vis.append(ow_pre)
+            sbs_seam_next_ids = self._get_hidden_marker_seam_next_ids(sbs_pre_vis, prefs)
 
             for row in self.sbs_rows:
                 script_text = row.get("script_text", "")
@@ -499,18 +617,20 @@ class CanvasLayoutMixin:
                     display_text = f"\u202B\u2068{raw_text}\u2069\u202C" if is_rtl else raw_text
                     w['_display_text'] = display_text
                     word_w = metrics.horizontalAdvance(display_text)
+                    lead_gap = sbs_marker_gap if id(w) in sbs_seam_next_ids else 0
 
                     if is_rtl:
-                        if x - word_w < right_start_x and x < max_w:
+                        if x - lead_gap - word_w < right_start_x and x < max_w:
                             x = max_w
                             y += line_height
-                        x -= word_w
+                        x -= (lead_gap + word_w)
                         w['_rect'] = QRect(x, y, word_w, metrics.height() + line_vpad)
                         x -= space_w
                     else:
-                        if x + word_w > max_w and x > right_start_x:
+                        if x + lead_gap + word_w > max_w and x > right_start_x:
                             x = right_start_x
                             y += line_height
+                        x += lead_gap
                         w['_rect'] = QRect(x, y, word_w, metrics.height() + line_vpad)
                         x += word_w + space_w
 
@@ -590,6 +710,7 @@ class CanvasLayoutMixin:
                 y = row_start_y + row_h
 
             self._cached_visible_words = visible_words
+            self._compute_hidden_word_markers(visible_words, prefs, is_rtl, space_w, line_height, is_sbs=True)
             self.setMinimumHeight(y + line_height + config.S(40))
             return
 
@@ -599,6 +720,8 @@ class CanvasLayoutMixin:
 
         visible_words = self._get_visible_words()
         self._cached_visible_words = visible_words
+        marker_gap = config.S(6)
+        seam_next_ids = self._get_hidden_marker_seam_next_ids(visible_words, prefs)
 
         for w in visible_words:
             w.pop('_ts_rect', None)
@@ -642,19 +765,22 @@ class CanvasLayoutMixin:
             if word_w is None:
                 word_w = metrics.horizontalAdvance(display_text)
                 w['_calc_w'] = word_w
+            lead_gap = marker_gap if id(w) in seam_next_ids else 0
 
             if is_rtl:
-                if x - word_w < margin_x and x < max_w:
+                if x - lead_gap - word_w < margin_x and x < max_w:
                     x = max_w
                     y += line_height
-                x -= word_w
+                x -= (lead_gap + word_w)
                 w['_rect'] = QRect(x, y, word_w, metrics.height() + line_vpad)
                 x -= space_w
             else:
-                if x + word_w > max_w and x > margin_x:
+                if x + lead_gap + word_w > max_w and x > margin_x:
                     x = margin_x
                     y += line_height
+                x += lead_gap
                 w['_rect'] = QRect(x, y, word_w, metrics.height() + line_vpad)
                 x += word_w + space_w
 
+        self._compute_hidden_word_markers(visible_words, prefs, is_rtl, space_w, line_height, is_sbs=False)
         self.setMinimumHeight(y + line_height + config.S(40))

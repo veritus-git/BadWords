@@ -469,6 +469,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         self._title_bar.projectImportRequested.connect(self._on_import_project)
         self._title_bar.transcriptExportTxtRequested.connect(self._on_export_transcript_txt)
         self._title_bar.transcriptCopyRequested.connect(self._on_copy_transcript_clipboard)
+        self._title_bar.transcriptHiddenWordsRequested.connect(self._on_open_hidden_words_dialog)
+        self._title_bar.transcriptToggleHiddenMarkersRequested.connect(self._on_toggle_hidden_word_markers)
         self._root_layout.addWidget(self._title_bar)
         self.top_island = TopStatusIsland(parent_frame=self._root_frame, main_window=self)
         self.top_island.cancel_requested.connect(self._on_cancel_analysis)
@@ -493,6 +495,19 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 self._mac_action_export_txt.triggered.connect(self._on_export_transcript_txt)
                 self._mac_action_copy = self._mac_menu_transcript.addAction(self.txt("titlebar_copy_clipboard"))
                 self._mac_action_copy.triggered.connect(self._on_copy_transcript_clipboard)
+                self._mac_menu_transcript.addSeparator()
+                self._mac_action_hidden_words = self._mac_menu_transcript.addAction(
+                    self.txt("titlebar_hidden_words", "Hidden words ({count})...").replace("{count}", "0")
+                )
+                self._mac_action_hidden_words.setEnabled(False)
+                self._mac_action_hidden_words.triggered.connect(self._on_open_hidden_words_dialog)
+                self._mac_action_toggle_hidden_markers = self._mac_menu_transcript.addAction(
+                    self.txt("titlebar_show_hidden_markers", "Show hidden word markers")
+                )
+                self._mac_action_toggle_hidden_markers.setCheckable(True)
+                self._mac_action_toggle_hidden_markers.setChecked(True)
+                self._mac_action_toggle_hidden_markers.triggered.connect(self._on_toggle_hidden_word_markers)
+                self._mac_menu_transcript.aboutToShow.connect(self._sync_transcript_menu_state)
                 self._mac_menu_transcript.menuAction().setVisible(False)
 
                 self._mac_menu_source = self._mac_menu_bar.addMenu(self.txt("menu_source", "Source"))
@@ -1953,6 +1968,58 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
 
     def _on_copy_transcript_clipboard(self):
         return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).on_copy_transcript_clipboard()
+
+    def _sync_transcript_menu_state(self):
+        """Synchronizes hidden-words count and marker toggle state in the macOS native Transcript menu."""
+        if not hasattr(self, '_mac_action_hidden_words'):
+            return
+        canvas = getattr(self, 'text_canvas', None)
+        hidden_count = len(canvas.get_hidden_words()) if (canvas and hasattr(canvas, 'get_hidden_words')) else 0
+        locked = (
+            bool(canvas._is_word_edit_locked_streaming())
+            if (canvas and hasattr(canvas, '_is_word_edit_locked_streaming'))
+            else bool(getattr(self, '_is_live_transcribing', False))
+        )
+        tpl = self.txt("titlebar_hidden_words", "Hidden words ({count})...")
+        self._mac_action_hidden_words.setText(tpl.replace("{count}", str(hidden_count)))
+        self._mac_action_hidden_words.setEnabled((hidden_count > 0) and (not locked))
+        if hasattr(self, '_mac_action_toggle_hidden_markers'):
+            eng = getattr(self, 'engine', None)
+            prefs = eng.load_preferences() if (eng and hasattr(eng, 'load_preferences')) else {}
+            self._mac_action_toggle_hidden_markers.setText(
+                self.txt("titlebar_show_hidden_markers", "Show hidden word markers")
+            )
+            self._mac_action_toggle_hidden_markers.setChecked(bool((prefs or {}).get('show_hidden_word_markers', True)))
+
+    def _set_show_hidden_word_markers(self, enabled: bool):
+        val = bool(enabled)
+        eng = getattr(self, 'engine', None)
+        if eng is not None and hasattr(eng, 'save_preferences'):
+            eng.save_preferences({'show_hidden_word_markers': val})
+        canvas = getattr(self, 'text_canvas', None)
+        if canvas is not None:
+            if hasattr(canvas, 'invalidate_font_cache'):
+                canvas.invalidate_font_cache()
+            canvas._calculate_layout()
+            canvas.update()
+        self._sync_transcript_menu_state()
+
+    def _on_toggle_hidden_word_markers(self):
+        eng = getattr(self, 'engine', None)
+        prefs = eng.load_preferences() if (eng and hasattr(eng, 'load_preferences')) else {}
+        cur = bool((prefs or {}).get('show_hidden_word_markers', True))
+        self._set_show_hidden_word_markers(not cur)
+
+    def _on_open_hidden_words_dialog(self):
+        canvas = getattr(self, 'text_canvas', None)
+        if canvas is None or not hasattr(canvas, 'get_hidden_words'):
+            return
+        if hasattr(canvas, '_is_word_edit_locked_streaming') and canvas._is_word_edit_locked_streaming():
+            return
+        from gui.dialogs.hidden_words_dialog import HiddenWordsDialog
+        dlg = HiddenWordsDialog(self, parent=self)
+        dlg.exec()
+        self._sync_transcript_menu_state()
 
     def _show_temporary_status(self, msg, duration_ms=5000):
         """Shows a temporary message on lbl_analysis_duration, restoring previous text after timeout."""

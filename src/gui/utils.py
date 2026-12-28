@@ -234,6 +234,19 @@ _VECTOR_SVGS = {
         '<path d="M7 7l10 10M17 7L7 17" stroke="{color}" stroke-width="2.1" stroke-linecap="round"/>'
         '</svg>'
     ),
+    "eye_off": (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
+        '<path d="M10.6 10.6a2 2 0 0 0 2.8 2.8" stroke="{color}" stroke-width="1.9" stroke-linecap="round"/>'
+        '<path d="M9.9 5.2A9.7 9.7 0 0 1 12 5c5.2 0 9.1 3.7 10 7-.4 1.3-1.2 2.7-2.4 3.8M6.6 6.7C4.5 8 2.9 9.9 2 12c.9 3.3 4.8 7 10 7 1.9 0 3.7-.5 5.2-1.3" stroke="{color}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>'
+        '<path d="M3 3l18 18" stroke="{color}" stroke-width="1.9" stroke-linecap="round"/>'
+        '</svg>'
+    ),
+    "restore": (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
+        '<path d="M4 12a8 8 0 1 0 2.3-5.6L4 8.7" stroke="{color}" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"/>'
+        '<path d="M4 4.5v4.2h4.2" stroke="{color}" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"/>'
+        '</svg>'
+    ),
 }
 
 

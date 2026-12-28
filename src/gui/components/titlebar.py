@@ -160,6 +160,8 @@ class CustomTitleBar(QWidget):
     projectImportRequested = Signal()
     transcriptExportTxtRequested = Signal()
     transcriptCopyRequested = Signal()
+    transcriptHiddenWordsRequested = Signal()
+    transcriptToggleHiddenMarkersRequested = Signal()
 
     def __init__(self, window: QWidget, lang: str, parent=None):
         super().__init__(parent)
@@ -323,7 +325,13 @@ class CustomTitleBar(QWidget):
         popup.move(x, y)
 
     def _show_titlebar_popup(self, anchor_btn, items):
-        """Generic popup for titlebar menus. items = [(label, callback), ...]"""
+        """Generic popup for titlebar menus.
+
+        Each item in items may be:
+        - None: renders a subtle horizontal separator line
+        - (label, callback): standard enabled button row
+        - dict: {"label": str, "callback": fn, "enabled": bool, "checked": bool | None}
+        """
         popup = QFrame(self, self._popup_flags_for_window())
         popup.setAttribute(Qt.WA_DeleteOnClose)
         popup.setStyleSheet(f"""
@@ -338,29 +346,70 @@ class CustomTitleBar(QWidget):
         layout.setContentsMargins(0, config.S(4), 0, config.S(4))
         layout.setSpacing(0)
 
-        for label, callback in items:
+        from ..utils import get_vector_icon
+        has_any_check = any(isinstance(it, dict) and it.get("checked") is not None for it in items)
+        ico_sz = max(12, config.S(12))
+
+        for item in items:
+            if item is None:
+                sep = QFrame(popup)
+                sep.setFrameShape(QFrame.Shape.HLine)
+                sep.setFixedHeight(1)
+                sep.setStyleSheet("background-color: #2c2c2c; border: none; margin: 0px;")
+                sep_wrap = QWidget(popup)
+                sep_wrap.setStyleSheet("background: transparent;")
+                sep_lay = QVBoxLayout(sep_wrap)
+                sep_lay.setContentsMargins(config.S(10), config.S(4), config.S(10), config.S(4))
+                sep_lay.setSpacing(0)
+                sep_lay.addWidget(sep)
+                layout.addWidget(sep_wrap)
+                continue
+
+            if isinstance(item, dict):
+                label = item.get("label", "")
+                callback = item.get("callback")
+                enabled = bool(item.get("enabled", True))
+                checked = item.get("checked")
+            else:
+                label, callback = item
+                enabled = True
+                checked = None
+
             btn = QPushButton(label)
-            btn.setCursor(Qt.PointingHandCursor)
+            btn.setEnabled(enabled)
+            btn.setCursor(Qt.PointingHandCursor if enabled else Qt.ArrowCursor)
+            left_pad = config.S(14)
+            if has_any_check:
+                if checked:
+                    btn.setIcon(get_vector_icon("check", size=ico_sz, color="#5ce192"))
+                    btn.setIconSize(QSize(ico_sz, ico_sz))
+                    left_pad = config.S(10)
+                else:
+                    left_pad = config.S(10 + ico_sz + 5)
             btn.setStyleSheet(f"""
                 QPushButton {{
                     background: transparent;
-                    color: #b0b0b0;
+                    color: {"#b0b0b0" if enabled else "#585e66"};
                     font-family: "{config.UI_FONT_NAME}";
                     font-size: {config.FS_PX(9)}px;
                     text-align: left;
-                    padding: {config.S(5)}px {config.S(14)}px;
+                    padding: {config.S(5)}px {config.S(14)}px {config.S(5)}px {left_pad}px;
                     border: none;
                     border-radius: 0px;
                 }}
                 QPushButton:hover {{ background: #222222; color: #ffffff; }}
+                QPushButton:disabled {{ background: transparent; color: #585e66; }}
             """)
-            btn.clicked.connect(lambda checked, cb=callback, p=popup: (p.close(), cb()))
+            if enabled and callable(callback):
+                btn.clicked.connect(lambda checked_sig=False, cb=callback, p=popup: (p.close(), cb()))
             layout.addWidget(btn)
 
         global_pos = anchor_btn.mapToGlobal(QPoint(0, anchor_btn.height() + 2))
         popup.adjustSize()
-        popup.setMinimumWidth(max(anchor_btn.width(), popup.sizeHint().width()))
-        popup.adjustSize()
+        anchor_w = anchor_btn.width() if anchor_btn.isVisible() else anchor_btn.sizeHint().width()
+        popup_w = max(anchor_w, popup.sizeHint().width())
+        popup.setMinimumWidth(popup_w)
+        popup.resize(popup_w, popup.sizeHint().height())
         self._position_popup_on_screen(popup, global_pos)
         popup.show()
 
@@ -372,12 +421,59 @@ class CustomTitleBar(QWidget):
             (_t("titlebar_import_project"), lambda: self.projectImportRequested.emit()),
         ])
 
+    def _get_transcript_hidden_state(self):
+        win = self.window()
+        count = 0
+        show_markers = True
+        locked = False
+        if win is not None:
+            canvas = getattr(win, "text_canvas", None)
+            if canvas is not None and hasattr(canvas, "get_hidden_words"):
+                try:
+                    count = len(canvas.get_hidden_words())
+                except Exception:
+                    count = 0
+            if canvas is not None and hasattr(canvas, "_is_word_edit_locked_streaming"):
+                try:
+                    locked = bool(canvas._is_word_edit_locked_streaming())
+                except Exception:
+                    locked = False
+            else:
+                locked = bool(getattr(win, "_is_live_transcribing", False))
+            eng = getattr(win, "engine", None)
+            if eng is not None and hasattr(eng, "load_preferences"):
+                try:
+                    prefs = eng.load_preferences() or {}
+                    show_markers = bool(prefs.get("show_hidden_word_markers", True))
+                except Exception:
+                    show_markers = True
+        return count, show_markers, locked
+
     def _show_transcript_menu(self):
-        def _t(key):
-            return config.get_trans(key, self._lang)
+        def _t(key, default=""):
+            val = config.get_trans(key, self._lang)
+            return val if val and val != key else default
+
+        hidden_count, show_markers, locked = self._get_transcript_hidden_state()
+        hidden_tpl = _t("titlebar_hidden_words", "Hidden words ({count})...")
+        hidden_label = hidden_tpl.replace("{count}", str(hidden_count))
+        markers_label = _t("titlebar_show_hidden_markers", "Show hidden word markers")
+
         self._show_titlebar_popup(self.btn_menu_transcript, [
-            (_t("titlebar_export_txt"), lambda: self.transcriptExportTxtRequested.emit()),
-            (_t("titlebar_copy_clipboard"), lambda: self.transcriptCopyRequested.emit()),
+            (_t("titlebar_export_txt", "Export as TXT"), lambda: self.transcriptExportTxtRequested.emit()),
+            (_t("titlebar_copy_clipboard", "Copy to clipboard"), lambda: self.transcriptCopyRequested.emit()),
+            None,
+            {
+                "label": hidden_label,
+                "callback": lambda: self.transcriptHiddenWordsRequested.emit(),
+                "enabled": (hidden_count > 0) and (not locked),
+            },
+            {
+                "label": markers_label,
+                "callback": lambda: self.transcriptToggleHiddenMarkersRequested.emit(),
+                "enabled": True,
+                "checked": show_markers,
+            },
         ])
 
     def _show_edit_menu(self):

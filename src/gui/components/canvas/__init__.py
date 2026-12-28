@@ -21,6 +21,7 @@ from .helpers import (
     find_search_matches,
     resolve_word_list_index,
     collect_inaudible_run_indices,
+    group_hidden_words_by_seam,
 )
 from .layout import CanvasLayoutMixin
 from .painter import CanvasPainterMixin
@@ -37,6 +38,7 @@ __all__ = [
     "find_search_matches",
     "resolve_word_list_index",
     "collect_inaudible_run_indices",
+    "group_hidden_words_by_seam",
     "CanvasLayoutMixin",
     "CanvasPainterMixin",
     "_InlineWordEdit",

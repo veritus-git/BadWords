@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import bisect
 import copy
+import html
 import math
 import os
 import time
@@ -216,6 +217,7 @@ class WaveformTimelineWidget(QWidget):
         self._hover_handle: Optional[Dict[str, Any]] = None
         self._hover_word_idx: Optional[int] = None
         self._hover_suppressed_id: Optional[str] = None
+        self._hover_hidden_word_id: Optional[str] = None
         self._active_drag: Optional[Dict[str, Any]] = None
         self._snap_indicator: Optional[Tuple[float, str]] = None
         self._pending_lock_edges: Dict[Tuple[int, str], Tuple[Dict[str, Any], str]] = {}
@@ -224,6 +226,7 @@ class WaveformTimelineWidget(QWidget):
         self._word_span_hitboxes: List[Tuple[QRectF, int, Dict[str, Any]]] = []
         self._silence_span_hitboxes: List[Tuple[QRectF, Dict[str, Any]]] = []
         self._suppressed_span_hitboxes: List[Tuple[QRectF, Dict[str, Any]]] = []
+        self._hidden_word_hitboxes: List[Tuple[QRectF, Dict[str, Any]]] = []
         self._silence_mark_mode: bool = False
         self._silence_active_mode: bool = False
         self._auto_lock_timer = QTimer(self)
@@ -480,6 +483,7 @@ class WaveformTimelineWidget(QWidget):
         self._hover_handle = None
         self._hover_word_idx = None
         self._hover_suppressed_id = None
+        self._hover_hidden_word_id = None
         self._snap_indicator = None
         self._is_scrubbing = False
         self._is_panning = False
@@ -492,6 +496,7 @@ class WaveformTimelineWidget(QWidget):
         self._word_span_hitboxes.clear()
         self._silence_span_hitboxes.clear()
         self._suppressed_span_hitboxes.clear()
+        self._hidden_word_hitboxes.clear()
         self._clips_layout = []
         self._prev_zoom_state = None
         self._audio_path = None
@@ -3119,6 +3124,7 @@ class WaveformTimelineWidget(QWidget):
         self._word_span_hitboxes.clear()
         self._silence_span_hitboxes.clear()
         self._suppressed_span_hitboxes.clear()
+        self._hidden_word_hitboxes.clear()
 
         if self._duration <= 0 or not self._words_data:
             return
@@ -3215,6 +3221,42 @@ class WaveformTimelineWidget(QWidget):
             painter.setPen(QPen(dash_col, max(1.2, float(config.S(1.2))), Qt.SolidLine))
             painter.drawLine(QPointF(sx0, ry + 1.0), QPointF(sx0, ry + 1.0 + tick_h))
             painter.drawLine(QPointF(sx1, ry + 1.0), QPointF(sx1, ry + 1.0 + tick_h))
+
+        # Hidden-from-text word dashed cue on BOTTOM edge of clip ribbon (never overlaps amber top silence cues)
+        hidden_entries = []
+        if self._words_data and isinstance(self._words_data[0], dict):
+            raw_hidden = self._words_data[0].get("meta_hidden_words")
+            if isinstance(raw_hidden, list):
+                hidden_entries = [h for h in raw_hidden if isinstance(h, dict)]
+        for he in hidden_entries:
+            hs_s = float(he.get("start", 0.0))
+            he_s = float(he.get("end", hs_s))
+            if he_s < hs_s:
+                he_s = hs_s
+            if he_s < t_start or hs_s > t_end:
+                continue
+            hx0 = max(rx, rx + ((hs_s - t_start) / vis_dur) * rw)
+            hx1 = min(rx + rw, rx + ((he_s - t_start) / vis_dur) * rw)
+            if hx1 - hx0 < float(config.S(6.0)):
+                mid_hx = 0.5 * (hx0 + hx1)
+                hx0 = max(rx, mid_hx - float(config.S(4.0)))
+                hx1 = min(rx + rw, mid_hx + float(config.S(4.0)))
+            if hx1 <= hx0 + 1.0:
+                continue
+            is_hov_hid = (self._hover_hidden_word_id == he.get("id"))
+            hid_rect = QRectF(hx0, ry + rh - float(config.S(18.0)), max(float(config.S(8.0)), hx1 - hx0), float(config.S(18.0)))
+            self._hidden_word_hitboxes.append((hid_rect, he))
+            if is_hov_hid:
+                painter.fillRect(QRectF(hx0, ry, hx1 - hx0, rh), QColor(92, 225, 146, 22))
+            dash_col = QColor(92, 225, 146, 225) if is_hov_hid else QColor(154, 164, 178, 135)
+            dash_pen = QPen(dash_col, max(1.4, float(config.S(1.5))), Qt.DashLine)
+            painter.setPen(dash_pen)
+            y_bot = ry + rh - float(config.S(2.0))
+            painter.drawLine(QPointF(hx0, y_bot), QPointF(hx1, y_bot))
+            tick_h = float(config.S(5.0))
+            painter.setPen(QPen(dash_col, max(1.2, float(config.S(1.2))), Qt.SolidLine))
+            painter.drawLine(QPointF(hx0, y_bot), QPointF(hx0, y_bot - tick_h))
+            painter.drawLine(QPointF(hx1, y_bot), QPointF(hx1, y_bot - tick_h))
 
         # Live silence drag preview band (buttery 144 FPS feedback before mouse-release pixmap rebuild)
         if self._active_drag is not None and self._active_drag["handle"].get("is_silence"):
@@ -3430,6 +3472,16 @@ class WaveformTimelineWidget(QWidget):
                 return ov
         return None
 
+    def _hit_hidden_word_at(self, pos: QPointF) -> Optional[Dict[str, Any]]:
+        """Returns hidden-word entry dict if cursor is over a bottom-edge hidden-word dashed cue."""
+        clip_rect = self._get_clip_rect()
+        if not clip_rect.contains(pos):
+            return None
+        for rect, entry in self._hidden_word_hitboxes:
+            if rect.adjusted(-2.0, -4.0, 2.0, 2.0).contains(pos):
+                return entry
+        return None
+
     def _hit_test_boundary(self, pos: QPointF) -> Optional[Tuple[str, Dict[str, Any]]]:
         """Returns ('padlock'|'line', handle) if cursor hits an ABOVE-waveform padlock or a clip boundary line."""
         # 1. Check ABOVE-waveform padlock badges first (inside Top Ruler lane!)
@@ -3471,6 +3523,7 @@ class WaveformTimelineWidget(QWidget):
         silence_seg: Optional[Dict[str, Any]] = None,
         suppressed_ov: Optional[Dict[str, Any]] = None,
         click_time_s: Optional[float] = None,
+        hidden_entry: Optional[Dict[str, Any]] = None,
     ) -> QMenu:
         """Builds dark BadWords context menu for waveform silence blocks, boundary lines, padlocks, and word spans."""
         menu = QMenu(self)
@@ -3548,6 +3601,39 @@ class WaveformTimelineWidget(QWidget):
                 act_rest.setData("restore_suppressed_silence")
                 act_rest.triggered.connect(lambda _=False, oid=ov_id: self.restore_suppressed_silence(oid))
 
+        # Case 2.5: Hidden-from-text word dashed cue on bottom edge
+        if hidden_entry is not None and hidden_entry.get("id"):
+            if menu.actions():
+                menu.addSeparator()
+            canvas = getattr(mw, "text_canvas", None) if mw is not None else None
+            canvas_locked = bool(
+                canvas is not None
+                and hasattr(canvas, "_is_word_edit_locked_streaming")
+                and canvas._is_word_edit_locked_streaming()
+            )
+            is_transcribing = bool(
+                (mw and getattr(mw, "_is_live_transcribing", False))
+                or canvas_locked
+            )
+            h_txt = str(hidden_entry.get("text", "")).strip() or "(...)"
+            if len(h_txt) > 22:
+                h_txt = h_txt[:21] + "..."
+            rest_tpl = txt_fn("ctx_restore_word", 'Restore "{word}" to transcript')
+            rest_lbl = rest_tpl.replace("{word}", h_txt) if "{word}" in rest_tpl else f"{rest_tpl}: {h_txt}"
+            act_rh = menu.addAction(
+                get_vector_icon("restore", size=max(12, config.S(14)), color="#5ce192"),
+                rest_lbl,
+            )
+            act_rh.setData("restore_hidden_word")
+            act_rh.setEnabled(not is_transcribing)
+
+            def _restore_hidden(_=False, eid=hidden_entry.get("id")):
+                mw_in = self.main_window
+                if mw_in is not None and hasattr(mw_in, "text_canvas") and hasattr(mw_in.text_canvas, "restore_hidden_word"):
+                    mw_in.text_canvas.restore_hidden_word(eid)
+
+            act_rh.triggered.connect(_restore_hidden)
+
         # Case 3: Word span / word boundary actions
         if target_word is not None and silence_seg is None:
             if menu.actions():
@@ -3617,6 +3703,7 @@ class WaveformTimelineWidget(QWidget):
                 handle = hit[1] if hit is not None else None
                 silence_seg = handle.get("silence_seg") if (handle and handle.get("is_silence")) else self._hit_silence_span_at(pos)
                 suppressed_ov = None if silence_seg is not None else self._hit_suppressed_span_at(pos)
+                hidden_entry = self._hit_hidden_word_at(pos)
                 span = self._hit_word_span_at(pos)
                 word_obj = (
                     handle.get("primary_word")
@@ -3634,6 +3721,7 @@ class WaveformTimelineWidget(QWidget):
                     silence_seg=silence_seg,
                     suppressed_ov=suppressed_ov,
                     click_time_s=click_t,
+                    hidden_entry=hidden_entry,
                 )
                 g_pos = event.globalPosition().toPoint() if hasattr(event, "globalPosition") else event.globalPos()
                 menu.exec(g_pos)
@@ -3753,10 +3841,13 @@ class WaveformTimelineWidget(QWidget):
             is_transcribing = bool(self.main_window and getattr(self.main_window, '_is_live_transcribing', False))
             old_word_idx = self._hover_word_idx
             old_sup_id = self._hover_suppressed_id
+            old_hid_id = self._hover_hidden_word_id
             span = None if is_transcribing else self._hit_word_span_at(pos)
             self._hover_word_idx = span[0] if span is not None else None
             sup_ov = None if is_transcribing else self._hit_suppressed_span_at(pos)
             self._hover_suppressed_id = sup_ov.get("id") if sup_ov is not None else None
+            hid_ov = None if is_transcribing else self._hit_hidden_word_at(pos)
+            self._hover_hidden_word_id = hid_ov.get("id") if hid_ov is not None else None
 
             hit = None if is_transcribing else self._hit_test_boundary(pos)
             if hit is not None:
@@ -3773,6 +3864,24 @@ class WaveformTimelineWidget(QWidget):
                 g_pt = event.globalPosition().toPoint() if hasattr(event, "globalPosition") else event.globalPos()
                 tip_key = f"{hkind}:{handle['id']}:{handle.get('is_locked')}:{handle.get('is_edited')}"
                 self._schedule_bw_tooltip(tip_key, self._boundary_tooltip(handle, hkind == "padlock"), g_pt)
+            elif hid_ov is not None:
+                self._hover_handle = None
+                self.setCursor(Qt.PointingHandCursor)
+                g_pt = event.globalPosition().toPoint() if hasattr(event, "globalPosition") else event.globalPos()
+                mw = self.main_window
+                txt_fn = getattr(mw, "txt", lambda _k, d="": d)
+                h_txt = str(hid_ov.get("text", "")).strip() or "(...)"
+                if len(h_txt) > 36:
+                    h_txt = h_txt[:35] + "..."
+                tpl = txt_fn(
+                    "tt_waveform_hidden_word",
+                    'Hidden from text (audio unchanged): "{text}" - right-click to restore',
+                )
+                self._schedule_bw_tooltip(
+                    f"hid:{hid_ov.get('id')}",
+                    tpl.replace("{text}", html.escape(h_txt)),
+                    g_pt,
+                )
             elif sup_ov is not None:
                 self._hover_handle = None
                 self.setCursor(Qt.ArrowCursor)
@@ -3785,7 +3894,7 @@ class WaveformTimelineWidget(QWidget):
                     g_pt,
                 )
             else:
-                if self._hover_handle is not None or old_sup_id is not None:
+                if self._hover_handle is not None or old_sup_id is not None or old_hid_id is not None:
                     self._hover_handle = None
                     self._hide_bw_tooltip()
                 elif old_word_idx != self._hover_word_idx:
@@ -3798,10 +3907,12 @@ class WaveformTimelineWidget(QWidget):
                 or (self._hover_handle is not None)
                 or (self._hover_word_idx is not None)
                 or (self._hover_suppressed_id is not None)
+                or (self._hover_hidden_word_id is not None)
             )
             self._hover_x = None
             self._hover_word_idx = None
             self._hover_suppressed_id = None
+            self._hover_hidden_word_id = None
             if self._hover_handle is not None:
                 self._hover_handle = None
             self._hide_bw_tooltip()
@@ -3856,12 +3967,14 @@ class WaveformTimelineWidget(QWidget):
                 or (self._hover_handle is not None)
                 or (self._hover_word_idx is not None)
                 or (self._hover_suppressed_id is not None)
+                or (self._hover_hidden_word_id is not None)
             )
             self._hover_x = None
             self._hover_pos = None
             self._hover_handle = None
             self._hover_word_idx = None
             self._hover_suppressed_id = None
+            self._hover_hidden_word_id = None
             self.setCursor(Qt.ArrowCursor)
             if changed:
                 self.update()

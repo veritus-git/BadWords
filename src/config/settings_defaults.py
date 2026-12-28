@@ -37,7 +37,7 @@ DEFAULT_USER_DATA = {
 # ==========================================
 # APPLICATION SETTINGS DEFAULTS (settings.json)
 # Stores persistent UI and engine preferences.
-# DO NOT include track/timeline/model selections here — those belong to main UI state.
+# DO NOT include track/timeline/model selections here - those belong to main UI state.
 # ==========================================
 DEFAULT_SETTINGS = {
     "settings_version":     VERSION,
@@ -51,6 +51,7 @@ DEFAULT_SETTINGS = {
     "transcript_layout":    "segmented",
     "settings_view_mode":   "basic",
     "show_panel_headers":   True,
+    "show_hidden_word_markers": True,
     # ── Mouse marking modes ──────────────────────────────────────────────────
     "mouse_lmb_mode":       "text",         # "text" (Notepad-style text selection / zaznaczanie tekstu), "box", "brush", "none"
     # ── Chunking ────────────────────────────────────────────────────────────

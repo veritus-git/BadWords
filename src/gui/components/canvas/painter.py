@@ -436,6 +436,50 @@ class CanvasPainterMixin:
                 p.setPen(QPen(run.get('color') or QColor("#8a8a8a"), strike_w))
                 p.drawLine(run['start_x'], run['mid_y'], run['end_x'], run['mid_y'])
 
+        # PASS 3.6: Option 1 subtle micro-markers for non-destructively hidden words
+        marker_hitboxes = getattr(self, '_hidden_marker_hitboxes', None)
+        if marker_hitboxes:
+            hovered_m_idx = getattr(self, '_hovered_hidden_marker_idx', -1)
+            p.save()
+            p.setRenderHint(QPainter.Antialiasing, True)
+            for m_idx, marker in enumerate(marker_hitboxes):
+                m_rect = marker.get('rect')
+                if m_rect is None or not target_clip.intersects(m_rect):
+                    continue
+                is_hov = (m_idx == hovered_m_idx)
+                cx = float(marker['cx'])
+                top_y = float(marker['top_y'])
+                bot_y = float(marker['bot_y'])
+                mh = max(8.0, bot_y - top_y)
+                cached_m = getattr(self, '_cached_metrics', None)
+                if cached_m is not None:
+                    desc = float(cached_m.descent())
+                    tick_bot = top_y + max(float(config.S(8)), mh - max(float(config.S(3)), desc + float(config.S(1))))
+                else:
+                    tick_bot = bot_y - max(float(config.S(3)), mh * 0.22)
+                tick_top = tick_bot - max(float(config.S(6)), mh * 0.42)
+                if is_hov:
+                    halo_half_w = max(4.5, float(config.S(4.5)))
+                    halo_w = halo_half_w * 2.0
+                    halo_rect = QRectF(cx - halo_half_w, tick_top - float(config.S(4)), halo_w, (tick_bot - tick_top) + float(config.S(6)))
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor(92, 225, 146, 38))
+                    p.drawRoundedRect(halo_rect, halo_half_w, halo_half_w)
+                    p.setPen(QPen(QColor(92, 225, 146, 195), max(1.2, float(config.S(1.2)))))
+                    p.drawLine(int(round(cx)), int(round(tick_top)), int(round(cx)), int(round(tick_bot)))
+                    dot_r = max(2.2, float(config.S(2.6)))
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor("#5ce192"))
+                    p.drawEllipse(QRectF(cx - dot_r, tick_top - dot_r, dot_r * 2.0, dot_r * 2.0))
+                else:
+                    p.setPen(QPen(QColor("#5e6670"), max(1.0, float(config.S(1.0)))))
+                    p.drawLine(int(round(cx)), int(round(tick_top)), int(round(cx)), int(round(tick_bot)))
+                    dot_r = max(1.8, float(config.S(2.1)))
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor("#838c99"))
+                    p.drawEllipse(QRectF(cx - dot_r, tick_top - dot_r, dot_r * 2.0, dot_r * 2.0))
+            p.restore()
+
         # PASS 4: Active Underlines
         if active_underlines:
             p.setPen(Qt.NoPen)

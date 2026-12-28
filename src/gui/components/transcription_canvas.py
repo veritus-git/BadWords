@@ -72,6 +72,9 @@ class TranscriptionCanvas(
 
         # Viewport culling cache: paintEvent reads this without recomputing visibility
         self._cached_visible_words = []
+        self._hidden_marker_hitboxes = []
+        self._hovered_hidden_marker_idx = -1
+        self._last_hidden_tip_key = None
 
         # word id -> 'cut' (next Assemble drops it) or 'jump' (a pause before it is cut out)
         self._cut_preview = {}

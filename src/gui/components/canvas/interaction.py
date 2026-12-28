@@ -12,13 +12,14 @@ Mouse/keyboard interaction, text/box/brush selection modes, safe undo capture
 for non-contiguous IDs, playhead jump-to-word, and located-word highlighting.
 """
 
+import html
 import time
 
 from PySide6.QtCore import QRect, Qt, QTimer
 from PySide6.QtGui import QGuiApplication
 
 import config
-from .helpers import collect_inaudible_run_indices, resolve_word_list_index
+from .helpers import collect_inaudible_run_indices, format_segment_timestamp, resolve_word_list_index
 
 
 class CanvasInteractionMixin:
@@ -56,6 +57,50 @@ class CanvasInteractionMixin:
         if min_dist <= 25000:
             return best_w
         return None
+
+    def _hit_hidden_marker_idx(self, pos) -> int:
+        """Returns index into _hidden_marker_hitboxes if pos hits a hidden-word micro-marker, else -1."""
+        hitboxes = getattr(self, '_hidden_marker_hitboxes', None)
+        if not hitboxes:
+            return -1
+        for idx, marker in enumerate(hitboxes):
+            rect = marker.get('rect')
+            if rect is not None and rect.contains(pos):
+                return idx
+        return -1
+
+    def _format_hidden_marker_tooltip(self, marker: dict) -> str:
+        mw = getattr(self, 'main_window', None)
+        txt_fn = getattr(mw, 'txt', lambda _k, d='': d)
+        entries = list((marker or {}).get('entries') or [])
+        if not entries:
+            return ""
+        ts_str = format_segment_timestamp(entries[0].get('start', 0.0), precise=False).strip("[]")
+        if len(entries) == 1:
+            txt_val = str(entries[0].get('text', '')).strip() or "(...)"
+            if len(txt_val) > 36:
+                txt_val = txt_val[:35] + "..."
+            tpl = txt_fn(
+                "tt_hidden_marker_single",
+                'Hidden from text (audio unchanged): "{text}" [{ts}] - click to restore',
+            )
+            return tpl.replace("{text}", html.escape(txt_val)).replace("{ts}", ts_str)
+        joined = " ".join(str(e.get('text', '')).strip() or "(...)" for e in entries)
+        if len(joined) > 42:
+            joined = joined[:41] + "..."
+        tpl = txt_fn(
+            "tt_hidden_marker_multi",
+            'Hidden from text ({count} words, {ts}): "{text}" - click to restore',
+        )
+        return tpl.replace("{count}", str(len(entries))).replace("{ts}", ts_str).replace("{text}", html.escape(joined))
+
+    def _clear_hidden_marker_hover(self) -> None:
+        self._last_hidden_tip_key = None
+        if getattr(self, '_hovered_hidden_marker_idx', -1) != -1:
+            self._hovered_hidden_marker_idx = -1
+            self.setCursor(Qt.ArrowCursor)
+            self._hide_canvas_tooltip()
+            self.update()
 
     def _hit_word_strict(self, pos):
         """Returns the exact visible transcript word or (...) token directly under pos."""
@@ -392,6 +437,26 @@ class CanvasInteractionMixin:
                     event.accept()
                     return
 
+        # Option 1: Direct click (LMB without modifiers or pure RMB) on a hidden-word micro-marker opens restore menu
+        is_active_drag = bool(
+            getattr(self, '_is_box_selecting', False)
+            or getattr(self, '_is_painting', False)
+            or getattr(self, '_is_text_selecting', False)
+        )
+        if not is_active_drag:
+            ev_pt = event.position().toPoint() if hasattr(event, 'position') else event.pos()
+            m_idx = self._hit_hidden_marker_idx(ev_pt)
+            if m_idx >= 0 and (
+                (event.button() == Qt.LeftButton and active_mods == Qt.KeyboardModifier.NoModifier)
+                or (event.button() == Qt.RightButton and active_mods == Qt.KeyboardModifier.NoModifier)
+            ):
+                marker = self._hidden_marker_hitboxes[m_idx]
+                g_pos = event.globalPosition().toPoint() if hasattr(event, 'globalPosition') else event.globalPos()
+                self._clear_hidden_marker_hover()
+                self._open_hidden_marker_menu(marker, g_pos)
+                event.accept()
+                return
+
         # 2A / Point 9 Decision 3A: Pure RMB opens the word context menu immediately.
         if event.button() == Qt.RightButton:
             hit_w = self._hit_word_strict(event.pos())
@@ -409,6 +474,7 @@ class CanvasInteractionMixin:
         action_mode = lmb_mode if event.button() == Qt.LeftButton else None
 
         if action_mode == 'box':
+            self._clear_hidden_marker_hover()
             self._is_box_selecting = True
             self._active_box_btn = event.button()
             self._selection_start_pos = event.pos()
@@ -416,6 +482,7 @@ class CanvasInteractionMixin:
             self._current_undo_action = {"type": "paint", "changes": {}}
             self.update()
         elif action_mode == 'text':
+            self._clear_hidden_marker_hover()
             hit_w = self._word_at_pos(event.pos())
             if hit_w and 'id' in hit_w:
                 self._is_text_selecting = True
@@ -425,6 +492,7 @@ class CanvasInteractionMixin:
                 self._current_undo_action = {"type": "paint", "changes": {}}
                 self.update()
         elif action_mode == 'brush':
+            self._clear_hidden_marker_hover()
             self._is_painting = True
             self._active_paint_btn = event.button()
             self._last_dragged_id = -1
@@ -444,6 +512,31 @@ class CanvasInteractionMixin:
             self._autoscroll_for_drag(event)
         elif getattr(self, '_is_painting', False) and (event.buttons() & getattr(self, '_active_paint_btn', Qt.NoButton)):
             self._handle_mouse(event.pos())
+        else:
+            ev_pt = event.position().toPoint() if hasattr(event, 'position') else event.pos()
+            m_idx = self._hit_hidden_marker_idx(ev_pt)
+            prev_idx = getattr(self, '_hovered_hidden_marker_idx', -1)
+            if m_idx >= 0:
+                if m_idx != prev_idx:
+                    self._hovered_hidden_marker_idx = m_idx
+                    self.setCursor(Qt.PointingHandCursor)
+                    self.update()
+                marker = self._hidden_marker_hitboxes[m_idx]
+                tip_text = self._format_hidden_marker_tooltip(marker)
+                if tip_text:
+                    tip_key = (m_idx, tip_text)
+                    if tip_key != getattr(self, '_last_hidden_tip_key', None):
+                        self._last_hidden_tip_key = tip_key
+                        tip = self._get_menu_tooltip_widget()
+                        if tip is not None:
+                            g_pos = event.globalPosition().toPoint() if hasattr(event, 'globalPosition') else event.globalPos()
+                            tip.show_global(tip_text, g_pos)
+            elif prev_idx != -1:
+                self._clear_hidden_marker_hover()
+
+    def leaveEvent(self, event):
+        self._clear_hidden_marker_hover()
+        super().leaveEvent(event)
 
     def _autoscroll_for_drag(self, event) -> None:
         try:
