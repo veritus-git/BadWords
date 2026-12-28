@@ -13,35 +13,46 @@ Compact dark-themed dialog listing words hidden from the transcript text only
 individual entries or all entries at once.
 """
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtWidgets import (
     QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
 import config
 from gui.components.canvas.helpers import format_segment_timestamp
-from gui.utils import get_vector_icon
+from gui.components.mixins import FramelessWindowMixin, _BaseDialog, _HAS_QFRAMELESS
+from gui.components.titlebar import CustomTitleBar
+from gui.utils import _center_on_screen, get_vector_icon, is_valid_qobj
 
 
-class HiddenWordsDialog(QDialog):
-    """Modal/modeless compact dialog for managing non-destructively hidden transcript words."""
+class HiddenWordsDialog(FramelessWindowMixin, _BaseDialog):
+    """Frameless dark-themed dialog for managing non-destructively hidden transcript words."""
 
     def __init__(self, main_window, parent=None):
         super().__init__(parent or main_window)
         self.main_window = main_window
+        self._lang = getattr(main_window, "lang", None) or "en"
+        self._restoring = False
         self.setObjectName("HiddenWordsDialog")
-        self.setWindowTitle(self._t("dlg_hidden_words_title", "Hidden from transcript"))
-        self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
-        self.setModal(True)
+        title_text = self._t("dlg_hidden_words_title", "Hidden from transcript")
+        self.setWindowTitle(title_text)
+        self.frameless_init(is_popup=True)
+        self.setAttribute(Qt.WA_DeleteOnClose, True)
+        self.setWindowModality(Qt.ApplicationModal)
         self.setMinimumWidth(config.S(440))
-        self.setMinimumHeight(config.S(260))
-        self.resize(config.S(500), config.S(380))
+        self.setMinimumHeight(config.S(280))
+        self.resize(config.S(500), config.S(410))
 
         self.setStyleSheet(f"""
             QDialog#HiddenWordsDialog {{
                 background-color: {config.BG_COLOR};
                 color: {config.FG_COLOR};
                 font-family: "{config.UI_FONT_NAME}";
+            }}
+            #MainInnerFrame {{
+                background-color: {config.BG_COLOR};
+                border: 1px solid #2e2e2e;
+                border-radius: 0px;
             }}
             QLabel#HiddenTitle {{
                 color: #f0f4f8;
@@ -160,22 +171,45 @@ class HiddenWordsDialog(QDialog):
             }}
         """)
 
-        root = QVBoxLayout(self)
+        outer_layout = QVBoxLayout(self)
+        outer_layout.setContentsMargins(0, 0, 0, 0)
+        outer_layout.setSpacing(0)
+
+        self.inner_frame = QFrame(self)
+        self.inner_frame.setObjectName("MainInnerFrame")
+        outer_layout.addWidget(self.inner_frame)
+
+        frame_layout = QVBoxLayout(self.inner_frame)
+        frame_layout.setContentsMargins(0, 0, 0, 0)
+        frame_layout.setSpacing(0)
+
+        self._tb = CustomTitleBar(self, self._lang, parent=self.inner_frame)
+        if _HAS_QFRAMELESS and getattr(self, "_is_win", False) and hasattr(self, "setTitleBar"):
+            self.setTitleBar(self._tb)
+        self._tb.btn_min.hide()
+        self._tb.btn_max.hide()
+        self._tb.set_title(title_text)
+        frame_layout.addWidget(self._tb)
+
+        content = QWidget(self.inner_frame)
+        content.setStyleSheet("background: transparent;")
+        root = QVBoxLayout(content)
         root.setContentsMargins(config.S(18), config.S(16), config.S(18), config.S(16))
         root.setSpacing(config.S(12))
+        frame_layout.addWidget(content, 1)
 
         header_col = QVBoxLayout()
         header_col.setSpacing(config.S(4))
 
         title_row = QHBoxLayout()
         title_row.setSpacing(config.S(8))
-        ico_lbl = QLabel(self)
+        ico_lbl = QLabel(content)
         ico_sz = max(14, config.S(16))
         ico_lbl.setPixmap(get_vector_icon("eye_off", size=ico_sz, color="#9aa4b2").pixmap(QSize(ico_sz, ico_sz)))
         ico_lbl.setStyleSheet("background: transparent;")
         title_row.addWidget(ico_lbl, 0, Qt.AlignVCenter)
 
-        self.lbl_title = QLabel(self._t("dlg_hidden_words_title", "Hidden from transcript"), self)
+        self.lbl_title = QLabel(title_text, content)
         self.lbl_title.setObjectName("HiddenTitle")
         title_row.addWidget(self.lbl_title, 1)
         header_col.addLayout(title_row)
@@ -185,14 +219,14 @@ class HiddenWordsDialog(QDialog):
                 "dlg_hidden_words_subtitle",
                 "These words were hidden from the text only. Audio and video stayed unchanged.",
             ),
-            self,
+            content,
         )
         self.lbl_subtitle.setObjectName("HiddenSubtitle")
         self.lbl_subtitle.setWordWrap(True)
         header_col.addWidget(self.lbl_subtitle)
         root.addLayout(header_col)
 
-        self.scroll_area = QScrollArea(self)
+        self.scroll_area = QScrollArea(content)
         self.scroll_area.setObjectName("HiddenWordsScroll")
         self.scroll_area.setWidgetResizable(True)
         self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -208,7 +242,7 @@ class HiddenWordsDialog(QDialog):
         footer = QHBoxLayout()
         footer.setSpacing(config.S(8))
 
-        self.btn_restore_all = QPushButton(self)
+        self.btn_restore_all = QPushButton(content)
         self.btn_restore_all.setObjectName("BtnRestoreAllHidden")
         self.btn_restore_all.setCursor(Qt.PointingHandCursor)
         self.btn_restore_all.setIcon(get_vector_icon("restore", size=max(12, config.S(13)), color="#e9fff2"))
@@ -218,7 +252,7 @@ class HiddenWordsDialog(QDialog):
 
         footer.addStretch(1)
 
-        self.btn_close = QPushButton(self._t("btn_close_dialog", "Close"), self)
+        self.btn_close = QPushButton(self._t("btn_close_dialog", "Close"), content)
         self.btn_close.setObjectName("BtnCloseHidden")
         self.btn_close.setCursor(Qt.PointingHandCursor)
         self.btn_close.clicked.connect(self.reject)
@@ -227,6 +261,7 @@ class HiddenWordsDialog(QDialog):
         root.addLayout(footer)
 
         self.refresh_entries()
+        _center_on_screen(self, self.width(), self.height(), reference_window=self.parentWidget())
 
     def _t(self, key: str, default: str = "") -> str:
         mw = self.main_window
@@ -246,10 +281,14 @@ class HiddenWordsDialog(QDialog):
         return bool(getattr(self.main_window, "_is_live_transcribing", False))
 
     def refresh_entries(self) -> None:
+        if not is_valid_qobj(self) or not is_valid_qobj(getattr(self, "list_layout", None)):
+            return
         while self.list_layout.count():
             item = self.list_layout.takeAt(0)
-            w = item.widget()
-            if w is not None:
+            w = item.widget() if item is not None else None
+            if w is not None and is_valid_qobj(w):
+                w.hide()
+                w.setParent(None)
                 w.deleteLater()
 
         canvas = self._get_canvas()
@@ -307,7 +346,7 @@ class HiddenWordsDialog(QDialog):
             btn_rest.setIcon(restore_ico)
             btn_rest.setIconSize(QSize(ico_sz, ico_sz))
             btn_rest.setEnabled(not locked)
-            btn_rest.clicked.connect(lambda _=False, entry_id=eid: self._on_restore_entry(entry_id))
+            btn_rest.clicked.connect(lambda _=False, entry_id=eid, b=btn_rest: self._on_restore_entry(entry_id, b))
             row_lay.addWidget(btn_rest, 0)
 
             self._row_buttons.append((eid, btn_show, btn_rest))
@@ -330,20 +369,70 @@ class HiddenWordsDialog(QDialog):
             if hasattr(canvas, "_jump_word_to_waveform"):
                 canvas._jump_word_to_waveform(fake_word)
 
-    def _on_restore_entry(self, entry_id: str) -> None:
+    def _schedule_post_restore(self, close_if_empty: bool = False, force_close: bool = False) -> None:
+        def _apply():
+            if not is_valid_qobj(self):
+                return
+            self._restoring = False
+            canvas = self._get_canvas()
+            remaining = canvas.get_hidden_words() if (canvas is not None and hasattr(canvas, "get_hidden_words")) else []
+            if force_close or (close_if_empty and not remaining):
+                self.accept()
+                return
+            self.refresh_entries()
+
+        QTimer.singleShot(0, _apply)
+
+    def _on_restore_entry(self, entry_id: str, source_btn=None) -> None:
+        if self._restoring or not is_valid_qobj(self):
+            return
         canvas = self._get_canvas()
         if canvas is None or not hasattr(canvas, "restore_hidden_word"):
             return
-        if canvas.restore_hidden_word(entry_id):
-            remaining = canvas.get_hidden_words() if hasattr(canvas, "get_hidden_words") else []
-            self.refresh_entries()
-            if not remaining:
-                self.accept()
+        self._restoring = True
+        if source_btn is not None and is_valid_qobj(source_btn):
+            source_btn.setEnabled(False)
+        try:
+            restored = bool(canvas.restore_hidden_word(entry_id))
+        except Exception:
+            self._restoring = False
+            if source_btn is not None and is_valid_qobj(source_btn):
+                source_btn.setEnabled(not self._is_locked())
+            raise
+        if restored:
+            # Defer row teardown and accept() out of the clicked signal stack to prevent
+            # destroying the emitting button or closing the WA_DeleteOnClose modal mid-event.
+            self._schedule_post_restore(close_if_empty=True)
+        else:
+            self._restoring = False
+            if source_btn is not None and is_valid_qobj(source_btn):
+                source_btn.setEnabled(not self._is_locked())
 
     def _on_restore_all(self) -> None:
+        if self._restoring or not is_valid_qobj(self):
+            return
         canvas = self._get_canvas()
         if canvas is None or not hasattr(canvas, "restore_all_hidden_words"):
             return
-        if canvas.restore_all_hidden_words() > 0:
-            self.refresh_entries()
-            self.accept()
+        self._restoring = True
+        if is_valid_qobj(self.btn_restore_all):
+            self.btn_restore_all.setEnabled(False)
+        try:
+            count = int(canvas.restore_all_hidden_words() or 0)
+        except Exception:
+            self._restoring = False
+            if is_valid_qobj(self.btn_restore_all):
+                self.btn_restore_all.setEnabled(not self._is_locked())
+            raise
+        if count > 0:
+            self._schedule_post_restore(force_close=True)
+        else:
+            self._restoring = False
+            if is_valid_qobj(self.btn_restore_all):
+                self.btn_restore_all.setEnabled(False)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            self.reject()
+            return
+        super().keyPressEvent(event)

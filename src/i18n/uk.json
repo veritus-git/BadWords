@@ -861,5 +861,9 @@
     "btn_show_hidden_word": "Показати",
     "btn_restore_hidden_word": "Відновити",
     "btn_restore_all_hidden": "Відновити все ({count})",
-    "btn_close_dialog": "Закрити"
+    "btn_close_dialog": "Закрити",
+    "titlebar_export_txt_clean": "Експорт збереженого тексту в .txt",
+    "titlebar_copy_clipboard_clean": "Копіювати збережений текст",
+    "msg_transcript_clean_empty": "Немає що експортувати - усі слова позначено для видалення.",
+    "msg_standalone_analysis_failed": "Аналіз повторів не вдалося завершити. Ваші позначки збережено."
 }

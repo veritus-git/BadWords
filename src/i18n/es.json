@@ -861,5 +861,9 @@
     "btn_show_hidden_word": "Mostrar",
     "btn_restore_hidden_word": "Restaurar",
     "btn_restore_all_hidden": "Restaurar todo ({count})",
-    "btn_close_dialog": "Cerrar"
+    "btn_close_dialog": "Cerrar",
+    "titlebar_export_txt_clean": "Exportar texto conservado como .txt",
+    "titlebar_copy_clipboard_clean": "Copiar texto conservado",
+    "msg_transcript_clean_empty": "Nada para exportar - todas las palabras están marcadas para eliminar.",
+    "msg_standalone_analysis_failed": "El análisis de repeticiones no pudo terminar. Tus marcas se han conservado."
 }

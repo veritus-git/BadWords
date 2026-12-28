@@ -195,8 +195,17 @@ class TestS3EditorUndoBwsIsolation(unittest.TestCase):
             win.tgl_mark_inaudible.setChecked(True)
             win.text_canvas.load_data(words)
 
+            def _run_standalone_and_wait():
+                import time as _time
+                win._on_analyze_standalone()
+                deadline = _time.monotonic() + 5.0
+                while getattr(win, "_standalone_worker", None) is not None and _time.monotonic() < deadline:
+                    QApplication.processEvents()
+                    _time.sleep(0.01)
+                QApplication.processEvents()
+
             # 1st Standalone run
-            win._on_analyze_standalone()
+            _run_standalone_and_wait()
             self.assertEqual(win.text_canvas.words_data[0]["status"], "repeat")
             self.assertEqual(win.text_canvas.words_data[0]["algo_status"], "repeat")
 
@@ -212,7 +221,7 @@ class TestS3EditorUndoBwsIsolation(unittest.TestCase):
             win._calculate_visual_layer(win.text_canvas.words_data[2])
 
             # 2nd Standalone run: re-marks word 0 (post-Eraser 'normal'), preserves manual colors & brown [inaudible]
-            win._on_analyze_standalone()
+            _run_standalone_and_wait()
             out = win.text_canvas.words_data
             self.assertEqual(out[0]["status"], "repeat")
             self.assertEqual(out[0]["algo_status"], "repeat")
@@ -226,14 +235,14 @@ class TestS3EditorUndoBwsIsolation(unittest.TestCase):
             # Ctrl+Z rolls back 2nd Standalone, and 3rd Standalone still works cleanly
             win.undo_manager.undo()
             self.assertEqual(win.text_canvas.words_data[0]["status"], "normal")
-            win._on_analyze_standalone()
+            _run_standalone_and_wait()
             self.assertEqual(win.text_canvas.words_data[0]["status"], "repeat")
 
             # If text changed so word 3 is no longer a repeat, Smart Reset clears old algo_status='repeat'
             win.text_canvas.words_data[2]["text"] = "Goodbye"
             win.text_canvas.words_data[2]["manual_status"] = None
             win.text_canvas.words_data[0]["text"] = "Alpha"
-            win._on_analyze_standalone()
+            _run_standalone_and_wait()
             self.assertIsNone(win.text_canvas.words_data[3].get("algo_status"))
         finally:
             self._cleanup_win(win)

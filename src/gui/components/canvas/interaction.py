@@ -29,6 +29,8 @@ class CanvasInteractionMixin:
         """Returns (lmb_mode, rmb_mode). Under 2A, LMB handles selection and RMB is dedicated to the context menu."""
         prefs = getattr(self.main_window.engine, 'load_preferences', lambda: {})() or {}
         lmb = prefs.get('mouse_lmb_mode', 'text')
+        if lmb not in ('text', 'box', 'brush'):
+            lmb = 'text'
         return lmb, 'none'
 
     def _word_at_pos(self, pos):

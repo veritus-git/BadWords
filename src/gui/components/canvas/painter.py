@@ -394,6 +394,15 @@ class CanvasPainterMixin:
                 loc_rect = w['_rect'].adjusted(-lx, -ly, lx, ly)
                 p.drawRoundedRect(loc_rect, config.S(5), config.S(5))
                 p.restore()
+            elif getattr(self, '_context_menu_word_id', None) is not None and w.get('id') == self._context_menu_word_id:
+                p.save()
+                p.setRenderHint(QPainter.Antialiasing, True)
+                p.setBrush(QColor(255, 255, 255, 28))
+                p.setPen(QPen(QColor(255, 255, 255, 78), 1.0))
+                cx_pad, cy_pad = config.S(3), config.S(1)
+                ctx_rect = w['_rect'].adjusted(-cx_pad, -cy_pad, cx_pad, cy_pad)
+                p.drawRoundedRect(ctx_rect, config.S(3), config.S(3))
+                p.restore()
 
             preview_state = cut_preview.get(w.get('id'))
             is_cut = w.get('is_assembled_cut') or preview_state == 'cut'
@@ -402,10 +411,17 @@ class CanvasPainterMixin:
             elif is_cut and not w.get('_audio_active'):
                 final_fg = QColor("#8a8a8a")
 
-            p.setPen(final_fg)
-            adx = config.S(20)
-            draw_rect = w['_rect'].adjusted(-adx, 0, adx, 0) if w.get('_audio_active') else w['_rect']
-            p.drawText(draw_rect, Qt.AlignCenter, w.get('_display_text', w.get('text', '')))
+            inline_wid = getattr(self, '_inline_edit_word_id', None)
+            is_being_edited = (
+                inline_wid is not None
+                and w.get('id') == inline_wid
+                and getattr(self, '_inline_container', None) is not None
+            )
+            if not is_being_edited:
+                p.setPen(final_fg)
+                adx = config.S(20)
+                draw_rect = w['_rect'].adjusted(-adx, 0, adx, 0) if w.get('_audio_active') else w['_rect']
+                p.drawText(draw_rect, Qt.AlignCenter, w.get('_display_text', w.get('text', '')))
 
             if is_cut:
                 cut_items.append({

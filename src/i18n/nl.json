@@ -861,5 +861,9 @@
     "btn_show_hidden_word": "Tonen",
     "btn_restore_hidden_word": "Herstellen",
     "btn_restore_all_hidden": "Alles herstellen ({count})",
-    "btn_close_dialog": "Sluiten"
+    "btn_close_dialog": "Sluiten",
+    "titlebar_export_txt_clean": "Behouden tekst exporteren als .txt",
+    "titlebar_copy_clipboard_clean": "Behouden tekst kopiëren",
+    "msg_transcript_clean_empty": "Niets te exporteren - alle woorden zijn gemarkeerd om te verwijderen.",
+    "msg_standalone_analysis_failed": "De herhalingsanalyse kon niet worden voltooid. Je markeringen zijn behouden."
 }

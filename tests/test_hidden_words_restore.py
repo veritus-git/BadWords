@@ -501,9 +501,11 @@ class TestHiddenWordsRestore(unittest.TestCase):
         btn_show.click()
         self.assertIsNotNone(canvas._located_word_id)
         btn_rest.click()
+        self.app.processEvents()
         self.assertEqual(len(canvas.get_hidden_words()), 1)
         self.assertEqual(len(dlg._row_buttons), 1)
         dlg.btn_restore_all.click()
+        self.app.processEvents()
         self.assertEqual(len(canvas.get_hidden_words()), 0)
         self.assertEqual([w["text"] for w in canvas.words_data], ["One", "two", "three", "four", "five"])
 

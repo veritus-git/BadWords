@@ -861,5 +861,9 @@
     "btn_show_hidden_word": "定位",
     "btn_restore_hidden_word": "恢复",
     "btn_restore_all_hidden": "全部恢复（{count}）",
-    "btn_close_dialog": "关闭"
+    "btn_close_dialog": "关闭",
+    "titlebar_export_txt_clean": "导出保留文本为 .txt",
+    "titlebar_copy_clipboard_clean": "复制保留文本",
+    "msg_transcript_clean_empty": "没有可导出的内容 - 所有词都已标记为删除。",
+    "msg_standalone_analysis_failed": "重录分析未能完成，您现有的标记已安全保留。"
 }

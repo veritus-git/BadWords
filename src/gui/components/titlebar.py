@@ -159,7 +159,9 @@ class CustomTitleBar(QWidget):
     projectExportRequested = Signal()
     projectImportRequested = Signal()
     transcriptExportTxtRequested = Signal()
+    transcriptExportTxtCleanRequested = Signal()
     transcriptCopyRequested = Signal()
+    transcriptCopyCleanRequested = Signal()
     transcriptHiddenWordsRequested = Signal()
     transcriptToggleHiddenMarkersRequested = Signal()
 
@@ -461,7 +463,9 @@ class CustomTitleBar(QWidget):
 
         self._show_titlebar_popup(self.btn_menu_transcript, [
             (_t("titlebar_export_txt", "Export as TXT"), lambda: self.transcriptExportTxtRequested.emit()),
+            (_t("titlebar_export_txt_clean", "Export kept text as .txt"), lambda: self.transcriptExportTxtCleanRequested.emit()),
             (_t("titlebar_copy_clipboard", "Copy to clipboard"), lambda: self.transcriptCopyRequested.emit()),
+            (_t("titlebar_copy_clipboard_clean", "Copy kept text"), lambda: self.transcriptCopyCleanRequested.emit()),
             None,
             {
                 "label": hidden_label,

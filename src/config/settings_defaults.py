@@ -53,7 +53,7 @@ DEFAULT_SETTINGS = {
     "show_panel_headers":   True,
     "show_hidden_word_markers": True,
     # ── Mouse marking modes ──────────────────────────────────────────────────
-    "mouse_lmb_mode":       "text",         # "text" (Notepad-style text selection / zaznaczanie tekstu), "box", "brush", "none"
+    "mouse_lmb_mode":       "text",         # "text" (Notepad-style text selection), "box", "brush"
     # ── Chunking ────────────────────────────────────────────────────────────
     "chunk_punct_count":    1,
     "chunk_max_words":      15,

@@ -783,16 +783,20 @@ class CanvasInlineEditMixin:
         if self._inline_committing:
             return
         self._inline_committing = True
+        did_relayout = False
         try:
             self._suppress_canvas_mouse_until = time.monotonic() + 0.22
             self._is_painting = False
             self._is_text_selecting = False
             self._is_box_selecting = False
             new_text = ed.text() if ed else ""
+            had_reserve = getattr(self, '_inline_edit_word_id', None) is not None
             self._inline_editor = None
             self._inline_container = None
             self._inline_cancel_btn = None
             self._inline_edit_word = None
+            self._inline_edit_word_id = None
+            self._inline_edit_reserve_w = 0
             if container is not None:
                 container.hide()
                 container.deleteLater()
@@ -800,14 +804,17 @@ class CanvasInlineEditMixin:
                 ed.hide()
                 ed.deleteLater()
             if commit and word_obj is not None:
-                self.apply_word_edit_or_split(word_obj, new_text)
+                did_relayout = bool(self.apply_word_edit_or_split(word_obj, new_text))
+            if had_reserve and not did_relayout:
+                self.recalculate_layout()
+                self.update()
         finally:
             self._inline_committing = False
             if hasattr(self.main_window, '_update_shortcut_enabled_states'):
                 self.main_window._update_shortcut_enabled_states()
 
     def open_inline_word_editor(self, word_obj, split_mode: bool = False):
-        """Opens a dark inline editor scaled to BOTH UI scale and transcript text size, blocking click-through."""
+        """Opens a seamless in-flow inline editor that reserves space in the transcript line."""
         if self._is_word_edit_locked_streaming():
             return None
         if not word_obj or word_obj.get('type') == 'silence':
@@ -851,7 +858,7 @@ class CanvasInlineEditMixin:
                 ev.accept()
 
         _prefs, active_font, metrics, *_ = self._get_font_and_metrics()
-        rect = word_obj.get('_rect') or QRect(config.S(20), config.S(20), config.S(90), max(metrics.height(), config.S(24)))
+        orig_rect = word_obj.get('_rect') or QRect(config.S(20), config.S(20), config.S(90), max(metrics.height(), config.S(24)))
 
         font_px = active_font.pixelSize()
         if font_px <= 0:
@@ -862,25 +869,26 @@ class CanvasInlineEditMixin:
             font_px = max(10, int(round(config.FS_PX(pref_pt))))
         font_family = active_font.family() or config.UI_FONT_NAME
 
-        line_h = max(metrics.height(), rect.height(), font_px + config.S(4))
-        pad_x = max(config.S(6), int(round(line_h * 0.28)))
-        pad_y = max(config.S(3), int(round(line_h * 0.16)))
-        btn_sz = max(config.S(18), int(round(line_h * 0.85)))
-        ico_sz = max(config.S(10), int(round(btn_sz * 0.52)))
-        radius = max(config.S(5), int(round(line_h * 0.22)))
+        line_h = max(metrics.height(), orig_rect.height())
+        pad_x = max(config.S(2), int(round(line_h * 0.1)))
+        btn_sz = max(config.S(14), int(round(line_h * 0.72)))
+        ico_sz = max(config.S(8), int(round(btn_sz * 0.56)))
+        spacing = max(config.S(2), config.S(3))
+        extra_w = btn_sz + spacing + pad_x * 2 + config.S(6)
 
         box = _InlineEditBox(self)
         box.setObjectName("InlineWordEditBox")
         box.setStyleSheet(f"""
             QFrame#InlineWordEditBox {{
-                background-color: #181818;
-                border: 1.5px solid #2ecc71;
-                border-radius: {radius}px;
+                background-color: {config.BG_COLOR};
+                border: none;
+                border-bottom: 1.5px solid #2ecc71;
+                border-radius: 0px;
             }}
         """)
         lay = QHBoxLayout(box)
-        lay.setContentsMargins(pad_x, pad_y, max(config.S(3), pad_x // 2), pad_y)
-        lay.setSpacing(max(config.S(3), pad_x // 2))
+        lay.setContentsMargins(pad_x, 0, pad_x, 0)
+        lay.setSpacing(spacing)
 
         ed = _InlineWordEdit(self)
         ed.setParent(box)
@@ -912,7 +920,7 @@ class CanvasInlineEditMixin:
         btn_cancel.setFocusPolicy(Qt.ClickFocus)
         btn_cancel.setCursor(Qt.PointingHandCursor)
         btn_cancel.setFixedSize(btn_sz, btn_sz)
-        btn_cancel.setIcon(get_vector_icon("close_x", size=ico_sz, color="#9aa4b2"))
+        btn_cancel.setIcon(get_vector_icon("close_x", size=ico_sz, color="#777777"))
         btn_cancel.setIconSize(QSize(ico_sz, ico_sz))
         btn_cancel.setToolTip(
             self.main_window.txt("tt_cancel_inline_edit", "Cancel (Esc)")
@@ -923,34 +931,57 @@ class CanvasInlineEditMixin:
             QPushButton#InlineWordCancelBtn {{
                 background: transparent;
                 border: none;
-                border-radius: {max(config.S(3), radius // 2)}px;
+                border-radius: 0px;
                 padding: 0px;
             }}
             QPushButton#InlineWordCancelBtn:hover {{
-                background-color: rgba(255, 255, 255, 0.12);
+                background-color: rgba(255, 255, 255, 0.08);
             }}
         """)
         btn_cancel.clicked.connect(lambda _=False: self._close_inline_editor(commit=False))
         lay.addWidget(btn_cancel, 0, Qt.AlignVCenter)
 
-        text_w = metrics.horizontalAdvance(init_txt or ph_txt)
-        extra_w = btn_sz + pad_x * 3 + max(config.S(24), int(round(line_h * 1.1)))
-        ed_w = max(rect.width() + extra_w, text_w + extra_w, max(config.S(142), int(round(line_h * 6.0))))
-        max_avail_w = max(config.S(120), self.width() - config.S(12))
-        ed_w = min(ed_w, max_avail_w)
-        ed_h = max(rect.height() + pad_y * 2 + config.S(2), line_h + pad_y * 2 + config.S(4))
-        ed_x = max(config.S(6), min(max(config.S(6), self.width() - config.S(6) - ed_w), rect.x() - pad_x))
-        # INVARIANT (Point 12A): Clamp ed_y to both top and bottom bounds so editing a word
-        # on the last line at 150%-200% scale never clips the editor border outside the canvas.
-        min_y = config.S(4)
-        max_y = max(min_y, self.height() - config.S(4) - ed_h)
-        ed_y = max(min_y, min(max_y, rect.center().y() - ed_h // 2))
-        box.setGeometry(ed_x, ed_y, ed_w, ed_h)
+        def _compute_reserve_w(cur_text: str) -> int:
+            raw = cur_text if cur_text else ph_txt
+            t_w = metrics.horizontalAdvance(raw)
+            is_sbs = getattr(self, 'is_sbs_mode', False)
+            if is_sbs:
+                max_avail = max(config.S(60), self.width() // 2 - config.S(36))
+            else:
+                max_avail = max(config.S(60), self.width() - config.S(44))
+            return min(max_avail, max(t_w + extra_w, config.S(44)))
+
+        def _sync_inline_geometry(cur_text: str) -> None:
+            if getattr(self, '_inline_editor', None) is not ed or getattr(self, '_inline_committing', False):
+                return
+            self._inline_edit_reserve_w = _compute_reserve_w(cur_text)
+            self._inline_relayout_active = True
+            try:
+                self._calculate_layout(close_inline=False)
+            finally:
+                self._inline_relayout_active = False
+
+            cur_rect = word_obj.get('_rect') or orig_rect
+            ed_w = min(max(config.S(44), self.width() - config.S(12)), max(cur_rect.width(), self._inline_edit_reserve_w))
+            ed_h = max(cur_rect.height(), metrics.height() + config.S(4))
+            ed_x = max(config.S(4), min(max(config.S(4), self.width() - config.S(4) - ed_w), cur_rect.x()))
+            # INVARIANT (Point 12A): Clamp ed_y to both top and bottom bounds so editing a word
+            # on the last line at 150%-200% scale never clips the editor border outside the canvas.
+            min_y = config.S(4)
+            max_y = max(min_y, self.height() - config.S(4) - ed_h)
+            ed_y = max(min_y, min(max_y, cur_rect.y()))
+            box.setGeometry(ed_x, ed_y, ed_w, ed_h)
+            self.update()
 
         self._inline_container = box
         self._inline_editor = ed
         self._inline_cancel_btn = btn_cancel
         self._inline_edit_word = word_obj
+        self._inline_edit_word_id = word_obj.get('id')
+        self._inline_edit_reserve_w = _compute_reserve_w(init_txt)
+
+        _sync_inline_geometry(init_txt)
+        ed.textChanged.connect(_sync_inline_geometry)
         ed.returnPressed.connect(lambda: self._close_inline_editor(commit=True))
         ed.editingFinished.connect(self._on_inline_editing_finished)
 
@@ -1213,12 +1244,12 @@ class CanvasInlineEditMixin:
         lbl.setStyleSheet(f"""
             QLabel#ContextMenuSectionHeader {{
                 background: transparent;
-                color: #7e8896;
+                color: #858585;
                 font-family: "{config.UI_FONT_NAME}";
                 font-size: {max(8, int(round(config.FS_PX(8.0))))}px;
                 font-weight: bold;
                 letter-spacing: 0.5px;
-                padding: {config.S(4)}px {config.S(10)}px {config.S(6)}px {config.S(6)}px;
+                padding: {config.S(5)}px {config.S(12)}px {config.S(4)}px {config.S(10)}px;
             }}
         """)
         wa.setDefaultWidget(lbl)
@@ -1226,15 +1257,19 @@ class CanvasInlineEditMixin:
         return wa
 
     def _style_context_menu(self, menu: QMenu) -> None:
+        try:
+            menu.setWindowFlags(menu.windowFlags() | Qt.NoDropShadowWindowHint)
+        except Exception:
+            pass
         icon_left = config.S(10)
         text_left = config.S(13)
         menu.setStyleSheet(f"""
             QMenu {{
-                background-color: #1c1e21;
-                color: #e6e9ed;
-                border: 1px solid #32363d;
-                border-radius: {config.S(8)}px;
-                padding: {config.S(6)}px;
+                background-color: #1e1e1e;
+                color: #e6e6e6;
+                border: 1px solid #3c3c3c;
+                border-radius: 0px;
+                padding: {config.S(4)}px 0px;
                 font-family: "{config.UI_FONT_NAME}";
                 font-size: {max(10, int(round(config.FS_PX(9.5))))}px;
             }}
@@ -1243,12 +1278,12 @@ class CanvasInlineEditMixin:
                 left: {icon_left}px;
             }}
             QMenu::item {{
-                padding: {config.S(7)}px {config.S(9)}px {config.S(7)}px {text_left}px;
-                border-radius: {config.S(5)}px;
+                padding: {config.S(6)}px {config.S(12)}px {config.S(6)}px {text_left}px;
+                border-radius: 0px;
             }}
             QMenu::item:selected {{
-                background-color: #253b31;
-                color: #ffffff;
+                background-color: #263d32;
+                color: #f2f5f7;
             }}
             QMenu::item:disabled {{
                 color: #6a6a6a;
@@ -1256,8 +1291,8 @@ class CanvasInlineEditMixin:
             }}
             QMenu::separator {{
                 height: 1px;
-                background: #2d3138;
-                margin: {config.S(5)}px {config.S(10)}px;
+                background: #323232;
+                margin: {config.S(4)}px {config.S(10)}px;
             }}
         """)
 
@@ -1447,4 +1482,16 @@ class CanvasInlineEditMixin:
 
     def _open_word_context_menu(self, word_obj, global_pos) -> None:
         menu = self.build_word_context_menu(word_obj)
-        menu.exec(global_pos)
+        self._context_menu_word_id = word_obj.get('id') if isinstance(word_obj, dict) else None
+        self.update()
+
+        def _clear_ctx_highlight():
+            if getattr(self, '_context_menu_word_id', None) is not None:
+                self._context_menu_word_id = None
+                self.update()
+
+        menu.aboutToHide.connect(_clear_ctx_highlight)
+        try:
+            menu.exec(global_pos)
+        finally:
+            _clear_ctx_highlight()

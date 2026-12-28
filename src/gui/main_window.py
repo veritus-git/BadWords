@@ -65,7 +65,7 @@ _QPushButton = QPushButton
 
 _QRadioButton = QRadioButton
 
-from .utils import _app_icon, _txt, get_layout_icon_path, apply_app_icon_everywhere
+from .utils import _app_icon, _txt, get_layout_icon_path, apply_app_icon_everywhere, is_valid_qobj
 from .components.dialogs import (
     TelemetryPopup, CrashReportConsentDialog, CustomMsgBox, UpdateNotifyDialog,
     SettingsDialog, GlobalAppFilter, SidebarDragZone, UpdateCheckThread
@@ -468,7 +468,9 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         self._title_bar.projectExportRequested.connect(self._on_export_project)
         self._title_bar.projectImportRequested.connect(self._on_import_project)
         self._title_bar.transcriptExportTxtRequested.connect(self._on_export_transcript_txt)
+        self._title_bar.transcriptExportTxtCleanRequested.connect(self._on_export_transcript_txt_clean)
         self._title_bar.transcriptCopyRequested.connect(self._on_copy_transcript_clipboard)
+        self._title_bar.transcriptCopyCleanRequested.connect(self._on_copy_transcript_clipboard_clean)
         self._title_bar.transcriptHiddenWordsRequested.connect(self._on_open_hidden_words_dialog)
         self._title_bar.transcriptToggleHiddenMarkersRequested.connect(self._on_toggle_hidden_word_markers)
         self._root_layout.addWidget(self._title_bar)
@@ -493,8 +495,16 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 self._mac_menu_transcript = self._mac_menu_bar.addMenu(self.txt("titlebar_transcript"))
                 self._mac_action_export_txt = self._mac_menu_transcript.addAction(self.txt("titlebar_export_txt"))
                 self._mac_action_export_txt.triggered.connect(self._on_export_transcript_txt)
+                self._mac_action_export_txt_clean = self._mac_menu_transcript.addAction(
+                    self.txt("titlebar_export_txt_clean", "Export kept text as .txt")
+                )
+                self._mac_action_export_txt_clean.triggered.connect(self._on_export_transcript_txt_clean)
                 self._mac_action_copy = self._mac_menu_transcript.addAction(self.txt("titlebar_copy_clipboard"))
                 self._mac_action_copy.triggered.connect(self._on_copy_transcript_clipboard)
+                self._mac_action_copy_clean = self._mac_menu_transcript.addAction(
+                    self.txt("titlebar_copy_clipboard_clean", "Copy kept text")
+                )
+                self._mac_action_copy_clean.triggered.connect(self._on_copy_transcript_clipboard_clean)
                 self._mac_menu_transcript.addSeparator()
                 self._mac_action_hidden_words = self._mac_menu_transcript.addAction(
                     self.txt("titlebar_hidden_words", "Hidden words ({count})...").replace("{count}", "0")
@@ -1635,12 +1645,21 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         )
 
     def _on_analyze_standalone(self):
+        if getattr(self, '_standalone_worker', None) is not None and self._standalone_worker.isRunning():
+            return
+        if getattr(self, '_analyze_thread', None) is not None and self._analyze_thread.isRunning():
+            return
+        if getattr(self, '_sbs_thread', None) is not None and self._sbs_thread.isRunning():
+            return
         if not hasattr(self, 'text_canvas') or not self.text_canvas.words_data:
             dlg = CustomMsgBox(self, self.txt("msg_warning"), self.txt("msg_no_active_transcription_t"), self.txt("btn_ok"))
             dlg.exec()
             return
-        if getattr(self, '_standalone_worker', None) is not None and self._standalone_worker.isRunning():
-            return
+
+        if hasattr(self, 'editor_view_stack') and self.editor_view_stack is not None:
+            self.editor_view_stack.setCurrentIndex(1)
+        if hasattr(self, 'sbs_loading_bar') and self.sbs_loading_bar is not None:
+            self.sbs_loading_bar.set_value(-1)
 
         prefs = self.engine.load_preferences() or {}
         show_inaudible = prefs.get('show_inaudible', True)
@@ -1649,13 +1668,6 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         pre_words = copy.deepcopy(self.text_canvas.words_data)
         pre_manual = copy.deepcopy(getattr(self.text_canvas, 'manual_edits', {}))
         work_words = copy.deepcopy(self.text_canvas.words_data)
-
-        # Short/medium clips finish in a few milliseconds synchronously; offload multi-hour
-        # transcripts (> 3,000 tokens) to a background QThread so GUI never blocks > 15 ms.
-        if len(work_words) <= 3000:
-            updated_words, _ = self.engine.run_standalone_analysis(work_words, show_inaudible)
-            self._finalize_analysis_words(updated_words, pre_words=pre_words, pre_manual=pre_manual)
-            return
 
         class _StandaloneWorker(QThread):
             finished_ok = Signal(object)
@@ -1674,28 +1686,52 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 except Exception as exc:
                     self.failed.emit(str(exc))
 
-        if hasattr(self, 'btn_analyze_standalone') and self.btn_analyze_standalone is not None:
-            self.btn_analyze_standalone.setEnabled(False)
-        QApplication.setOverrideCursor(Qt.WaitCursor)
+        for _btn_attr in ('btn_analyze_standalone', 'btn_analyze_compare', 'btn_side_by_side_compare'):
+            _btn = getattr(self, _btn_attr, None)
+            if _btn is not None and is_valid_qobj(_btn):
+                _btn.setEnabled(False)
 
         worker = _StandaloneWorker(self.engine, work_words, show_inaudible, parent=self)
         self._standalone_worker = worker
 
         def _cleanup_worker():
-            QApplication.restoreOverrideCursor()
-            if hasattr(self, 'btn_analyze_standalone') and self.btn_analyze_standalone is not None:
-                self.btn_analyze_standalone.setEnabled(True)
-            self._standalone_worker = None
-            worker.deleteLater()
+            for _btn_attr in ('btn_analyze_standalone', 'btn_analyze_compare', 'btn_side_by_side_compare'):
+                _btn = getattr(self, _btn_attr, None)
+                if _btn is not None and is_valid_qobj(_btn):
+                    _btn.setEnabled(True)
+            if getattr(self, '_standalone_worker', None) is worker:
+                self._standalone_worker = None
+            if is_valid_qobj(worker):
+                worker.deleteLater()
 
         def _on_ok(updated_words):
             _cleanup_worker()
             self._finalize_analysis_words(updated_words, pre_words=pre_words, pre_manual=pre_manual)
+            if hasattr(self, '_show_transcript_view'):
+                self._show_transcript_view()
+            if hasattr(self, 'editor_view_stack') and self.editor_view_stack is not None:
+                QTimer.singleShot(
+                    150,
+                    lambda: self.editor_view_stack.setCurrentIndex(0)
+                    if hasattr(self, 'editor_view_stack') and is_valid_qobj(self.editor_view_stack)
+                    else None,
+                )
 
         def _on_err(err_msg):
             _cleanup_worker()
             from osdoc import log_error
             log_error(f"[StandaloneWorker] Failed: {err_msg}")
+            if hasattr(self, 'editor_view_stack') and is_valid_qobj(self.editor_view_stack):
+                self.editor_view_stack.setCurrentIndex(0)
+            if hasattr(self, '_show_transcript_view'):
+                self._show_transcript_view()
+            dlg = CustomMsgBox(
+                self,
+                self.txt("msg_warning"),
+                self.txt("msg_standalone_analysis_failed", "Retake analysis could not finish. Your existing markings were kept safe."),
+                self.txt("btn_ok"),
+            )
+            dlg.exec()
 
         worker.finished_ok.connect(_on_ok)
         worker.failed.connect(_on_err)
@@ -1963,11 +1999,21 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
     def _build_transcript_plaintext(self):
         return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).build_transcript_plaintext()
 
-    def _on_export_transcript_txt(self):
-        return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).on_export_transcript_txt()
+    def _on_export_transcript_txt(self, exclude_cuts: bool = False):
+        return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).on_export_transcript_txt(
+            exclude_cuts=exclude_cuts
+        )
 
-    def _on_copy_transcript_clipboard(self):
-        return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).on_copy_transcript_clipboard()
+    def _on_export_transcript_txt_clean(self):
+        return self._on_export_transcript_txt(exclude_cuts=True)
+
+    def _on_copy_transcript_clipboard(self, exclude_cuts: bool = False):
+        return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).on_copy_transcript_clipboard(
+            exclude_cuts=exclude_cuts
+        )
+
+    def _on_copy_transcript_clipboard_clean(self):
+        return self._on_copy_transcript_clipboard(exclude_cuts=True)
 
     def _sync_transcript_menu_state(self):
         """Synchronizes hidden-words count and marker toggle state in the macOS native Transcript menu."""
@@ -5324,7 +5370,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                     ('_ref_worker', ('finished',)),
                     ('_timeline_worker', ('data_ready', 'finished')),
                     ('_track_worker', ('done', 'finished')),
-                    ('_standalone_worker', ('done', 'finished')),
+                    ('_standalone_worker', ('finished_ok', 'failed', 'finished')),
                     ('_analyze_thread', ('finished_ok', 'finished')),
                     ('_sbs_thread', ('finished_ok', 'finished')),
                 ):

@@ -120,7 +120,9 @@ class SettingsStateMixin:
 
         lmb_text = self._safe_get('combo_mouse_lmb', '', 'currentText')
         prop_lmb = self.combo_mouse_lmb.property("mouse_mode_key") if hasattr(self, 'combo_mouse_lmb') and self.combo_mouse_lmb else None
-        lmb_mode = prop_lmb if prop_lmb in ('text', 'box', 'brush', 'none') else _get_mouse_mode_from_text(lmb_text, old_prefs.get('mouse_lmb_mode', 'text'))
+        lmb_mode = prop_lmb if prop_lmb in ('text', 'box', 'brush') else _get_mouse_mode_from_text(lmb_text, old_prefs.get('mouse_lmb_mode', 'text'))
+        if lmb_mode not in ('text', 'box', 'brush'):
+            lmb_mode = 'text'
 
         prop_sens = self.combo_standalone_sensitivity.property("sensitivity_key") if hasattr(self, 'combo_standalone_sensitivity') and self.combo_standalone_sensitivity else None
         standalone_sens = prop_sens if prop_sens in ('conservative', 'balanced', 'aggressive') else old_prefs.get('algo_standalone_sensitivity', 'balanced')
@@ -313,9 +315,11 @@ class SettingsStateMixin:
             self._update_chunking_availability(view_mode == 'segmented', animated=False)
 
         lmb_mode = _g('mouse_lmb_mode', 'text')
+        if lmb_mode not in ('text', 'box', 'brush'):
+            lmb_mode = 'text'
         if hasattr(self, 'combo_mouse_lmb') and self.combo_mouse_lmb is not None:
             self.combo_mouse_lmb.setProperty("mouse_mode_key", lmb_mode)
-            lmb_map = {'text': self.txt("opt_mouse_text"), 'box': self.txt("opt_mouse_box"), 'brush': self.txt("opt_mouse_brush"), 'none': self.txt("opt_mouse_none")}
+            lmb_map = {'text': self.txt("opt_mouse_text"), 'box': self.txt("opt_mouse_box"), 'brush': self.txt("opt_mouse_brush")}
             self._safe_set('combo_mouse_lmb', lmb_map.get(lmb_mode, self.txt("opt_mouse_text")), 'setText')
 
         sens_key = str(_g('algo_standalone_sensitivity', 'balanced') or 'balanced').strip().lower()

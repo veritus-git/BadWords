@@ -55,7 +55,8 @@ LEGEND_MEANINGS = {
 _VIOLET_ALIASES = frozenset({"violet", "red", "bad"})
 _NAVY_ALIASES = frozenset({"navy", "blue", "repeat"})
 _OLIVE_ALIASES = frozenset({"olive", "green", "typo"})
-_CHOCOLATE_ALIASES = frozenset({"chocolate", "inaudible", "brown"})
+_CHOCOLATE_ALIASES = frozenset({"chocolate", "inaudible"})
+_BROWN_ALIASES = frozenset({"brown"})
 _TAN_ALIASES = frozenset({"tan", "silence_mark", "silence"})
 
 _CANONICAL_COLOR_ALIASES = {
@@ -70,7 +71,7 @@ _CANONICAL_COLOR_ALIASES = {
     "typo": _OLIVE_ALIASES,
     "chocolate": _CHOCOLATE_ALIASES,
     "inaudible": _CHOCOLATE_ALIASES,
-    "brown": _CHOCOLATE_ALIASES,
+    "brown": _BROWN_ALIASES,
     "tan": _TAN_ALIASES,
     "silence_mark": _TAN_ALIASES,
     "silence": _TAN_ALIASES,
@@ -355,16 +356,21 @@ def build_transcript_plaintext(
     *,
     is_segmented: bool,
     show_hidden_start: bool = False,
+    exclude_cut_ids=None,
 ) -> Optional[str]:
     """
     Build a plain-text representation of the transcript.
     Segmented view -> one line per segment.
     Continuous view -> one long paragraph.
+    When exclude_cut_ids is provided, words whose id is in exclude_cut_ids or
+    that carry is_assembled_cut are omitted cleanly without extra blank lines
+    or double spaces.
     Returns None if no words_data is provided.
     """
     if not words_data:
         return None
 
+    skip_ids = set(exclude_cut_ids) if exclude_cut_ids is not None else None
     lines: list[str] = []
     current_line_words: list[str] = []
 
@@ -375,6 +381,9 @@ def build_transcript_plaintext(
             continue
         if w.get('is_hidden_start') and not show_hidden_start:
             continue
+        if skip_ids is not None:
+            if w.get('is_assembled_cut') or w.get('id') in skip_ids:
+                continue
 
         if is_segmented and w.get('is_segment_start') and current_line_words:
             lines.append(' '.join(current_line_words))
@@ -390,13 +399,14 @@ def build_transcript_plaintext(
     return '\n'.join(lines) if is_segmented else ' '.join(lines)
 
 
-def build_safe_transcript_filename(timeline_name: str) -> str:
+def build_safe_transcript_filename(timeline_name: str, *, clean: bool = False) -> str:
     """Builds a Unicode-safe TXT filename with 'Transcript' fallback for empty results."""
     raw = str(timeline_name or "")
     safe_name = "".join(c for c in raw if c.isalpha() or c.isdigit() or c in ' -_').strip(" .")
     if not safe_name:
         safe_name = "Transcript"
-    return f"BadWords_{safe_name}_transcript.txt"
+    suffix = "_clean" if clean else ""
+    return f"BadWords_{safe_name}_transcript{suffix}.txt"
 
 
 # ---------------------------------------------------------------------------
@@ -1053,7 +1063,7 @@ class EditorStatsController:
             win._on_assemble()
         return True
 
-    def build_transcript_plaintext(self) -> Optional[str]:
+    def build_transcript_plaintext(self, exclude_cuts: bool = False) -> Optional[str]:
         """Builds plain-text transcript from current canvas words and view_mode preference."""
         win = self.win
         canvas = getattr(win, 'text_canvas', None)
@@ -1061,19 +1071,35 @@ class EditorStatsController:
             return None
         prefs = win.engine.load_preferences() or {}
         is_segmented = (prefs.get('view_mode', 'segmented') == 'segmented')
+        exclude_cut_ids = None
+        if exclude_cuts:
+            mark_inaudible = win.tgl_mark_inaudible.isChecked() if hasattr(win, 'tgl_mark_inaudible') else False
+            show_typos = win.tgl_show_typos.isChecked() if hasattr(win, 'tgl_show_typos') else True
+            preview = compute_text_cut_preview(
+                canvas.words_data or [],
+                auto_cut_set=self.get_active_auto_cut_set(),
+                mark_inaudible=mark_inaudible,
+                show_typos=show_typos,
+            )
+            exclude_cut_ids = {wid for wid, state in preview.items() if state == 'cut'}
         return build_transcript_plaintext(
             canvas.words_data,
             is_segmented=is_segmented,
             show_hidden_start=bool(getattr(win, 'show_hidden_start', False)),
+            exclude_cut_ids=exclude_cut_ids,
         )
 
-    def on_export_transcript_txt(self) -> None:
+    def on_export_transcript_txt(self, exclude_cuts: bool = False) -> None:
         """Exports the transcript as a plain UTF-8 .txt file with safe filename and OSError handling."""
         from gui.components.dialogs import CustomMsgBox
 
         win = self.win
-        text = self.build_transcript_plaintext()
+        text = self.build_transcript_plaintext(exclude_cuts=exclude_cuts)
         if not text:
+            if exclude_cuts and hasattr(win, '_show_temporary_status'):
+                win._show_temporary_status(
+                    win.txt("msg_transcript_clean_empty", "Nothing to export - all words are marked for removal.")
+                )
             return
 
         saves_dir = getattr(
@@ -1096,11 +1122,16 @@ class EditorStatsController:
         snap = getattr(win, '_transcription_source', None)
         if snap and snap.get('timeline_name'):
             timeline_name = snap['timeline_name']
-        default_filename = build_safe_transcript_filename(timeline_name)
+        default_filename = build_safe_transcript_filename(timeline_name, clean=exclude_cuts)
 
+        dlg_title = (
+            win.txt("titlebar_export_txt_clean", "Export kept text as .txt")
+            if exclude_cuts
+            else win.txt("titlebar_export_txt")
+        )
         path, _ = QFileDialog.getSaveFileName(
             win,
-            win.txt("titlebar_export_txt"),
+            dlg_title,
             os.path.join(saves_dir, default_filename),
             "Text Files (*.txt)",
         )
@@ -1121,11 +1152,15 @@ class EditorStatsController:
 
         win._show_temporary_status(win.txt("msg_transcript_exported"))
 
-    def on_copy_transcript_clipboard(self) -> None:
+    def on_copy_transcript_clipboard(self, exclude_cuts: bool = False) -> None:
         """Copies plain-text transcript to the system clipboard."""
         win = self.win
-        text = self.build_transcript_plaintext()
+        text = self.build_transcript_plaintext(exclude_cuts=exclude_cuts)
         if not text:
+            if exclude_cuts and hasattr(win, '_show_temporary_status'):
+                win._show_temporary_status(
+                    win.txt("msg_transcript_clean_empty", "Nothing to export - all words are marked for removal.")
+                )
             return
         clipboard = QApplication.clipboard()
         if clipboard is None:

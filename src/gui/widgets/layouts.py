@@ -110,10 +110,15 @@ class MainPanelWidget(QWidget):
         if event is not None:
             super().resizeEvent(event)
             self.layer1.setGeometry(0, 0, self.width(), self.height())
-        hint = self.layer2.sizeHint()
-        if self.layer2.layout():
-            hint = self.layer2.layout().sizeHint()
-        h = max(hint.height(), self.layer2.minimumSizeHint().height())
+        lay = self.layer2.layout()
+        if lay:
+            if lay.hasHeightForWidth():
+                h = max(lay.heightForWidth(self.width()), lay.minimumSize().height())
+            else:
+                h = max(lay.sizeHint().height(), lay.minimumSize().height())
+        else:
+            hint = self.layer2.sizeHint()
+            h = max(hint.height(), self.layer2.minimumSizeHint().height())
         self.layer2.setGeometry(0, self.height() - h, self.width(), h)
         
         # Dynamic overlap check

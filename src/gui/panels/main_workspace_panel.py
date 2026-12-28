@@ -14,7 +14,7 @@ Primary sidebar workspace panel for markers, duration stats, favorites, and time
 import os
 from PySide6.QtCore import Qt, QSize, QTimer
 from PySide6.QtWidgets import (
-    QVBoxLayout, QHBoxLayout, QFrame
+    QVBoxLayout, QHBoxLayout, QFrame, QSizePolicy
 )
 from PySide6.QtGui import QIcon
 
@@ -91,6 +91,8 @@ def build_main_workspace_panel(win) -> QFrame:
     win.lbl_analysis_duration = QLabel("")
     win.lbl_analysis_duration.setStyleSheet(f"color: #a0a0a0; font-size: {config.FS_PX(9)}px; font-style: italic;")
     win.lbl_analysis_duration.setAlignment(Qt.AlignCenter)
+    win.lbl_analysis_duration.setWordWrap(True)
+    win.lbl_analysis_duration.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
     win.lbl_analysis_duration.setVisible(False)
     l_layer2.addWidget(win.lbl_analysis_duration)
     

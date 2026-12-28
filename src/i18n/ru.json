@@ -861,5 +861,9 @@
     "btn_show_hidden_word": "Показать",
     "btn_restore_hidden_word": "Восстановить",
     "btn_restore_all_hidden": "Восстановить все ({count})",
-    "btn_close_dialog": "Закрыть"
+    "btn_close_dialog": "Закрыть",
+    "titlebar_export_txt_clean": "Экспорт оставшегося текста в .txt",
+    "titlebar_copy_clipboard_clean": "Копировать оставшийся текст",
+    "msg_transcript_clean_empty": "Нечего экспортировать - все слова отмечены для удаления.",
+    "msg_standalone_analysis_failed": "Анализ повторов не удалось завершить. Ваши пометки сохранены."
 }

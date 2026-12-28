@@ -861,5 +861,9 @@
     "btn_show_hidden_word": "Pokaż",
     "btn_restore_hidden_word": "Przywróć",
     "btn_restore_all_hidden": "Przywróć wszystkie ({count})",
-    "btn_close_dialog": "Zamknij"
+    "btn_close_dialog": "Zamknij",
+    "titlebar_export_txt_clean": "Eksportuj zachowany tekst jako .txt",
+    "titlebar_copy_clipboard_clean": "Kopiuj zachowany tekst",
+    "msg_transcript_clean_empty": "Brak tekstu do eksportu - wszystkie słowa są oznaczone do usunięcia.",
+    "msg_standalone_analysis_failed": "Analiza powtórzeń nie mogła się zakończyć. Twoje oznaczenia zostały zachowane."
 }

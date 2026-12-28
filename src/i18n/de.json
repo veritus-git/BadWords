@@ -861,5 +861,9 @@
     "btn_show_hidden_word": "Zeigen",
     "btn_restore_hidden_word": "Wiederherstellen",
     "btn_restore_all_hidden": "Alle wiederherstellen ({count})",
-    "btn_close_dialog": "Schließen"
+    "btn_close_dialog": "Schließen",
+    "titlebar_export_txt_clean": "Behaltenen Text als .txt exportieren",
+    "titlebar_copy_clipboard_clean": "Behaltenen Text kopieren",
+    "msg_transcript_clean_empty": "Nichts zu exportieren - alle Wörter sind zum Entfernen markiert.",
+    "msg_standalone_analysis_failed": "Die Wiederholungsanalyse konnte nicht abgeschlossen werden. Deine Markierungen blieben erhalten."
 }

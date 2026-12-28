@@ -260,7 +260,7 @@ class TrackOptionsDrawer(QWidget):
         return self.height()
 
     def set_drawer_height(self, h: int):
-        self.setFixedHeight(h)
+        self.setFixedHeight(max(0, int(h)))
 
     drawerHeight = Property(int, get_drawer_height, set_drawer_height)
 
@@ -407,11 +407,14 @@ class TrackOptionsDrawer(QWidget):
         worker.start(QThread.Priority.LowPriority)
 
     def toggle_expand(self):
-        self.is_expanded = not self.is_expanded
-        if self.is_expanded:
-            # INVARIANT (Point 11): Refresh from cache synchronously (0ms stall) and fetch uncached tracks async.
+        expanding = not self.is_expanded
+        if expanding:
+            # INVARIANT (Point 11 / pre-4.2.4 Fix 7): Refresh tracks from cache BEFORE
+            # flipping is_expanded so refresh_tracks() never snaps the drawer to full height
+            # prior to _animate_to_size(), keeping open animations as smooth as close animations.
             self.refresh_tracks(allow_rpc=False)
             self._start_async_tracks_fetch()
+        self.is_expanded = expanding
         self._animate_to_size()
 
     def _measure_cust_list_height(self, cust_widget) -> int:
@@ -420,7 +423,9 @@ class TrackOptionsDrawer(QWidget):
         lay = cust_widget.layout()
         avail_w = cust_widget.width()
         if avail_w <= 10:
-            avail_w = max(config.S(180), self.inner_frame.width() - config.S(24))
+            p_main = getattr(self.parent_gui, 'p_main', None)
+            p_w = p_main.width() - config.S(54) if (p_main is not None and _is_valid_qobj(p_main)) else 0
+            avail_w = max(config.S(180), self.inner_frame.width() - config.S(24), p_w)
         if hasattr(lay, 'heightForWidth') and lay.hasHeightForWidth():
             return max(0, lay.heightForWidth(avail_w))
         return max(0, lay.sizeHint().height())
@@ -434,29 +439,37 @@ class TrackOptionsDrawer(QWidget):
         a_cust_visible = self.tgl_a_cust.isChecked()
         v_cust_visible = self.tgl_v_cust.isChecked()
 
-        a_cust_start = self.w_a_cust_list.height()
-        v_cust_start = self.w_v_cust_list.height()
-        drawer_start = self.height()
+        drawer_start = max(0, self.height())
+        a_cust_start = max(0, self.w_a_cust_list.height()) if drawer_start > 0 else 0
+        v_cust_start = max(0, self.w_v_cust_list.height()) if drawer_start > 0 else 0
 
         a_cust_target = self._measure_cust_list_height(self.w_a_cust_list) if a_cust_visible else 0
         v_cust_target = self._measure_cust_list_height(self.w_v_cust_list) if v_cust_visible else 0
 
-        # Temporarily apply target heights to measure drawer target
+        # Temporarily apply target heights to measure drawer target without triggering visual resize
+        prev_a_min = self.w_a_cust_list.minimumHeight()
+        prev_v_min = self.w_v_cust_list.minimumHeight()
+        prev_a_max = self.w_a_cust_list.maximumHeight()
+        prev_v_max = self.w_v_cust_list.maximumHeight()
+
         self.w_a_cust_list._bypass_min_height = True
         self.w_v_cust_list._bypass_min_height = True
         self.w_a_cust_list.setMinimumHeight(a_cust_target)
         self.w_v_cust_list.setMinimumHeight(v_cust_target)
-        
         self.w_a_cust_list.setMaximumHeight(a_cust_target)
         self.w_v_cust_list.setMaximumHeight(v_cust_target)
-        self.inner_frame.layout().activate()
-        drawer_target = max(self.inner_frame.sizeHint().height(), self.inner_frame.layout().sizeHint().height()) + 2 if self.is_expanded else 0
+        if self.inner_frame.layout():
+            self.inner_frame.layout().activate()
+            drawer_target = max(self.inner_frame.sizeHint().height(), self.inner_frame.layout().sizeHint().height()) + 2 if self.is_expanded else 0
+        else:
+            drawer_target = (self.inner_frame.sizeHint().height() + 2) if self.is_expanded else 0
         
-        # Restore starting heights
+        # Restore starting heights cleanly before starting the animation
         self.w_a_cust_list.setMinimumHeight(0)
         self.w_v_cust_list.setMinimumHeight(0)
-        self.w_a_cust_list.setMaximumHeight(a_cust_start)
-        self.w_v_cust_list.setMaximumHeight(v_cust_start)
+        self.w_a_cust_list.setMaximumHeight(a_cust_start if (self.is_expanded or prev_a_max > 0) else 0)
+        self.w_v_cust_list.setMaximumHeight(v_cust_start if (self.is_expanded or prev_v_max > 0) else 0)
+        self.setFixedHeight(drawer_start)
 
         if getattr(self, '_anim_group', None) and self._anim_group.state() == QAbstractAnimation.Running:
             self._anim_group.stop()
@@ -562,12 +575,12 @@ class TrackOptionsDrawer(QWidget):
                 if cb.isChecked() != chk:
                     cb.setChecked(chk)
 
-            if amode == 'cust':
+            if amode == 'cust' and self.is_expanded:
                 self.w_a_cust_list.setMaximumHeight(16777215)
             else:
                 self.w_a_cust_list.setMaximumHeight(0)
                 
-            if vmode == 'cust':
+            if vmode == 'cust' and self.is_expanded:
                 self.w_v_cust_list.setMaximumHeight(16777215)
             else:
                 self.w_v_cust_list.setMaximumHeight(0)

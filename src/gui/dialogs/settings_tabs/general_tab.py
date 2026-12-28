@@ -459,9 +459,11 @@ class GeneralTabMixin:
 
             if hasattr(self, 'combo_mouse_lmb') and self.combo_mouse_lmb is not None:
                 cur_lmb = self.combo_mouse_lmb.property("mouse_mode_key") or _get_mouse_mode_from_text(self.combo_mouse_lmb.currentText(), cur_prefs.get('mouse_lmb_mode', 'text'))
+                if cur_lmb not in ('text', 'box', 'brush'):
+                    cur_lmb = 'text'
                 self.combo_mouse_lmb.setProperty("mouse_mode_key", cur_lmb)
-                self.combo_mouse_lmb.options_list = [target.get("opt_mouse_text", "Text selection"), target.get("opt_mouse_box", "Box selection"), target.get("opt_mouse_brush", "Brush selection"), target.get("opt_mouse_none", "None")]
-                lmb_map = {'text': target.get("opt_mouse_text", "Text selection"), 'box': target.get("opt_mouse_box", "Box selection"), 'brush': target.get("opt_mouse_brush", "Brush selection"), 'none': target.get("opt_mouse_none", "None")}
+                self.combo_mouse_lmb.options_list = [target.get("opt_mouse_box", "Box selection"), target.get("opt_mouse_text", "Text selection"), target.get("opt_mouse_brush", "Brush selection")]
+                lmb_map = {'text': target.get("opt_mouse_text", "Text selection"), 'box': target.get("opt_mouse_box", "Box selection"), 'brush': target.get("opt_mouse_brush", "Brush selection")}
                 self.combo_mouse_lmb.blockSignals(True)
                 self.combo_mouse_lmb.setText(lmb_map.get(cur_lmb, target.get("opt_mouse_text", "Text selection")))
                 self.combo_mouse_lmb.blockSignals(False)

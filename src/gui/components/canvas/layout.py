@@ -473,8 +473,9 @@ class CanvasLayoutMixin:
                 "seam_index": grp["seam_index"],
             })
 
-    def _calculate_layout(self):
-        self._close_inline_editor(commit=False)
+    def _calculate_layout(self, *, close_inline: bool = True):
+        if close_inline and not getattr(self, '_inline_relayout_active', False):
+            self._close_inline_editor(commit=False)
         if not hasattr(self, 'words_data') or not self.words_data:
             self._cached_visible_words = []
             self._hidden_marker_hitboxes = []
@@ -617,6 +618,11 @@ class CanvasLayoutMixin:
                     display_text = f"\u202B\u2068{raw_text}\u2069\u202C" if is_rtl else raw_text
                     w['_display_text'] = display_text
                     word_w = metrics.horizontalAdvance(display_text)
+                    inline_wid = getattr(self, '_inline_edit_word_id', None)
+                    if inline_wid is not None and w.get('id') == inline_wid:
+                        reserve_w = int(getattr(self, '_inline_edit_reserve_w', 0) or 0)
+                        if reserve_w > word_w:
+                            word_w = reserve_w
                     lead_gap = sbs_marker_gap if id(w) in sbs_seam_next_ids else 0
 
                     if is_rtl:
@@ -765,6 +771,11 @@ class CanvasLayoutMixin:
             if word_w is None:
                 word_w = metrics.horizontalAdvance(display_text)
                 w['_calc_w'] = word_w
+            inline_wid = getattr(self, '_inline_edit_word_id', None)
+            if inline_wid is not None and w.get('id') == inline_wid:
+                reserve_w = int(getattr(self, '_inline_edit_reserve_w', 0) or 0)
+                if reserve_w > word_w:
+                    word_w = reserve_w
             lead_gap = marker_gap if id(w) in seam_next_ids else 0
 
             if is_rtl:

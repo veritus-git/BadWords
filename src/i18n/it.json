@@ -861,5 +861,9 @@
     "btn_show_hidden_word": "Mostra",
     "btn_restore_hidden_word": "Ripristina",
     "btn_restore_all_hidden": "Ripristina tutto ({count})",
-    "btn_close_dialog": "Chiudi"
+    "btn_close_dialog": "Chiudi",
+    "titlebar_export_txt_clean": "Esporta testo mantenuto come .txt",
+    "titlebar_copy_clipboard_clean": "Copia testo mantenuto",
+    "msg_transcript_clean_empty": "Nulla da esportare - tutte le parole sono segnate per la rimozione.",
+    "msg_standalone_analysis_failed": "L'analisi delle ripetizioni non è riuscita a completarsi. Le tue marcature sono state mantenute."
 }

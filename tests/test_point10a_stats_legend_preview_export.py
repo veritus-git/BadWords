@@ -266,7 +266,8 @@ class TestPoint10APureHelpers(unittest.TestCase):
 
     def test_color_aliases_and_legend_key(self):
         self.assertEqual(normalize_color_aliases("red"), {"violet", "red", "bad"})
-        self.assertEqual(normalize_color_aliases("Brown"), {"chocolate", "inaudible", "brown"})
+        self.assertEqual(normalize_color_aliases("Chocolate"), {"chocolate", "inaudible"})
+        self.assertEqual(normalize_color_aliases("Brown"), {"brown"})
         self.assertEqual(normalize_color_aliases("custom_pink"), {"custom_pink", "pink"})
         self.assertEqual(legend_key_for_op("bad", False), "Violet")
         self.assertEqual(legend_key_for_op("silence_cut", True), "Tan")

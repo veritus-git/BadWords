@@ -312,18 +312,20 @@ class AppearanceEditorTabsMixin:
             keywords_en="display view mode segmented blocks continuous flow",
         )
 
-        mouse_lmb_items = [self.txt("opt_mouse_box"), self.txt("opt_mouse_text"), self.txt("opt_mouse_brush"), self.txt("opt_mouse_none")]
-        self.combo_mouse_lmb = CustomDropdown(mouse_lmb_items, options_getter=lambda: [self.txt("opt_mouse_box"), self.txt("opt_mouse_text"), self.txt("opt_mouse_brush"), self.txt("opt_mouse_none")])
+        mouse_lmb_items = [self.txt("opt_mouse_box"), self.txt("opt_mouse_text"), self.txt("opt_mouse_brush")]
+        self.combo_mouse_lmb = CustomDropdown(mouse_lmb_items, options_getter=lambda: [self.txt("opt_mouse_box"), self.txt("opt_mouse_text"), self.txt("opt_mouse_brush")])
         curr_lmb = prefs.get('mouse_lmb_mode', 'text')
+        if curr_lmb not in ('text', 'box', 'brush'):
+            curr_lmb = 'text'
         self.combo_mouse_lmb.setProperty("mouse_mode_key", curr_lmb)
-        lmb_text_map = {'text': self.txt("opt_mouse_text"), 'box': self.txt("opt_mouse_box"), 'brush': self.txt("opt_mouse_brush"), 'none': self.txt("opt_mouse_none")}
+        lmb_text_map = {'text': self.txt("opt_mouse_text"), 'box': self.txt("opt_mouse_box"), 'brush': self.txt("opt_mouse_brush")}
         self.combo_mouse_lmb.setText(lmb_text_map.get(curr_lmb, self.txt("opt_mouse_text")))
         self.combo_mouse_lmb.valueChanged.connect(lambda v: self.combo_mouse_lmb.setProperty("mouse_mode_key", _get_mouse_mode_from_text(v, self.combo_mouse_lmb.property("mouse_mode_key") or "text")))
         self._add_card_row(
             card_canvas, "lbl_mouse_lmb_mode", self.combo_mouse_lmb,
             self.txt("opt_mouse_text"), lambda v: self.combo_mouse_lmb.setValue(self.txt("opt_mouse_text")),
             info_key="tt_mouse_lmb_mode", section_key="sec_ed_canvas", tab_key="tab_editor",
-            options_keys=["opt_mouse_box", "opt_mouse_text", "opt_mouse_brush", "opt_mouse_none"],
+            options_keys=["opt_mouse_box", "opt_mouse_text", "opt_mouse_brush"],
             keywords_en="left mouse button click marquee box brush text selection",
         )
 

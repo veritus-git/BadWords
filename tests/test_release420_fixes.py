@@ -302,7 +302,13 @@ class TestRelease420Fixes(unittest.TestCase):
             win._rebuild_segments_and_refresh_editor()
 
             # Item 10: Run Analyze (Standalone) -> Hello(0), Hello(1), world(3), world(4) become blue ('repeat')
+            import time as _time
             win._on_analyze_standalone()
+            _deadline = _time.monotonic() + 5.0
+            while getattr(win, "_standalone_worker", None) is not None and _time.monotonic() < _deadline:
+                QApplication.processEvents()
+                _time.sleep(0.01)
+            QApplication.processEvents()
             self.assertEqual(win.text_canvas.words_data[0]["status"], "repeat")
             self.assertEqual(win.text_canvas.words_data[0]["algo_status"], "repeat")
             # Inaudible fragment kept brown
