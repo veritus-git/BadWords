@@ -1218,7 +1218,7 @@ class CanvasInlineEditMixin:
                 font-size: {max(8, int(round(config.FS_PX(8.0))))}px;
                 font-weight: bold;
                 letter-spacing: 0.5px;
-                padding: {config.S(4)}px {config.S(12)}px {config.S(6)}px {config.S(10)}px;
+                padding: {config.S(4)}px {config.S(10)}px {config.S(6)}px {config.S(6)}px;
             }}
         """)
         wa.setDefaultWidget(lbl)
@@ -1227,7 +1227,7 @@ class CanvasInlineEditMixin:
 
     def _style_context_menu(self, menu: QMenu) -> None:
         icon_left = config.S(10)
-        text_left = config.S(22)
+        text_left = config.S(13)
         menu.setStyleSheet(f"""
             QMenu {{
                 background-color: #1c1e21;
@@ -1243,7 +1243,7 @@ class CanvasInlineEditMixin:
                 left: {icon_left}px;
             }}
             QMenu::item {{
-                padding: {config.S(7)}px {config.S(16)}px {config.S(7)}px {text_left}px;
+                padding: {config.S(7)}px {config.S(9)}px {config.S(7)}px {text_left}px;
                 border-radius: {config.S(5)}px;
             }}
             QMenu::item:selected {{
@@ -1257,7 +1257,7 @@ class CanvasInlineEditMixin:
             QMenu::separator {{
                 height: 1px;
                 background: #2d3138;
-                margin: {config.S(6)}px {config.S(8)}px;
+                margin: {config.S(5)}px {config.S(10)}px;
             }}
         """)
 

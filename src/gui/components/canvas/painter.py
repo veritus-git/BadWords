@@ -463,10 +463,11 @@ class CanvasPainterMixin:
                 bar_top = line_mid - bar_h * 0.5
                 bar_bot = line_mid + bar_h * 0.5
 
-                # 3 explicit symmetric vertical rounded segments (avoids Qt DashLine phase jitter)
+                # 3 crisp vertical dashes with exact 50/50 dash-to-gap height (3 dashes + 2 gaps = 5 equal units)
                 total_h = max(6.0, bar_bot - bar_top)
-                gap_h = max(1.8, total_h * 0.16)
-                dash_h = max(1.4, (total_h - 2.0 * gap_h) / 3.0)
+                unit = max(2.0, round(total_h / 5.0))
+                span_h = unit * 5.0
+                start_y = round(line_mid - span_h * 0.5)
 
                 if is_hov:
                     halo_half_w = min(
@@ -477,24 +478,25 @@ class CanvasPainterMixin:
                     halo_pad_y = max(2.0, float(config.S(2.5)))
                     halo_rect = QRectF(
                         cx - halo_half_w,
-                        bar_top - halo_pad_y,
+                        start_y - halo_pad_y,
                         halo_w,
-                        total_h + halo_pad_y * 2.0,
+                        span_h + halo_pad_y * 2.0,
                     )
                     p.setPen(Qt.NoPen)
                     p.setBrush(QColor(92, 225, 146, 36))
                     p.drawRoundedRect(halo_rect, halo_half_w, halo_half_w)
                     pen_col = QColor("#5ce192")
-                    pen_w = max(1.6, float(config.S(1.7)))
+                    dash_w = max(1.8, float(config.S(1.9)))
                 else:
-                    pen_col = QColor("#788290")
-                    pen_w = max(1.4, float(config.S(1.5)))
+                    pen_col = QColor("#7e8896")
+                    dash_w = max(1.6, float(config.S(1.7)))
 
-                p.setPen(QPen(pen_col, pen_w, Qt.SolidLine, Qt.RoundCap))
+                p.setPen(Qt.NoPen)
+                p.setBrush(pen_col)
+                dash_r = min(dash_w * 0.45, unit * 0.25)
                 for d_i in range(3):
-                    seg_y0 = bar_top + d_i * (dash_h + gap_h)
-                    seg_y1 = seg_y0 + dash_h
-                    p.drawLine(QPointF(cx, seg_y0), QPointF(cx, seg_y1))
+                    seg_y = start_y + d_i * (unit * 2.0)
+                    p.drawRoundedRect(QRectF(cx - dash_w * 0.5, seg_y, dash_w, unit), dash_r, dash_r)
             p.restore()
 
         # PASS 4: Active Underlines

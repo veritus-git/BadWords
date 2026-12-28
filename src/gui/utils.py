@@ -256,9 +256,9 @@ _VECTOR_SVGS = {
     ),
     "split_word": (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
+        '<path d="M8 19H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h3" stroke="{color}" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>'
+        '<path d="M16 5h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-3" stroke="{color}" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>'
         '<path d="M12 4v16" stroke="{color}" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>'
-        '<path d="M8 8l-4 4 4 4" stroke="{color}" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>'
-        '<path d="M16 8l4 4-4 4" stroke="{color}" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>'
         '</svg>'
     ),
     "waveform_bars": (
