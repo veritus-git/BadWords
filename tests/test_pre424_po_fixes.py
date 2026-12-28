@@ -246,7 +246,7 @@ class TestPre424PoFixes(unittest.TestCase):
         box_qss = canvas._inline_container.styleSheet()
         ed_qss = ed.styleSheet()
         self.assertIn("background-color: #131313", box_qss)
-        self.assertIn("border: 1px solid #383838", box_qss)
+        self.assertIn("border: 1px solid #2b2b2b", box_qss)
         self.assertNotIn("#2ecc71", box_qss)
         self.assertIn("selection-background-color: #3a3f44", ed_qss)
         self.assertNotIn("#2f614d", ed_qss)

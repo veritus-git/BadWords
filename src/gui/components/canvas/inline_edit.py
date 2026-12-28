@@ -881,7 +881,7 @@ class CanvasInlineEditMixin:
         box.setStyleSheet(f"""
             QFrame#InlineWordEditBox {{
                 background-color: #131313;
-                border: 1px solid #383838;
+                border: 1px solid #2b2b2b;
                 border-radius: {max(config.S(3), 3)}px;
             }}
         """)
@@ -962,13 +962,13 @@ class CanvasInlineEditMixin:
 
             cur_rect = word_obj.get('_rect') or orig_rect
             ed_w = min(max(config.S(44), self.width() - config.S(12)), max(cur_rect.width(), self._inline_edit_reserve_w))
-            ed_h = max(cur_rect.height(), metrics.height() + config.S(4))
+            ed_h = max(cur_rect.height(), metrics.height() + config.S(4)) + config.S(4)
             ed_x = max(config.S(4), min(max(config.S(4), self.width() - config.S(4) - ed_w), cur_rect.x()))
             # INVARIANT (Point 12A): Clamp ed_y to both top and bottom bounds so editing a word
             # on the last line at 150%-200% scale never clips the editor border outside the canvas.
             min_y = config.S(4)
             max_y = max(min_y, self.height() - config.S(4) - ed_h)
-            ed_y = max(min_y, min(max_y, cur_rect.y()))
+            ed_y = max(min_y, min(max_y, cur_rect.center().y() - ed_h // 2))
             box.setGeometry(ed_x, ed_y, ed_w, ed_h)
             self.update()
 
