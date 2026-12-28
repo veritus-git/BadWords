@@ -839,12 +839,31 @@ class WelcomeController:
             reset_fn = getattr(win.engine, "reset_analysis_cancel", None)
             if callable(reset_fn):
                 reset_fn()
-            win._analysis_worker = AnalysisWorker(win.engine, "run_fast_silence_pipeline", settings)
-            win._analysis_worker.progress.connect(win._on_analysis_progress)
-            win._analysis_worker.status.connect(win._on_analysis_status)
-            win._analysis_worker.finished_ok.connect(win._on_fs_finished)
-            win._analysis_worker.error.connect(win._on_analysis_error)
-            win._analysis_worker.start(QThread.Priority.LowPriority)
+            aw = AnalysisWorker(win.engine, "run_fast_silence_pipeline", settings)
+            win._analysis_worker = aw
+            # INVARIANT (Point 10C): Guard Qt.QueuedConnection emissions by worker identity
+            # so signals posted right before cancel/retire never run after _analysis_worker changes.
+            aw.progress.connect(
+                lambda v, w=aw: win._on_analysis_progress(v)
+                if w is getattr(win, "_analysis_worker", None) and not getattr(win, "_is_closing", False)
+                else None
+            )
+            aw.status.connect(
+                lambda s, w=aw: win._on_analysis_status(s)
+                if w is getattr(win, "_analysis_worker", None) and not getattr(win, "_is_closing", False)
+                else None
+            )
+            aw.finished_ok.connect(
+                lambda wd, sd, w=aw: win._on_fs_finished(wd, sd)
+                if w is getattr(win, "_analysis_worker", None) and not getattr(win, "_is_closing", False)
+                else None
+            )
+            aw.error.connect(
+                lambda err, w=aw: win._on_analysis_error(err)
+                if w is getattr(win, "_analysis_worker", None) and not getattr(win, "_is_closing", False)
+                else None
+            )
+            aw.start(QThread.Priority.LowPriority)
 
             win._start_async_clips_layout_and_proxy(
                 is_file_source, list(source_files or []), selected_tl_name, list(track_indices or [])

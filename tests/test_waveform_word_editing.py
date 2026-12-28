@@ -1070,7 +1070,9 @@ class TestWaveformAndWordEditing(unittest.TestCase):
         from PySide6.QtWidgets import QMainWindow
 
         # Fix #1: _on_start_analysis must NEVER block GUI thread with resolve_transcription_backend
-        start_src = inspect.getsource(BadWordsGUI._on_start_analysis)
+        from gui.controllers.background_lifecycle_controller import BackgroundLifecycleController
+        start_src = inspect.getsource(BackgroundLifecycleController.on_start_analysis)
+        self.assertNotIn("resolve_transcription_backend", inspect.getsource(BadWordsGUI._on_start_analysis))
         self.assertNotIn("resolve_transcription_backend", start_src)
         self.assertIn("QTimer.singleShot(0", start_src)
 
