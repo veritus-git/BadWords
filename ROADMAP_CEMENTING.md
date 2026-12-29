@@ -12,7 +12,7 @@
 
 ## Postęp prac (Checklista punktów 1-22)
 
-> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1 i 2 (Punkty 1-9) oraz Punkty 10A, 10B, 10C, 11, 12A i 15 są w pełni zamknięte; kolejny otwarty krok to [**Punkt 12B**](#punkt-12b).*
+> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1 i 2 (Punkty 1-9) oraz Punkty 10A, 10B, 10C, 11, 12A, 12B i 15 są w pełni zamknięte; kolejny otwarty krok to [**Punkt 13**](#punkt-13).*
 
 - [x] [**Punkt 1**](#punkt-1) - Start aplikacji, dobór środowiska Pythona i „samoleczenie” przy uruchomieniu *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 6)*
 - [x] [**Punkt 2**](#punkt-2) - Rozdzielenie trybu roboczego (DEV) od wersji dla użytkownika oraz porządek w plikach danych *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 8)*
@@ -28,7 +28,7 @@
 - [x] [**Punkt 10C**](#punkt-10c) - Odchudzenie głównego okna (cz. 3): zadania w tle (`whisper-server`, ONNX, proxy, fala), aktualizacje, komunikaty statusu i zamykanie *(✅ ZAKOŃCZONO 2026-12-28 -> `docs/CEMENTED.md` Sekcja 23)*
 - [x] [**Punkt 11**](#punkt-11) - Ekran powitalny: przełączanie źródła, kolejka plików lokalnych, wybór ścieżek (Free 21.1+) i Szybka Cisza (bez selektora modelu) *(✅ ZAKOŃCZONO 2026-12-27 -> `docs/CEMENTED.md` Sekcja 20)*
 - [x] [**Punkt 12A**](#punkt-12a) - Płótno transkrypcji: zaznaczanie, przekreślenia, wyszukiwarka, edycja inline/podział słów i Cofnij/Ponów *(✅ ZAKOŃCZONO 2026-12-28 -> `docs/CEMENTED.md` Sekcja 21)*
-- [ ] [**Punkt 12B**](#punkt-12b) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Wydajność edycji i przeliczania cięć na wielogodzinnych nagraniach (zgłoszenie GitHub `#20`)
+- [x] [**Punkt 12B**](#punkt-12b) - Wydajność edycji i przeliczania cięć na wielogodzinnych nagraniach (zgłoszenie GitHub `#20`) *(✅ ZAKOŃCZONO 2026-12-29 -> `docs/CEMENTED.md` Sekcja 24)*
 - [ ] [**Punkt 13**](#punkt-13) - `[WYMAGA ADAPTACJI]` Dolny odtwarzacz audio/wideo (`QVideoSink`, seekbar czasu końcowego, hotplug audio), omijanie cięć i głośność
 - [ ] [**Punkt 14**](#punkt-14) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Oś NLE wykresu fali (kłódki, granice słów, ręczna cisza), podgląd wideo 360p (proxy) i suwaki ciszy na żywo
 - [x] [**Punkt 15**](#punkt-15) - Okno Ustawień (AI Engine, urządzenie audio, skróty NLE, kanał Beta) i biblioteka własnych kontrolek interfejsu *(✅ ZAKOŃCZONO 2026-12-28 -> `docs/CEMENTED.md` Sekcja 22)*
@@ -46,7 +46,7 @@
 
 1. [**Etap 1 (v4.1): Fundamenty, start aplikacji i spójność systemowa**](#etap-1) - punkty 1-4 *(ukończono: 4/4 ✅)*
 2. [**Etap 2 (v4.2): Dźwięk, transkrypcja AI i analiza tekstu**](#etap-2) - punkty 5-9 *(ukończono: 5/5 ✅)*
-3. [**Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień**](#etap-3) - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 6/9)*
+3. [**Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień**](#etap-3) - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 7/9)*
 4. [**Etap 4 (v4.4): DaVinci Resolve, montaż osi czasu, eksport i zapis projektów**](#etap-4) - punkty 16-19 *(ukończono: 0/4)*
 5. [**Etap 5 (v4.5): Instalator, aktualizacje, zgłaszanie błędów i sprzątanie**](#etap-5) - punkty 20-22 *(ukończono: 0/3)*
 
@@ -55,7 +55,7 @@
 ## Powiązane zgłoszenia z GitHuba (stan bieżący)
 
 - **Otwarte zgłoszenie `#23`** (*błąd analizy po 10 minutach przy 2 długich plikach ~7h na osi czasu w DaVinci Resolve Studio - sztywny 600s timeout na natywnym `render_audio()` przy 64% postępu + brak wieloplikowego Direct Audio FFmpeg; pełny raport w `raport/notes/2026-12-23_032_issue_23_resolve_long_render_timeout/`*) -> wpięte bezpośrednio do **Punktu 16** (oraz do szybkiej poprawki przed kolejnym wydaniem).
-- **Otwarte zgłoszenie `#20`** (*lagowanie aplikacji przy filmach trwających ponad 3-5 godzin za każdym razem, gdy słowo jest zaznaczane na czerwono*) → wpięte bezpośrednio do **Punktu 12B** (oraz powiązane z **Punktem 10A** i **14**).
+- **Zamknięte i w pełni zacementowane zgłoszenie `#20`** (*lagowanie aplikacji przy filmach trwających ponad 3-5 godzin za każdym razem, gdy słowo jest zaznaczane na czerwono*) -> zamknięte w `4.2.0` i całkowicie wyeliminowane + zacementowane w **Punkcie 12B** (`docs/CEMENTED.md` Sekcja 24).
 - **Otwarte zgłoszenie `#8`** (*propozycja nowej dużej funkcji: nieliniowe dopasowanie scenariusza i obsługa pracy z AI przy wywiadach*) → uwzględnione jako kontekst przyszłego rozwoju przy porządkowaniu „pod spodem” w **Punkcie 9** (nie wdrażamy tej nowej funkcji podczas cementowania i nie zamykamy zgłoszenia `#8`).
 - **Zamknięte zgłoszenia do weryfikacji, czy nic nie wróciło (`#19`, `#18`, `#7`, `#5`, `#3`)** → wplecione w odpowiednie punkty (`1` [zweryfikowano i zamknięto w Punkcie 1], `6`, `7`, `16`, `20`), aby upewnić się, że dawne poprawki są kompletne i zabezpieczone testami.
 
@@ -642,14 +642,18 @@ TRYB PRACY (domyślny workflow autonomous-delivery):
 
 <a id="punkt-12b"></a>
 
-### 12B. `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Wydajność edycji i przeliczania cięć na wielogodzinnych nagraniach (zgłoszenie GitHub `#20`)
+### 12B. ✅ [ZAKOŃCZONO 2026-12-29] Wydajność edycji i przeliczania cięć na wielogodzinnych nagraniach (zgłoszenie GitHub `#20`)
 
-- **Status po 4.2.0:** `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` - Sesja `S2` usuwa krytyczne nowe wąskie gardła z `4.2.0-beta` (`~6 FPS` w `WaveformTimelineWidget`, brak cache SVG, 10x sortowanie cięć na klatkę, brak cache FLAC w autozapisie), a `S1B` usuwa `O(N^2)` przy strumieniowaniu. Ten punkt domyka pełne rozwiązanie zgłoszenia `#20` dla 3-5+ godzinnych nagrań (wirtualizacja / inkrementalne odświeżanie `TranscriptionCanvas`, lekkie odświeżanie statystyk/cięć po 10A oraz realny benchmark na 5h projekcie).
-- **Co obejmuje:** Kompleksowe wyeliminowanie zacinania programu podczas zaznaczania i malowania słów przy bardzo długich filmach i podcastach trwających 3-5 godzin i więcej (otwarte zgłoszenie GitHub `#20`).
-- **Dlaczego to ważne:** Przy kilkugodzinnym materiale transkrypcja ma 30-50 tysięcy słów - pojedyncze kliknięcie słowa musi podświetlić je w ułamku milisekundy bez przeliczania całego dokumentu.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Oddzielenie lekkiego odświeżenia widocznego wycinka ekranu od pełnego przeliczania całego projektu zagwarantuje płynność nawet na 8-godzinnych transmisjach.
+> **Status:** ✅ **ZAKOŃCZONO I ZACEMENTOWANO (2026-12-29)**
+> **Co zostało naprawione dla użytkownika:**
+> - Wyeliminowano kwadratowe wąskie gardło w przeliczaniu cięć osi czasu i ciszy (`src/engine/audio_engine.py`): na 5-godzinnym nagraniu (`45 000` słów, `4 499` pauz ciszy) samo przeliczenie cięć spadło na RPi 5 z **`7 711,3 ms` do `136,5 ms` (56,5x szybciej)** przy zachowaniu 100% zgodności co do klatki (41/41 przypadków testowych i prawdziwy projekt `demo.bws` identyczne bit po bicie).
+> - Dodano przestrzenne indeksowanie wierszy (Y-buckety) oraz błyskawiczne mapy identyfikatorów słów na płótnie transkrypcji (`src/gui/components/canvas/`): odrysowanie ekranu przy 45 000 słów spadło z **`512,2 ms` do `9,15 ms` (56x szybciej)**, trafianie myszą w słowo z **`52,58 ms` do `0,171 ms` (307x szybciej)**, malowanie pędzlem 10 słów z **`610,6 ms` do `0,61 ms` (1 001x szybciej)**, a pełne kliknięcie słowa na czerwono z odświeżeniem osi fali z **`8 204,5 ms` do `300,2 ms` (27,3x szybciej)**.
+> - Zoptymalizowano rysowanie gęstej osi fali (wyszukiwanie binarne widocznego fragmentu + łączenie podpikselowych bloków przy oddaleniu bez psucia kreskowania przy zbliżeniu: **`408,0 ms` -> `25,5 ms`**, **16x szybciej**), przyśpieszono mapowanie czasu końcowego i omijanie cięć w odtwarzaczu (`O(log C)` + podświetlanie karaoke w `O(1)` bez skanowania 45 000 słów), przyśpieszono Cofnij/Ponów i usunięto podwójne kopiowanie rozdziałów w autozapisie (płytka kopia na wątku GUI + czyszczenie kluczy UI w tle + debounce 3s z limitem 15s).
+> **Gdzie opisano szczegóły i testy:** `docs/CEMENTED.md` (Sekcja 24), `docs/DEV_STATE.md`, testy wydajnościowe i ekwiwalencji w `tests/test_point12b_multi_hour_performance.py` (`6/6` w `3,37s`), 4 zweryfikowane zrzuty PNG (`p12b_*.png`) oraz niezależna weryfikacja QA (`Gemini Neon High`: `9.2/10 PASS`).
 
-**Prompt do wklejenia:**
+<details>
+<summary>Archiwalny prompt zrealizowanego punktu 12B (punkt zamknięty - nie uruchamiaj ponownie)</summary>
+
 ```text
 Zrealizuj autonomicznie (workflow autonomous-delivery) punkt 12B planu cementowania (przekalibrowany po stabilizacji S2 i wydzieleniu 10A): Wydajność zaznaczania i malowania słów oraz przeliczania podglądu cięć przy wielogodzinnych nagraniach (otwarte zgłoszenie GitHub #20).
 
@@ -673,6 +677,8 @@ TRYB PRACY (domyślny workflow autonomous-delivery):
 - wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 12B jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 - Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
+
+</details>
 
 ---
 

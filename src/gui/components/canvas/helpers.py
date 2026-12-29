@@ -13,6 +13,7 @@ streaming mark preservation, visibility filtering, LTR/RTL continuous strikethro
 merging, RMS-valley word splitting, cached search matching, and safe word indexing.
 """
 
+import bisect
 from collections import deque
 import re
 
@@ -488,6 +489,9 @@ def group_hidden_words_by_seam(visible_words: list, hidden_words: list) -> list:
 
     buckets = {}
     n_vis = len(real_vis)
+    # INVARIANT (Point 12B): Use binary search over natural starts to avoid O(H * N) scans on multi-hour transcripts.
+    vis_starts = [natural_word_start(vw) for vw in real_vis]
+    vis_monotonic = all(vis_starts[i] <= vis_starts[i + 1] for i in range(n_vis - 1)) if n_vis > 1 else True
     for entry in valid_hidden:
         if n_vis == 0:
             seam_idx = 0
@@ -496,8 +500,10 @@ def group_hidden_words_by_seam(visible_words: list, hidden_words: list) -> list:
             stitch_mode = entry.get('stitch_mode')
             neighbor_id = entry.get('neighbor_id')
             seam_idx = n_vis
-            for i, vw in enumerate(real_vis):
-                vw_start = natural_word_start(vw)
+            start_i = bisect.bisect_left(vis_starts, h_start - 1e-6) if vis_monotonic else 0
+            for i in range(start_i, n_vis):
+                vw = real_vis[i]
+                vw_start = vis_starts[i]
                 if vw_start > h_start + 1e-6:
                     seam_idx = i
                     break

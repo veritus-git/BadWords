@@ -184,7 +184,9 @@ class WaveformTimelineWidget(QWidget):
         self._words_data: Optional[List[Dict[str, Any]]] = None
         self._cut_ranges: List[Tuple[float, float, str]] = []  # (start_s, end_s, type)
         self._timeline_segments: List[Dict[str, Any]] = []
+        self._seg_ends: List[float] = []
         self._cuts_version: int = 0
+        self._word_timings_version: int = 0
         self._words_cache_gen: int = 0
         self._cached_words_ref: Any = None
         self._cached_words_len: int = -1
@@ -408,6 +410,7 @@ class WaveformTimelineWidget(QWidget):
         self._sync_scrollbar()
         self._needs_pixmap_rebuild = True
         self._cuts_version += 1
+        self._word_timings_version += 1
         self._words_cache_gen += 1
         self.segments_changed.emit()
         self.update()
@@ -509,6 +512,7 @@ class WaveformTimelineWidget(QWidget):
         self._cached_word_starts = []
         self._cut_ranges.clear()
         self._timeline_segments = []
+        self._seg_ends = []
         self._duration = 0.0
         self._zoom_level = 1.0
         self._view_start_time = 0.0
@@ -517,6 +521,7 @@ class WaveformTimelineWidget(QWidget):
         self._sync_scrollbar()
         self._needs_pixmap_rebuild = True
         self._cuts_version += 1
+        self._word_timings_version += 1
         self._words_cache_gen += 1
         self.update()
 
@@ -589,16 +594,28 @@ class WaveformTimelineWidget(QWidget):
         words_data: Optional[List[Dict[str, Any]]],
         *,
         streaming_mode: bool = False,
+        color_only: bool = False,
     ) -> None:
         """
         Passes transcript words to calculate visual cut ranges (Solid vs Hatched)
         and refreshes cached alignment offset so paintEvent never reads disk.
         When `streaming_mode=True` and waveform peaks are already cached, skips full
         waveform-peak pixmap rebuilds so 300-600 streaming chunks stay lightweight.
+        When `color_only=True` and the words list identity/length did not change,
+        keeps `_word_timings_version` stable so audio karaoke highlight index isn't rebuilt.
         """
+        prev_words = self._words_data
+        new_words = words_data or []
+        timings_changed = (
+            not color_only
+            or prev_words is not new_words
+            or len(prev_words or []) != len(new_words)
+        )
         if words_data is not self._words_data:
             self.clear_pending_locks()
-        self._words_data = words_data or []
+        self._words_data = new_words
+        if timings_changed:
+            self._word_timings_version += 1
         if self._duration <= 0.0 and self._words_data:
             try:
                 max_end = max(
@@ -734,6 +751,7 @@ class WaveformTimelineWidget(QWidget):
         """Extracts solid clip segments and cut ranges directly from engine calculation."""
         self._cut_ranges.clear()
         self._timeline_segments = []
+        self._seg_ends = []
 
         total_dur = self._duration if self._duration > 0 else 0.0
 
@@ -746,6 +764,7 @@ class WaveformTimelineWidget(QWidget):
                     "is_cut": False,
                     "color": RESOLVE_CLIP_COLORS["normal"],
                 }]
+                self._seg_ends = [total_dur]
             if self.main_window:
                 if hasattr(self.main_window, '_update_silence_stats'):
                     self.main_window._update_silence_stats([], [], 0.0)
@@ -803,15 +822,25 @@ class WaveformTimelineWidget(QWidget):
             self.main_window._update_text_cut_preview(surviving_ops, cut_ops)
 
         raw_segments = []
+        _append_raw = raw_segments.append
+        _append_cut_r = self._cut_ranges.append
+        _res_colors = RESOLVE_CLIP_COLORS
+        _get_seg_col = get_segment_color
+        _has_dur = total_dur > 0
         for op in surviving_ops:
-            s_s = max(0.0, float(op.get('start_s', 0.0)))
-            e_s = float(op.get('end_s', 0.0))
-            if total_dur > 0:
-                e_s = min(total_dur, e_s)
+            s_s = op['start_s']
+            if s_s < 0.0:
+                s_s = 0.0
+            e_s = op['end_s']
+            if _has_dur and e_s > total_dur:
+                e_s = total_dur
             if e_s <= s_s:
                 continue
-            op_type = (op.get('type') or 'normal').lower()
-            col = get_segment_color(op_type)
+            raw_t = op['type'] if 'type' in op else 'normal'
+            op_type = (raw_t.lower() if raw_t else 'normal') if not (raw_t and raw_t.islower()) else raw_t
+            col = _res_colors.get(op_type)
+            if col is None:
+                col = _get_seg_col(op_type)
             seg_dict = {
                 "start_s": s_s,
                 "end_s": e_s,
@@ -824,18 +853,24 @@ class WaveformTimelineWidget(QWidget):
                 seg_dict["silence_override_id"] = op.get("silence_override_id")
                 seg_dict["silence_override_mode"] = op.get("silence_override_mode")
                 seg_dict["silence_locked"] = bool(op.get("silence_locked", False))
-            raw_segments.append(seg_dict)
+            _append_raw(seg_dict)
 
         for op in cut_ops:
-            s_s = max(0.0, float(op.get('start_s', 0.0)))
-            e_s = float(op.get('end_s', 0.0))
-            if total_dur > 0:
-                e_s = min(total_dur, e_s)
+            s_s = op['start_s']
+            if s_s < 0.0:
+                s_s = 0.0
+            e_s = op['end_s']
+            if _has_dur and e_s > total_dur:
+                e_s = total_dur
             if e_s <= s_s:
                 continue
-            cut_type = str(op.get('cut_type', 'silence_cut')).lower()
-            source_type = str(op.get('source_type') or cut_type.replace('_cut', '')).lower()
-            col = get_segment_color(source_type)
+            raw_ct = op['cut_type'] if 'cut_type' in op else 'silence_cut'
+            cut_type = raw_ct if raw_ct.islower() else raw_ct.lower()
+            raw_st = op['source_type'] if 'source_type' in op and op['source_type'] else cut_type.replace('_cut', '')
+            source_type = raw_st if raw_st.islower() else raw_st.lower()
+            col = _res_colors.get(source_type)
+            if col is None:
+                col = _get_seg_col(source_type)
             seg_dict = {
                 "start_s": s_s,
                 "end_s": e_s,
@@ -848,25 +883,30 @@ class WaveformTimelineWidget(QWidget):
                 seg_dict["silence_override_id"] = op.get("silence_override_id")
                 seg_dict["silence_override_mode"] = op.get("silence_override_mode")
                 seg_dict["silence_locked"] = bool(op.get("silence_locked", False))
-            raw_segments.append(seg_dict)
-            self._cut_ranges.append((s_s, e_s, cut_type))
+            _append_raw(seg_dict)
+            _append_cut_r((s_s, e_s, cut_type))
 
         raw_segments.sort(key=lambda s: s["start_s"])
 
         # Fill any gaps with 'normal' clips so the entire timeline has a solid continuous base
         cur_pos = 0.0
         filled = []
+        _append_filled = filled.append
+        _norm_col = _res_colors["normal"]
         for seg in raw_segments:
-            if seg["start_s"] > cur_pos + 0.001:
-                filled.append({
+            ss = seg["start_s"]
+            if ss > cur_pos + 0.001:
+                _append_filled({
                     "start_s": cur_pos,
-                    "end_s": seg["start_s"],
+                    "end_s": ss,
                     "type": "normal",
                     "is_cut": False,
-                    "color": RESOLVE_CLIP_COLORS["normal"],
+                    "color": _norm_col,
                 })
-            filled.append(seg)
-            cur_pos = max(cur_pos, seg["end_s"])
+            _append_filled(seg)
+            se = seg["end_s"]
+            if se > cur_pos:
+                cur_pos = se
 
         subframe_tol = max(0.001, 0.55 / max(1.0, float(fps)))
         if total_dur > cur_pos + subframe_tol:
@@ -881,6 +921,7 @@ class WaveformTimelineWidget(QWidget):
             filled[-1]["end_s"] = total_dur
 
         self._timeline_segments = filled
+        self._seg_ends = [float(s["end_s"]) for s in filled]
         self._cuts_version += 1
         self._words_cache_gen += 1
         self.segments_changed.emit()
@@ -1012,9 +1053,11 @@ class WaveformTimelineWidget(QWidget):
         self._clips_layout = []
         self._zoom_level = 1.0
         self._view_start_time = 0.0
+        self._seg_ends = []
         self._sync_scrollbar()
         self._needs_pixmap_rebuild = True
         self._cuts_version += 1
+        self._word_timings_version += 1
         self._words_cache_gen += 1
         self.segments_changed.emit()
         self.update()
@@ -1408,32 +1451,159 @@ class WaveformTimelineWidget(QWidget):
         painter.save()
         painter.setClipPath(clip_path)
 
-        # 3. Draw Solid Timeline Segments (DaVinci Resolve Style Solid Colors)
+        # 3. Draw Solid Timeline Segments (DaVinci Resolve Style Solid Colors, O(log S + vis) with pixel-LOD coalescing)
         segments = self._timeline_segments
+        seg_ends = getattr(self, "_seg_ends", None)
+        norm_col = RESOLVE_CLIP_COLORS["normal"]
         if not segments:
-            painter.fillRect(clip_rect, RESOLVE_CLIP_COLORS["normal"])
+            painter.fillRect(clip_rect, norm_col)
+            vis_start_idx = 0
         else:
-            for seg in segments:
-                if seg["end_s"] <= t_start or seg["start_s"] >= t_end:
-                    continue
-                s0 = max(t_start, seg["start_s"])
-                s1 = min(t_end, seg["end_s"])
-                x0 = rx + ((s0 - t_start) / vis_dur) * rw
-                x1 = rx + ((s1 - t_start) / vis_dur) * rw
-                seg_w = max(1.0, x1 - x0)
-                seg_rect = QRectF(x0, ry, seg_w, rh)
+            if seg_ends is None or len(seg_ends) != len(segments):
+                seg_ends = [float(s["end_s"]) for s in segments]
+                self._seg_ends = seg_ends
+            vis_start_idx = bisect.bisect_right(seg_ends, t_start)
 
-                if seg["is_cut"]:
-                    painter.fillRect(seg_rect, QColor(36, 38, 42))
-                    painter.setPen(QPen(QColor(24, 25, 28), 1.0))
-                    painter.drawLine(QPointF(x0, ry), QPointF(x1, ry))
-                    painter.drawLine(QPointF(x0, ry + rh), QPointF(x1, ry + rh))
-                else:
-                    painter.fillRect(seg_rect, seg["color"])
-                    painter.setPen(QPen(seg["color"].lighter(112), 1.0))
-                    painter.drawLine(QPointF(x0, ry), QPointF(x1, ry))
-                    painter.setPen(QPen(seg["color"].darker(118), 1.0))
-                    painter.drawLine(QPointF(x0, ry + rh), QPointF(x1, ry + rh))
+            cut_base_col = QColor(36, 38, 42)
+            cut_bevel_col = QColor(24, 25, 28)
+            norm_rgb = norm_col.rgb()
+            cut_base_rgb = cut_base_col.rgb()
+            scale_x = rw / vis_dur
+            n_segs = len(segments)
+
+            # INVARIANT (Point 12B): Paint continuous normal base fill ONCE, then coalesce overlapping
+            # / sub-pixel spans by pixel column so zoomed-out 5h timelines emit <= ~width draw calls
+            # instead of 17,500+ alternating fillRect/drawLine/setPen calls (448ms -> <20ms).
+            painter.fillRect(clip_rect, norm_col)
+
+            # Cache lighter/darker bevel pens per RGB once
+            pen_cache = getattr(self, "_seg_bevel_pen_cache", None)
+            if pen_cache is None:
+                pen_cache = {}
+                self._seg_bevel_pen_cache = pen_cache
+
+            # Draw non-normal spans with column-bucketed deduplication when zoomed out
+            is_dense = (n_segs - vis_start_idx) > int(rw * 1.5)
+            # First quick upper-bound check using bisect on right edge
+            if is_dense:
+                vis_end_idx = bisect.bisect_right(seg_ends, t_end)
+                is_dense = (vis_end_idx - vis_start_idx) > int(rw * 1.5)
+
+            if is_dense:
+                # Track drawn spans per (is_cut, rgb): collapse adjacent sub-pixel touches into at most ~rw rects
+                col_buckets = {}
+                for idx_s in range(vis_start_idx, n_segs):
+                    seg = segments[idx_s]
+                    seg_s = seg["start_s"]
+                    if seg_s >= t_end:
+                        break
+                    seg_e = seg["end_s"]
+                    if seg_e <= t_start:
+                        continue
+                    is_cut = seg["is_cut"]
+                    if is_cut:
+                        key_rgb = cut_base_rgb
+                        cur_col = cut_base_col
+                    else:
+                        cur_col = seg["color"]
+                        key_rgb = cur_col.rgb()
+                        if key_rgb == norm_rgb:
+                            continue
+                    s0 = t_start if seg_s < t_start else seg_s
+                    s1 = t_end if seg_e > t_end else seg_e
+                    px0 = int((s0 - t_start) * scale_x)
+                    px1 = int((s1 - t_start) * scale_x)
+                    if px1 < px0:
+                        px1 = px0
+                    b_info = col_buckets.get(key_rgb)
+                    if b_info is None:
+                        col_buckets[key_rgb] = [is_cut, cur_col, [[px0, px1]]]
+                    else:
+                        spans = b_info[2]
+                        last_sp = spans[-1]
+                        if px0 <= last_sp[1] + 1:
+                            if px1 > last_sp[1]:
+                                last_sp[1] = px1
+                        else:
+                            spans.append([px0, px1])
+
+                # Draw non-cut accent colors first, cut slate base last so cut regions always stay muted
+                ordered_keys = sorted(col_buckets.keys(), key=lambda k: 1 if col_buckets[k][0] else 0)
+                for key_rgb in ordered_keys:
+                    is_cut, cur_col, spans = col_buckets[key_rgb]
+                    painter.setPen(Qt.NoPen)
+                    painter.setBrush(cur_col)
+                    for px0, px1 in spans:
+                        painter.drawRect(QRectF(rx + px0, ry, max(1.0, float(px1 - px0 + 1)), rh))
+                # Single crisp top/bottom bevel pass across clip_rect for zoomed-out timeline
+                norm_pens = pen_cache.get(norm_rgb)
+                if norm_pens is None:
+                    norm_pens = (QPen(norm_col.lighter(112), 1.0), QPen(norm_col.darker(118), 1.0))
+                    pen_cache[norm_rgb] = norm_pens
+                painter.setPen(norm_pens[0])
+                painter.drawLine(QPointF(rx, ry), QPointF(rx + rw, ry))
+                painter.setPen(norm_pens[1])
+                painter.drawLine(QPointF(rx, ry + rh), QPointF(rx + rw, ry + rh))
+            else:
+                run_is_cut = False
+                run_rgb = None
+                run_x0 = 0.0
+                run_x1 = 0.0
+                run_col = None
+
+                def _flush_solid_run():
+                    if run_rgb is None:
+                        return
+                    rw_span = max(1.0, run_x1 - run_x0)
+                    painter.fillRect(QRectF(run_x0, ry, rw_span, rh), run_col)
+                    if run_is_cut:
+                        painter.setPen(QPen(cut_bevel_col, 1.0))
+                        painter.drawLine(QPointF(run_x0, ry), QPointF(run_x1, ry))
+                        painter.drawLine(QPointF(run_x0, ry + rh), QPointF(run_x1, ry + rh))
+                    else:
+                        pens = pen_cache.get(run_rgb)
+                        if pens is None:
+                            pens = (QPen(run_col.lighter(112), 1.0), QPen(run_col.darker(118), 1.0))
+                            pen_cache[run_rgb] = pens
+                        painter.setPen(pens[0])
+                        painter.drawLine(QPointF(run_x0, ry), QPointF(run_x1, ry))
+                        painter.setPen(pens[1])
+                        painter.drawLine(QPointF(run_x0, ry + rh), QPointF(run_x1, ry + rh))
+
+                for idx_s in range(vis_start_idx, n_segs):
+                    seg = segments[idx_s]
+                    seg_s = seg["start_s"]
+                    if seg_s >= t_end:
+                        break
+                    seg_e = seg["end_s"]
+                    if seg_e <= t_start:
+                        continue
+                    is_cut = seg["is_cut"]
+                    if is_cut:
+                        cur_rgb = cut_base_rgb
+                        cur_col = cut_base_col
+                    else:
+                        cur_col = seg["color"]
+                        cur_rgb = cur_col.rgb()
+                        if cur_rgb == norm_rgb:
+                            _flush_solid_run()
+                            run_rgb = None
+                            continue
+                    s0 = t_start if seg_s < t_start else seg_s
+                    s1 = t_end if seg_e > t_end else seg_e
+                    x0 = rx + (s0 - t_start) * scale_x
+                    x1 = rx + (s1 - t_start) * scale_x
+                    if run_rgb == cur_rgb and run_is_cut == is_cut and x0 <= run_x1 + 0.5:
+                        if x1 > run_x1:
+                            run_x1 = x1
+                    else:
+                        _flush_solid_run()
+                        run_is_cut = is_cut
+                        run_rgb = cur_rgb
+                        run_x0 = x0
+                        run_x1 = x1
+                        run_col = cur_col
+                _flush_solid_run()
 
         # 4. Subtle horizontal audio midline (0dB baseline)
         mid_y = ry + rh / 2.0
@@ -1566,31 +1736,76 @@ class WaveformTimelineWidget(QWidget):
             fade_factor = max(0.0, min(1.0, (zoom - 1.8) / (5.0 - 1.8)))
             hatch_alpha = int(fade_factor * 150)
 
-            for seg in segments:
-                if not seg["is_cut"]:
-                    continue
-                if seg["end_s"] <= t_start or seg["start_s"] >= t_end:
-                    continue
-                s0 = max(t_start, seg["start_s"])
-                s1 = min(t_end, seg["end_s"])
-                x0 = rx + ((s0 - t_start) / vis_dur) * rw
-                x1 = rx + ((s1 - t_start) / vis_dur) * rw
-                seg_w = max(1.0, x1 - x0)
-                seg_rect = QRectF(x0, ry, seg_w, rh)
+            n_segs = len(segments)
+            mute_col = QColor(36, 38, 42, 190)
+            seam_pen = QPen(QColor(48, 50, 56, 220), 1.0)
+            if hatch_alpha <= 5:
+                # INVARIANT (Point 12B): Zoomed-out fast path merges adjacent/sub-pixel cut spans
+                # and eliminates per-segment save/setClipRect/restore (408ms -> <20ms on 5h recordings).
+                merged_x0 = None
+                merged_x1 = 0.0
+                seam_xs = []
+                for idx_s in range(vis_start_idx, n_segs):
+                    seg = segments[idx_s]
+                    seg_s = seg["start_s"]
+                    if seg_s >= t_end:
+                        break
+                    if not seg["is_cut"]:
+                        continue
+                    seg_e = seg["end_s"]
+                    if seg_e <= t_start:
+                        continue
+                    s0 = t_start if seg_s < t_start else seg_s
+                    s1 = t_end if seg_e > t_end else seg_e
+                    x0 = rx + ((s0 - t_start) / vis_dur) * rw
+                    x1 = rx + ((s1 - t_start) / vis_dur) * rw
+                    if (x1 - x0) >= 2.0:
+                        seam_xs.append(x0)
+                        seam_xs.append(x1)
+                    if merged_x0 is None:
+                        merged_x0 = x0
+                        merged_x1 = x1
+                    elif x0 <= merged_x1 + 0.5:
+                        if x1 > merged_x1:
+                            merged_x1 = x1
+                    else:
+                        painter.fillRect(QRectF(merged_x0, ry, max(1.0, merged_x1 - merged_x0), rh), mute_col)
+                        merged_x0 = x0
+                        merged_x1 = x1
+                if merged_x0 is not None:
+                    painter.fillRect(QRectF(merged_x0, ry, max(1.0, merged_x1 - merged_x0), rh), mute_col)
+                if seam_xs:
+                    painter.setPen(seam_pen)
+                    for sx in seam_xs:
+                        painter.drawLine(QPointF(sx, ry), QPointF(sx, ry + rh))
+            else:
+                hatch_pen = QPen(QColor(68, 72, 80, hatch_alpha), 1.0, Qt.SolidLine, Qt.FlatCap)
+                step = float(config.S(10.0))
+                for idx_s in range(vis_start_idx, n_segs):
+                    seg = segments[idx_s]
+                    seg_s = seg["start_s"]
+                    if seg_s >= t_end:
+                        break
+                    if not seg["is_cut"]:
+                        continue
+                    seg_e = seg["end_s"]
+                    if seg_e <= t_start:
+                        continue
+                    s0 = t_start if seg_s < t_start else seg_s
+                    s1 = t_end if seg_e > t_end else seg_e
+                    x0 = rx + ((s0 - t_start) / vis_dur) * rw
+                    x1 = rx + ((s1 - t_start) / vis_dur) * rw
+                    seg_w = max(1.0, x1 - x0)
+                    seg_rect = QRectF(x0, ry, seg_w, rh)
 
-                painter.save()
-                painter.setClipRect(seg_rect)
+                    painter.save()
+                    painter.setClipRect(seg_rect)
 
-                # 1. Mute the white waveform over the cut segment into dark slate grey (#50545c)
-                painter.fillRect(seg_rect, QColor(36, 38, 42, 190))
+                    # 1. Mute the white waveform over the cut segment into dark slate grey (#50545c)
+                    painter.fillRect(seg_rect, mute_col)
 
-                # 2. Progressive Zoom-Based Anti-Moiré Hatching:
-                # Fully invisible when zoomed out, smoothly transitions to subtle lines on zoom
-                if hatch_alpha > 5:
-                    hatch_pen = QPen(QColor(68, 72, 80, hatch_alpha), 1.0, Qt.SolidLine, Qt.FlatCap)
+                    # 2. Progressive Zoom-Based Anti-Moiré Hatching:
                     painter.setPen(hatch_pen)
-                    step = float(config.S(10.0))
-
                     start_diag = x0 - rh
                     end_diag = x1 + rh
                     cur_x = start_diag - (start_diag % step)
@@ -1598,11 +1813,11 @@ class WaveformTimelineWidget(QWidget):
                         painter.drawLine(QPointF(cur_x, ry + rh), QPointF(cur_x + rh, ry))
                         cur_x += step
 
-                # 3. Clean divider seams at cut start/end in #36383e
-                painter.setPen(QPen(QColor(48, 50, 56, 220), 1.0))
-                painter.drawLine(QPointF(x0, ry), QPointF(x0, ry + rh))
-                painter.drawLine(QPointF(x1, ry), QPointF(x1, ry + rh))
-                painter.restore()
+                    # 3. Clean divider seams at cut start/end in #36383e
+                    painter.setPen(seam_pen)
+                    painter.drawLine(QPointF(x0, ry), QPointF(x0, ry + rh))
+                    painter.drawLine(QPointF(x1, ry), QPointF(x1, ry + rh))
+                    painter.restore()
 
             painter.restore()
         else:
@@ -2862,6 +3077,7 @@ class WaveformTimelineWidget(QWidget):
 
         handle["time"] = clamped
         handle["is_edited"] = True
+        self._word_timings_version += 1
         self._words_cache_gen += 1
 
         if not defer_recalc:
@@ -2916,6 +3132,7 @@ class WaveformTimelineWidget(QWidget):
                 )
 
         self._push_timing_undo(pre_snap)
+        self._word_timings_version += 1
         self._recalculate_cut_ranges()
         self._needs_pixmap_rebuild = True
         self.word_timing_changed.emit()
@@ -3003,6 +3220,7 @@ class WaveformTimelineWidget(QWidget):
             return False
 
         self._push_timing_undo(pre_snap)
+        self._word_timings_version += 1
         self._recalculate_cut_ranges()
         self._needs_pixmap_rebuild = True
         self.word_timing_changed.emit()

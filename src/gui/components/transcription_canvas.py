@@ -70,11 +70,19 @@ class TranscriptionCanvas(
         self._located_timer.timeout.connect(self._clear_located_word_highlight)
         self.manual_edits = {}
 
-        # Viewport culling cache: paintEvent reads this without recomputing visibility
+        # Viewport culling & spatial index caches (Point 12B)
         self._cached_visible_words = []
         self._hidden_marker_hitboxes = []
         self._hovered_hidden_marker_idx = -1
         self._last_hidden_tip_key = None
+        self._y_bucket_h = 256
+        self._y_buckets = {}
+        self._hidden_y_buckets = {}
+        self._separator_ys = []
+        self._vis_id_to_idx = {}
+        self._words_id_to_idx = {}
+        self._spatial_index_sig = None
+        self._brush_auto_cut_set = None
 
         # word id -> 'cut' (next Assemble drops it) or 'jump' (a pause before it is cut out)
         self._cut_preview = {}

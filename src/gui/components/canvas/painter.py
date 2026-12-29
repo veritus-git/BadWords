@@ -92,26 +92,32 @@ class CanvasPainterMixin:
         clip = self._get_clip_rect()
         target_clip = clip.intersected(dirty) if dirty.isValid() else clip
 
-        # Separator lines
+        # Separator lines (O(log R) bisect lookup, Point 12B)
         p.setPen(QPen(QColor("#333333"), 1))
         is_sbs = getattr(self, 'is_sbs_mode', False)
         clip_top = target_clip.top() - 2
         clip_bot = target_clip.bottom() + 2
         margin_x = config.S(20)
-        for w in all_visible:
-            if '_separator_y' in w:
-                sep_y = w['_separator_y']
-                if clip_top <= sep_y <= clip_bot:
-                    if is_sbs:
-                        mid = self.width() // 2
-                        p.drawLine(margin_x, sep_y, mid - margin_x, sep_y)
-                        p.drawLine(mid + margin_x, sep_y, self.width() - margin_x, sep_y)
-                    else:
-                        p.drawLine(margin_x, sep_y, self.width() - margin_x, sep_y)
+        for sep_y in self._query_separator_ys(clip_top, clip_bot):
+            if is_sbs:
+                mid = self.width() // 2
+                p.drawLine(margin_x, sep_y, mid - margin_x, sep_y)
+                p.drawLine(mid + margin_x, sep_y, self.width() - margin_x, sep_y)
+            else:
+                p.drawLine(margin_x, sep_y, self.width() - margin_x, sep_y)
 
         p.setPen(Qt.NoPen)
 
-        visible_words = [w for w in all_visible if '_rect' not in w or target_clip.intersects(w['_rect'])]
+        # INVARIANT (Point 12B): Query full Y-band (not tight X-only clip) so partial dirty-rect
+        # repaints ALWAYS include adjacent same-row words and never clip PASS 2 bridges,
+        # PASS 3.5 continuous strikethroughs, or PASS 0 search gradient groups.
+        band_top = target_clip.top() - 4
+        band_bot = target_clip.bottom() + 4
+        band_candidates = self._query_visible_words_y(band_top, band_bot)
+        visible_words = [
+            w for w in band_candidates
+            if w['_rect'].bottom() >= band_top and w['_rect'].top() <= band_bot
+        ]
         if not visible_words:
             return
 
@@ -481,64 +487,69 @@ class CanvasPainterMixin:
         marker_hitboxes = getattr(self, '_hidden_marker_hitboxes', None)
         if marker_hitboxes:
             hovered_m_idx = getattr(self, '_hovered_hidden_marker_idx', -1)
-            p.save()
-            p.setRenderHint(QPainter.Antialiasing, True)
-            for m_idx, marker in enumerate(marker_hitboxes):
-                m_rect = marker.get('rect')
-                if m_rect is None or not target_clip.intersects(m_rect):
-                    continue
-                is_hov = (m_idx == hovered_m_idx)
-                cx = float(marker['cx'])
-                top_y = float(marker['top_y'])
-                bot_y = float(marker['bot_y'])
-                mh = max(8.0, bot_y - top_y)
-                cached_m = getattr(self, '_cached_metrics', None)
-                if cached_m is not None:
-                    asc = float(cached_m.ascent())
-                    desc = float(cached_m.descent())
-                    line_mid = top_y + (mh - desc) * 0.56
-                    bar_h = max(float(config.S(11)), min(mh * 0.64, asc * 0.92))
-                else:
-                    line_mid = top_y + mh * 0.46
-                    bar_h = max(float(config.S(11)), mh * 0.64)
-                bar_top = line_mid - bar_h * 0.5
-                bar_bot = line_mid + bar_h * 0.5
+            cand_m_indices = self._query_hidden_marker_indices_y(target_clip.top(), target_clip.bottom())
+            if cand_m_indices:
+                p.save()
+                p.setRenderHint(QPainter.Antialiasing, True)
+                for m_idx in cand_m_indices:
+                    if m_idx < 0 or m_idx >= len(marker_hitboxes):
+                        continue
+                    marker = marker_hitboxes[m_idx]
+                    m_rect = marker.get('rect')
+                    if m_rect is None or not target_clip.intersects(m_rect):
+                        continue
+                    is_hov = (m_idx == hovered_m_idx)
+                    cx = float(marker['cx'])
+                    top_y = float(marker['top_y'])
+                    bot_y = float(marker['bot_y'])
+                    mh = max(8.0, bot_y - top_y)
+                    cached_m = getattr(self, '_cached_metrics', None)
+                    if cached_m is not None:
+                        asc = float(cached_m.ascent())
+                        desc = float(cached_m.descent())
+                        line_mid = top_y + (mh - desc) * 0.56
+                        bar_h = max(float(config.S(11)), min(mh * 0.64, asc * 0.92))
+                    else:
+                        line_mid = top_y + mh * 0.46
+                        bar_h = max(float(config.S(11)), mh * 0.64)
+                    bar_top = line_mid - bar_h * 0.5
+                    bar_bot = line_mid + bar_h * 0.5
 
-                # 3 crisp vertical dashes with exact 50/50 dash-to-gap height (3 dashes + 2 gaps = 5 equal units)
-                total_h = max(6.0, bar_bot - bar_top)
-                unit = max(2.0, round(total_h / 5.0))
-                span_h = unit * 5.0
-                start_y = round(line_mid - span_h * 0.5)
+                    # 3 crisp vertical dashes with exact 50/50 dash-to-gap height (3 dashes + 2 gaps = 5 equal units)
+                    total_h = max(6.0, bar_bot - bar_top)
+                    unit = max(2.0, round(total_h / 5.0))
+                    span_h = unit * 5.0
+                    start_y = round(line_mid - span_h * 0.5)
 
-                if is_hov:
-                    halo_half_w = min(
-                        max(3.5, float(config.S(4.0))),
-                        max(3.5, (float(m_rect.width()) - 1.0) / 2.0),
-                    )
-                    halo_w = halo_half_w * 2.0
-                    halo_pad_y = max(2.0, float(config.S(2.5)))
-                    halo_rect = QRectF(
-                        cx - halo_half_w,
-                        start_y - halo_pad_y,
-                        halo_w,
-                        span_h + halo_pad_y * 2.0,
-                    )
+                    if is_hov:
+                        halo_half_w = min(
+                            max(3.5, float(config.S(4.0))),
+                            max(3.5, (float(m_rect.width()) - 1.0) / 2.0),
+                        )
+                        halo_w = halo_half_w * 2.0
+                        halo_pad_y = max(2.0, float(config.S(2.5)))
+                        halo_rect = QRectF(
+                            cx - halo_half_w,
+                            start_y - halo_pad_y,
+                            halo_w,
+                            span_h + halo_pad_y * 2.0,
+                        )
+                        p.setPen(Qt.NoPen)
+                        p.setBrush(QColor(92, 225, 146, 36))
+                        p.drawRoundedRect(halo_rect, halo_half_w, halo_half_w)
+                        pen_col = QColor("#5ce192")
+                        dash_w = max(1.8, float(config.S(1.9)))
+                    else:
+                        pen_col = QColor("#7e8896")
+                        dash_w = max(1.6, float(config.S(1.7)))
+
                     p.setPen(Qt.NoPen)
-                    p.setBrush(QColor(92, 225, 146, 36))
-                    p.drawRoundedRect(halo_rect, halo_half_w, halo_half_w)
-                    pen_col = QColor("#5ce192")
-                    dash_w = max(1.8, float(config.S(1.9)))
-                else:
-                    pen_col = QColor("#7e8896")
-                    dash_w = max(1.6, float(config.S(1.7)))
-
-                p.setPen(Qt.NoPen)
-                p.setBrush(pen_col)
-                dash_r = min(dash_w * 0.45, unit * 0.25)
-                for d_i in range(3):
-                    seg_y = start_y + d_i * (unit * 2.0)
-                    p.drawRoundedRect(QRectF(cx - dash_w * 0.5, seg_y, dash_w, unit), dash_r, dash_r)
-            p.restore()
+                    p.setBrush(pen_col)
+                    dash_r = min(dash_w * 0.45, unit * 0.25)
+                    for d_i in range(3):
+                        seg_y = start_y + d_i * (unit * 2.0)
+                        p.drawRoundedRect(QRectF(cx - dash_w * 0.5, seg_y, dash_w, unit), dash_r, dash_r)
+                p.restore()
 
         # PASS 4: Active Underlines
         if active_underlines:
@@ -577,27 +588,30 @@ class CanvasPainterMixin:
             p.setPen(QPen(border_color, 1.0, Qt.SolidLine))
             p.setBrush(QBrush(fill_color))
 
-            vis_cache = self._cached_visible_words
-            s_idx = -1
-            c_idx = -1
-            for i, w in enumerate(vis_cache):
-                wid = w.get('id')
-                if wid == start_id and s_idx < 0:
-                    s_idx = i
-                if wid == curr_id and c_idx < 0:
-                    c_idx = i
+            # INVARIANT (Point 12B): Resolve selection endpoints in O(1) via _vis_id_to_idx and
+            # iterate only the already-culled viewport visible_words so 30k-word drags stay fast.
+            self._ensure_spatial_index()
+            vis_id_map = self._vis_id_to_idx
+            s_idx = vis_id_map.get(start_id, -1)
+            c_idx = vis_id_map.get(curr_id, -1)
             if s_idx >= 0 and c_idx >= 0:
                 lo_i, hi_i = (s_idx, c_idx) if s_idx <= c_idx else (c_idx, s_idx)
-                selected_words = [
-                    w for w in vis_cache[lo_i : hi_i + 1]
-                    if w.get('_rect') and not w.get('is_script_word') and not w.get('is_script_bg') and not w.get('is_script_placeholder')
-                ]
+                selected_words = []
+                for w in visible_words:
+                    if w.get('is_script_word') or w.get('is_script_bg') or w.get('is_script_placeholder'):
+                        continue
+                    wid = w.get('id')
+                    if wid is None:
+                        continue
+                    w_vidx = vis_id_map.get(wid, -1)
+                    if lo_i <= w_vidx <= hi_i:
+                        selected_words.append(w)
             else:
                 min_id = min(start_id, curr_id)
                 max_id = max(start_id, curr_id)
                 selected_words = [
-                    w for w in vis_cache
-                    if min_id <= w.get('id', -1) <= max_id and w.get('_rect')
+                    w for w in visible_words
+                    if min_id <= w.get('id', -1) <= max_id
                 ]
 
             lines = {}

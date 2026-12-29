@@ -192,11 +192,24 @@ def build_auto_cut_alias_set(auto_cut_colors: Iterable) -> set[str]:
 
 
 def is_status_auto_cut(status: str, auto_cut_set: set[str]) -> bool:
-    """Returns True if status maps to a color currently selected for auto-cutting."""
+    """Returns True if status maps to a color currently selected for auto-cutting (zero-alloc hot path)."""
     if not status or status in ('normal', 'silence') or not auto_cut_set:
         return False
-    aliases = normalize_color_aliases(status)
-    return bool(aliases & auto_cut_set and 'normal' not in aliases and 'silence' not in aliases)
+    # Fast-path: build_auto_cut_alias_set() already expands all canonical aliases into auto_cut_set.
+    if status in auto_cut_set:
+        return True
+    s = status if isinstance(status, str) else str(status)
+    sl = s.lower()
+    if sl in ('normal', 'silence'):
+        return False
+    if sl in auto_cut_set:
+        return True
+    aliases = _CANONICAL_COLOR_ALIASES.get(sl)
+    if aliases is not None:
+        return bool(aliases & auto_cut_set)
+    if sl.startswith("custom_"):
+        return sl.split("_", 1)[1] in auto_cut_set
+    return False
 
 
 def compute_silence_stats(
@@ -263,35 +276,44 @@ def compute_text_cut_preview(
         inaud_run.clear()
 
     for w in words_data or []:
+        w_type = w['type'] if 'type' in w else None
         is_inaudible_token = bool(
-            w.get('is_inaudible') or w.get('type') == 'inaudible' or w.get('text') == '(...)'
+            ('is_inaudible' in w and w['is_inaudible'])
+            or w_type == 'inaudible'
+            or ('text' in w and w['text'] == '(...)')
         )
         if is_inaudible_token:
             inaud_run.append(w)
-        else:
+        elif inaud_run:
             _flush_inaud_run()
 
-        if w.get('type') == 'silence' or 'id' not in w:
+        if w_type == 'silence' or 'id' not in w:
             continue
 
         wid = w['id']
-        if w.get('is_assembled_cut'):
+        if 'is_assembled_cut' in w and w['is_assembled_cut']:
             preview[wid] = 'cut'
             continue
 
-        status = w.get('status')
+        status = w['status'] if 'status' in w else None
         if not status:
             status = 'inaudible' if is_inaudible_token else 'normal'
         elif (
             status == 'inaudible'
             and not mark_inaudible
-            and (w.get('manual_status') != 'inaudible' or w.get('is_auto', False))
+            and (
+                ('manual_status' not in w or w['manual_status'] != 'inaudible')
+                or ('is_auto' in w and w['is_auto'])
+            )
         ):
             status = 'inaudible' if inaud_auto_cut else 'normal'
         elif (
             status == 'typo'
             and not show_typos
-            and (w.get('manual_status') != 'typo' or w.get('is_auto', False))
+            and (
+                ('manual_status' not in w or w['manual_status'] != 'typo')
+                or ('is_auto' in w and w['is_auto'])
+            )
         ):
             status = 'normal'
 
@@ -299,8 +321,9 @@ def compute_text_cut_preview(
             preview[wid] = 'cut'
             continue
 
-        if is_status_auto_cut(status, auto_cut_set):
-            preview[wid] = 'cut'
+        if status != 'normal' and status != 'silence':
+            if status in auto_cut_set or is_status_auto_cut(status, auto_cut_set):
+                preview[wid] = 'cut'
 
     _flush_inaud_run()
     return preview
@@ -702,7 +725,7 @@ class EditorStatsController:
         else:
             self.refresh_cut_preview()
 
-    def refresh_cut_preview(self) -> None:
+    def refresh_cut_preview(self, *, color_only: bool = False) -> None:
         """Recomputes cut preview once from current prefs/toggles (falls back to text preview when no waveform exists)."""
         win = self.win
         wt = None
@@ -714,7 +737,10 @@ class EditorStatsController:
         if wt is not None and _is_qt_valid(wt):
             canvas = getattr(win, 'text_canvas', None)
             words = canvas.words_data if canvas else []
-            wt.set_words_data(words)
+            try:
+                wt.set_words_data(words, color_only=color_only)
+            except TypeError:
+                wt.set_words_data(words)
         else:
             self.update_text_cut_preview()
 

@@ -39,6 +39,49 @@ from .transcription import (
     TranscriptionRuntimeError,
 )
 
+# Cached frozensets for zero-allocation color alias lookups in hot loops (Point 12B)
+_VIOLET_FROZEN = frozenset({"violet", "red", "bad"})
+_NAVY_FROZEN = frozenset({"navy", "blue", "repeat"})
+_OLIVE_FROZEN = frozenset({"olive", "green", "typo"})
+_CHOCOLATE_FROZEN = frozenset({"chocolate", "inaudible"})
+_BROWN_FROZEN = frozenset({"brown"})
+_TAN_FROZEN = frozenset({"tan", "silence_mark", "silence"})
+_NORMAL_FROZEN = frozenset({"normal"})
+_COLOR_ALIAS_FROZENSETS = {
+    "normal": _NORMAL_FROZEN,
+    "violet": _VIOLET_FROZEN,
+    "red": _VIOLET_FROZEN,
+    "bad": _VIOLET_FROZEN,
+    "navy": _NAVY_FROZEN,
+    "blue": _NAVY_FROZEN,
+    "repeat": _NAVY_FROZEN,
+    "olive": _OLIVE_FROZEN,
+    "green": _OLIVE_FROZEN,
+    "typo": _OLIVE_FROZEN,
+    "chocolate": _CHOCOLATE_FROZEN,
+    "inaudible": _CHOCOLATE_FROZEN,
+    "brown": _BROWN_FROZEN,
+    "tan": _TAN_FROZEN,
+    "silence_mark": _TAN_FROZEN,
+    "silence": _TAN_FROZEN,
+}
+
+
+def _normalize_color_aliases_fast(name: str) -> frozenset:
+    """Zero-allocation color/status alias lookup returning cached frozensets."""
+    s = name if isinstance(name, str) else str(name)
+    res = _COLOR_ALIAS_FROZENSETS.get(s)
+    if res is not None:
+        return res
+    sl = s.lower().strip()
+    res = _COLOR_ALIAS_FROZENSETS.get(sl)
+    if res is not None:
+        return res
+    if sl.startswith("custom_"):
+        c = sl.split("_", 1)[1].lower()
+        return frozenset((sl, c))
+    return frozenset((sl,))
+
 class PipelineUserError(RuntimeError):
     """Environmental or user-side pipeline failure (not a code crash)."""
     technical = False
@@ -2452,12 +2495,25 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 ex_e = max(ov['orig_e'], ov['e']) + 0.02
                 exclusions.append((max(0.0, ex_s), min(float(audio_end_s), ex_e), ov['mode']))
 
+        # INVARIANT (Point 12B): Sweep sorted auto ranges against sorted exclusions in O(A log A + O log O + A + O)
+        # instead of quadratic O(A * O) scanning on multi-hour timelines.
+        exclusions.sort(key=lambda item: (item[0], item[1]))
+        valid_auto = [(as_f, ae_f) for (as_f, ae_f) in auto_ranges_f if ae_f > as_f]
+        valid_auto.sort(key=lambda item: (item[0], item[1]))
+        n_ex = len(exclusions)
+        ex_idx = 0
+
         effective = []
-        for (as_f, ae_f) in auto_ranges_f:
-            if ae_f <= as_f:
-                continue
-            pieces = [(as_f / eff_fps, ae_f / eff_fps)]
-            for ex_s, ex_e, ex_mode in exclusions:
+        for (as_f, ae_f) in valid_auto:
+            a_s = as_f / eff_fps
+            a_e = ae_f / eff_fps
+            pieces = [(a_s, a_e)]
+            while ex_idx < n_ex and exclusions[ex_idx][1] <= a_s:
+                ex_idx += 1
+            j = ex_idx
+            while j < n_ex and exclusions[j][0] < a_e:
+                ex_s, ex_e, ex_mode = exclusions[j]
+                j += 1
                 next_pieces = []
                 ex_len = max(1e-6, ex_e - ex_s)
                 for ps, pe in pieces:
@@ -2478,6 +2534,8 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     if right_tail >= 0.05:
                         next_pieces.append((ex_e, pe))
                 pieces = next_pieces
+                if not pieces:
+                    break
             for ps, pe in pieces:
                 sf = max(0, t2f(ps))
                 ef = min(audio_end_f, t2f(pe))
@@ -2571,10 +2629,12 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             return float(f_rate)
         eff_fps = _get_exact_fps(fps)
 
-        def t2f(t): return int(round(t * eff_fps))
+        _round = round
+        _int = int
+        def t2f(t): return _int(_round(t * eff_fps))
         
-        offset_f = int(round(offset_s * eff_fps))
-        pad_f = int(round(pad_s * eff_fps))
+        offset_f = _int(_round(offset_s * eff_fps))
+        pad_f = _int(_round(pad_s * eff_fps))
 
         raw_silence = words_data[0].get('meta_global_silence', None)
         _audio_end_s = float(words_data[-1].get('end', 0.0) or 0.0)
@@ -2612,78 +2672,92 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     raw_silence[-1]['e'] = audio_end_cap_s
             words_data = [w for w in words_data if w.get('start', 0.0) < audio_end_cap_s]
 
-        silence_blocks = [w for w in words_data if w.get('type') == 'silence']
-        
+        silence_blocks = []
+        processed_words = []
+        _inaud_auto_cut = ("chocolate" in auto_cut_colors or "inaudible" in auto_cut_colors)
         chunks = []
         current_chunk = None
-        
-        processed_words = []
+        current_status = None
+        current_words = None
+
+        # Single-pass filter + chunk grouping + anchor_start writeback (Point 12B, zero repeated .get() overhead)
+        _use_offset = (not is_asr_v2 and offset_s > 0)
         for w in words_data:
-            if w.get('type') == 'silence': continue
-            is_inaudible = w.get('is_inaudible') or w.get('type') == 'inaudible'
-            if is_inaudible and not do_show_inaudible:
+            w_type = w.get('type')
+            if w_type == 'silence':
+                silence_blocks.append(w)
+                continue
+            if not do_show_inaudible and (w_type == 'inaudible' or ('is_inaudible' in w and w['is_inaudible'])):
                 continue
             processed_words.append(w)
 
+            status = w['status'] if 'status' in w else 'normal'
+            if status is None:
+                status = 'normal'
+            elif status == 'typo' and not do_show_typos and ('is_auto' in w and w['is_auto']):
+                status = 'normal'
+            elif status == 'inaudible' and not do_mark_inaudible and not _inaud_auto_cut:
+                status = 'normal'
+
+            if current_words is None:
+                current_status = status
+                current_words = [w]
+            elif current_status == status:
+                current_words.append(w)
+            else:
+                chunks.append({'status': current_status, 'words': current_words})
+                current_status = status
+                current_words = [w]
+
         if not processed_words:
             return [], []
-
-        for w in processed_words:
-            status = w.get('status', 'normal')
-            if status is None: status = 'normal'
-            if status == 'typo' and w.get('is_auto') and not do_show_typos:
-                status = 'normal'
-            if status == 'inaudible' and not do_mark_inaudible and ('chocolate' not in auto_cut_colors and 'inaudible' not in auto_cut_colors):
-                status = 'normal'
-            
-            if current_chunk is None:
-                current_chunk = {'status': status, 'words': [w]}
-            else:
-                if current_chunk['status'] == status:
-                    current_chunk['words'].append(w)
-                else:
-                    chunks.append(current_chunk)
-                    current_chunk = {'status': status, 'words': [w]}
-        
-        if current_chunk: chunks.append(current_chunk)
+        if current_words is not None:
+            chunks.append({'status': current_status, 'words': current_words})
 
         ops_raw = []
         current_time_f = 0
         current_time_s = 0.0
         running_spoken_end_s = 0.0
-        
+        n_chunks = len(chunks)
+        last_chunk_i = n_chunks - 1
+        _append_op = ops_raw.append
+
         for i, chunk in enumerate(chunks):
-            chunk_end_w = chunk['words'][-1]['end']
+            c_words = chunk['words']
+            chunk_end_w = c_words[-1]['end']
             block_start_f = current_time_f
             block_start_s = current_time_s
-            w0 = chunk['words'][0]
+            w0 = c_words[0]
             w0_locked = bool(
-                w0.get('manual_locked_start')
-                or w0.get('manual_edited_start')
-                or (w0.get('manual_time_edited') and 'manual_edited_start' not in w0 and 'orig_end' not in w0)
+                ('manual_locked_start' in w0 and w0['manual_locked_start'])
+                or ('manual_edited_start' in w0 and w0['manual_edited_start'])
+                or ('manual_time_edited' in w0 and w0['manual_time_edited'] and 'manual_edited_start' not in w0 and 'orig_end' not in w0)
             )
-            
-            if i < len(chunks) - 1:
-                next_w0 = chunks[i+1]['words'][0]
+
+            if i < last_chunk_i:
+                next_w0 = chunks[i + 1]['words'][0]
                 next_chunk_start = float(next_w0['start'])
                 use_exact = bool(
-                    next_w0.get('manual_locked_start')
-                    or next_w0.get('manual_edited_start')
-                    or (next_w0.get('manual_time_edited') and 'manual_edited_start' not in next_w0 and 'orig_end' not in next_w0)
+                    ('manual_locked_start' in next_w0 and next_w0['manual_locked_start'])
+                    or ('manual_edited_start' in next_w0 and next_w0['manual_edited_start'])
+                    or ('manual_time_edited' in next_w0 and next_w0['manual_time_edited'] and 'manual_edited_start' not in next_w0 and 'orig_end' not in next_w0)
                 )
-                cut_f = t2f(next_chunk_start) if use_exact else (t2f(next_chunk_start) + offset_f)
+                raw_nf = _int(_round(next_chunk_start * eff_fps))
+                cut_f = raw_nf if use_exact else (raw_nf + offset_f)
 
                 if cut_f < block_start_f:
                     cut_f = block_start_f + 1
                 block_end_f = cut_f
                 # 2B: Keep exact sub-frame boundary for visual timeline preview so colors align 1:1 with lines
-                block_end_s = max(block_start_s, next_chunk_start) if use_exact else (cut_f / eff_fps)
+                block_end_s = (next_chunk_start if next_chunk_start > block_start_s else block_start_s) if use_exact else (cut_f / eff_fps)
             else:
-                raw_block_end = max(audio_end_f, t2f(chunk_end_w)) + pad_f
-                block_end_f = min(raw_block_end, audio_end_f)
-                block_end_s = max(block_start_s, block_end_f / eff_fps)
-            
-            ops_raw.append({
+                e_f = _int(_round(chunk_end_w * eff_fps))
+                raw_block_end = (e_f if e_f > audio_end_f else audio_end_f) + pad_f
+                block_end_f = audio_end_f if raw_block_end > audio_end_f else raw_block_end
+                cand_s = block_end_f / eff_fps
+                block_end_s = cand_s if cand_s > block_start_s else block_start_s
+
+            _append_op({
                 's': block_start_f,
                 'e': block_end_f,
                 'start_s_exact': block_start_s,
@@ -2695,13 +2769,28 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             })
             current_time_f = block_end_f
             current_time_s = block_end_s
-            for _cw in chunk['words']:
-                _cw_end = float(_cw.get('end', 0.0) or 0.0)
-                if not is_asr_v2 and offset_s > 0:
-                    _end_moved = bool(
-                        _cw.get('manual_locked_end')
-                        or _cw.get('manual_edited_end')
-                        or (_cw.get('manual_time_edited') and 'manual_edited_end' not in _cw and 'orig_end' not in _cw)
+            for _cw in c_words:
+                _cw_start = _cw['start'] if 'start' in _cw else 0.0
+                _start_moved = (
+                    ('manual_locked_start' in _cw and _cw['manual_locked_start'])
+                    or ('manual_edited_start' in _cw and _cw['manual_edited_start'])
+                    or ('manual_time_edited' in _cw and _cw['manual_time_edited'] and 'manual_edited_start' not in _cw and 'orig_end' not in _cw)
+                )
+                if _start_moved:
+                    _sf = float(_cw_start)
+                    _cw['anchor_start'] = _round(_sf if _sf > 0.0 else 0.0, 4)
+                else:
+                    w_start_f = _int(_round(_cw_start * eff_fps)) + offset_f
+                    if w_start_f < 0:
+                        w_start_f = 0
+                    _cw['anchor_start'] = w_start_f / eff_fps
+
+                _cw_end = float(_cw['end'] or 0.0) if 'end' in _cw else 0.0
+                if _use_offset:
+                    _end_moved = (
+                        ('manual_locked_end' in _cw and _cw['manual_locked_end'])
+                        or ('manual_edited_end' in _cw and _cw['manual_edited_end'])
+                        or ('manual_time_edited' in _cw and _cw['manual_time_edited'] and 'manual_edited_end' not in _cw and 'orig_end' not in _cw)
                     )
                     if not _end_moved:
                         _cw_end += offset_s
@@ -2768,13 +2857,24 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 include_auto_overrides=(do_silence_cut or do_silence_mark),
             )
 
+            effective_silences.sort(key=lambda item: (item['s'], item['e']))
             ops_raw.sort(key=lambda x: x['s'])
-            
+
+            # INVARIANT (Point 12B): Linear O(M + S) two-pointer sweep over sorted effective_silences
+            # replaces the quadratic O(M * S) nested loop that stalled 5h edits (~7.7s -> <50ms).
+            sil_idx = 0
+            n_sil = len(effective_silences)
+
             for op in ops_raw:
                 op_is_marked_bad = bool((op['type'] == 'bad' or op['type'] == 'inaudible') and silence_as_mark)
 
                 sub_segments = [op]
-                for sil in effective_silences:
+                while sil_idx < n_sil and effective_silences[sil_idx]['e'] <= op['s']:
+                    sil_idx += 1
+                j = sil_idx
+                while j < n_sil and effective_silences[j]['s'] < op['e']:
+                    sil = effective_silences[j]
+                    j += 1
                     if op_is_marked_bad and not sil.get('override_id'):
                         continue
                     s_s, s_e = sil['s'], sil['e']
@@ -2807,7 +2907,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                                     left_seg['chunk_start_locked'] = sub.get('chunk_start_locked', False)
                                     left_seg['prev_spoken_end_s'] = sub.get('prev_spoken_end_s', 0.0)
                                 new_sub.append(left_seg)
-                            
+
                             if silence_as_mark:
                                 overlap_s = max(sub['s'], s_s)
                                 overlap_e = min(sub['e'], s_e)
@@ -2822,7 +2922,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                                     'silence_override_mode': sil['override_mode'],
                                     'silence_locked': sil['locked'],
                                 })
-                            
+
                             if s_e < sub['e']:
                                 new_sub.append({
                                     's': s_e, 'e': sub['e'],
@@ -2830,7 +2930,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                                     'end_s_exact': sub.get('end_s_exact', sub['e'] / eff_fps),
                                     'type': sub['type'],
                                 })
-                                
+
                     sub_segments = new_sub
                 final_ops.extend(sub_segments)
             ops_raw = final_ops
@@ -2872,74 +2972,43 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     curr = next_op
             merged_ops.append(curr)
             
-        # Write exact anchor positions back into EVERY source word, preserving locked/moved start edits.
-        for w in processed_words:
-            start_moved = bool(
-                w.get('manual_locked_start')
-                or w.get('manual_edited_start')
-                or (w.get('manual_time_edited') and 'manual_edited_start' not in w and 'orig_end' not in w)
-            )
-            if start_moved:
-                w['anchor_start'] = round(max(0.0, float(w.get('start', 0.0))), 4)
-            else:
-                w_start_f = t2f(w.get('start', 0.0)) + offset_f
-                if w_start_f < 0:
-                    w_start_f = 0
-                w['anchor_start'] = w_start_f / eff_fps
-
-        def normalize_color_aliases(name: str) -> set:
-            s = str(name).lower().strip()
-            if s in ("violet", "red", "bad"):
-                return {"violet", "red", "bad"}
-            if s in ("navy", "blue", "repeat"):
-                return {"navy", "blue", "repeat"}
-            if s in ("olive", "green", "typo"):
-                return {"olive", "green", "typo"}
-            if s in ("chocolate", "inaudible"):
-                return {"chocolate", "inaudible"}
-            if s == "brown":
-                return {"brown"}
-            if s in ("tan", "silence_mark", "silence"):
-                return {"tan", "silence_mark", "silence"}
-            if s.startswith("custom_"):
-                c = s.split("_", 1)[1].lower()
-                return {s, c}
-            return {s}
-
         auto_cut_set = set()
         for c in auto_cut_colors:
-            auto_cut_set.update(normalize_color_aliases(c))
+            auto_cut_set.update(_normalize_color_aliases_fast(c))
 
         # Silence-cut neighbor edge trimming (silence_cut ONLY, never silence_mark):
         # If an auto-cut word block immediately follows an unlocked/unmodified silence_cut block
         # with only a dead non-speech tail in between, pull the cut block start left to sil.end
         # and trim the dead tail, while keeping [Word1.end .. sil.start] and manual locks untouched.
         if do_silence_cut and not silence_as_mark and effective_silences:
+            sil_ptr = 0
+            n_sil = len(effective_silences)
             for idx, op in enumerate(merged_ops):
-                if not op.get('is_chunk_head') or op.get('chunk_start_locked'):
+                if not ('is_chunk_head' in op and op['is_chunk_head']) or ('chunk_start_locked' in op and op['chunk_start_locked']):
                     continue
-                op_aliases = normalize_color_aliases(op['type'])
+                op_type = op['type']
+                if op_type == 'normal':
+                    continue
+                op_aliases = _normalize_color_aliases_fast(op_type)
                 if not (op_aliases & auto_cut_set) or 'silence_mark' in op_aliases:
                     continue
-                adj_sil = None
-                for sil in effective_silences:
-                    if sil['e'] < op['s']:
-                        adj_sil = sil
-                    else:
-                        break
+                op_s = op['s']
+                while sil_ptr < n_sil and effective_silences[sil_ptr]['e'] < op_s:
+                    sil_ptr += 1
+                adj_sil = effective_silences[sil_ptr - 1] if sil_ptr > 0 else None
                 if adj_sil is None:
                     continue
-                if adj_sil.get('override_id') or adj_sil.get('locked'):
+                if adj_sil['override_id'] or adj_sil['locked']:
                     continue
                 prev_spoken_end = float(op.get('prev_spoken_end_s', 0.0) or 0.0)
-                if prev_spoken_end > float(adj_sil['end_s']) + 1e-4 or t2f(prev_spoken_end) > adj_sil['e']:
+                if prev_spoken_end > float(adj_sil['end_s']) + 1e-4 or _int(_round(prev_spoken_end * eff_fps)) > adj_sil['e']:
                     continue
                 if idx > 0:
                     prev_op = merged_ops[idx - 1]
                     if prev_op['e'] > adj_sil['e']:
                         if prev_op['s'] != adj_sil['e']:
                             continue
-                        if normalize_color_aliases(prev_op['type']) & auto_cut_set:
+                        if _normalize_color_aliases_fast(prev_op['type']) & auto_cut_set:
                             continue
                         prev_op['e'] = adj_sil['e']
                         prev_op['end_s_exact'] = adj_sil['end_s']
@@ -2948,31 +3017,35 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             merged_ops = [m for m in merged_ops if m['e'] > m['s']]
 
         final_result = []
+        _append_final = final_result.append
+        _append_cut = cut_ops.append
         for op in merged_ops:
-            op_aliases = normalize_color_aliases(op['type'])
-            if op_aliases & auto_cut_set:
-                # Op is cut! Record it in cut_ops
-                primary_name = "red" if ("bad" in op_aliases or "red" in op_aliases or "violet" in op_aliases) else (
-                    "blue" if ("repeat" in op_aliases or "blue" in op_aliases or "navy" in op_aliases) else (
-                        "green" if ("typo" in op_aliases or "green" in op_aliases or "olive" in op_aliases) else op['type']
+            op_type = op['type']
+            if op_type != 'normal':
+                op_aliases = _normalize_color_aliases_fast(op_type)
+                if op_aliases & auto_cut_set:
+                    # Op is cut! Record it in cut_ops
+                    primary_name = "red" if ("bad" in op_aliases or "red" in op_aliases or "violet" in op_aliases) else (
+                        "blue" if ("repeat" in op_aliases or "blue" in op_aliases or "navy" in op_aliases) else (
+                            "green" if ("typo" in op_aliases or "green" in op_aliases or "olive" in op_aliases) else op_type
+                        )
                     )
-                )
-                cut_ops.append({
-                    's': op['s'],
-                    'e': op['e'],
-                    'start_s': op.get('start_s_exact', op['s'] / eff_fps),
-                    'end_s': op.get('end_s_exact', op['e'] / eff_fps),
-                    'cut_type': f"{primary_name}_cut",
-                    'source_type': op['type']
-                })
-                continue
+                    _append_cut({
+                        's': op['s'],
+                        'e': op['e'],
+                        'start_s': op['start_s_exact'] if 'start_s_exact' in op else op['s'] / eff_fps,
+                        'end_s': op['end_s_exact'] if 'end_s_exact' in op else op['e'] / eff_fps,
+                        'cut_type': f"{primary_name}_cut",
+                        'source_type': op_type
+                    })
+                    continue
 
             if op['e'] - op['s'] < 2:
                 continue
 
-            op['start_s'] = op.get('start_s_exact', op['s'] / eff_fps)
-            op['end_s'] = op.get('end_s_exact', op['e'] / eff_fps)
-            final_result.append(op)
+            op['start_s'] = op['start_s_exact'] if 'start_s_exact' in op else op['s'] / eff_fps
+            op['end_s'] = op['end_s_exact'] if 'end_s_exact' in op else op['e'] / eff_fps
+            _append_final(op)
             
         cut_ops.sort(key=lambda x: x['s'])
         return final_result, cut_ops
@@ -3221,15 +3294,15 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
         return ""
 
     def _optimize_words_floats(self, words):
-        """Round float fields in words list for compact JSON."""
+        """Round float fields in words list for compact JSON and strip transient UI keys off the GUI thread."""
         optimized = []
         for w in words:
-            w_clean = w.copy()
-            if 'start' in w_clean: w_clean['start'] = round(w['start'], 4)
-            if 'end' in w_clean: w_clean['end'] = round(w['end'], 4)
-            if 'anchor_start' in w_clean: w_clean['anchor_start'] = round(w['anchor_start'], 4)
-            if 'seg_start' in w_clean: w_clean['seg_start'] = round(w['seg_start'], 4)
-            if 'seg_end' in w_clean: w_clean['seg_end'] = round(w['seg_end'], 4)
+            w_clean = {k: v for k, v in w.items() if not k.startswith('_') or k == '_is_hallucination'}
+            if 'start' in w_clean: w_clean['start'] = round(w_clean['start'], 4)
+            if 'end' in w_clean: w_clean['end'] = round(w_clean['end'], 4)
+            if 'anchor_start' in w_clean: w_clean['anchor_start'] = round(w_clean['anchor_start'], 4)
+            if 'seg_start' in w_clean: w_clean['seg_start'] = round(w_clean['seg_start'], 4)
+            if 'seg_end' in w_clean: w_clean['seg_end'] = round(w_clean['seg_end'], 4)
             optimized.append(w_clean)
         return optimized
 

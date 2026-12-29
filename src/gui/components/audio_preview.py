@@ -29,7 +29,7 @@ import threading
 from typing import Optional, List, Dict, Any, Tuple
 
 import numpy as np
-from PySide6.QtCore import Qt, QTimer, QUrl, QRectF, QPoint, QPointF, QSize, Signal, QPropertyAnimation, QVariantAnimation, QEasingCurve, QEvent
+from PySide6.QtCore import Qt, QTimer, QUrl, QRect, QRectF, QPoint, QPointF, QSize, Signal, QPropertyAnimation, QVariantAnimation, QEasingCurve, QEvent
 from PySide6.QtGui import (
     QPainter,
     QColor,
@@ -962,7 +962,12 @@ class AudioPreviewWidget(QFrame):
         self._timeline_follow_paused = False
         self._cut_cache_version = None
         self._cached_cut_intervals: List[Tuple[float, float]] = []
+        self._cached_cut_starts: List[float] = []
+        self._cached_cut_ends: List[float] = []
+        self._cached_cut_prefix_dur: List[float] = [0.0]
+        self._cached_kept_prefix_end: List[float] = []
         self._cached_final_duration: float = 0.0
+        self._active_highlighted_word: Optional[Dict[str, Any]] = None
         self._highlight_cache_key = None
         self._cached_eff_starts: List[float] = []
         self._cached_word_indices: List[int] = []
@@ -3009,6 +3014,10 @@ class AudioPreviewWidget(QFrame):
 
         if not wf_tl:
             self._cached_cut_intervals = []
+            self._cached_cut_starts = []
+            self._cached_cut_ends = []
+            self._cached_cut_prefix_dur = [0.0]
+            self._cached_kept_prefix_end = []
             self._cached_final_duration = raw_dur
             self._cut_cache_version = cache_key
             return
@@ -3038,15 +3047,37 @@ class AudioPreviewWidget(QFrame):
                 else:
                     merged.append(cur)
 
+        # INVARIANT (Point 12B): Build parallel prefix-sum arrays so _raw_to_final_time,
+        # _final_to_raw_time, and skip_cuts run in O(log C) instead of scanning 5,000+ intervals.
+        cut_starts: List[float] = []
+        cut_ends: List[float] = []
+        cut_prefix_dur: List[float] = [0.0]
+        kept_prefix_end: List[float] = []
         cut_dur = 0.0
-        if raw_dur > 0.0:
-            for c_start, c_end in merged:
-                s = max(0.0, min(raw_dur, float(c_start)))
-                e = max(0.0, min(raw_dur, float(c_end)))
+        cursor = 0.0
+        acc_kept = 0.0
+        for c_start, c_end in merged:
+            cs = max(0.0, float(c_start))
+            ce = max(cs, float(c_end))
+            if raw_dur > 0.0:
+                s = max(cursor, min(raw_dur, cs))
+                e = max(s, min(raw_dur, ce))
+                kept_len = s - cursor
+                if kept_len > 0.0:
+                    acc_kept += kept_len
                 if e > s:
                     cut_dur += (e - s)
+                cursor = e
+            cut_starts.append(cs)
+            cut_ends.append(ce)
+            cut_prefix_dur.append(cut_dur)
+            kept_prefix_end.append(acc_kept)
 
         self._cached_cut_intervals = merged
+        self._cached_cut_starts = cut_starts
+        self._cached_cut_ends = cut_ends
+        self._cached_cut_prefix_dur = cut_prefix_dur
+        self._cached_kept_prefix_end = kept_prefix_end
         self._cached_final_duration = max(0.0, raw_dur - cut_dur) if raw_dur > 0.0 else 0.0
         self._cut_cache_version = cache_key
 
@@ -3056,48 +3087,62 @@ class AudioPreviewWidget(QFrame):
         return float(self._cached_final_duration)
 
     def _raw_to_final_time(self, raw_t: float) -> float:
-        """Maps a timestamp on the raw timeline into elapsed kept time (omitting cut sections strictly before raw_t)."""
+        """Maps a timestamp on the raw timeline into elapsed kept time in O(log C)."""
         raw_dur = max(0.0, float(self.get_total_duration()))
         t = max(0.0, float(raw_t))
         if raw_dur > 0.0:
             t = min(raw_dur, t)
-        cut_before = 0.0
-        for c_start, c_end in self.get_cut_intervals():
-            s = max(0.0, float(c_start))
-            e = min(t, float(c_end))
-            if e > s:
-                cut_before += (e - s)
-            if c_start >= t:
-                break
-        final_dur = self.get_final_duration()
+        self._ensure_cut_cache()
+        cut_starts = self._cached_cut_starts
+        if not cut_starts:
+            final_dur = float(self._cached_final_duration)
+            return max(0.0, min(final_dur if final_dur > 0.0 else t, t))
+        idx = bisect.bisect_right(cut_starts, t)
+        if idx == 0:
+            cut_before = 0.0
+        else:
+            cut_ends = self._cached_cut_ends
+            last_i = idx - 1
+            cut_before = self._cached_cut_prefix_dur[last_i]
+            ce = cut_ends[last_i]
+            cs = cut_starts[last_i]
+            e = t if t < ce else ce
+            if e > cs:
+                cut_before += (e - cs)
+        final_dur = float(self._cached_final_duration)
         return max(0.0, min(final_dur if final_dur > 0.0 else t, t - cut_before))
 
     def _final_to_raw_time(self, final_t: float) -> float:
-        """Maps a target timestamp in final (post-cut) time back onto the corresponding raw timeline timestamp."""
+        """Maps a target timestamp in final (post-cut) time back onto the raw timeline in O(log C)."""
         raw_dur = max(0.0, float(self.get_total_duration()))
         if raw_dur <= 0.0:
             return 0.0
         target = max(0.0, float(final_t))
-        cuts = self.get_cut_intervals()
-        if not cuts:
+        self._ensure_cut_cache()
+        cut_ends = self._cached_cut_ends
+        if not cut_ends:
             return min(raw_dur, target)
-        # Walk kept (non-cut) spans in [0, raw_dur]
-        cursor = 0.0
-        acc_kept = 0.0
-        for c_start, c_end in cuts:
-            s = max(cursor, min(raw_dur, float(c_start)))
-            e = max(s, min(raw_dur, float(c_end)))
-            kept_len = s - cursor
-            if kept_len > 0.0:
-                if acc_kept + kept_len >= target - 1e-6:
-                    return max(0.0, min(raw_dur, cursor + (target - acc_kept)))
-                acc_kept += kept_len
-            cursor = max(cursor, e)
+        kept_prefix_end = self._cached_kept_prefix_end
+        n = len(kept_prefix_end)
+        thresh = target - 1e-6
+        pos = bisect.bisect_left(kept_prefix_end, thresh)
+        # Skip zero-width kept spans (e.g. a cut starting at 0.0) to match linear walk identically.
+        while pos < n and (
+            (pos == 0 and kept_prefix_end[0] <= 0.0)
+            or (pos > 0 and kept_prefix_end[pos] <= kept_prefix_end[pos - 1])
+        ):
+            pos += 1
+        if pos == 0:
+            return max(0.0, min(raw_dur, target))
+        if pos < n:
+            prev_end_raw = min(raw_dur, cut_ends[pos - 1])
+            prev_kept = kept_prefix_end[pos - 1]
+            return max(0.0, min(raw_dur, prev_end_raw + (target - prev_kept)))
         # Trailing kept span after last cut
-        if cursor < raw_dur:
-            rem_len = raw_dur - cursor
-            if acc_kept + rem_len >= target - 1e-6:
-                return max(0.0, min(raw_dur, cursor + (target - acc_kept)))
+        prev_end_raw = min(raw_dur, cut_ends[-1])
+        prev_kept = kept_prefix_end[-1]
+        if prev_end_raw < raw_dur and prev_kept + (raw_dur - prev_end_raw) >= thresh:
+            return max(0.0, min(raw_dur, prev_end_raw + (target - prev_kept)))
         return raw_dur
 
     def _compute_seek_slider_value(self, raw_t: float) -> int:
@@ -3242,26 +3287,30 @@ class AudioPreviewWidget(QFrame):
         if getattr(self, "skip_cuts", False) and is_playing and not skip_seek_active:
             cut_intervals = self.get_cut_intervals()
             if cut_intervals:
-                for c_start, c_end in cut_intervals:
-                    if c_start - 0.01 <= audio_t < c_end - 0.02:
-                        if dur > 0 and c_end >= dur - 0.05:
-                            self._stop_at_timeline_end(dur)
+                cut_starts = self._cached_cut_starts
+                idx_c = bisect.bisect_right(cut_starts, audio_t + 0.01)
+                for cand_i in (idx_c - 1, idx_c):
+                    if 0 <= cand_i < len(cut_intervals):
+                        c_start, c_end = cut_intervals[cand_i]
+                        if c_start - 0.01 <= audio_t < c_end - 0.02:
+                            if dur > 0 and c_end >= dur - 0.05:
+                                self._stop_at_timeline_end(dur)
+                                return
+                            cut_key = (int(round(c_start * 1000)), int(round(c_end * 1000)))
+                            if self._skip_cut_cooldowns.get(cut_key, 0.0) > now_mono:
+                                continue
+                            self._skip_cut_cooldowns[cut_key] = now_mono + 0.25
+                            if len(self._skip_cut_cooldowns) > 32:
+                                self._skip_cut_cooldowns = {k: v for k, v in self._skip_cut_cooldowns.items() if v > now_mono}
+                            target_ms = int(math.ceil(c_end * 1000.0)) + 2
+                            # De-click buffer protection when using native QAudioOutput (<= 100%)
+                            use_boost = bool(getattr(self, "_boost_volume_pct", 100) > 100 and self._audio_buffer_output is not None)
+                            if (not use_boost) and getattr(self, "audio_output", None):
+                                self.audio_output.setMuted(True)
+                            self.set_position_ms(target_ms, is_skip_cut=True)
+                            if not use_boost:
+                                QTimer.singleShot(35, lambda: self.audio_output.setMuted(False) if getattr(self, "audio_output", None) else None)
                             return
-                        cut_key = (int(round(c_start * 1000)), int(round(c_end * 1000)))
-                        if self._skip_cut_cooldowns.get(cut_key, 0.0) > now_mono:
-                            continue
-                        self._skip_cut_cooldowns[cut_key] = now_mono + 0.25
-                        if len(self._skip_cut_cooldowns) > 32:
-                            self._skip_cut_cooldowns = {k: v for k, v in self._skip_cut_cooldowns.items() if v > now_mono}
-                        target_ms = int(math.ceil(c_end * 1000.0)) + 2
-                        # De-click buffer protection when using native QAudioOutput (<= 100%)
-                        use_boost = bool(getattr(self, "_boost_volume_pct", 100) > 100 and self._audio_buffer_output is not None)
-                        if (not use_boost) and getattr(self, "audio_output", None):
-                            self.audio_output.setMuted(True)
-                        self.set_position_ms(target_ms, is_skip_cut=True)
-                        if not use_boost:
-                            QTimer.singleShot(35, lambda: self.audio_output.setMuted(False) if getattr(self, "audio_output", None) else None)
-                        return
 
         orig_t = self._audio_to_original_time(audio_t) if self.clean_ops else audio_t
 
@@ -3279,12 +3328,15 @@ class AudioPreviewWidget(QFrame):
         if time.time() < getattr(self, "_force_highlight_until", 0.0):
             found_idx = getattr(self, "_force_highlight_idx", -1)
             if found_idx != getattr(self, "current_word_idx", -1):
+                old_w = getattr(self, "_active_highlighted_word", None)
                 self._clear_highlights()
                 self.current_word_idx = found_idx
+                new_w = None
                 if found_idx >= 0 and found_idx < len(canvas.words_data):
-                    w = canvas.words_data[found_idx]
-                    w["_audio_active"] = True
-                    canvas.update()
+                    new_w = canvas.words_data[found_idx]
+                    new_w["_audio_active"] = True
+                    self._active_highlighted_word = new_w
+                self._repaint_highlight_words(canvas, old_w, new_w)
                 if found_idx >= 0 and getattr(self, "tgl_centered", None) and self.tgl_centered.isChecked():
                     self._apply_soft_keep_centered_on_word_change()
         else:
@@ -3312,8 +3364,8 @@ class AudioPreviewWidget(QFrame):
     def _get_cached_highlight_index(self, words: List[Dict[str, Any]]) -> Tuple[List[float], List[int]]:
         """Builds/caches sorted effective word start timestamps for O(log N) highlight lookup."""
         wt = getattr(self, "waveform_timeline", None)
-        cuts_ver = getattr(wt, "_cuts_version", 0) if wt is not None else 0
-        key = (id(words), len(words), cuts_ver, getattr(self, "_highlight_cache_gen", 0))
+        timings_ver = getattr(wt, "_word_timings_version", getattr(wt, "_cuts_version", 0)) if wt is not None else 0
+        key = (id(words), len(words), timings_ver, getattr(self, "_highlight_cache_gen", 0))
         if getattr(self, "_highlight_cache_key", None) == key:
             return self._cached_eff_starts, self._cached_word_indices
 
@@ -3351,6 +3403,24 @@ class AudioPreviewWidget(QFrame):
         self._cached_word_indices = word_indices
         return eff_starts, word_indices
 
+    def _repaint_highlight_words(self, canvas, old_w, new_w) -> None:
+        """Repaints only the row band(s) covering old_w and new_w (falls back to full update if _rect absent)."""
+        if canvas is None:
+            return
+        rects = []
+        for w in (old_w, new_w):
+            if isinstance(w, dict):
+                r = w.get("_rect")
+                if r is not None:
+                    rects.append(r)
+        if not rects:
+            if old_w is not None or new_w is not None:
+                canvas.update()
+            return
+        w_total = canvas.width()
+        for r in rects:
+            canvas.update(QRect(0, max(0, r.top() - 8), w_total, r.height() + 16))
+
     def _update_highlight_at_time(self, orig_t: float) -> None:
         """
         Dynamically highlights the word currently at timestamp orig_t across the transcript canvas
@@ -3371,21 +3441,32 @@ class AudioPreviewWidget(QFrame):
 
         prev_idx = getattr(self, "current_word_idx", -1)
         if found_idx != prev_idx:
+            old_w = getattr(self, "_active_highlighted_word", None)
             self._clear_highlights()
             self.current_word_idx = found_idx
+            new_w = None
             if found_idx >= 0:
-                w = words[found_idx]
-                w["_audio_active"] = True
-                canvas.update()
+                new_w = words[found_idx]
+                new_w["_audio_active"] = True
+                self._active_highlighted_word = new_w
+            self._repaint_highlight_words(canvas, old_w, new_w)
             if found_idx >= 0:
                 self._apply_soft_keep_centered_on_word_change()
 
-    def _clear_highlights(self) -> None:
+    def _clear_highlights(self, force_full_scan: bool = False) -> None:
         canvas = getattr(self.main_window, "text_canvas", None)
+        active_w = getattr(self, "_active_highlighted_word", None)
+        if active_w is not None and not force_full_scan:
+            active_w.pop("_audio_active", None)
+            self._active_highlighted_word = None
+            self._repaint_highlight_words(canvas, active_w, None)
+            return
+        self._active_highlighted_word = None
         if canvas and canvas.words_data:
-            for w in canvas.words_data:
-                w.pop("_audio_active", None)
-            canvas.update()
+            if force_full_scan or getattr(self, "current_word_idx", -1) >= 0:
+                for w in canvas.words_data:
+                    w.pop("_audio_active", None)
+                canvas.update()
 
     def _reset_boost_sink(self) -> None:
         if hasattr(self, "_boost_pcm_queue"):

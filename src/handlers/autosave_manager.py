@@ -27,6 +27,8 @@ class AutoSaveManager:
         self._timer.timeout.connect(self._do_save)
         self._pending_packet_fn = None
         self._DEBOUNCE_MS = 3000
+        self._MAX_WAIT_MS = 15000
+        self._first_dirty_mono = None
         self._save_lock = threading.Lock()
         self._worker_running = False
         self._resave_pending = False
@@ -34,15 +36,27 @@ class AutoSaveManager:
         self._save_thread = None
 
     def schedule(self, data_packet_fn):
-        """Schedule an auto-save. data_packet_fn is called only when save fires."""
+        """Schedule an auto-save with trailing debounce and max-wait cap."""
+        import time
         if getattr(self, "_stopped", False):
             return
         self._pending_packet_fn = data_packet_fn
         if self._worker_running:
             self._resave_pending = True
             return
-        if not self._timer.isActive():
-            self._timer.start(self._DEBOUNCE_MS)
+        now = time.monotonic()
+        if self._first_dirty_mono is None:
+            self._first_dirty_mono = now
+        elapsed_ms = (now - self._first_dirty_mono) * 1000.0
+        max_wait_ms = getattr(self, "_MAX_WAIT_MS", 15000)
+        remaining_ms = max_wait_ms - elapsed_ms
+        if remaining_ms <= 0:
+            self._timer.stop()
+            self._first_dirty_mono = None
+            self._do_save()
+            return
+        delay_ms = int(min(self._DEBOUNCE_MS, remaining_ms))
+        self._timer.start(max(1, delay_ms))
 
     def stop(self, wait_timeout_s: float = 0.5) -> None:
         """Stops debounce timer and waits briefly for any in-flight atomic .bws save to finish."""
@@ -50,6 +64,7 @@ class AutoSaveManager:
         self._stopped = True
         self._pending_packet_fn = None
         self._resave_pending = False
+        self._first_dirty_mono = None
         tmr = getattr(self, "_timer", None)
         if tmr is not None:
             try:
@@ -90,6 +105,7 @@ class AutoSaveManager:
         if self._worker_running:
             self._resave_pending = True
             return
+        self._first_dirty_mono = None
         try:
             result = self._pending_packet_fn()
             if isinstance(result, tuple) and len(result) == 2:

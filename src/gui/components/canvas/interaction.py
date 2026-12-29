@@ -34,8 +34,11 @@ class CanvasInteractionMixin:
         return lmb, 'none'
 
     def _word_at_pos(self, pos):
-        """Finds the transcription word under or closest to the given QPoint."""
-        for w in self._cached_visible_words:
+        """Finds the transcription word under or closest to the given QPoint in O(1) via Y-buckets."""
+        px, py = pos.x(), pos.y()
+        # (py - cy)^2 * 6 <= 25000 => |py - cy| <= 64.55px; +/-75px guarantees exact equivalence.
+        candidates = self._query_visible_words_y(py - 75, py + 75)
+        for w in candidates:
             if w.get('is_script_word') or w.get('is_script_bg') or w.get('is_script_placeholder'):
                 continue
             rect = w.get('_rect')
@@ -43,8 +46,7 @@ class CanvasInteractionMixin:
                 return w
         best_w = None
         min_dist = float('inf')
-        px, py = pos.x(), pos.y()
-        for w in self._cached_visible_words:
+        for w in candidates:
             if w.get('is_script_word') or w.get('is_script_bg') or w.get('is_script_placeholder'):
                 continue
             rect = w.get('_rect')
@@ -65,10 +67,12 @@ class CanvasInteractionMixin:
         hitboxes = getattr(self, '_hidden_marker_hitboxes', None)
         if not hitboxes:
             return -1
-        for idx, marker in enumerate(hitboxes):
-            rect = marker.get('rect')
-            if rect is not None and rect.contains(pos):
-                return idx
+        py = pos.y()
+        for idx in self._query_hidden_marker_indices_y(py - 2, py + 2):
+            if 0 <= idx < len(hitboxes):
+                rect = hitboxes[idx].get('rect')
+                if rect is not None and rect.contains(pos):
+                    return idx
         return -1
 
     def _format_hidden_marker_tooltip(self, marker: dict) -> str:
@@ -105,8 +109,9 @@ class CanvasInteractionMixin:
             self.update()
 
     def _hit_word_strict(self, pos):
-        """Returns the exact visible transcript word or (...) token directly under pos."""
-        for w in self._cached_visible_words:
+        """Returns the exact visible transcript word or (...) token directly under pos in O(1)."""
+        py = pos.y()
+        for w in self._query_visible_words_y(py - 12, py + 12):
             if w.get('is_script_word') or w.get('is_script_bg') or w.get('is_script_placeholder'):
                 continue
             rect = w.get('_rect')
@@ -128,10 +133,18 @@ class CanvasInteractionMixin:
         target_id = word_obj.get('id')
         target_s = float(word_obj.get('start', -1.0))
 
-        for w in self._cached_visible_words:
-            if w is word_obj or (target_id is not None and w.get('id') == target_id):
-                target_w = w
-                break
+        if target_id is not None:
+            self._ensure_spatial_index()
+            vis_idx = self._vis_id_to_idx.get(target_id)
+            if vis_idx is not None and 0 <= vis_idx < len(self._cached_visible_words):
+                cand = self._cached_visible_words[vis_idx]
+                if cand is word_obj or cand.get('id') == target_id:
+                    target_w = cand
+        if target_w is None:
+            for w in self._cached_visible_words:
+                if w is word_obj or (target_id is not None and w.get('id') == target_id):
+                    target_w = w
+                    break
         if target_w is None and target_s >= 0.0:
             best_diff = float('inf')
             for w in self._cached_visible_words:
@@ -171,8 +184,8 @@ class CanvasInteractionMixin:
 
         # INVARIANT (Point 12A): Resolve start/curr word IDs to real list indices in words_data
         # and exclude silence/script placeholders so drags across pauses or edited IDs never fail.
-        start_idx = resolve_word_list_index(self.words_data, {'id': start_id})
-        curr_idx = resolve_word_list_index(self.words_data, {'id': curr_id})
+        start_idx = self._resolve_word_index_fast({'id': start_id})
+        curr_idx = self._resolve_word_index_fast({'id': curr_id})
         if start_idx < 0 or curr_idx < 0:
             return
 
@@ -195,7 +208,8 @@ class CanvasInteractionMixin:
         is_single_click = (sel_rect.width() <= 4 and sel_rect.height() <= 4)
 
         matched_words = []
-        for w in self._cached_visible_words:
+        candidates = self._query_visible_words_y(sel_rect.top() - 4, sel_rect.bottom() + 4)
+        for w in candidates:
             if w.get('is_script_word') or w.get('is_script_bg') or w.get('is_script_placeholder'):
                 continue
             w_rect = w.get('_rect')
@@ -213,7 +227,7 @@ class CanvasInteractionMixin:
             self._apply_marker_to_words(matched_words)
 
     def _capture_undo_state_for_word(self, word_obj, changes: dict) -> None:
-        list_idx = resolve_word_list_index(self.words_data, word_obj)
+        list_idx = self._resolve_word_index_fast(word_obj)
         if list_idx < 0:
             return
         for idx_i in collect_inaudible_run_indices(self.words_data, list_idx):
@@ -247,7 +261,6 @@ class CanvasInteractionMixin:
             self._capture_undo_state_for_word(w, changes)
 
         import algorithms
-        id_map = {wo['id']: wo for wo in self.words_data if isinstance(wo, dict) and 'id' in wo}
         layer_engine = getattr(self.main_window, '_calculate_visual_layer', None)
         stats_ctrl = getattr(self.main_window, 'stats_ctrl', None)
         if stats_ctrl is not None:
@@ -257,13 +270,15 @@ class CanvasInteractionMixin:
         else:
             is_color_cut_fn = getattr(self.main_window, 'is_color_cut', None)
 
+        dirty_top = None
+        dirty_bot = None
         for w in matched_words:
             if 'id' not in w:
                 continue
             updates = algorithms.propagate_status_change(self.words_data, w['id'], status)
             if updates:
                 for wid, _raw in updates:
-                    word_obj = id_map.get(wid)
+                    word_obj = self._get_word_by_id(wid)
                     if word_obj is None:
                         continue
                     word_obj['overlay_suppressed'] = True
@@ -275,19 +290,33 @@ class CanvasInteractionMixin:
                             self._cut_preview[wid] = 'cut'
                         else:
                             self._cut_preview.pop(wid, None)
+                    wr = word_obj.get('_rect')
+                    if wr is not None:
+                        dirty_top = wr.top() if dirty_top is None else min(dirty_top, wr.top())
+                        dirty_bot = wr.bottom() if dirty_bot is None else max(dirty_bot, wr.bottom())
 
         if changes and self._current_undo_action:
             if hasattr(self.main_window, 'undo_manager'):
                 self.main_window.undo_manager.push(self._current_undo_action)
             if hasattr(self.main_window, '_refresh_cut_preview'):
-                self.main_window._refresh_cut_preview()
+                try:
+                    self.main_window._refresh_cut_preview(color_only=True)
+                except TypeError:
+                    self.main_window._refresh_cut_preview()
             elif hasattr(self.main_window, 'waveform_timeline') and self.main_window.waveform_timeline:
-                self.main_window.waveform_timeline.set_words_data(self.words_data)
+                try:
+                    self.main_window.waveform_timeline.set_words_data(self.words_data, color_only=True)
+                except TypeError:
+                    self.main_window.waveform_timeline.set_words_data(self.words_data)
+            if dirty_top is not None and dirty_bot is not None:
+                self.update(QRect(0, max(0, dirty_top - 8), self.width(), (dirty_bot - dirty_top) + 16))
+            else:
+                self.update()
         self._current_undo_action = None
 
     def _handle_mouse(self, pos):
-        visible_words = self._cached_visible_words
-        for w in visible_words:
+        py = pos.y()
+        for w in self._query_visible_words_y(py - 12, py + 12):
             if w.get('is_script_word') or w.get('is_script_bg') or w.get('is_script_placeholder'):
                 continue
 
@@ -307,17 +336,21 @@ class CanvasInteractionMixin:
                     updates = algorithms.propagate_status_change(self.words_data, wid_hit, status)
 
                     if updates:
-                        id_map = {wo['id']: wo for wo in self.words_data if isinstance(wo, dict) and 'id' in wo}
                         layer_engine = getattr(self.main_window, '_calculate_visual_layer', None)
                         stats_ctrl = getattr(self.main_window, 'stats_ctrl', None)
                         if stats_ctrl is not None:
                             from gui.controllers.editor_stats_controller import is_status_auto_cut
-                            auto_cut_set = stats_ctrl.get_active_auto_cut_set()
+                            auto_cut_set = getattr(self, '_brush_auto_cut_set', None)
+                            if auto_cut_set is None:
+                                auto_cut_set = stats_ctrl.get_active_auto_cut_set()
+                                self._brush_auto_cut_set = auto_cut_set
                             is_color_cut_fn = lambda st: is_status_auto_cut(st, auto_cut_set)
                         else:
                             is_color_cut_fn = getattr(self.main_window, 'is_color_cut', None)
+                        dirty_top = None
+                        dirty_bot = None
                         for wid, _raw in updates:
-                            word_obj = id_map.get(wid)
+                            word_obj = self._get_word_by_id(wid)
                             if word_obj is None:
                                 continue
                             word_obj['overlay_suppressed'] = True
@@ -329,8 +362,15 @@ class CanvasInteractionMixin:
                                     self._cut_preview[wid] = 'cut'
                                 else:
                                     self._cut_preview.pop(wid, None)
+                            wr = word_obj.get('_rect')
+                            if wr is not None:
+                                dirty_top = wr.top() if dirty_top is None else min(dirty_top, wr.top())
+                                dirty_bot = wr.bottom() if dirty_bot is None else max(dirty_bot, wr.bottom())
 
-                        self.update()
+                        if dirty_top is not None and dirty_bot is not None:
+                            self.update(QRect(0, max(0, dirty_top - 8), self.width(), (dirty_bot - dirty_top) + 16))
+                        else:
+                            self.update()
                 break
 
     def _jump_to_word_playhead(self, w: dict) -> None:
@@ -421,7 +461,8 @@ class CanvasInteractionMixin:
         )
 
         if event.button() == expected_btn and active_mods == expected_mod:
-            for w in self._cached_visible_words:
+            py = event.pos().y()
+            for w in self._query_visible_words_y(py - 12, py + 12):
                 if w.get('is_script_word') or w.get('is_script_bg') or w.get('is_script_placeholder'):
                     continue
                 if '_rect' in w and w['_rect'].adjusted(-10, -5, 10, 5).contains(event.pos()):
@@ -432,7 +473,8 @@ class CanvasInteractionMixin:
         # INVARIANT (Point 9, Decision 3A): Clicking a left-column timestamp [01:23] in
         # Side-by-Side mode seeks the audio preview and waveform playhead to that row.
         if event.button() == Qt.LeftButton and active_mods == Qt.KeyboardModifier.NoModifier and getattr(self, 'is_sbs_mode', False):
-            for w in self._cached_visible_words:
+            py = event.pos().y()
+            for w in self._query_visible_words_y(py - 12, py + 12):
                 ts_rect = w.get('_ts_rect')
                 if ts_rect and ts_rect.adjusted(-4, -2, 4, 2).contains(event.pos()):
                     self._jump_to_word_playhead(w)
@@ -498,6 +540,8 @@ class CanvasInteractionMixin:
             self._is_painting = True
             self._active_paint_btn = event.button()
             self._last_dragged_id = -1
+            stats_ctrl = getattr(self.main_window, 'stats_ctrl', None)
+            self._brush_auto_cut_set = stats_ctrl.get_active_auto_cut_set() if stats_ctrl is not None else None
             self._current_undo_action = {"type": "paint", "changes": {}}
             self._handle_mouse(event.pos())
 
@@ -574,14 +618,21 @@ class CanvasInteractionMixin:
         elif getattr(self, '_is_painting', False) and event.button() == getattr(self, '_active_paint_btn', None):
             self._is_painting = False
             self._active_paint_btn = None
+            self._brush_auto_cut_set = None
             action = getattr(self, '_current_undo_action', None)
             if action and action.get('changes'):
                 if hasattr(self.main_window, 'undo_manager'):
                     self.main_window.undo_manager.push(action)
                 if hasattr(self.main_window, '_refresh_cut_preview'):
-                    self.main_window._refresh_cut_preview()
+                    try:
+                        self.main_window._refresh_cut_preview(color_only=True)
+                    except TypeError:
+                        self.main_window._refresh_cut_preview()
                 elif hasattr(self.main_window, 'waveform_timeline') and self.main_window.waveform_timeline:
-                    self.main_window.waveform_timeline.set_words_data(self.words_data)
+                    try:
+                        self.main_window.waveform_timeline.set_words_data(self.words_data, color_only=True)
+                    except TypeError:
+                        self.main_window.waveform_timeline.set_words_data(self.words_data)
             self._current_undo_action = None
 
     def keyPressEvent(self, event):

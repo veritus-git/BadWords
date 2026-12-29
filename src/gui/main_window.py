@@ -1695,12 +1695,20 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             clean_data.append(clean_w)
         return clean_data
 
-    def _build_data_packet(self):
-        if not hasattr(self, 'text_canvas') or not self.text_canvas.words_data: return None
-        clean_words = self._get_clean_words_data()
-        if getattr(self, '_current_chapter_idx', -1) >= 0 and getattr(self, '_chapters', []):
-            self._chapters[self._current_chapter_idx]['words'] = clean_words
-            
+    def _build_data_packet(self, *, fast_shallow: bool = False):
+        if not hasattr(self, 'text_canvas') or not self.text_canvas.words_data:
+            return None
+        cur_ch_idx = getattr(self, '_current_chapter_idx', -1)
+        chapters_src = getattr(self, '_chapters', []) or []
+        if fast_shallow:
+            # INVARIANT (Point 12B): Take fast C-level shallow copies on the GUI thread;
+            # AudioEngine._optimize_words_floats() strips transient '_' UI keys on the background worker.
+            clean_words = [w.copy() for w in self.text_canvas.words_data]
+        else:
+            clean_words = self._get_clean_words_data()
+            if 0 <= cur_ch_idx < len(chapters_src):
+                chapters_src[cur_ch_idx]['words'] = clean_words
+
         analysis_time = ""
         if hasattr(self, 'lbl_analysis_duration') and self.lbl_analysis_duration.isVisible():
             analysis_time = getattr(self, '_last_analysis_time_raw', None)
@@ -1708,23 +1716,36 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 import re
                 time_match = re.search(r'\d+:\d+', self.lbl_analysis_duration.text())
                 analysis_time = time_match.group(0) if time_match else self.lbl_analysis_duration.text()
-                
+
+        # Reuse clean_words for the active chapter instead of re-filtering 45k dicts a second time!
+        chapters_out = []
+        for idx, ch in enumerate(chapters_src):
+            if idx == cur_ch_idx:
+                chapters_out.append({**ch, "words": clean_words})
+            elif fast_shallow:
+                chapters_out.append({**ch, "words": [w.copy() for w in ch.get("words", [])]})
+            else:
+                chapters_out.append({
+                    **ch,
+                    "words": [
+                        {k: v for k, v in w.items() if not k.startswith('_') or k == '_is_hallucination'}
+                        for w in ch.get("words", [])
+                    ],
+                })
+
         return {
-            "words_data":     clean_words,
-            "chapters":       [
-                {**ch, "words": [{k: v for k, v in w.items() if not k.startswith('_') or k == '_is_hallucination'} for w in ch.get("words", [])]}
-                for ch in getattr(self, '_chapters', [])
-            ],
-            "current_chapter_idx": getattr(self, '_current_chapter_idx', -1),
+            "words_data": clean_words,
+            "chapters": chapters_out,
+            "current_chapter_idx": cur_ch_idx,
             "script_content": getattr(self, 'text_script', None).toPlainText() if hasattr(self, 'text_script') else "",
             "transcription_source": getattr(self, '_transcription_source', None),
             "auto_cut_colors": self._get_active_auto_cut_colors(),
-            "sbs_cache":      None,
-            "analysis_time":  analysis_time
+            "sbs_cache": None,
+            "analysis_time": analysis_time,
         }
 
     def _build_autosave_payload(self):
-        packet = self._build_data_packet()
+        packet = self._build_data_packet(fast_shallow=True)
         bws_extras = {
             "drt_path": getattr(self, '_extracted_drt_path', None),
             "media_inventory": getattr(self, '_media_inventory', []),
@@ -2225,8 +2246,12 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
     def _run_silence_recompute(self):
         return _ensure_lifecycle_ctrl(self).run_silence_recompute()
 
-    def _refresh_cut_preview(self):
-        return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).refresh_cut_preview()
+    def _refresh_cut_preview(self, color_only: bool = False):
+        ctrl = getattr(self, 'stats_ctrl', None) or EditorStatsController(self)
+        try:
+            return ctrl.refresh_cut_preview(color_only=color_only)
+        except TypeError:
+            return ctrl.refresh_cut_preview()
 
     def _update_silence_stats(self, surviving_ops, cut_ops, total_dur):
         return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).update_silence_stats(

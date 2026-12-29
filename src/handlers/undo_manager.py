@@ -68,11 +68,24 @@ class UndoManager:
         else:
             # INVARIANT (Point 12A): Refresh cut preview on paint/timing Undo/Redo so
             # strikethroughs, duration stats, legend counts, and waveform overlays stay in sync.
+            is_paint = (atype == "paint")
             refresh_fn = getattr(self.main_window, '_refresh_cut_preview', None)
             if callable(refresh_fn):
-                refresh_fn()
+                if is_paint:
+                    try:
+                        refresh_fn(color_only=True)
+                    except TypeError:
+                        refresh_fn()
+                else:
+                    refresh_fn()
             elif wt is not None and hasattr(wt, 'set_words_data'):
-                wt.set_words_data(self.canvas.words_data)
+                if is_paint:
+                    try:
+                        wt.set_words_data(self.canvas.words_data, color_only=True)
+                    except TypeError:
+                        wt.set_words_data(self.canvas.words_data)
+                else:
+                    wt.set_words_data(self.canvas.words_data)
 
         self.canvas.update()
 
@@ -124,11 +137,20 @@ class UndoManager:
             }
 
         reverse_changes = {}
-        id_map = {
-            wo['id']: wo
-            for wo in (getattr(self.canvas, 'words_data', None) or [])
-            if isinstance(wo, dict) and 'id' in wo
-        }
+        # Guard against MagicMock canvases in unit tests where getattr returns a callable mock.
+        use_canvas_fast = (
+            callable(getattr(self.canvas, '_get_word_by_id', None))
+            and isinstance(getattr(self.canvas, '_words_id_to_idx', None), dict)
+        )
+        if use_canvas_fast:
+            get_word_fast = self.canvas._get_word_by_id
+        else:
+            id_map = {
+                wo['id']: wo
+                for wo in (getattr(self.canvas, 'words_data', None) or [])
+                if isinstance(wo, dict) and 'id' in wo
+            }
+            get_word_fast = id_map.get
         layer_engine = getattr(self.main_window, '_calculate_visual_layer', None)
 
         if atype == "silence_overrides":
@@ -158,7 +180,7 @@ class UndoManager:
                 "manual_time_edited",
             )
             for wid, state in action["changes"].items():
-                word_obj = id_map.get(wid)
+                word_obj = get_word_fast(wid)
                 if not word_obj:
                     continue
                 reverse_changes[wid] = {k: word_obj.get(k) for k in time_keys if k in word_obj}
@@ -176,7 +198,7 @@ class UndoManager:
             return {"type": "timing", "changes": reverse_changes}
 
         for wid, state in action['changes'].items():
-            word_obj = id_map.get(wid)
+            word_obj = get_word_fast(wid)
             if not word_obj:
                 continue
 

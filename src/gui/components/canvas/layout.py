@@ -12,6 +12,8 @@ Font/metric caching, incremental streaming layout, viewport culling, and
 full standard / RTL / Side-by-Side layout calculation for TranscriptionCanvas.
 """
 
+import bisect
+
 from PySide6.QtCore import QRect
 from PySide6.QtGui import QFont, QFontMetrics
 
@@ -22,11 +24,200 @@ from .helpers import (
     format_segment_timestamp,
     group_hidden_words_by_seam,
     merge_manual_marks_into_words,
+    resolve_word_list_index,
 )
 
 
 class CanvasLayoutMixin:
     """Layout, font-caching, streaming, and viewport-culling methods for TranscriptionCanvas."""
+
+    # INVARIANT (Point 12B): Spatial Y-bucket index + O(1) word/visible ID maps keep
+    # paintEvent, hit-testing, and brushing sub-millisecond on 5h (45,000+ word) transcripts.
+    _DEFAULT_Y_BUCKET_H = 256
+
+    def _reset_spatial_index(self) -> None:
+        self._y_bucket_h = getattr(self, '_y_bucket_h', self._DEFAULT_Y_BUCKET_H) or self._DEFAULT_Y_BUCKET_H
+        self._y_buckets = {}
+        self._hidden_y_buckets = {}
+        self._separator_ys = []
+        self._vis_id_to_idx = {}
+        self._words_id_to_idx = {}
+        self._spatial_index_sig = (
+            id(self._cached_visible_words),
+            len(self._cached_visible_words) if self._cached_visible_words else 0,
+            id(self.words_data),
+            len(self.words_data) if self.words_data else 0,
+        )
+
+    def _rebuild_spatial_index(self) -> None:
+        b_h = int(getattr(self, '_y_bucket_h', self._DEFAULT_Y_BUCKET_H) or self._DEFAULT_Y_BUCKET_H)
+        y_buckets = {}
+        sep_ys = []
+        vis_id_to_idx = {}
+        vis = self._cached_visible_words or []
+
+        for idx, w in enumerate(vis):
+            if not isinstance(w, dict):
+                continue
+            wid = w.get('id')
+            if wid is not None and wid not in vis_id_to_idx:
+                vis_id_to_idx[wid] = idx
+            if '_separator_y' in w:
+                sep_ys.append(int(w['_separator_y']))
+            r = w.get('_rect')
+            if r is not None:
+                b0 = r.top() // b_h
+                b1 = r.bottom() // b_h
+                if b0 == b1:
+                    lst = y_buckets.get(b0)
+                    if lst is None:
+                        y_buckets[b0] = [w]
+                    else:
+                        lst.append(w)
+                else:
+                    for b in range(b0, b1 + 1):
+                        lst = y_buckets.get(b)
+                        if lst is None:
+                            y_buckets[b] = [w]
+                        else:
+                            lst.append(w)
+
+        if len(sep_ys) > 1:
+            sep_ys.sort()
+
+        words = self.words_data or []
+        words_id_to_idx = {}
+        for idx, w in enumerate(words):
+            if isinstance(w, dict):
+                wid = w.get('id')
+                if wid is not None and wid not in words_id_to_idx:
+                    words_id_to_idx[wid] = idx
+
+        hidden_y_buckets = {}
+        hitboxes = getattr(self, '_hidden_marker_hitboxes', None) or []
+        for m_idx, marker in enumerate(hitboxes):
+            mr = marker.get('rect')
+            if mr is None:
+                continue
+            mb0 = mr.top() // b_h
+            mb1 = mr.bottom() // b_h
+            for mb in range(mb0, mb1 + 1):
+                mlst = hidden_y_buckets.get(mb)
+                if mlst is None:
+                    hidden_y_buckets[mb] = [m_idx]
+                else:
+                    mlst.append(m_idx)
+
+        self._y_bucket_h = b_h
+        self._y_buckets = y_buckets
+        self._hidden_y_buckets = hidden_y_buckets
+        self._separator_ys = sep_ys
+        self._vis_id_to_idx = vis_id_to_idx
+        self._words_id_to_idx = words_id_to_idx
+        self._spatial_index_sig = (id(vis), len(vis), id(words), len(words))
+
+    def _ensure_spatial_index(self) -> None:
+        vis = self._cached_visible_words or []
+        words = self.words_data or []
+        sig = (id(vis), len(vis), id(words), len(words))
+        if getattr(self, '_spatial_index_sig', None) != sig:
+            self._rebuild_spatial_index()
+
+    def _query_visible_words_y(self, y_top: int, y_bot: int) -> list:
+        self._ensure_spatial_index()
+        y_buckets = self._y_buckets
+        if not y_buckets:
+            return []
+        b_h = self._y_bucket_h
+        b0 = int(y_top) // b_h
+        b1 = int(y_bot) // b_h
+        if b0 == b1:
+            lst = y_buckets.get(b0)
+            return list(lst) if lst else []
+        out = []
+        seen = set()
+        for b in range(b0, b1 + 1):
+            lst = y_buckets.get(b)
+            if not lst:
+                continue
+            for w in lst:
+                oid = id(w)
+                if oid not in seen:
+                    seen.add(oid)
+                    out.append(w)
+        return out
+
+    def _query_hidden_marker_indices_y(self, y_top: int, y_bot: int) -> list:
+        self._ensure_spatial_index()
+        hb = self._hidden_y_buckets
+        if not hb:
+            return []
+        b_h = self._y_bucket_h
+        b0 = int(y_top) // b_h
+        b1 = int(y_bot) // b_h
+        if b0 == b1:
+            lst = hb.get(b0)
+            return list(lst) if lst else []
+        out = []
+        seen = set()
+        for b in range(b0, b1 + 1):
+            lst = hb.get(b)
+            if not lst:
+                continue
+            for m_idx in lst:
+                if m_idx not in seen:
+                    seen.add(m_idx)
+                    out.append(m_idx)
+        return out
+
+    def _query_separator_ys(self, y_top: int, y_bot: int) -> list:
+        self._ensure_spatial_index()
+        sep_ys = self._separator_ys
+        if not sep_ys:
+            return []
+        lo = bisect.bisect_left(sep_ys, int(y_top))
+        hi = bisect.bisect_right(sep_ys, int(y_bot))
+        return sep_ys[lo:hi]
+
+    def _get_word_by_id(self, wid):
+        if wid is None:
+            return None
+        words = self.words_data or []
+        if not words:
+            return None
+        self._ensure_spatial_index()
+        idx = self._words_id_to_idx.get(wid)
+        if idx is not None and 0 <= idx < len(words):
+            cand = words[idx]
+            if isinstance(cand, dict) and cand.get('id') == wid:
+                return cand
+        # Fallback if IDs were mutated externally without rebuilding index
+        idx = resolve_word_list_index(words, {'id': wid})
+        if idx >= 0:
+            self._words_id_to_idx[wid] = idx
+            return words[idx]
+        return None
+
+    def _resolve_word_index_fast(self, word_obj) -> int:
+        if not isinstance(word_obj, dict):
+            return -1
+        words = self.words_data or []
+        if not words:
+            return -1
+        self._ensure_spatial_index()
+        wid = word_obj.get('id')
+        if wid is not None:
+            idx = self._words_id_to_idx.get(wid)
+            if idx is not None and 0 <= idx < len(words):
+                cand = words[idx]
+                if cand is word_obj or (isinstance(cand, dict) and cand.get('id') == wid and (
+                    'text' not in word_obj or cand.get('text') == word_obj.get('text')
+                )):
+                    return idx
+        idx = resolve_word_list_index(words, word_obj)
+        if idx >= 0 and wid is not None:
+            self._words_id_to_idx[wid] = idx
+        return idx
 
     def _get_font_and_metrics(self):
         """Returns cached QFont, QFontMetrics, and layout metrics without reading disk."""
@@ -203,6 +394,14 @@ class CanvasLayoutMixin:
 
         dirty_rects = []
         rect_h = metrics.height() + line_vpad
+        word_w_cache = {}
+        prev_words_ref = self.words_data
+        prev_sig = getattr(self, '_spatial_index_sig', None)
+        can_inc_index = (
+            rewind_idx == curr_len
+            and prev_sig == (id(self._cached_visible_words), curr_len, id(prev_words_ref), curr_len)
+        )
+        b_h = int(getattr(self, '_y_bucket_h', self._DEFAULT_Y_BUCKET_H) or self._DEFAULT_Y_BUCKET_H)
 
         for w in tokens_to_add:
             w.pop('_ts_rect', None)
@@ -235,20 +434,44 @@ class CanvasLayoutMixin:
             w['_display_text'] = raw_text
             word_w = w.get('_calc_w')
             if word_w is None:
-                word_w = metrics.horizontalAdvance(raw_text)
+                word_w = word_w_cache.get(raw_text)
+                if word_w is None:
+                    word_w = metrics.horizontalAdvance(raw_text)
+                    word_w_cache[raw_text] = word_w
                 w['_calc_w'] = word_w
 
             if cx + word_w > max_w and cx > margin_x:
                 cx = margin_x
                 cy += line_height
 
-            w['_rect'] = QRect(cx, cy, word_w, rect_h)
-            dirty_rects.append(w['_rect'])
+            rect = QRect(cx, cy, word_w, rect_h)
+            w['_rect'] = rect
+            dirty_rects.append(rect)
             cx += word_w + space_w
 
+            new_idx = len(self.words_data)
             self.words_data.append(w)
+            if can_inc_index:
+                wid = w.get('id')
+                if wid is not None:
+                    if wid not in self._vis_id_to_idx:
+                        self._vis_id_to_idx[wid] = new_idx
+                    if wid not in self._words_id_to_idx:
+                        self._words_id_to_idx[wid] = new_idx
+                if '_separator_y' in w:
+                    bisect.insort(self._separator_ys, int(w['_separator_y']))
+                for b in range(rect.top() // b_h, rect.bottom() // b_h + 1):
+                    lst = self._y_buckets.get(b)
+                    if lst is None:
+                        self._y_buckets[b] = [w]
+                    else:
+                        lst.append(w)
 
         self._cached_visible_words = self.words_data
+        if can_inc_index:
+            self._spatial_index_sig = (id(self._cached_visible_words), len(self._cached_visible_words), id(self.words_data), len(self.words_data))
+        else:
+            self._rebuild_spatial_index()
 
         needed_h = cy + line_height + config.S(40)
         if needed_h > self.minimumHeight():
@@ -487,21 +710,26 @@ class CanvasLayoutMixin:
             self._cached_visible_words = []
             self._hidden_marker_hitboxes = []
             self._hovered_hidden_marker_idx = -1
+            self._reset_spatial_index()
             return
 
-        words_to_clean = []
-        if hasattr(self, 'words_data') and self.words_data:
-            words_to_clean.extend(self.words_data)
-        if hasattr(self, '_cached_visible_words') and self._cached_visible_words:
-            words_to_clean.extend(self._cached_visible_words)
-
-        for w in words_to_clean:
+        cleaned_ids = set()
+        for w in self.words_data:
+            cleaned_ids.add(id(w))
             w.pop('_ts_rect', None)
             w.pop('_ts_text', None)
             w.pop('_ts_calc_w', None)
             w.pop('_separator_y', None)
+        if getattr(self, '_cached_visible_words', None):
+            for w in self._cached_visible_words:
+                if id(w) not in cleaned_ids:
+                    w.pop('_ts_rect', None)
+                    w.pop('_ts_text', None)
+                    w.pop('_ts_calc_w', None)
+                    w.pop('_separator_y', None)
 
         prefs, active_font, metrics, _ts_font, ts_metrics, space_w, line_height = self._get_font_and_metrics()
+        word_w_cache = {}
         view_mode = prefs.get('view_mode', 'segmented')
         precise_ts = prefs.get('timestamp_precise', config.DEFAULT_SETTINGS['timestamp_precise'])
         is_rtl = detect_rtl_mode(prefs, self.words_data)
@@ -624,7 +852,10 @@ class CanvasLayoutMixin:
                     raw_text = "(...)" if is_inaudible else w.get('text', '')
                     display_text = f"\u202B\u2068{raw_text}\u2069\u202C" if is_rtl else raw_text
                     w['_display_text'] = display_text
-                    word_w = metrics.horizontalAdvance(display_text)
+                    word_w = word_w_cache.get(display_text)
+                    if word_w is None:
+                        word_w = metrics.horizontalAdvance(display_text)
+                        word_w_cache[display_text] = word_w
                     inline_wid = getattr(self, '_inline_edit_word_id', None)
                     if inline_wid is not None and w.get('id') == inline_wid:
                         reserve_w = int(getattr(self, '_inline_edit_reserve_w', 0) or 0)
@@ -680,7 +911,10 @@ class CanvasLayoutMixin:
                     if is_cue_word:
                         w_w = max(cue_metrics.horizontalAdvance(w_text), cue_metrics.boundingRect(w_text).width()) + config.S(4)
                     else:
-                        w_w = metrics.horizontalAdvance(w_text)
+                        w_w = word_w_cache.get(w_text)
+                        if w_w is None:
+                            w_w = metrics.horizontalAdvance(w_text)
+                            word_w_cache[w_text] = w_w
                     if sx + w_w > script_start_x + effective_script_w and sx > script_start_x:
                         sx = script_start_x
                         script_y += line_height
@@ -724,6 +958,7 @@ class CanvasLayoutMixin:
 
             self._cached_visible_words = visible_words
             self._compute_hidden_word_markers(visible_words, prefs, is_rtl, space_w, line_height, is_sbs=True)
+            self._rebuild_spatial_index()
             self.setMinimumHeight(y + line_height + config.S(40))
             return
 
@@ -776,7 +1011,10 @@ class CanvasLayoutMixin:
 
             word_w = w.get('_calc_w')
             if word_w is None:
-                word_w = metrics.horizontalAdvance(display_text)
+                word_w = word_w_cache.get(display_text)
+                if word_w is None:
+                    word_w = metrics.horizontalAdvance(display_text)
+                    word_w_cache[display_text] = word_w
                 w['_calc_w'] = word_w
             inline_wid = getattr(self, '_inline_edit_word_id', None)
             if inline_wid is not None and w.get('id') == inline_wid:
@@ -801,4 +1039,5 @@ class CanvasLayoutMixin:
                 x += word_w + space_w
 
         self._compute_hidden_word_markers(visible_words, prefs, is_rtl, space_w, line_height, is_sbs=False)
+        self._rebuild_spatial_index()
         self.setMinimumHeight(y + line_height + config.S(40))
