@@ -869,7 +869,8 @@
     "opt_lang_multilingual": "Meertalig (Experimenteel)",
     "lbl_multilingual_fallback": "Terugvaltaal",
     "tt_multilingual_fallback": "Wordt gebruikt wanneer een kort of onduidelijk spraakfragment niet betrouwbaar door de taaldetector kan worden herkend.",
-    "msg_lid_model_internet_notice": "De eerste keer in de Meertalige modus is internet nodig om een klein taaldetectiemodel te downloaden (~77 MB).",
-    "status_downloading_lid": "Taaldetectiemodel downloaden...",
-    "msg_lid_download_failed": "Kan het taaldetectiemodel voor de Meertalige modus niet downloaden (doelmap: {path}). Controleer uw internetverbinding of kies een enkele taal en probeer het opnieuw."
+    "msg_multilingual_info": "Voor opnamen die tussen zinnen of secties van taal wisselen (NVIDIA / Apple Silicon GPU, geen extra download). Detecteert taal per spraakblok van 8-22 s - korte opmerkingen in een andere taal binnen een zin kunnen in de taal van het blok blijven, en onduidelijke spraak gebruikt de reservetaal.",
+    "tt_multilingual_unavailable_vulkan": "Meertalig (Experimenteel) is alleen beschikbaar op NVIDIA (CUDA) en Apple Silicon (MLX) GPU's. Niet ondersteund op Vulkan.",
+    "tt_multilingual_unavailable_cpu": "Meertalig (Experimenteel) vereist een NVIDIA (CUDA) of Apple Silicon (MLX) GPU. Niet beschikbaar in alleen-CPU-modus.",
+    "msg_multilingual_unsupported_backend": "Meertalig (Experimenteel) wordt alleen ondersteund op NVIDIA (CUDA) en Apple Silicon (MLX) GPU's. Kies een enkele opnametaal of schakel GPU-versnelling in via Instellingen."
 }

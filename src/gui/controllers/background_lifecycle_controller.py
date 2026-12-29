@@ -634,6 +634,20 @@ class BackgroundLifecycleController:
                 _shake_invalid_dropdown(win._combo_lang, "_lang_shake_anim")
             return
 
+        if _is_multilingual_sel:
+            sup_fn = getattr(win.engine, "get_multilingual_support_status", None)
+            _ml_sup = True
+            if callable(sup_fn):
+                try:
+                    _sup_res = sup_fn()
+                    if isinstance(_sup_res, (tuple, list)) and len(_sup_res) >= 1:
+                        _ml_sup = bool(_sup_res[0])
+                except Exception:
+                    _ml_sup = True
+            if not _ml_sup:
+                msgbox_cls(win, "BadWords", win.txt("msg_multilingual_unsupported_backend"), win.txt("btn_ok")).exec()
+                return
+
         if _is_multilingual_sel and hasattr(win, "_combo_fallback_lang"):
             _fb_txt = win._combo_fallback_lang.text() if win._combo_fallback_lang is not None else ""
             if not _fb_txt.strip() or _fb_txt not in _valid_lang_names:

@@ -399,6 +399,14 @@ class AIEngineTabMixin:
                     self._update_hw_status_row(dec_cache.get(k))
                     self._update_vcpp_warning_banner()
                     self._update_model_status_label(device_text=cur_dev)
+                    if hasattr(self, "_sync_multilingual_fallback_visibility"):
+                        self._sync_multilingual_fallback_visibility(device_text=cur_dev)
+                    mw = self._get_main_window()
+                    if mw is not None and hasattr(mw, "_sync_multilingual_ui"):
+                        try:
+                            mw._sync_multilingual_ui(animated=False)
+                        except Exception:
+                            pass
             except RuntimeError:
                 pass
 
@@ -473,6 +481,48 @@ class AIEngineTabMixin:
         if wrap is not None:
             wrap.setProperty("model_downloaded", exists_local)
             wrap.setProperty("model_key", norm_key)
+
+    def _sync_multilingual_fallback_visibility(self, prefs=None, device_text=None):
+        """Shows Fallback language row + its divider ONLY when Multilingual mode is active and supported."""
+        row = getattr(self, "_multilingual_fallback_row", None)
+        if row is None or not _is_valid_qobj(row):
+            return
+        divider = getattr(self, "_multilingual_fallback_divider", None)
+        cur_prefs = prefs if isinstance(prefs, dict) else (self.engine.load_preferences() or {})
+        if isinstance(prefs, dict) and "lang" in prefs:
+            raw_lang_val = prefs.get("lang", "")
+        else:
+            raw_lang_val = (self.engine.load_preferences() or {}).get("lang", "")
+        lang_is_ml = str(raw_lang_val or "").strip().lower() == "multilingual"
+        dev_str = (
+            device_text
+            if device_text is not None
+            else (self.dropdown_device.text() if hasattr(self, "dropdown_device") and self.dropdown_device is not None else cur_prefs.get("device", "auto"))
+        )
+        supported = False
+        sup_fn = getattr(self.engine, "get_multilingual_support_status", None)
+        if callable(sup_fn):
+            try:
+                res = sup_fn(raw_device=dev_str)
+                if isinstance(res, (tuple, list)) and len(res) >= 1:
+                    supported = bool(res[0])
+            except TypeError:
+                try:
+                    res = sup_fn()
+                    if isinstance(res, (tuple, list)) and len(res) >= 1:
+                        supported = bool(res[0]) and str(dev_str or "").strip().lower() != "cpu"
+                except Exception:
+                    supported = False
+            except Exception:
+                supported = False
+        else:
+            supported = str(dev_str or "").strip().lower() != "cpu"
+
+        visible = bool(lang_is_ml and supported)
+        row._is_conditionally_hidden = not visible
+        row.setVisible(visible)
+        if divider is not None and _is_valid_qobj(divider):
+            divider.setVisible(visible)
 
     def _build_page_ai_engine(self, prefs):
         self._current_building_page_idx = self.TAB_AI_ENGINE
@@ -599,6 +649,8 @@ class AIEngineTabMixin:
             self.dropdown_device.setValue(val_str)
             self._update_cpu_warning_banner(val_str)
             self._update_model_status_label(device_text=val_str)
+            if hasattr(self, "_sync_multilingual_fallback_visibility"):
+                self._sync_multilingual_fallback_visibility(device_text=val_str)
 
         self._add_card_row(
             card_hw, "lbl_device", self.dropdown_device, 'Auto', _revert_device,
@@ -720,6 +772,8 @@ class AIEngineTabMixin:
         def _on_device_changed(val_str: str):
             self._update_cpu_warning_banner(val_str)
             self._update_model_status_label(device_text=val_str)
+            if hasattr(self, "_sync_multilingual_fallback_visibility"):
+                self._sync_multilingual_fallback_visibility(device_text=val_str)
 
         self.dropdown_device.valueChanged.connect(_on_device_changed)
 
@@ -781,7 +835,7 @@ class AIEngineTabMixin:
             self.dropdown_multilingual_fallback.blockSignals(False)
 
         self.dropdown_multilingual_fallback.valueChanged.connect(_on_multilingual_fallback_changed)
-        self._add_card_row(
+        self._multilingual_fallback_row = self._add_card_row(
             card_hw,
             "lbl_multilingual_fallback",
             self.dropdown_multilingual_fallback,
@@ -794,6 +848,8 @@ class AIEngineTabMixin:
             tab_key="tab_ai_engine",
             keywords_en="multilingual fallback language detection experimental",
         )
+        self._multilingual_fallback_divider = getattr(self._multilingual_fallback_row, "_divider_widget", None)
+        self._sync_multilingual_fallback_visibility(prefs=prefs, device_text=self.dropdown_device.text())
 
         l_ai.addWidget(card_hw)
 

@@ -869,7 +869,8 @@
     "opt_lang_multilingual": "多语言 (实验性)",
     "lbl_multilingual_fallback": "回退语言",
     "tt_multilingual_fallback": "当语言检测器无法可靠识别简短或模糊的语音片段时使用。",
-    "msg_lid_model_internet_notice": "首次在多语言模式下运行需要联网下载一个小型语言检测模型 (约 77 MB)。",
-    "status_downloading_lid": "正在下载语言检测模型...",
-    "msg_lid_download_failed": "无法下载多语言模式所需的语言检测模型 (目标文件夹: {path})。请检查网络连接或选择单一语言后重试。"
+    "msg_multilingual_info": "适用于在句子或段落之间切换语言的录音 (NVIDIA / Apple Silicon GPU, 无需额外下载)。按 8-22 秒语音块检测语言 - 句中短暂夹杂的其他语言可能保留在当前语音块的语言中，不清晰的语音将使用备用语言。",
+    "tt_multilingual_unavailable_vulkan": "多语言 (实验性) 仅支持 NVIDIA (CUDA) 和 Apple Silicon (MLX) GPU，不支持 Vulkan。",
+    "tt_multilingual_unavailable_cpu": "多语言 (实验性) 需要 NVIDIA (CUDA) 或 Apple Silicon (MLX) GPU，不支持纯 CPU 模式。",
+    "msg_multilingual_unsupported_backend": "多语言 (实验性) 模式仅支持 NVIDIA (CUDA) 和 Apple Silicon (MLX) GPU。请在设置中启用 GPU 加速或选择单一录音语言。"
 }

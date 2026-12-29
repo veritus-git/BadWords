@@ -869,7 +869,8 @@
     "opt_lang_multilingual": "Multilingue (Expérimental)",
     "lbl_multilingual_fallback": "Langue de secours",
     "tt_multilingual_fallback": "Utilisée lorsqu'un segment vocal court ou peu clair ne peut pas être identifié de façon fiable par le détecteur de langue.",
-    "msg_lid_model_internet_notice": "La première exécution en mode Multilingue nécessite un accès internet pour télécharger un petit modèle de détection de langue (~77 MB).",
-    "status_downloading_lid": "Téléchargement du modèle de détection de langue...",
-    "msg_lid_download_failed": "Impossible de télécharger le modèle de détection de langue requis pour le mode Multilingue (dossier cible : {path}). Vérifiez votre connexion internet ou choisissez une seule langue puis réessayez."
+    "msg_multilingual_info": "Pour les enregistrements qui changent de langue entre les phrases ou les sections (GPU NVIDIA / Apple Silicon, sans téléchargement supplémentaire). Détecte la langue par bloc de parole de 8-22 s - les brèves remarques dans une autre langue au milieu d'une phrase peuvent rester dans la langue du bloc, et les passages peu clairs utilisent la langue de secours.",
+    "tt_multilingual_unavailable_vulkan": "Multilingue (Expérimental) est uniquement disponible sur les GPU NVIDIA (CUDA) et Apple Silicon (MLX). Non pris en charge sur Vulkan.",
+    "tt_multilingual_unavailable_cpu": "Multilingue (Expérimental) nécessite un GPU NVIDIA (CUDA) ou Apple Silicon (MLX). Indisponible en mode CPU uniquement.",
+    "msg_multilingual_unsupported_backend": "Le mode Multilingue (Expérimental) est uniquement pris en charge sur les GPU NVIDIA (CUDA) et Apple Silicon (MLX). Sélectionnez une seule langue d'enregistrement ou activez l'accélération GPU dans les Paramètres."
 }

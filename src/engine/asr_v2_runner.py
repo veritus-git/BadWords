@@ -431,41 +431,25 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
             audio_array, sr=16000, min_dur=8.0, max_dur=22.0, models_dir=models_dir
         )
 
-        # Multilingual pre-Whisper ONNX LID pass (never uses Whisper auto-detect)
-        ml_chunks: List[Tuple[float, float, float, float, str, float, str]] = []
+        # Standard 8-22s Silero VAD chunks are preserved unchanged for BOTH single-language
+        # and Multilingual (shared-encoder) modes.
         chunk_lang_meta: List[Dict[str, Any]] = []
         aligner_cache: Dict[str, Wav2Vec2OnnxAligner] = {}
         used_aligner_families = set()
+        mlx_holder: Dict[str, Any] = {}
+        total_chunks = len(chunks)
         if multilingual_mode:
-            import gc
-            from engine.language_id import WhisperTinyOnnxLid, build_multilingual_vad_chunks
-            t_lid0 = time.perf_counter()
-            lid = WhisperTinyOnnxLid(models_dir=models_dir)
-            if not lid.available:
-                raise RuntimeError("Multilingual language detection model is missing or failed to initialize")
-            try:
-                ml_chunks, chunk_lang_meta = build_multilingual_vad_chunks(
-                    audio_array,
-                    vad_intervals,
-                    lid,
-                    fallback_lang=fallback_lang,
-                    sr=16000,
-                    min_dur=8.0,
-                    max_dur=22.0,
+            if backend not in ("cuda_fw", "mlx", "cpu_fw", "mlx_cpu"):
+                raise RuntimeError(
+                    f"Multilingual shared-encoder mode is not supported on backend={backend!r} "
+                    "(requires NVIDIA CUDA or Apple Silicon MLX)."
                 )
-            finally:
-                lid.close()
-                del lid
-                gc.collect()
-            t_lid = time.perf_counter() - t_lid0
-            unique_langs = sorted({c[4] for c in ml_chunks})
-            total_chunks = len(ml_chunks)
             print(
-                f"[ASRv2] Multilingual LID classified {total_chunks} chunk(s) ({unique_langs}) in {t_lid:.2f}s.",
+                f"[ASRv2] Built {total_chunks} Silero VAD chunk(s) for shared-encoder Multilingual mode "
+                f"(fallback={fallback_lang}, speech_p85={speech_p85_db:.1f} dB).",
                 flush=True,
             )
         else:
-            total_chunks = len(chunks)
             print(
                 f"[ASRv2] Built {total_chunks} Silero VAD chunk(s), {len(vad_intervals)} island(s) "
                 f"(speech_p85={speech_p85_db:.1f} dB).",
@@ -475,21 +459,15 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
         # Preload ONNX aligner(s) once into CPU RAM
         preloaded_aligner = None
         if multilingual_mode:
-            needed_families = set()
-            sample_lang_for_family: Dict[str, str] = {}
-            for _ps, _pe, _ks, _ke, c_lang, _cf, _sr in ml_chunks:
-                fam = "en" if c_lang == "en" else "mms_fa"
-                needed_families.add(fam)
-                sample_lang_for_family.setdefault(fam, c_lang)
-            for fam in sorted(needed_families):
-                sample_l = sample_lang_for_family[fam]
-                ensure_onnx_aligner_model(sample_l, models_dir, timeout_s=12.0)
-                al_obj = Wav2Vec2OnnxAligner(lang=sample_l, models_dir=models_dir, preroll_s=0.025)
-                aligner_cache[fam] = al_obj
-                print(
-                    f"[ASRv2] Preloaded ONNX aligner family={fam} (sample_lang={sample_l}, available={al_obj.available}).",
-                    flush=True,
-                )
+            # Preload fallback aligner immediately; secondary family (en vs mms_fa) lazy-loads if needed
+            fb_fam = "en" if fallback_lang == "en" else "mms_fa"
+            ensure_onnx_aligner_model(fallback_lang, models_dir, timeout_s=12.0)
+            al_obj = Wav2Vec2OnnxAligner(lang=fallback_lang, models_dir=models_dir, preroll_s=0.025)
+            aligner_cache[fb_fam] = al_obj
+            print(
+                f"[ASRv2] Preloaded ONNX aligner family={fb_fam} (fallback_lang={fallback_lang}, available={al_obj.available}).",
+                flush=True,
+            )
         elif lang_arg:
             ensure_onnx_aligner_model(lang_arg, models_dir, timeout_s=12.0)
             preloaded_aligner = Wav2Vec2OnnxAligner(lang=lang_arg, models_dir=models_dir, preroll_s=0.025)
@@ -577,14 +555,9 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
             if not wcpp_model_path:
                 raise RuntimeError(f"whisper.cpp model file missing for {model_size}")
             use_vk = backend == "wcpp_vulkan"
-            if multilingual_mode:
-                use_dtw_flag = bool(aligner_cache) and any(not a.available for a in aligner_cache.values())
-                srv_lang = None
-                srv_no_lang_probs = True
-            else:
-                use_dtw_flag = preloaded_aligner is not None and not preloaded_aligner.available
-                srv_lang = lang_arg
-                srv_no_lang_probs = bool(lang_arg)
+            use_dtw_flag = preloaded_aligner is not None and not preloaded_aligner.available
+            srv_lang = lang_arg
+            srv_no_lang_probs = bool(lang_arg)
             wcpp_srv = WhisperCppServer(
                 server_bin=wcpp_bin,
                 model_path=wcpp_model_path,
@@ -759,8 +732,8 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
                         use_gpu=False,
                         threads=model_cpu_threads,
                         use_dtw=use_dtw_flag,
-                        lang=(None if multilingual_mode else lang_arg),
-                        no_language_probabilities=(True if multilingual_mode else bool(lang_arg)),
+                        lang=lang_arg,
+                        no_language_probabilities=bool(lang_arg),
                     )
                     wcpp_cpu_srv.start()
                     srv_state["srv"] = wcpp_cpu_srv
@@ -872,51 +845,104 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
 
         recovered_gaps_total = 0
         effective_lang = lang_arg
+        prev_confident_lang: Optional[str] = None
         if multilingual_mode:
             import config as _bw_cfg
             from engine.asr_v2 import get_clean_verbatim_prompt
-            iter_chunks = ml_chunks
-        else:
-            iter_chunks = [(ps, pe, ks, ke, None, 1.0, "single") for (ps, pe, ks, ke) in chunks]
+            from engine.language_id import (
+                transcribe_chunk_fw_shared_encoder,
+                transcribe_chunk_mlx_shared_encoder,
+            )
+
+            def _prompt_for_lang(lang_code: str) -> str:
+                return get_clean_verbatim_prompt(
+                    lang_code, user_custom_prompt, _bw_cfg.get_whisper_prompt_for_lang
+                )
+
         try:
             align_pool = ThreadPoolExecutor(max_workers=1) if srv_state["use_async_align"] else None
             pending_futures = []
             try:
-                for c_idx, (pad_s, pad_e, keep_s, keep_e, chunk_lang_raw, _chunk_conf, _chunk_src) in enumerate(iter_chunks):
+                for c_idx, (pad_s, pad_e, keep_s, keep_e) in enumerate(chunks):
                     is_last = c_idx == total_chunks - 1
                     if multilingual_mode:
-                        chunk_lang = normalize_language_code(chunk_lang_raw) or fallback_lang
+                        s_idx = max(0, int(round(pad_s * 16000)))
+                        e_idx = min(len(audio_array), int(round(pad_e * 16000)))
+                        chunk_audio = np.array(audio_array[s_idx:e_idx], dtype=np.float32, copy=True)
+                        cur_backend = srv_state["backend"]
+                        t_inf0 = time.perf_counter()
+                        try:
+                            if cur_backend in ("cuda_fw", "cpu_fw"):
+                                chunk_words, chunk_lang, chunk_conf, chunk_src = transcribe_chunk_fw_shared_encoder(
+                                    fw_model,
+                                    chunk_audio,
+                                    offset_s=pad_s,
+                                    keep_s=keep_s,
+                                    keep_e=keep_e,
+                                    is_last=is_last,
+                                    fallback_lang=fallback_lang,
+                                    prev_confident_lang=prev_confident_lang,
+                                    prompt_for_lang_fn=_prompt_for_lang,
+                                    hotwords_str=hotwords_str,
+                                    filter_fn=filter_phantom_and_unintelligible_segment,
+                                )
+                            elif cur_backend in ("mlx", "mlx_cpu"):
+                                chunk_words, chunk_lang, chunk_conf, chunk_src = transcribe_chunk_mlx_shared_encoder(
+                                    mlx_model_path,
+                                    chunk_audio,
+                                    offset_s=pad_s,
+                                    keep_s=keep_s,
+                                    keep_e=keep_e,
+                                    is_last=is_last,
+                                    fallback_lang=fallback_lang,
+                                    prev_confident_lang=prev_confident_lang,
+                                    prompt_for_lang_fn=_prompt_for_lang,
+                                    hotwords_str=hotwords_str,
+                                    filter_fn=filter_phantom_and_unintelligible_segment,
+                                    mlx_holder=mlx_holder,
+                                )
+                            else:
+                                raise RuntimeError(
+                                    f"Multilingual shared-encoder mode is not supported on backend={cur_backend!r}"
+                                )
+                        finally:
+                            timing_acc["infer"] += max(0.0, time.perf_counter() - t_inf0)
+
+                        chunk_lang = normalize_language_code(chunk_lang) or fallback_lang
                         if chunk_lang.lower() in ("auto", "none", "multilingual"):
                             chunk_lang = fallback_lang
-                        chunk_prompt = get_clean_verbatim_prompt(
-                            chunk_lang, user_custom_prompt, _bw_cfg.get_whisper_prompt_for_lang
-                        )
+                        if chunk_src == "lid":
+                            prev_confident_lang = chunk_lang
+                        chunk_lang_meta.append({
+                            "start": round(keep_s, 3),
+                            "end": round(keep_e, 3),
+                            "lang": chunk_lang,
+                            "confidence": round(float(chunk_conf), 3),
+                            "source": chunk_src,
+                        })
+                        chunk_prompt = _prompt_for_lang(chunk_lang)
                         print(
-                            f"[ASRv2] Chunk {c_idx + 1}/{total_chunks} (lang={chunk_lang}): {pad_s:.2f}s-{pad_e:.2f}s",
+                            f"[ASRv2] Chunk {c_idx + 1}/{total_chunks} (lang={chunk_lang}, "
+                            f"conf={chunk_conf:.2f}, src={chunk_src}): {pad_s:.2f}s-{pad_e:.2f}s",
                             flush=True,
                         )
-                        cur_slice_lang = chunk_lang
-                        cur_slice_prompt = chunk_prompt
                     else:
                         print(f"[ASRv2] Chunk {c_idx + 1}/{total_chunks}: {pad_s:.2f}s-{pad_e:.2f}s", flush=True)
-                        cur_slice_lang = effective_lang
-                        cur_slice_prompt = initial_prompt_str
-
-                    chunk_words, det_l = _run_slice(
-                        pad_s, pad_e, keep_s, keep_e, is_last,
-                        cur_slice_lang, cur_slice_prompt, hotwords_str
-                    )
-                    if not multilingual_mode and effective_lang is None and det_l and (chunk_words or c_idx == 0):
-                        norm_det = normalize_language_code(det_l) or det_l
-                        detected_lang = norm_det
-                        if chunk_words:
-                            effective_lang = norm_det
-                        if align_state["aligner"] is None:
-                            ensure_onnx_aligner_model(detected_lang, models_dir, timeout_s=12.0)
-                            align_state["aligner"] = Wav2Vec2OnnxAligner(
-                                lang=detected_lang, models_dir=models_dir, preroll_s=0.025
-                            )
-                            align_state["used_onnx"] = bool(align_state["aligner"].available)
+                        chunk_words, det_l = _run_slice(
+                            pad_s, pad_e, keep_s, keep_e, is_last,
+                            effective_lang, initial_prompt_str, hotwords_str
+                        )
+                        if effective_lang is None and det_l and (chunk_words or c_idx == 0):
+                            norm_det = normalize_language_code(det_l) or det_l
+                            detected_lang = norm_det
+                            if chunk_words:
+                                effective_lang = norm_det
+                            if align_state["aligner"] is None:
+                                ensure_onnx_aligner_model(detected_lang, models_dir, timeout_s=12.0)
+                                align_state["aligner"] = Wav2Vec2OnnxAligner(
+                                    lang=detected_lang, models_dir=models_dir, preroll_s=0.025
+                                )
+                                align_state["used_onnx"] = bool(align_state["aligner"].available)
 
                     rec_lang = chunk_lang if multilingual_mode else detected_lang
                     rec_prompt_vad = chunk_prompt if multilingual_mode else initial_prompt_str

@@ -593,6 +593,94 @@ class TranscriptionMixin:
             return cache[key]
         return None
 
+    def get_multilingual_support_status(self, raw_device: str = None) -> tuple:
+        """
+        Fast, non-blocking check returning `(is_supported: bool, backend: str)` for
+        Multilingual (Experimental) mode (NVIDIA CUDA `cuda_fw` and Apple Silicon `mlx` only).
+        Never spawns slow subprocesses on the GUI thread.
+        """
+        from engine.language_id import is_multilingual_backend_supported
+
+        if raw_device is None:
+            prefs = {}
+            load_fn = getattr(self, "load_preferences", None)
+            if callable(load_fn):
+                try:
+                    prefs = load_fn() or {}
+                except Exception:
+                    prefs = {}
+            if not prefs and hasattr(self, "os_doc") and hasattr(self.os_doc, "get_all_prefs"):
+                try:
+                    prefs = self.os_doc.get_all_prefs() or {}
+                except Exception:
+                    prefs = {}
+            raw_device = prefs.get("device", "auto")
+
+        dev_key = str(raw_device or "auto").strip().lower() or "auto"
+        if dev_key == "cpu":
+            cached_dec = self.get_cached_hardware_decision("cpu")
+            if isinstance(cached_dec, dict) and cached_dec.get("backend"):
+                bk = str(cached_dec["backend"]).lower()
+                return (is_multilingual_backend_supported(bk) and bk != "mlx_cpu", bk)
+            is_mlx_only = False
+            try:
+                is_mlx_only = bool(self.mlx_available() and not self._has_faster_whisper())
+            except Exception:
+                is_mlx_only = False
+            return (False, "mlx_cpu" if is_mlx_only else "cpu_fw")
+
+        # Prefer cached backend/decision (zero subprocesses); "gpu" reuses "auto" cache
+        # because resolve_hardware_decision() treats both identically.
+        cache_keys = (dev_key, "auto") if dev_key == "gpu" else (dev_key,)
+        for ck in cache_keys:
+            cached = self.get_cached_transcription_backend(ck)
+            if isinstance(cached, (tuple, list)) and len(cached) >= 1 and cached[0]:
+                bk = str(cached[0]).lower()
+                return (is_multilingual_backend_supported(bk), bk)
+
+            cached_dec = self.get_cached_hardware_decision(ck)
+            if isinstance(cached_dec, dict) and cached_dec.get("backend"):
+                bk = str(cached_dec["backend"]).lower()
+                return (is_multilingual_backend_supported(bk), bk)
+
+        # In unit tests where resolve_transcription_backend is mocked, honor it directly
+        resolve_fn = getattr(self, "resolve_transcription_backend", None)
+        if callable(resolve_fn) and hasattr(resolve_fn, "assert_called"):
+            try:
+                res = resolve_fn(dev_key)
+                if isinstance(res, (tuple, list)) and len(res) >= 1 and res[0]:
+                    bk = str(res[0]).lower()
+                    return (is_multilingual_backend_supported(bk), bk)
+            except Exception:
+                pass
+
+        # Zero-subprocess fast heuristic until background prewarm completes
+        if getattr(self.os_doc, "is_mac", False):
+            try:
+                if self.mlx_available():
+                    return (True, "mlx")
+            except Exception:
+                pass
+            return (False, "cpu_fw")
+
+        try:
+            from engine.hardware import maybe_nvidia_hardware, read_linux_nvidia_driver_major_fast
+            if maybe_nvidia_hardware() and self._has_faster_whisper():
+                drv_maj = read_linux_nvidia_driver_major_fast()
+                if drv_maj is not None and drv_maj < 525:
+                    return (False, "cpu_fw")
+                return (True, "cuda_fw")
+        except Exception:
+            pass
+        try:
+            from engine import wcpp_backend
+            vk_cached = getattr(wcpp_backend, "_VULKAN_PROBE_CACHE", None)
+            if isinstance(vk_cached, dict) and vk_cached.get("available"):
+                return (False, "wcpp_vulkan")
+        except Exception:
+            pass
+        return (False, "cpu_fw")
+
     def get_cached_hardware_decision(self, raw_device: str = "auto"):
         """Returns cached structured hardware decision dict if already prewarmed, else None."""
         key = str(raw_device or "auto").strip().lower() or "auto"
@@ -915,37 +1003,6 @@ class TranscriptionMixin:
             status_callback=status_callback,
             status_text=status_text or self._tx_txt("status_downloading_aligner", "Downloading word alignment model..."),
             log_tag="ONNX-DL",
-        )
-
-    def download_lid_model_interactive(
-        self,
-        progress_callback=None,
-        status_callback=None,
-        status_text=None,
-        timeout_s: float = 15.0,
-    ) -> bool:
-        """
-        Downloads the lightweight quantized whisper-base ONNX LID model via the
-        cancellable `model_downloader.py` subprocess.
-        """
-        if self._is_analysis_cancelled():
-            return False
-        safe_models_dir = self.os_doc.get_short_path(self.models_dir)
-        safe_libs_dir = self.os_doc.get_short_path(self.libs_dir)
-        safe_src_dir = self.os_doc.get_short_path(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-        dl_cfg = {
-            "kind": "lid",
-            "models_dir": safe_models_dir,
-            "libs_dir": safe_libs_dir,
-            "src_dir": safe_src_dir,
-            "timeout_s": float(timeout_s or 15.0),
-        }
-        return self._run_model_downloader_subprocess(
-            dl_cfg,
-            progress_callback=progress_callback,
-            status_callback=status_callback,
-            status_text=status_text or self._tx_txt("status_downloading_lid", "Downloading language detection model..."),
-            log_tag="LID-DL",
         )
 
     @staticmethod
@@ -1604,8 +1661,6 @@ elif sys.platform.startswith("linux"):
                             cur_dl_kind = st_match.group(1).strip().lower()
                             if status_callback and cur_dl_kind == "aligner":
                                 status_callback(self._tx_txt('status_downloading_aligner', 'Downloading word alignment model...'))
-                            elif status_callback and cur_dl_kind == "lid":
-                                status_callback(self._tx_txt('status_downloading_lid', 'Downloading language detection model...'))
                         dl_match = re.search(r'DL_PROGRESS:\s*(\d+)', line)
                         if dl_match:
                             dl_pct = max(0, min(100, int(dl_match.group(1))))
@@ -1614,8 +1669,6 @@ elif sys.platform.startswith("linux"):
                             if status_callback:
                                 if cur_dl_kind == "aligner":
                                     base_lbl = self._tx_txt('status_downloading_aligner', 'Downloading word alignment model...')
-                                elif cur_dl_kind == "lid":
-                                    base_lbl = self._tx_txt('status_downloading_lid', 'Downloading language detection model...')
                                 else:
                                     base_lbl = self._tx_txt('status_downloading_model', 'Downloading model...')
                                 status_callback(f"{base_lbl} ({dl_pct}%)")

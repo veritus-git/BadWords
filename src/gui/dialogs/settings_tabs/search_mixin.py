@@ -254,6 +254,9 @@ class SettingsSearchMixin:
         hidden_adv_hits = []
 
         for entry in self._search_entries:
+            target_w = entry.get("widget")
+            if target_w is not None and getattr(target_w, "_is_conditionally_hidden", False):
+                continue
             score, via_en, en_snip = score_search_entry(query, entry, gui_lang)
             if score <= 0:
                 continue

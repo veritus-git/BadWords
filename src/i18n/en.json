@@ -869,7 +869,8 @@
     "opt_lang_multilingual": "Multilingual (Experimental)",
     "lbl_multilingual_fallback": "Fallback language",
     "tt_multilingual_fallback": "Used when a short or unclear speech segment cannot be identified reliably by the language detector.",
-    "msg_lid_model_internet_notice": "First run in Multilingual mode requires internet access to download a small language detection model (~77 MB).",
-    "status_downloading_lid": "Downloading language detection model...",
-    "msg_lid_download_failed": "Could not download the language detection model required for Multilingual mode (target folder: {path}). Check your internet connection or pick a single language and try again."
+    "msg_multilingual_info": "For recordings that switch languages between sentences or sections (NVIDIA / Apple Silicon GPU, no extra download). Detects language per 8-22 s speech block - short remarks in another language inside a sentence may stay in the block's language, and unclear speech uses the fallback language.",
+    "tt_multilingual_unavailable_vulkan": "Multilingual (Experimental) is only available on NVIDIA (CUDA) and Apple Silicon (MLX) GPUs. Not supported on Vulkan.",
+    "tt_multilingual_unavailable_cpu": "Multilingual (Experimental) requires an NVIDIA (CUDA) or Apple Silicon (MLX) GPU. Not available in CPU-only mode.",
+    "msg_multilingual_unsupported_backend": "Multilingual (Experimental) mode is only supported on NVIDIA (CUDA) and Apple Silicon (MLX) GPUs. Please select a single recording language or enable GPU acceleration in Settings."
 }

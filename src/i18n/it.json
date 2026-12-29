@@ -869,7 +869,8 @@
     "opt_lang_multilingual": "Multilingue (Sperimentale)",
     "lbl_multilingual_fallback": "Lingua di riserva",
     "tt_multilingual_fallback": "Usata quando un segmento vocale breve o poco chiaro non può essere identificato in modo affidabile dal rilevatore di lingua.",
-    "msg_lid_model_internet_notice": "Il primo avvio in modalità Multilingue richiede una connessione internet per scaricare un piccolo modello di rilevamento lingua (~77 MB).",
-    "status_downloading_lid": "Download del modello di rilevamento lingua...",
-    "msg_lid_download_failed": "Impossibile scaricare il modello di rilevamento lingua richiesto per la modalità Multilingue (cartella di destinazione: {path}). Controlla la connessione internet oppure scegli una singola lingua e riprova."
+    "msg_multilingual_info": "Per registrazioni che cambiano lingua tra frasi o sezioni (GPU NVIDIA / Apple Silicon, nessun download aggiuntivo). Rileva la lingua per blocchi vocali da 8-22 s - brevi commenti in un'altra lingua dentro una frase possono restare nella lingua del blocco e il parlato poco chiaro usa la lingua di riserva.",
+    "tt_multilingual_unavailable_vulkan": "Multilingue (Sperimentale) è disponibile solo su GPU NVIDIA (CUDA) e Apple Silicon (MLX). Non supportato su Vulkan.",
+    "tt_multilingual_unavailable_cpu": "Multilingue (Sperimentale) richiede una GPU NVIDIA (CUDA) o Apple Silicon (MLX). Non disponibile in modalità solo CPU.",
+    "msg_multilingual_unsupported_backend": "La modalità Multilingue (Sperimentale) è supportata solo su GPU NVIDIA (CUDA) e Apple Silicon (MLX). Seleziona una singola lingua di registrazione o abilita l'accelerazione GPU nelle Impostazioni."
 }

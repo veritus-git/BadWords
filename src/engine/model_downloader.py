@@ -302,17 +302,6 @@ def run_download_from_config(cfg: Dict[str, Any]) -> int:
             print("Download Complete.", flush=True)
             return 0
 
-        if kind == "lid":
-            from engine.language_id import ensure_lid_model
-            timeout_s = float(cfg.get("timeout_s") or 15.0)
-            print("DL-START: Target dir " + models_dir, flush=True)
-            res_dir = ensure_lid_model(models_dir, timeout_s=timeout_s)
-            if not res_dir:
-                raise RuntimeError("Failed to download language detection ONNX model")
-            _emit_pct(100)
-            print("Download Complete.", flush=True)
-            return 0
-
         # Default: Whisper model download across cuda_fw / cpu_fw / wcpp_vulkan / wcpp_cpu / mlx / mlx_cpu
         from engine.hf_progress import make_silent_tqdm_class
 

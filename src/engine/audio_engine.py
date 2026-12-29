@@ -1348,7 +1348,17 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
 
             saved_prefs = self.os_doc.get_all_prefs()
             from engine.wcpp_backend import normalize_language_code as _norm_lang
-            from engine.language_id import resolve_default_fallback_language
+            from engine.language_id import (
+                is_multilingual_backend_supported,
+                resolve_default_fallback_language,
+            )
+            if is_multilingual and not is_multilingual_backend_supported(asr_backend):
+                raise PipelineUserError(
+                    self.txt(
+                        "msg_multilingual_unsupported_backend",
+                        "Multilingual (Experimental) mode is only supported on NVIDIA (CUDA) and Apple Silicon (MLX) GPUs. Please select a single recording language or enable GPU acceleration in Settings.",
+                    )
+                )
             fallback_lang = (
                 _norm_lang(settings.get("fallback_lang"))
                 or resolve_default_fallback_language(saved_prefs)
@@ -1651,7 +1661,6 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 is_aligner_cached,
                 normalize_language_code,
             )
-            from engine.language_id import is_lid_model_cached
             ensure_silero_vad_onnx(
                 self.models_dir,
                 download_if_missing=True,
@@ -1661,23 +1670,6 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             if self._is_analysis_cancelled():
                 return None, None
             if is_multilingual:
-                if not is_lid_model_cached(self.models_dir):
-                    _lid_label = self.txt("status_downloading_lid", "Downloading language detection model...")
-                    update_status(_lid_label)
-                    update_progress(-1)
-                    lid_ok = self.download_lid_model_interactive(
-                        progress_callback=update_progress,
-                        status_callback=update_status,
-                        status_text=_lid_label,
-                        timeout_s=15.0,
-                    )
-                    if self._is_analysis_cancelled():
-                        return None, None
-                    if not lid_ok or not is_lid_model_cached(self.models_dir):
-                        raise ModelDownloadError(
-                            self.txt("msg_lid_download_failed", path=self.models_dir),
-                            kind="network",
-                        )
                 if not is_aligner_cached(fallback_lang, self.models_dir):
                     _align_label = self.txt("status_downloading_aligner")
                     update_status(_align_label)
@@ -1972,7 +1964,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             return words_data, segments_data
 
 
-        except ModelDownloadError:
+        except (ModelDownloadError, PipelineUserError):
             # User-actionable or download diagnostic: let it reach AnalysisWorker
             raise
         except Exception as e:

@@ -869,7 +869,8 @@
     "opt_lang_multilingual": "Wielojęzyczny (Eksperymentalny)",
     "lbl_multilingual_fallback": "Język zapasowy",
     "tt_multilingual_fallback": "Używany, gdy krótki lub niewyraźny fragment mowy nie może zostać pewnie rozpoznany przez detektor języka.",
-    "msg_lid_model_internet_notice": "Pierwsze uruchomienie w trybie wielojęzycznym wymaga internetu, aby pobrać mały model wykrywania języka (~77 MB).",
-    "status_downloading_lid": "Pobieranie modelu wykrywania języka...",
-    "msg_lid_download_failed": "Nie udało się pobrać modelu wykrywania języka wymaganego w trybie wielojęzycznym (folder docelowy: {path}). Sprawdź połączenie z internetem lub wybierz jeden język i spróbuj ponownie."
+    "msg_multilingual_info": "Dla nagrań ze zmianą języka między zdaniami lub sekcjami (GPU NVIDIA / Apple Silicon, bez pobierania dodatkowego modelu). Wykrywa język w blokach 8-22 s - krótkie wtrącenia w innym języku w środku zdania mogą zostać zapisane w języku bloku, a niewyraźna mowa użyje języka zapasowego.",
+    "tt_multilingual_unavailable_vulkan": "Tryb wielojęzyczny (Eksperymentalny) działa wyłącznie na kartach NVIDIA (CUDA) oraz Apple Silicon (MLX). Nie jest obsługiwany na Vulkan.",
+    "tt_multilingual_unavailable_cpu": "Tryb wielojęzyczny (Eksperymentalny) wymaga karty NVIDIA (CUDA) lub Apple Silicon (MLX). Niedostępny w trybie samego CPU.",
+    "msg_multilingual_unsupported_backend": "Tryb wielojęzyczny (Eksperymentalny) jest obsługiwany wyłącznie na kartach NVIDIA (CUDA) i Apple Silicon (MLX). Wybierz pojedynczy język nagrania lub włącz przyspieszenie GPU w Ustawieniach."
 }

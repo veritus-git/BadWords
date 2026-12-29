@@ -869,7 +869,8 @@
     "opt_lang_multilingual": "Mehrsprachig (Experimentell)",
     "lbl_multilingual_fallback": "Fallback-Sprache",
     "tt_multilingual_fallback": "Wird verwendet, wenn ein kurzer oder undeutlicher Sprachabschnitt vom Spracherkennungsmodell nicht sicher bestimmt werden kann.",
-    "msg_lid_model_internet_notice": "Der erste Start im Mehrsprachigen Modus erfordert Internetzugang zum Herunterladen eines kleinen Spracherkennungsmodells (~77 MB).",
-    "status_downloading_lid": "Spracherkennungsmodell wird heruntergeladen...",
-    "msg_lid_download_failed": "Das für den Mehrsprachigen Modus erforderliche Spracherkennungsmodell konnte nicht heruntergeladen werden (Zielordner: {path}). Prüfen Sie Ihre Internetverbindung oder wählen Sie eine einzelne Sprache."
+    "msg_multilingual_info": "Für Aufnahmen mit Sprachwechseln zwischen Sätzen oder Abschnitten (NVIDIA / Apple Silicon GPU, kein zusätzlicher Download). Erkennt die Sprache pro 8-22 s Sprachblock - kurze Einwürfe in einer anderen Sprache innerhalb eines Satzes bleiben möglicherweise in der Blocksprache, und unklare Sprache nutzt die Ersatzsprache.",
+    "tt_multilingual_unavailable_vulkan": "Mehrsprachig (Experimentell) ist nur auf NVIDIA (CUDA) und Apple Silicon (MLX) GPUs verfügbar. Nicht unterstützt auf Vulkan.",
+    "tt_multilingual_unavailable_cpu": "Mehrsprachig (Experimentell) erfordert eine NVIDIA (CUDA) oder Apple Silicon (MLX) GPU. Im reinen CPU-Modus nicht verfügbar.",
+    "msg_multilingual_unsupported_backend": "Der Modus Mehrsprachig (Experimentell) wird nur auf NVIDIA (CUDA) und Apple Silicon (MLX) GPUs unterstützt. Bitte wähle eine einzelne Aufnahmesprache oder aktiviere die GPU-Beschleunigung in den Einstellungen."
 }

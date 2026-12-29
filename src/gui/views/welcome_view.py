@@ -1927,10 +1927,25 @@ def build_welcome_view(win) -> QWidget:
     # ── 2. Language Selection ─────────────────────────────────────────────────
     from engine.language_id import (
         MULTILINGUAL_LANG_TOKEN,
-        is_lid_model_cached,
         resolve_default_fallback_language,
     )
     from gui.utils import get_vector_pixmap
+
+    def _get_ml_support() -> tuple:
+        fn = getattr(win.engine, "get_multilingual_support_status", None)
+        if callable(fn):
+            try:
+                res = fn()
+                if isinstance(res, (tuple, list)) and len(res) >= 2:
+                    return (bool(res[0]), str(res[1] or "").lower())
+            except Exception:
+                pass
+        return (False, "cpu_fw")
+
+    def _ml_unavailable_reason(backend: str) -> str:
+        if str(backend or "").lower() in ("wcpp_vulkan", "wcpp_cpu"):
+            return win.txt("tt_multilingual_unavailable_vulkan")
+        return win.txt("tt_multilingual_unavailable_cpu")
 
     multilingual_label = win.txt("opt_lang_multilingual", "Multilingual (Experimental)")
     win._multilingual_lang_label = multilingual_label
@@ -1938,14 +1953,23 @@ def build_welcome_view(win) -> QWidget:
     lang_items = [multilingual_label] + _all_lang_names
     win._combo_lang = SearchableDropdown(lang_items)
     win._combo_lang.setFixedHeight(config.S(30))
+
+    _ml_supported_init, _ml_bk_init = _get_ml_support()
+    win._combo_lang.set_disabled_items(
+        {} if _ml_supported_init else {multilingual_label: _ml_unavailable_reason(_ml_bk_init)}
+    )
+
     saved_lang = prefs.get('lang', '')
     _is_saved_ml = str(saved_lang or '').strip().lower() == MULTILINGUAL_LANG_TOKEN
-    display_name = multilingual_label if _is_saved_ml else config.SUPPORTED_LANGUAGES.get(saved_lang, saved_lang)
     placeholder = win.txt("lbl_choose_recording_language") if hasattr(win, 'txt') else "Select recording language"
+    if _is_saved_ml and not _ml_supported_init:
+        display_name = placeholder
+    else:
+        display_name = multilingual_label if _is_saved_ml else config.SUPPORTED_LANGUAGES.get(saved_lang, saved_lang)
     win._combo_lang.setText(display_name if display_name in lang_items else placeholder)
     win.settings_layout.addLayout(_row(win.txt("lbl_lang"), win._combo_lang))
 
-    # Collapsible Fallback Language + LID internet notice container (zero QGraphicsOpacityEffect)
+    # Collapsible Fallback Language + Honest Explanation Card (zero QGraphicsOpacityEffect, 0 MB extra download)
     win._multilingual_fallback_container = QWidget()
     win._multilingual_fallback_container.setStyleSheet("background: transparent;")
     _ml_fb_lay = QVBoxLayout(win._multilingual_fallback_container)
@@ -1975,47 +1999,66 @@ def build_welcome_view(win) -> QWidget:
     win._combo_fallback_lang.setText(_init_fb_label)
     _ml_fb_lay.addWidget(win._combo_fallback_lang)
 
-    win._w_lid_dl_notice = QWidget()
-    win._w_lid_dl_notice.setStyleSheet("background: transparent;")
-    _lid_outer_lay = QVBoxLayout(win._w_lid_dl_notice)
-    _lid_outer_lay.setContentsMargins(0, config.S(8), 0, 0)
-    _lid_outer_lay.setSpacing(0)
+    win._w_multilingual_info_card = QWidget()
+    win._w_multilingual_info_card.setStyleSheet("background: transparent;")
+    _ml_info_outer_lay = QVBoxLayout(win._w_multilingual_info_card)
+    _ml_info_outer_lay.setContentsMargins(0, config.S(8), 0, 0)
+    _ml_info_outer_lay.setSpacing(0)
 
-    _lid_notice_frame = QFrame(win._w_lid_dl_notice)
-    _lid_notice_frame.setObjectName("LidDlNoticeBanner")
-    _lid_notice_frame.setStyleSheet(
-        f"#LidDlNoticeBanner {{"
-        f"  background-color: #232323;"
-        f"  border: 1px solid #383838;"
+    _ml_info_frame = QFrame(win._w_multilingual_info_card)
+    _ml_info_frame.setObjectName("MultilingualInfoCard")
+    _ml_info_frame.setStyleSheet(
+        f"#MultilingualInfoCard {{"
+        f"  background-color: #202020;"
+        f"  border: 1px solid #353535;"
         f"  border-radius: {config.S(4)}px;"
         f"}}"
     )
-    _lid_n_lay = QHBoxLayout(_lid_notice_frame)
-    _lid_n_lay.setContentsMargins(config.S(8), config.S(6), config.S(8), config.S(6))
-    _lid_n_lay.setSpacing(config.S(6))
-    _lid_n_ico = QLabel(_lid_notice_frame)
-    _lid_n_ico.setPixmap(get_vector_pixmap("info", config.S(13), "#f5b041"))
-    _lid_n_ico.setFixedSize(config.S(14), config.S(14))
-    _lid_n_ico.setAlignment(Qt.AlignTop | Qt.AlignHCenter)
-    _lid_n_ico.setStyleSheet("background: transparent; border: none;")
-    _lid_n_lay.addWidget(_lid_n_ico, 0, Qt.AlignTop)
-    _lid_n_lbl = QLabel(
-        win.txt(
-            "msg_lid_model_internet_notice",
-            "First run in Multilingual mode requires internet access to download a small language detection model (~77 MB).",
-        ),
-        _lid_notice_frame,
+    _ml_info_lay = QHBoxLayout(_ml_info_frame)
+    _ml_info_lay.setContentsMargins(config.S(8), config.S(7), config.S(8), config.S(7))
+    _ml_info_lay.setSpacing(config.S(7))
+    _ml_info_ico = QLabel(_ml_info_frame)
+    _ml_info_ico.setPixmap(get_vector_pixmap("info", config.S(13), "#9aa0a6"))
+    _ml_info_ico.setFixedSize(config.S(14), config.S(14))
+    _ml_info_ico.setAlignment(Qt.AlignTop | Qt.AlignHCenter)
+    _ml_info_ico.setStyleSheet("background: transparent; border: none;")
+    _ml_info_lay.addWidget(_ml_info_ico, 0, Qt.AlignTop)
+    _ml_info_avail_w = max(config.S(160), config.S(325) - config.S(16) - config.S(14) - config.S(7) - 2)
+    _ml_info_lbl = QLabel(
+        win.txt("msg_multilingual_info"),
+        _ml_info_frame,
     )
-    _lid_n_lbl.setWordWrap(True)
-    _lid_n_lbl.setStyleSheet(
+    _ml_info_lbl.setWordWrap(True)
+    _ml_info_lbl.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+    _ml_info_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+    _ml_info_lbl.setFixedWidth(_ml_info_avail_w)
+    _ml_info_lbl.setStyleSheet(
         f"color: #b8bdc2; font-size: {config.FS_PX(8.3)}px; background: transparent; border: none;"
     )
-    _lid_n_lay.addWidget(_lid_n_lbl, 1)
-    _lid_outer_lay.addWidget(_lid_notice_frame)
+    win._ml_info_lbl = _ml_info_lbl
+    _ml_info_lay.addWidget(_ml_info_lbl, 1, Qt.AlignTop)
+    _ml_info_outer_lay.addWidget(_ml_info_frame)
 
-    _ml_fb_lay.addWidget(win._w_lid_dl_notice)
+    _ml_fb_lay.addWidget(win._w_multilingual_info_card)
     win.settings_layout.addWidget(win._multilingual_fallback_container)
     win.settings_layout.addSpacing(config.S(14))
+
+    def _sync_ml_info_label_height() -> int:
+        if not (_is_valid_qobj(_ml_info_lbl) and _is_valid_qobj(_ml_info_frame)):
+            return config.S(48)
+        _ml_info_lbl.ensurePolished()
+        _w = _ml_info_lbl.width()
+        if _w <= 0:
+            _w = _ml_info_avail_w
+        _hfw = _ml_info_lbl.heightForWidth(_w) if _ml_info_lbl.hasHeightForWidth() else _ml_info_lbl.sizeHint().height()
+        _needed_lbl_h = max(config.S(24), int(_hfw) + config.S(4))
+        _ml_info_lbl.setMinimumHeight(_needed_lbl_h)
+        _needed_frame_h = _needed_lbl_h + config.S(14) + 2
+        _ml_info_frame.setMinimumHeight(_needed_frame_h)
+        _ml_info_outer_lay.activate()
+        return _needed_frame_h + config.S(8)
+
+    _sync_ml_info_label_height()
 
     def _on_fallback_lang_selected(val_txt: str):
         val_low = str(val_txt or "").strip().lower()
@@ -2032,20 +2075,26 @@ def build_welcome_view(win) -> QWidget:
     win._combo_fallback_lang.valueChanged.connect(_on_fallback_lang_selected)
 
     def _calc_ml_container_target_h() -> int:
-        _w_notice = getattr(win, "_w_lid_dl_notice", None)
-        _models_d = getattr(win.engine, "models_dir", "") or ""
-        _show_n = not is_lid_model_cached(_models_d)
-        if _is_valid_qobj(_w_notice):
-            _w_notice.setVisible(_show_n)
+        _w_info = getattr(win, "_w_multilingual_info_card", None)
+        if _is_valid_qobj(_w_info):
+            _w_info.setVisible(True)
+        _card_h = _sync_ml_info_label_height()
         _ml_fb_lay.activate()
         _sh = win._multilingual_fallback_container.sizeHint().height()
-        _min_h = config.S(10 + 18 + 4 + 30 + (8 + 40 if _show_n else 0))
+        _min_h = config.S(10 + 18 + 4 + 30) + _card_h
         return max(_sh, _min_h)
 
     def _sync_multilingual_ui(animated: bool = False):
         if not _is_valid_qobj(getattr(win, "_multilingual_fallback_container", None)):
             return
         cur_p = win.engine.load_preferences() or {}
+        _ml_sup, _ml_bk = _get_ml_support()
+
+        if _is_valid_qobj(getattr(win, "_combo_lang", None)):
+            win._combo_lang.set_disabled_items(
+                {} if _ml_sup else {multilingual_label: _ml_unavailable_reason(_ml_bk)}
+            )
+
         fb_code = resolve_default_fallback_language(cur_p)
         fb_lbl = config.SUPPORTED_LANGUAGES.get(fb_code, "English")
         if _is_valid_qobj(getattr(win, "_combo_fallback_lang", None)):
@@ -2053,16 +2102,25 @@ def build_welcome_view(win) -> QWidget:
             win._combo_fallback_lang.setText(fb_lbl)
             win._combo_fallback_lang.blockSignals(False)
 
-        _models_d = getattr(win.engine, "models_dir", "") or ""
-        _show_n = not is_lid_model_cached(_models_d)
-        if _is_valid_qobj(getattr(win, "_w_lid_dl_notice", None)):
-            win._w_lid_dl_notice.setVisible(_show_n)
+        if _is_valid_qobj(getattr(win, "_w_multilingual_info_card", None)):
+            win._w_multilingual_info_card.setVisible(True)
+            _sync_ml_info_label_height()
 
         cur_lang_txt = win._combo_lang.text() if _is_valid_qobj(getattr(win, "_combo_lang", None)) else ""
         _is_ml = bool(
             cur_lang_txt == multilingual_label
             or cur_lang_txt.strip().lower() == MULTILINGUAL_LANG_TOKEN
         )
+
+        # If backend became unsupported while Multilingual was selected, reset cleanly to placeholder
+        if _is_ml and not _ml_sup:
+            if _is_valid_qobj(getattr(win, "_combo_lang", None)):
+                win._combo_lang.blockSignals(True)
+                win._combo_lang.setText(placeholder)
+                win._combo_lang.blockSignals(False)
+            if str(cur_p.get("lang", "")).strip().lower() == MULTILINGUAL_LANG_TOKEN:
+                win.engine.save_preferences({"lang": ""})
+            _is_ml = False
 
         old_anim = getattr(win, "_ml_fb_height_anim", None)
         if old_anim is not None and _is_valid_qobj(old_anim) and old_anim.state() == QPropertyAnimation.Running:
@@ -2100,7 +2158,7 @@ def build_welcome_view(win) -> QWidget:
                 container.setVisible(False)
                 container.setMaximumHeight(0)
             else:
-                # Reset to QWIDGETSIZE_MAX so wrapped multi-line notices on long locales/high DPI never clip
+                # Reset to QWIDGETSIZE_MAX so wrapped multi-line info card on long locales/high DPI never clips
                 container.setMaximumHeight(16777215)
             if hasattr(win, "_sync_script_edit_height"):
                 try:
@@ -2121,6 +2179,10 @@ def build_welcome_view(win) -> QWidget:
 
     def _on_lang_combo_changed(val_txt: str):
         if val_txt == multilingual_label or str(val_txt or "").strip().lower() == MULTILINGUAL_LANG_TOKEN:
+            _ml_sup, _ = _get_ml_support()
+            if not _ml_sup:
+                _sync_multilingual_ui(animated=False)
+                return
             win.engine.save_preferences({"lang": MULTILINGUAL_LANG_TOKEN})
             _sync_multilingual_ui(animated=True)
         else:

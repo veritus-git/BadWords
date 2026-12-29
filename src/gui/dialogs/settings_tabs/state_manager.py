@@ -472,6 +472,11 @@ class SettingsStateMixin:
             self.dropdown_multilingual_fallback.blockSignals(True)
             self.dropdown_multilingual_fallback.setText(config.SUPPORTED_LANGUAGES.get(eff_fb_code, 'English'))
             self.dropdown_multilingual_fallback.blockSignals(False)
+        if hasattr(self, '_sync_multilingual_fallback_visibility'):
+            try:
+                self._sync_multilingual_fallback_visibility(prefs=state, device_text=dev_val)
+            except Exception:
+                pass
 
         if include_advanced or (include_advanced is None and not is_basic):
             self._safe_set('dropdown_compute', _g('ai_compute_type', 'Auto'), 'setText')

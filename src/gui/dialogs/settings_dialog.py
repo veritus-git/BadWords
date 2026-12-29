@@ -928,6 +928,11 @@ class SettingsDialog(
                     btn.reset_state()
 
         self._initial_state = self._get_current_state_dict()
+        if hasattr(self, "_sync_multilingual_fallback_visibility"):
+            try:
+                self._sync_multilingual_fallback_visibility()
+            except Exception:
+                pass
         if hasattr(self, "_refresh_usage_stats_ui"):
             self._refresh_usage_stats_ui()
         if getattr(self, '_ver_check_pending_on_show', False):

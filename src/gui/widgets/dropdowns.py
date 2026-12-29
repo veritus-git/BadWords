@@ -767,8 +767,75 @@ class SearchableDropdown(QPushButton):
             self.options_list = []
         else:
             self.options_list = list(options_list)
+        self._disabled_items = {}
+        self._active_disabled_tip = None
+        self._last_disabled_tip_text = ""
         self.setCursor(Qt.PointingHandCursor)
         self.setText(self.txt("txt_select"))
+
+    def set_disabled_items(self, disabled_map=None):
+        """Marks specific option labels as disabled with an IDETooltip hover explanation."""
+        self._disabled_items = dict(disabled_map or {})
+
+    @staticmethod
+    def _is_item_enabled(item) -> bool:
+        return item is not None and bool(item.flags() & Qt.ItemIsEnabled)
+
+    def _hide_disabled_tooltip(self):
+        self._last_disabled_tip_text = ""
+        tip = getattr(self, "_active_disabled_tip", None)
+        self._active_disabled_tip = None
+        if tip is not None and is_valid_qobj(tip):
+            try:
+                tip.hide()
+            except Exception:
+                pass
+
+    def _show_disabled_tooltip_for_item(self, item):
+        if item is None:
+            self._hide_disabled_tooltip()
+            return
+        tt_text = str(self._disabled_items.get(item.text()) or "").strip()
+        if not tt_text:
+            self._hide_disabled_tooltip()
+            return
+        if (
+            tt_text == self._last_disabled_tip_text
+            and is_valid_qobj(self._active_disabled_tip)
+            and self._active_disabled_tip.isVisible()
+        ):
+            return
+        from gui.widgets.tooltip import resolve_tooltip_widget
+        tip = resolve_tooltip_widget(self, create=True)
+        if tip is None:
+            return
+        try:
+            lw = self.list_widget
+            vp = lw.viewport()
+            item_rect = lw.visualItemRect(item)
+            global_tl = vp.mapToGlobal(item_rect.topLeft())
+            global_tr = vp.mapToGlobal(item_rect.topRight())
+            tip.prepare_content(tt_text, screen_pos=global_tl)
+            gap = config.S(6)
+            margin = config.S(10)
+            tw, th = tip.width(), tip.height()
+            x = global_tr.x() + gap
+            y = global_tl.y() + (item_rect.height() - th) // 2
+            scr = QGuiApplication.screenAt(global_tl) or QGuiApplication.primaryScreen()
+            if scr is not None:
+                avail = scr.availableGeometry()
+                if x + tw > avail.right() - margin:
+                    alt_x = global_tl.x() - tw - gap
+                    x = alt_x if alt_x >= avail.left() + margin else (avail.right() - tw - margin + 1)
+                x = max(avail.left() + margin, min(x, avail.right() - tw - margin + 1))
+                y = max(avail.top() + margin, min(y, avail.bottom() - th - margin + 1))
+            tip.move(int(x), int(y))
+            tip.show()
+            tip.raise_()
+            self._active_disabled_tip = tip
+            self._last_disabled_tip_text = tt_text
+        except Exception:
+            self._hide_disabled_tooltip()
 
     def setText(self, text):
         super().setText(text)
@@ -816,6 +883,7 @@ class SearchableDropdown(QPushButton):
         def _on_popup_closed():
             if not is_valid_qobj(self):
                 return
+            self._hide_disabled_tooltip()
             try:
                 self.setDown(False)
                 self.clearFocus()
@@ -858,6 +926,9 @@ class SearchableDropdown(QPushButton):
             item = self.list_widget.item(i)
             if item.text() in rtl_names:
                 item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            if item.text() in self._disabled_items:
+                item.setFlags(item.flags() & ~(Qt.ItemIsEnabled | Qt.ItemIsSelectable))
+                item.setForeground(QColor("#666666"))
         self.list_widget.setStyleSheet(f"""
             QListWidget {{
                 border: none;
@@ -878,8 +949,12 @@ class SearchableDropdown(QPushButton):
             QListWidget::item:selected {{ background-color: #333333; color: #ffffff; }}
             QListWidget::item:focus {{ border: none; outline: none; }}
             QListWidget::item:hover {{ background-color: #333333; color: #ffffff; }}
+            QListWidget::item:disabled {{ color: #666666; background-color: transparent; }}
             {_popup_scrollbar_css()}
         """)
+        self.list_widget.viewport().setMouseTracking(True)
+        self.list_widget.viewport().installEventFilter(self)
+        self.popup.installEventFilter(self)
         self.list_widget.itemClicked.connect(lambda item: self._on_item_clicked(item, self.popup))
         
         self.line_edit = QLineEdit()
@@ -947,13 +1022,15 @@ class SearchableDropdown(QPushButton):
                 if search_str in item.text().lower():
                     item.setHidden(False)
                     visible_count += 1
-                    if not first_visible:
+                    if not first_visible and self._is_item_enabled(item):
                         first_visible = item
                 else:
                     item.setHidden(True)
 
             if first_visible:
                 self.list_widget.setCurrentItem(first_visible)
+            else:
+                self.list_widget.setCurrentItem(None)
         finally:
             self.list_widget.setUpdatesEnabled(True)
 
@@ -961,9 +1038,28 @@ class SearchableDropdown(QPushButton):
 
     def eventFilter(self, obj, event):
         from PySide6.QtCore import QEvent, Qt
-        if obj == self.line_edit and event.type() == QEvent.KeyPress:
+        lw = getattr(self, "list_widget", None)
+        popup = getattr(self, "popup", None)
+        if lw is not None and is_valid_qobj(lw):
+            try:
+                vp = lw.viewport()
+            except RuntimeError:
+                vp = None
+            if obj is vp:
+                etype = event.type()
+                if etype == QEvent.MouseMove:
+                    pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+                    item = lw.itemAt(pos)
+                    if item is not None and not self._is_item_enabled(item):
+                        self._show_disabled_tooltip_for_item(item)
+                    else:
+                        self._hide_disabled_tooltip()
+                elif etype in (QEvent.Leave, QEvent.Hide):
+                    self._hide_disabled_tooltip()
+        if obj is popup and event.type() == QEvent.Hide:
+            self._hide_disabled_tooltip()
+        if obj == getattr(self, "line_edit", None) and event.type() == QEvent.KeyPress:
             if event.key() == Qt.Key_Escape:
-                popup = getattr(self, "popup", None)
                 if popup is not None and is_valid_qobj(popup):
                     popup.close()
                 return True
@@ -983,7 +1079,11 @@ class SearchableDropdown(QPushButton):
         return super().eventFilter(obj, event)
 
     def _move_selection(self, step):
-        visible_items = [self.list_widget.item(i) for i in range(self.list_widget.count()) if not self.list_widget.item(i).isHidden()]
+        visible_items = [
+            self.list_widget.item(i)
+            for i in range(self.list_widget.count())
+            if not self.list_widget.item(i).isHidden() and self._is_item_enabled(self.list_widget.item(i))
+        ]
         if not visible_items:
             return
         
@@ -997,7 +1097,7 @@ class SearchableDropdown(QPushButton):
 
     def _select_current_visible(self, popup):
         current = self.list_widget.currentItem()
-        if current and not current.isHidden():
+        if current and not current.isHidden() and self._is_item_enabled(current):
             self.setText(current.text())
             self.valueChanged.emit(current.text())
             popup.close()
@@ -1031,7 +1131,7 @@ class SearchableDropdown(QPushButton):
     def _select_first_visible(self, popup):
         for i in range(self.list_widget.count()):
             item = self.list_widget.item(i)
-            if not item.isHidden():
+            if not item.isHidden() and self._is_item_enabled(item):
                 self.setText(item.text())
                 self.valueChanged.emit(item.text())
                 popup.close()
@@ -1043,6 +1143,8 @@ class SearchableDropdown(QPushButton):
         self.valueChanged.emit(text)
 
     def _on_item_clicked(self, item, popup):
+        if not self._is_item_enabled(item):
+            return
         self.setValue(item.text())
         popup.close()
 

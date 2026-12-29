@@ -118,8 +118,10 @@ class MarqueeItemDelegate(QStyledItemDelegate):
                     if old >= 0:
                         self._reset_row(old)
                         self._lw.update(self._lw.model().index(old, 0))
-                    # Start new row animation if text overflows
-                    if new_row >= 0 and self._text_overflows(new_row):
+                    # Start new row animation if text overflows (skip disabled items)
+                    new_item = self._lw.item(new_row) if new_row >= 0 else None
+                    new_enabled = bool(new_item is not None and (new_item.flags() & Qt.ItemIsEnabled))
+                    if new_row >= 0 and new_enabled and self._text_overflows(new_row):
                         self._row_state(new_row)  # ensure initialised
                         if not self._timer.isActive():
                             self._timer.start()
@@ -185,13 +187,17 @@ class MarqueeItemDelegate(QStyledItemDelegate):
     def paint(self, painter, option, index):
         # Draw selection/hover background using the standard style
         from PySide6.QtWidgets import QStyleOptionViewItem
+        row = index.row()
+        item = self._lw.item(row)
+        is_disabled = bool(item is not None and not (item.flags() & Qt.ItemIsEnabled))
+
         opt = QStyleOptionViewItem(option)
         self.initStyleOption(opt, index)
         opt.text = ""  # suppress native text drawing
+        if is_disabled:
+            opt.state &= ~(QStyle.State_MouseOver | QStyle.State_Selected | QStyle.State_Enabled | QStyle.State_HasFocus)
         self._lw.style().drawControl(QStyle.CE_ItemViewItem, opt, painter, self._lw)
 
-        row = index.row()
-        item = self._lw.item(row)
         if item is None:
             return
 
@@ -200,20 +206,23 @@ class MarqueeItemDelegate(QStyledItemDelegate):
         avail = self._available_width()
         overflows = fm.horizontalAdvance(text) > avail
 
-        # Determine text colour based on selection state with robust dark theme fallback
-        is_selected = bool(option.state & QStyle.State_Selected)
-        palette = option.palette
-        default_selected_color = QColor("#ffffff")
-        default_normal_color = QColor("#d4d4d4")
-        
-        # Check system palette, but reject dark/black text since BadWords uses dark menus
-        pal_color = palette.highlightedText().color() if is_selected else palette.windowText().color()
-        if pal_color.isValid() and (pal_color.red() + pal_color.green() + pal_color.blue()) > 200:
-            color = pal_color
+        # Determine text colour based on enabled/selection state with robust dark theme fallback
+        is_selected = (not is_disabled) and bool(option.state & QStyle.State_Selected)
+        if is_disabled:
+            color = QColor("#666666")
         else:
-            color = default_selected_color if is_selected else default_normal_color
+            palette = option.palette
+            default_selected_color = QColor("#ffffff")
+            default_normal_color = QColor("#d4d4d4")
 
-        is_animating = overflows and row == self._hovered_row
+            # Check system palette, but reject dark/black text since BadWords uses dark menus
+            pal_color = palette.highlightedText().color() if is_selected else palette.windowText().color()
+            if pal_color.isValid() and (pal_color.red() + pal_color.green() + pal_color.blue()) > 200:
+                color = pal_color
+            else:
+                color = default_selected_color if is_selected else default_normal_color
+
+        is_animating = (not is_disabled) and overflows and row == self._hovered_row
         if is_animating:
             alpha = self._mq_alpha.get(row, 1.0)
             if alpha < 1.0:
