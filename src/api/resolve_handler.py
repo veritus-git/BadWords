@@ -679,14 +679,16 @@ class ResolveHandler:
 
     def _frames_to_tc(self, frames):
         """Helper to convert frames to SMPTE Timecode string."""
-        fps = int(self.fps)
-        if fps == 0: fps = 24
-        
+        # INVARIANT (Point 13): Round fractional FPS (23.976->24, 29.97->30, 59.94->60)
+        # to match AudioPreviewWidget, BadWords Bridge.lua, and resolve_py_bridge.py.
+        fps = max(1, int(round(float(self.fps or 24.0))))
+        frames = max(0, int(frames))
+
         f = frames % fps
         s = (frames // fps) % 60
         m = (frames // (fps * 60)) % 60
         h = (frames // (fps * 3600))
-        
+
         return f"{h:02d}:{m:02d}:{s:02d}:{f:02d}"
 
     def _resolve_rendered_audio_output(self, export_path: str, unique_id: str, reported_path: str = None) -> str:

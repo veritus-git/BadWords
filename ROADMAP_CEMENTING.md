@@ -12,7 +12,7 @@
 
 ## Postęp prac (Checklista punktów 1-22)
 
-> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1 i 2 (Punkty 1-9) oraz Punkty 10A, 10B, 10C, 11, 12A, 12B i 15 są w pełni zamknięte; kolejny otwarty krok to [**Punkt 13**](#punkt-13).*
+> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1 i 2 (Punkty 1-9) oraz Punkty 10A, 10B, 10C, 11, 12A, 12B, 13 i 15 są w pełni zamknięte; kolejny otwarty krok to [**Punkt 14**](#punkt-14).*
 
 - [x] [**Punkt 1**](#punkt-1) - Start aplikacji, dobór środowiska Pythona i „samoleczenie” przy uruchomieniu *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 6)*
 - [x] [**Punkt 2**](#punkt-2) - Rozdzielenie trybu roboczego (DEV) od wersji dla użytkownika oraz porządek w plikach danych *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 8)*
@@ -29,7 +29,7 @@
 - [x] [**Punkt 11**](#punkt-11) - Ekran powitalny: przełączanie źródła, kolejka plików lokalnych, wybór ścieżek (Free 21.1+) i Szybka Cisza (bez selektora modelu) *(✅ ZAKOŃCZONO 2026-12-27 -> `docs/CEMENTED.md` Sekcja 20)*
 - [x] [**Punkt 12A**](#punkt-12a) - Płótno transkrypcji: zaznaczanie, przekreślenia, wyszukiwarka, edycja inline/podział słów i Cofnij/Ponów *(✅ ZAKOŃCZONO 2026-12-28 -> `docs/CEMENTED.md` Sekcja 21)*
 - [x] [**Punkt 12B**](#punkt-12b) - Wydajność edycji i przeliczania cięć na wielogodzinnych nagraniach (zgłoszenie GitHub `#20`) *(✅ ZAKOŃCZONO 2026-12-29 -> `docs/CEMENTED.md` Sekcja 24)*
-- [ ] [**Punkt 13**](#punkt-13) - `[WYMAGA ADAPTACJI]` Dolny odtwarzacz audio/wideo (`QVideoSink`, seekbar czasu końcowego, hotplug audio), omijanie cięć i głośność
+- [x] [**Punkt 13**](#punkt-13) - Dolny odtwarzacz audio/wideo (`QVideoSink`, seekbar czasu końcowego, hotplug audio), omijanie cięć i głośność *(✅ ZAKOŃCZONO 2026-12-29 -> `docs/CEMENTED.md` Sekcja 25)*
 - [ ] [**Punkt 14**](#punkt-14) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Oś NLE wykresu fali (kłódki, granice słów, ręczna cisza), podgląd wideo 360p (proxy) i suwaki ciszy na żywo
 - [x] [**Punkt 15**](#punkt-15) - Okno Ustawień (AI Engine, urządzenie audio, skróty NLE, kanał Beta) i biblioteka własnych kontrolek interfejsu *(✅ ZAKOŃCZONO 2026-12-28 -> `docs/CEMENTED.md` Sekcja 22)*
 - [ ] [**Punkt 16**](#punkt-16) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Łączność z DaVinci Resolve, mostek Lua dla Free 21.1+ i praca całkowicie bez Resolve
@@ -46,7 +46,7 @@
 
 1. [**Etap 1 (v4.1): Fundamenty, start aplikacji i spójność systemowa**](#etap-1) - punkty 1-4 *(ukończono: 4/4 ✅)*
 2. [**Etap 2 (v4.2): Dźwięk, transkrypcja AI i analiza tekstu**](#etap-2) - punkty 5-9 *(ukończono: 5/5 ✅)*
-3. [**Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień**](#etap-3) - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 7/9)*
+3. [**Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień**](#etap-3) - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 8/9)*
 4. [**Etap 4 (v4.4): DaVinci Resolve, montaż osi czasu, eksport i zapis projektów**](#etap-4) - punkty 16-19 *(ukończono: 0/4)*
 5. [**Etap 5 (v4.5): Instalator, aktualizacje, zgłaszanie błędów i sprzątanie**](#etap-5) - punkty 20-22 *(ukończono: 0/3)*
 
@@ -684,7 +684,17 @@ TRYB PRACY (domyślny workflow autonomous-delivery):
 
 <a id="punkt-13"></a>
 
-### 13. `[WYMAGA ADAPTACJI]` Dolny odtwarzacz audio/wideo (`QVideoSink`, seekbar czasu końcowego, hotplug audio), omijanie cięć i głośność
+### 13. ✅ [ZAKOŃCZONO 2026-12-29] Dolny odtwarzacz audio/wideo (`QVideoSink`, seekbar czasu końcowego, hotplug audio), omijanie cięć i głośność
+
+> **Status:** ✅ **ZAKOŃCZONO I ZACEMENTOWANO (2026-12-29)**
+> **Co zostało naprawione dla użytkownika:**
+> - Wydzielono czystą warstwę matematyki czasu i karaoke (`src/gui/components/player/timeline_clock.py`), sterowania głośnością/podbiciem `101-150%`/Linuksowym `pactl` (`audio_routing.py`) oraz kontrolek doku (`dock_controls.py`), odchudzając `audio_preview.py` z `3 744` do `2 880` linii przy 100% wstecznej zgodności.
+> - Naprawiono wyciszanie przy szybkim omijaniu cięć (`Skip Cuts`) i przełączaniu słuchawek/głośników w locie: podłączenie nowego urządzenia podczas skoku nie zostawia już użytkownika trwale wyciszonego, ręczne wyciszenie jest respektowane, a podbicie `101-150%` pozostaje aktywne po hotplugu i pauzie/wznawianiu.
+> - Poprawiono płynność przewijania i stabilizacji odtwarzania przy `1.5x`, `2.0x` i `3.0x`, ujednolicono limit głośności `150%` i prędkość po przebudowie skali okna, zabezpieczono bezpieczne odzyskiwanie brakującego audio w trybie Plików (bez podmieniania rozjechanego surowego nagrania w trybie DaVinci Resolve gdy program jest wyłączony) oraz naprawiono zaokrąglanie klatkaży ułamkowych (`23.976`, `29.97`, `59.94`) przy natywnym skoku głowicy w DaVinci Resolve.
+> **Gdzie opisano szczegóły i testy:** `docs/CEMENTED.md` (Sekcja 25), `docs/DEV_STATE.md`, testy w `tests/test_point13_media_player_and_playback.py` (`10/10`), pełny pakiet (`67/68` modułów, `609/610` testów), 4 zweryfikowane zrzuty PNG (`p13_*.png`) oraz niezależna weryfikacja QA (`Gemini Neon High`: R1 `8.0/10 REJECT` -> R2 **`9/10 PASS`**).
+
+<details>
+<summary>Archiwalny prompt zrealizowanego punktu 13 (punkt zamknięty - nie uruchamiaj ponownie)</summary>
 
 - **Status po 4.2.0:** `[WYMAGA ADAPTACJI]` - Odtwarzacz przeszedł pełną przebudowę: styl Spotify z czasem końcowym na seekbarze, czysto-Qt `QVideoSink` + `QPainter` (zamiast natywnego `QVideoWidget`), hotplug `QMediaDevices` i wybór urządzenia wyjściowego, auto-ukrywanie podglądu na audio-only, karaoke 1:1 z `0.0s` ASR v2 i ręcznymi granicami, oraz nowy symetryczny układ doku i miękkie `Keep centered` z Sesji `S2`.
 - **Co obejmuje:** Dolny dok odtwarzania: transport Play/Stop/Przewijanie, seekbar czasu końcowego i timecode SMPTE, szybkość odtwarzania, zwijanie/rozszerzanie doku, omijanie cięć w locie (`Skip Cuts`), hotplug urządzeń audio, regulacja głośności oraz dogrywanie brakującego audio z Resolve.
@@ -713,6 +723,8 @@ TRYB PRACY (domyślny workflow autonomous-delivery):
 - napisz testy dla przedziałów pomijania i czasu (tests/ + run_tests.py), przetestuj na żywo sterowanie dolnym odtwarzaczem i logikę omijania cięć, wygeneruj i obejrzyj zrzuty ekranu odtwarzacza (zwinięty/rozwinięty/podgląd wideo), wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 13 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 - Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
+
+</details>
 
 ---
 

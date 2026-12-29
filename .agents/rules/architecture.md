@@ -45,6 +45,7 @@ description: Architecture zones, environment isolation, cemented index, coding r
 21. Settings & UI widgets
 22. Workers, status & shutdown
 23. Multi-hour perf & #20
+24. Bottom player & sync
 
 ## 4. Coding & Verification Rules
 1. **No Monoliths**: Keep subpackages focused; do not bloat `main_window.py`.

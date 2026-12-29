@@ -621,8 +621,34 @@ class AudioExtractionMixin:
         tl_name = settings.get('timeline_name') or ""
         track_indices = settings.get('track_indices') or None
         expected_source_files = settings.get('source_files') or []
+        source_type = str(settings.get("source_type") or "").strip().lower()
+        audio_stream_selection = settings.get("audio_stream_selection")
+        existing_local_files = [f for f in expected_source_files if f and os.path.isfile(f)]
+        resolve_connected = bool(self.resolve_handler and self.resolve_handler.is_connected())
 
-        if not self.resolve_handler or not self.resolve_handler.is_connected():
+        # INVARIANT (Point 13): Recover missing preview audio locally in File Mode
+        # (and legacy saves without source_type), NEVER substituting uncut raw source media
+        # for an explicit Resolve timeline when DaVinci Resolve is disconnected.
+        if source_type == "file" or (not source_type and not resolve_connected and existing_local_files):
+            if existing_local_files and hasattr(self, "probe_media_files") and hasattr(self, "extract_and_concat_source_audio"):
+                clips_info = self.probe_media_files(existing_local_files)
+                if clips_info:
+                    local_wav = os.path.join(temp_dir, f"{unique_id}_local.wav")
+                    ok_local = self.extract_and_concat_source_audio(
+                        clips_info,
+                        local_wav,
+                        callback_status=callback_status,
+                        audio_stream_selection=audio_stream_selection,
+                    )
+                    if ok_local and os.path.isfile(local_wav) and os.path.getsize(local_wav) > 0:
+                        if hasattr(self.os_doc, "register_active_temp_path"):
+                            self.os_doc.register_active_temp_path(local_wav)
+                        log_info(f"[PreviewAudio] Local File Mode audio recovery successful -> {local_wav}")
+                        return local_wav
+            log_error("[PreviewAudio] Local File Mode audio recovery failed.")
+            return None
+
+        if not resolve_connected:
             log_error("[PreviewAudio] DaVinci Resolve is not connected.")
             return None
 
