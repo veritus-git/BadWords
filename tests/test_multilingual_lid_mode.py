@@ -42,6 +42,10 @@ from engine.audio_engine import AudioEngine, PipelineUserError
 from engine.language_id import (
     MULTILINGUAL_LANG_TOKEN,
     MULTILINGUAL_SUPPORTED_BACKENDS,
+    _build_fw_transcription_options,
+    build_intra_chunk_switch_spans,
+    detect_b_zeros_window_switch,
+    group_chunk_vad_probe_windows,
     is_multilingual_backend_supported,
     resolve_default_fallback_language,
     select_chunk_language_from_probs,
@@ -459,7 +463,7 @@ class TestMultilingualRunnerAndGuards(unittest.TestCase):
         def _fake_shared_enc(
             fw_model, chunk_audio, offset_s, keep_s, keep_e, is_last,
             fallback_lang, prev_confident_lang, prompt_for_lang_fn,
-            hotwords_str="", filter_fn=None,
+            hotwords_str="", filter_fn=None, **_kwargs,
         ):
             idx = chunk_counter["n"]
             chunk_counter["n"] += 1
@@ -902,6 +906,389 @@ class TestMultilingualUIAndI18n(unittest.TestCase):
                 self.assertNotIn("\u2014", val, f"Em dash in {fp.name}.{k}")
                 self.assertNotIn("\u2013", val, f"En dash in {fp.name}.{k}")
         self.assertEqual(len(ref_keys), 874)
+
+
+class TestBZerosIntraChunkSwitchSplit(unittest.TestCase):
+    def test_group_chunk_vad_probe_windows(self):
+        # Fewer than 2 valid windows -> []
+        self.assertEqual(
+            group_chunk_vad_probe_windows([(0.0, 4.0)], pad_s=0.0, pad_e=10.0, max_valid_enc_frames=500),
+            [],
+        )
+        # Empty / degenerate -> []
+        self.assertEqual(
+            group_chunk_vad_probe_windows([], pad_s=0.0, pad_e=10.0, max_valid_enc_frames=500),
+            [],
+        )
+        # Groups < 0.35s pauses up to 5.5s, merges < 1.4s orphan into neighbor up to 6.8s,
+        # and computes exact 50 Hz encoder frame indices.
+        vad = [
+            (10.0, 12.0),   # local 0.0-2.0
+            (12.2, 13.5),   # gap 0.2s -> grouped to 0.0-3.5
+            (14.5, 15.2),   # tiny 0.7s orphan (gap 1.0s left) -> merges left to 0.0-5.2
+            (16.5, 19.0),   # local 6.5-9.0
+            (19.2, 21.5),   # gap 0.2s -> grouped to 6.5-11.5 (dur 5.0 <= 5.5)
+        ]
+        wins = group_chunk_vad_probe_windows(
+            vad, pad_s=10.0, pad_e=22.0, max_valid_enc_frames=580
+        )
+        self.assertEqual(len(wins), 2)
+        la0, lb0, fa0, fb0 = wins[0]
+        la1, lb1, fa1, fb1 = wins[1]
+        self.assertAlmostEqual(la0, 0.0, places=3)
+        self.assertAlmostEqual(lb0, 5.2, places=3)
+        self.assertEqual((fa0, fb0), (0, 260))
+        self.assertAlmostEqual(la1, 6.5, places=3)
+        self.assertAlmostEqual(lb1, 11.5, places=3)
+        self.assertEqual((fa1, fb1), (325, 575))
+
+        # Respects max_valid_enc_frames clamp and rejects < 40 frame windows
+        wins_clamped = group_chunk_vad_probe_windows(
+            [(0.0, 3.0), (4.0, 6.5)], pad_s=0.0, pad_e=10.0, max_valid_enc_frames=220
+        )
+        self.assertEqual(wins_clamped, [])
+
+    def test_detect_b_zeros_window_switch_rules(self):
+        # Rule A: strong Top-1 switch (l1 != chunk_lang, p1 >= 0.55, margin >= 0.18)
+        self.assertEqual(
+            detect_b_zeros_window_switch([("<|en|>", 0.72), ("<|pl|>", 0.18), ("<|de|>", 0.05)], "pl"),
+            ("en", 0.72, "lid"),
+        )
+        # Rule B: context-leakage rescued Top-2
+        # (l1 == chunk_lang, p1 <= 0.48, l2 != chunk_lang, p2 >= 0.24, p2 >= 1.5*p3)
+        self.assertEqual(
+            detect_b_zeros_window_switch([("pl", 0.44), ("en", 0.30), ("de", 0.12)], "pl"),
+            ("en", 0.30, "lid_sub"),
+        )
+        # Reject weak/noisy ja/nn spikes
+        self.assertEqual(
+            detect_b_zeros_window_switch([("ja", 0.39), ("pl", 0.30), ("nn", 0.15)], "pl"),
+            ("pl", 0.0, "chunk"),
+        )
+        self.assertEqual(
+            detect_b_zeros_window_switch([("pl", 0.45), ("nn", 0.26), ("ja", 0.20)], "pl"),
+            ("pl", 0.45, "chunk"),
+        )
+        # Reject Rule A when margin < 0.18
+        self.assertEqual(
+            detect_b_zeros_window_switch([("en", 0.56), ("pl", 0.40)], "pl"),
+            ("pl", 0.0, "chunk"),
+        )
+        # Reject Rule B when p1 > 0.48
+        self.assertEqual(
+            detect_b_zeros_window_switch([("pl", 0.52), ("en", 0.30), ("de", 0.05)], "pl"),
+            ("pl", 0.52, "chunk"),
+        )
+
+    def test_build_intra_chunk_switch_spans_seam_pad_and_shards(self):
+        # Monolingual -> []
+        self.assertEqual(
+            build_intra_chunk_switch_spans(
+                [(0.0, 4.0, "pl", 0.9, "chunk"), (5.0, 9.0, "pl", 0.85, "chunk")],
+                pad_s=10.0, pad_e=20.0, keep_s=10.25, keep_e=19.75, chunk_lang="pl",
+            ),
+            [],
+        )
+        # Tiny < 1.8s edge foreign shard is absorbed -> []
+        self.assertEqual(
+            build_intra_chunk_switch_spans(
+                [(0.0, 1.2, "en", 0.7, "lid"), (2.0, 6.0, "pl", 0.9, "chunk"), (6.5, 10.0, "pl", 0.9, "chunk")],
+                pad_s=0.0, pad_e=10.0, keep_s=0.0, keep_e=10.0, chunk_lang="pl",
+            ),
+            [],
+        )
+        # Tiny < 1.8s flanked foreign shard is absorbed -> []
+        self.assertEqual(
+            build_intra_chunk_switch_spans(
+                [(0.0, 4.0, "pl", 0.9, "chunk"), (4.5, 5.8, "de", 0.7, "lid"), (6.2, 10.0, "pl", 0.9, "chunk")],
+                pad_s=0.0, pad_e=10.0, keep_s=0.0, keep_e=10.0, chunk_lang="pl",
+            ),
+            [],
+        )
+        # Genuine PL -> EN -> PL switch with exact 0.25s seam padding
+        spans = build_intra_chunk_switch_spans(
+            [
+                (0.0, 4.0, "pl", 0.92, "chunk"),
+                (4.2, 7.6, "pl", 0.88, "chunk"),
+                (8.4, 12.0, "en", 0.81, "lid"),
+                (13.0, 17.0, "pl", 0.90, "chunk"),
+            ],
+            pad_s=10.0, pad_e=28.0, keep_s=10.25, keep_e=27.75, chunk_lang="pl",
+            seam_pad_s=0.25, min_sub_speech_s=1.8,
+        )
+        self.assertEqual(len(spans), 3)
+        self.assertEqual([s[4] for s in spans], ["pl", "en", "pl"])
+        # Boundary 0/1: pad_s + 0.5*(7.6 + 8.4) = 18.0
+        # Boundary 1/2: pad_s + 0.5*(12.0 + 13.0) = 22.5
+        self.assertAlmostEqual(spans[0][2], 10.25, places=3)
+        self.assertAlmostEqual(spans[0][3], 18.0, places=3)
+        self.assertAlmostEqual(spans[0][0], 10.0, places=3)
+        self.assertAlmostEqual(spans[0][1], 18.25, places=3)
+
+        self.assertAlmostEqual(spans[1][2], 18.0, places=3)
+        self.assertAlmostEqual(spans[1][3], 22.5, places=3)
+        self.assertAlmostEqual(spans[1][0], 17.75, places=3)
+        self.assertAlmostEqual(spans[1][1], 22.75, places=3)
+
+        self.assertAlmostEqual(spans[2][2], 22.5, places=3)
+        self.assertAlmostEqual(spans[2][3], 27.75, places=3)
+        self.assertAlmostEqual(spans[2][0], 22.25, places=3)
+        self.assertAlmostEqual(spans[2][1], 28.0, places=3)
+
+    def test_build_fw_transcription_options_resolves_suppressed_tokens(self):
+        fake_tok = object()
+        with patch("faster_whisper.transcribe.get_suppressed_tokens", return_value=[1, 2, 99]) as mock_gst:
+            opts = _build_fw_transcription_options("Prompt", hotwords_str="", tokenizer=fake_tok)
+        mock_gst.assert_called_once_with(fake_tok, [-1])
+        self.assertEqual(opts.suppress_tokens, [1, 2, 99])
+
+        # Without tokenizer falls back to [-1]
+        opts_none = _build_fw_transcription_options("Prompt", hotwords_str="", tokenizer=None)
+        self.assertEqual(opts_none.suppress_tokens, [-1])
+
+    def test_transcribe_chunk_fw_b_zeros_no_split_vs_split(self):
+        class _FakeStorageView:
+            def __init__(self, arr, dev="cpu"):
+                self._arr = np.array(arr, copy=True)
+                self.device = dev
+                self.shape = self._arr.shape
+
+            def to_device(self, dev_enum):
+                name = "cuda" if str(dev_enum).endswith("cuda") else "cpu"
+                return _FakeStorageView(self._arr, dev=name)
+
+            def __array__(self, dtype=None):
+                return np.asarray(self._arr, dtype=dtype) if dtype is not None else self._arr
+
+        class _FakeDevice:
+            cpu = "Device.cpu"
+            cuda = "Device.cuda"
+
+        fake_ct2 = SimpleNamespace(
+            Device=_FakeDevice,
+            StorageView=SimpleNamespace(from_array=lambda arr: _FakeStorageView(arr, dev="cpu")),
+        )
+
+        class _FakeTokenizer:
+            def __init__(self, _hf, _is_ml, task="transcribe", language=None):
+                self.language = language
+
+        def _make_fw(batch_probs):
+            state = {"encode_calls": 0, "det_shapes": [], "gen_langs": [], "feat_chunk_lengths": []}
+
+            class _Inner:
+                is_multilingual = True
+
+                def detect_language(self, enc_out):
+                    state["det_shapes"].append(enc_out.shape)
+                    if len(enc_out.shape) == 3 and enc_out.shape[0] > 1:
+                        return batch_probs
+                    return [[("<|pl|>", 0.85), ("<|en|>", 0.10)]]
+
+            class _FakeFE:
+                nb_max_frames = 3000
+
+                def __call__(self, audio, chunk_length=None):
+                    state["feat_chunk_lengths"].append(chunk_length)
+                    frames = max(100, int(len(audio) / 160))
+                    return np.zeros((80, frames), dtype=np.float32)
+
+            class _FW:
+                def __init__(self):
+                    self.model = _Inner()
+                    self.hf_tokenizer = object()
+                    self.feature_extractor = _FakeFE()
+
+                def encode(self, seg_feats):
+                    state["encode_calls"] += 1
+                    return _FakeStorageView(np.zeros((1, 1500, 16), dtype=np.float32), dev="cpu")
+
+                def generate_segments(self, features, tok, opts, log_progress=False, encoder_output=None):
+                    state["gen_langs"].append(tok.language)
+                    # Return one word near the middle of the slice
+                    dur = features.shape[-1] / 100.0
+                    mid = 0.5 * dur
+                    txt = {"pl": " Czesc", "en": " Hello"}.get(tok.language, " Word")
+                    return [SimpleNamespace(words=[
+                        SimpleNamespace(word=txt, start=max(0.0, mid - 0.2), end=mid + 0.2, probability=0.95)
+                    ])]
+
+            fw = _FW()
+            return fw, state
+
+        audio = np.zeros(18 * 16000, dtype=np.float32)
+        vad = [(0.5, 5.0), (6.0, 10.0), (11.0, 16.0)]
+
+        # 1. No switch -> encode() called ONCE, 1 sub-span emitted, chunk_length=30 used
+        mono_probs = [
+            [("pl", 0.90), ("en", 0.05)],
+            [("pl", 0.88), ("en", 0.06)],
+            [("pl", 0.91), ("en", 0.04)],
+        ]
+        fw_mono, st_mono = _make_fw(mono_probs)
+        spans_mono = []
+        with (
+            patch.dict(sys.modules, {"ctranslate2": fake_ct2}),
+            patch("faster_whisper.tokenizer.Tokenizer", _FakeTokenizer),
+            patch("faster_whisper.transcribe.get_suppressed_tokens", return_value=[-1]),
+        ):
+            words_m, lang_m, _conf_m, src_m = transcribe_chunk_fw_shared_encoder(
+                fw_mono,
+                audio,
+                offset_s=0.0,
+                keep_s=0.0,
+                keep_e=18.0,
+                is_last=True,
+                fallback_lang="en",
+                prev_confident_lang=None,
+                prompt_for_lang_fn=lambda l: "",
+                vad_intervals=vad,
+                pad_s=0.0,
+                pad_e=18.0,
+                sub_spans_out=spans_mono,
+            )
+        self.assertEqual(st_mono["encode_calls"], 1)
+        self.assertEqual(st_mono["feat_chunk_lengths"], [30])
+        self.assertEqual(lang_m, "pl")
+        self.assertEqual(src_m, "lid")
+        self.assertEqual(len(spans_mono), 1)
+        self.assertEqual([w["lang"] for w in words_m], ["pl"])
+
+        # 2. Intra-chunk switch PL -> EN -> PL -> B_zeros splits with 0.25s seam padding
+        split_probs = [
+            [("pl", 0.92), ("en", 0.03)],
+            [("en", 0.78), ("pl", 0.14), ("de", 0.03)],
+            [("pl", 0.91), ("en", 0.04)],
+        ]
+        fw_sp, st_sp = _make_fw(split_probs)
+        spans_sp = []
+        with (
+            patch.dict(sys.modules, {"ctranslate2": fake_ct2}),
+            patch("faster_whisper.tokenizer.Tokenizer", _FakeTokenizer),
+            patch("faster_whisper.transcribe.get_suppressed_tokens", return_value=[-1]),
+        ):
+            words_s, lang_s, _conf_s, src_s = transcribe_chunk_fw_shared_encoder(
+                fw_sp,
+                audio,
+                offset_s=0.0,
+                keep_s=0.0,
+                keep_e=18.0,
+                is_last=True,
+                fallback_lang="en",
+                prev_confident_lang=None,
+                prompt_for_lang_fn=lambda l: "",
+                vad_intervals=vad,
+                pad_s=0.0,
+                pad_e=18.0,
+                sub_spans_out=spans_sp,
+            )
+        self.assertEqual(src_s, "lid_split")
+        self.assertEqual(lang_s, "pl")
+        self.assertEqual(st_sp["gen_langs"], ["pl", "en", "pl"])
+        self.assertEqual([sp["lang"] for sp in spans_sp], ["pl", "en", "pl"])
+        self.assertEqual([w["lang"] for w in words_s], ["pl", "en", "pl"])
+        self.assertEqual([w["word"].strip() for w in words_s], ["Czesc", "Hello", "Czesc"])
+        # Batch detect_language saw all 3 probe windows in a single call
+        self.assertIn((3, 1500, 16), st_sp["det_shapes"])
+
+    def test_runner_aligns_mixed_intra_chunk_spans_with_respective_aligners(self):
+        align_events = []
+
+        class _FakeAligner:
+            def __init__(self, lang=None, models_dir="", preroll_s=0.025):
+                self.lang = lang
+                self.is_mms_fa = (lang != "en")
+                self.available = True
+
+            def align_words(self, words, audio_16k, sr=16000, lang=None):
+                align_events.append((self.is_mms_fa, lang, [w["word"].strip() for w in words]))
+                return words, True
+
+        def _fake_split_shared_enc(
+            fw_model, chunk_audio, offset_s, keep_s, keep_e, is_last,
+            fallback_lang, prev_confident_lang, prompt_for_lang_fn,
+            hotwords_str="", filter_fn=None, vad_intervals=None,
+            pad_s=None, pad_e=None, sub_spans_out=None,
+        ):
+            sub_spans_out.extend([
+                {"start": 0.0, "end": 8.0, "lang": "pl", "confidence": 0.92, "source": "chunk"},
+                {"start": 8.0, "end": 12.0, "lang": "en", "confidence": 0.81, "source": "lid"},
+                {"start": 12.0, "end": 20.0, "lang": "pl", "confidence": 0.90, "source": "chunk"},
+            ])
+            return (
+                [
+                    {"word": " Czesc", "start": 1.0, "end": 2.0, "probability": 0.95, "lang": "pl"},
+                    {"word": " settings", "start": 9.0, "end": 10.0, "probability": 0.94, "lang": "en"},
+                    {"word": " check", "start": 10.1, "end": 10.8, "probability": 0.94, "lang": "en"},
+                    {"word": " dobrze", "start": 14.0, "end": 15.0, "probability": 0.95, "lang": "pl"},
+                ],
+                "pl",
+                0.88,
+                "lid_split",
+            )
+
+        class _FakeWhisperModel:
+            def __init__(self, *args, **kwargs):
+                pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            json_out = os.path.join(tmp, "out.json")
+            audio_path = os.path.join(tmp, "mix.wav")
+            Path(audio_path).write_bytes(b"")
+
+            cfg = build_runner_config(
+                backend="cpu_fw",
+                audio_path=audio_path,
+                json_path=json_out,
+                models_dir=tmp,
+                libs_dir="",
+                bin_dir="",
+                src_dir=str(SRC),
+                install_dir=str(ROOT),
+                model_size="large-v3",
+                lang=None,
+                fw_device="cpu",
+                compute_type="int8",
+                initial_prompt_str="",
+                hotwords_str="",
+                optimal_cpu_threads=2,
+                model_cpu_threads=2,
+                worker_cnt=1,
+                is_mac=False,
+                local_files_only=True,
+                multilingual_mode=True,
+                fallback_lang="pl",
+            )
+            fake_audio = np.zeros(20 * 16000, dtype=np.float32)
+            chunks = [(0.0, 20.0, 0.0, 20.0)]
+            vad = [(0.5, 7.5), (8.5, 11.5), (12.5, 19.5)]
+            fake_fw_mod = SimpleNamespace(WhisperModel=_FakeWhisperModel)
+
+            with (
+                patch("engine.asr_v2.decode_audio_16k", return_value=fake_audio),
+                patch("engine.asr_v2.build_silero_vad_chunks", return_value=(chunks, vad)),
+                patch("engine.asr_v2.ensure_onnx_aligner_model", return_value=tmp),
+                patch("engine.asr_v2.Wav2Vec2OnnxAligner", _FakeAligner),
+                patch("engine.language_id.transcribe_chunk_fw_shared_encoder", side_effect=_fake_split_shared_enc),
+                patch.dict(sys.modules, {"faster_whisper": fake_fw_mod}),
+            ):
+                rc = run_asr_v2_from_config(cfg)
+
+            self.assertEqual(rc, 0)
+            # pl runs -> mms_fa (is_mms_fa=True), en run -> wav2vec2 (is_mms_fa=False)
+            self.assertEqual(
+                align_events,
+                [
+                    (True, "pl", ["Czesc"]),
+                    (False, "en", ["settings", "check"]),
+                    (True, "pl", ["dobrze"]),
+                ],
+            )
+            data = json.loads(Path(json_out).read_text(encoding="utf-8"))
+            self.assertEqual(data["asr_align_method"], "hybrid_multilingual_onnx_int8")
+            self.assertEqual([m["lang"] for m in data["detected_languages"]], ["pl", "en", "pl"])
+            words = data["segments"][0]["words"]
+            self.assertEqual([w["lang"] for w in words], ["pl", "en", "en", "pl"])
 
 
 if __name__ == "__main__":
