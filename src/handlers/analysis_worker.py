@@ -420,7 +420,17 @@ class ResolveTimelineProxyWorker(QThread):
                 final_path = res_path
                 audio_wav = getattr(self.engine, 'current_analysis_audio_path', None) or getattr(self.engine, 'last_audio_path', None)
                 if audio_wav and os.path.isfile(audio_wav) and hasattr(self.engine, 'mux_audio_into_proxy'):
-                    muxed = self.engine.mux_audio_into_proxy(res_path, audio_wav)
+                    from engine.proxy_presets import parse_proxy_height
+                    try:
+                        muxed = self.engine.mux_audio_into_proxy(
+                            res_path,
+                            audio_wav,
+                            target_height=parse_proxy_height(proxy_res),
+                            is_cancelled_cb=self._is_cancelled_now,
+                        )
+                    except TypeError:
+                        # Backward compatibility for test doubles accepting only (video, audio).
+                        muxed = self.engine.mux_audio_into_proxy(res_path, audio_wav)
                     if isinstance(muxed, str) and os.path.isfile(muxed):
                         final_path = muxed
                         if os_doc and hasattr(os_doc, "register_proxy_temp_path"):
@@ -678,7 +688,7 @@ class SilenceDetectWorker(QThread):
             if not self._is_cancelled_now():
                 from osdoc import log_error
                 log_error(f"SilenceDetectWorker error: {e}")
-                self.detected.emit([], {})
+                self.detected.emit([], {"error": str(e)})
 
 
 

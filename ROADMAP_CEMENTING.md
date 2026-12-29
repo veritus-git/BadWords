@@ -12,7 +12,7 @@
 
 ## Postęp prac (Checklista punktów 1-22)
 
-> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1 i 2 (Punkty 1-9) oraz Punkty 10A, 10B, 10C, 11, 12A, 12B, 13 i 15 są w pełni zamknięte; kolejny otwarty krok to [**Punkt 14**](#punkt-14).*
+> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1, 2 i 3 (Punkty 1-15) są w pełni zamknięte; kolejny otwarty krok to [**Punkt 16**](#punkt-16).*
 
 - [x] [**Punkt 1**](#punkt-1) - Start aplikacji, dobór środowiska Pythona i „samoleczenie” przy uruchomieniu *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 6)*
 - [x] [**Punkt 2**](#punkt-2) - Rozdzielenie trybu roboczego (DEV) od wersji dla użytkownika oraz porządek w plikach danych *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 8)*
@@ -30,7 +30,7 @@
 - [x] [**Punkt 12A**](#punkt-12a) - Płótno transkrypcji: zaznaczanie, przekreślenia, wyszukiwarka, edycja inline/podział słów i Cofnij/Ponów *(✅ ZAKOŃCZONO 2026-12-28 -> `docs/CEMENTED.md` Sekcja 21)*
 - [x] [**Punkt 12B**](#punkt-12b) - Wydajność edycji i przeliczania cięć na wielogodzinnych nagraniach (zgłoszenie GitHub `#20`) *(✅ ZAKOŃCZONO 2026-12-29 -> `docs/CEMENTED.md` Sekcja 24)*
 - [x] [**Punkt 13**](#punkt-13) - Dolny odtwarzacz audio/wideo (`QVideoSink`, seekbar czasu końcowego, hotplug audio), omijanie cięć i głośność *(✅ ZAKOŃCZONO 2026-12-29 -> `docs/CEMENTED.md` Sekcja 25)*
-- [ ] [**Punkt 14**](#punkt-14) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Oś NLE wykresu fali (kłódki, granice słów, ręczna cisza), podgląd wideo 360p (proxy) i suwaki ciszy na żywo
+- [x] [**Punkt 14**](#punkt-14) - Oś NLE wykresu fali (kłódki, granice słów, ręczna cisza), podgląd wideo 360p (proxy) i suwaki ciszy na żywo *(✅ ZAKOŃCZONO 2026-12-29 -> `docs/CEMENTED.md` Sekcja 26)*
 - [x] [**Punkt 15**](#punkt-15) - Okno Ustawień (AI Engine, urządzenie audio, skróty NLE, kanał Beta) i biblioteka własnych kontrolek interfejsu *(✅ ZAKOŃCZONO 2026-12-28 -> `docs/CEMENTED.md` Sekcja 22)*
 - [ ] [**Punkt 16**](#punkt-16) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Łączność z DaVinci Resolve, mostek Lua dla Free 21.1+ i praca całkowicie bez Resolve
 - [ ] [**Punkt 17**](#punkt-17) - `[WYMAGA ADAPTACJI]` Dokładność klatkowa i montaż osi czasu w DaVinci Resolve (XML 2.0 Stereo vs natywny DRT, `0.0s` ASR v2 i nadpisania ciszy)
@@ -46,7 +46,7 @@
 
 1. [**Etap 1 (v4.1): Fundamenty, start aplikacji i spójność systemowa**](#etap-1) - punkty 1-4 *(ukończono: 4/4 ✅)*
 2. [**Etap 2 (v4.2): Dźwięk, transkrypcja AI i analiza tekstu**](#etap-2) - punkty 5-9 *(ukończono: 5/5 ✅)*
-3. [**Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień**](#etap-3) - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 8/9)*
+3. [**Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień**](#etap-3) - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 9/9 ✅)*
 4. [**Etap 4 (v4.4): DaVinci Resolve, montaż osi czasu, eksport i zapis projektów**](#etap-4) - punkty 16-19 *(ukończono: 0/4)*
 5. [**Etap 5 (v4.5): Instalator, aktualizacje, zgłaszanie błędów i sprzątanie**](#etap-5) - punkty 20-22 *(ukończono: 0/3)*
 
@@ -730,7 +730,18 @@ TRYB PRACY (domyślny workflow autonomous-delivery):
 
 <a id="punkt-14"></a>
 
-### 14. `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Oś NLE wykresu fali, podgląd wideo 360p (proxy) oraz suwaki ciszy na żywo
+### 14. ✅ [ZAKOŃCZONO 2026-12-29] Oś NLE wykresu fali, podgląd wideo 360p (proxy) oraz suwaki ciszy na żywo
+
+> **Status:** ✅ **ZAKOŃCZONO I ZACEMENTOWANO (2026-12-29)**
+> **Co zostało naprawione dla użytkownika:**
+> - Rozbito 4 219-liniowy monolit `waveform_timeline.py` na czysty podpakiet `src/gui/components/waveform/` (`geometry`, `widget`, `painter`, `boundaries`, `interaction`) przy 100% wstecznej zgodności, dodano bezpieczne zamykanie wątków fali także przy czyszczeniu osi (`clear()`), pełne zerowanie buforów po zamknięciu projektu oraz filtr drgnięć myszy `< 1 px`, dzięki któremu przypadkowe kliknięcie w granicę słowa lub ciszy nie przesuwa już cicho znaczników bez historii Cofnij.
+> - Przebudowano generowanie wykresu fali (`src/engine/waveform.py`) na strumieniowe czytanie małymi blokami (stałe, niskie zużycie RAM nawet przy wielogodzinnych nagraniach zamiast wczytywania całego WAV do pamięci naraz, natychmiastowe przerywanie przy zmianie pliku i samonaprawa uszkodzonych plików `.npz` przy 100% zgodności wartości z oryginałem).
+> - Scentralizowano wybór rozdzielczości i kodeków proxy w jednym miejscu (`src/engine/proxy_presets.py`, przy zachowaniu 100% niezależności czysto-stdlib mostka Pythona dla Resolve), dodano obowiązkowe `-pix_fmt yuv420p` (koniec z czarnym podglądem na plikach 10-bit/HDR), automatyczny powrót ze sprzętowego enkodera na CPU `libx264` przy błędzie, natychmiastowe zabijanie FFmpeg przy kliknięciu Anuluj w połowie klipu (9,6x szybciej, bez ryzyka zakleszczenia) oraz obsługę docelowej rozdzielczości i anulowania podczas łączenia audio z proxy Resolve.
+> - Wyeliminowano zapisywanie `settings.json` na dysk przy każdym pikselu przesuwania suwaków w panelu Ciszy (płynne przeliczanie na żywo z pamięci bez zacięć dysku, bezpieczne utrwalanie przy puszczeniu suwaka, przebudowie skali okna i zamknięciu aplikacji, zachowanie jednolitego wygaszenia `#030`) oraz zabezpieczono istniejące cięcia ciszy przed skasowaniem w razie chwilowego błędu wątku detekcji.
+> **Gdzie opisano szczegóły i testy:** `docs/CEMENTED.md` (Sekcja 26), `docs/DEV_STATE.md`, testy w `tests/test_point14_waveform_proxy_silence_sliders.py` (`14/14` w `1,29s-2,78s`), pełny pakiet + R2 `86/86 PASS`, 4 zweryfikowane zrzuty PNG (`p14_*.png`) oraz niezależna weryfikacja QA (`Gemini Neon High`: R1 `6.5/10 REJECT` -> R2 **`9.5/10 PASS`**).
+
+<details>
+<summary>Archiwalny prompt zrealizowanego punktu 14 (punkt zamknięty - nie uruchamiaj ponownie)</summary>
 
 - **Status po 4.2.0:** `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` - `waveform_timeline.py` został przebudowany na pełną oś NLE DaVinci 1:1 (przeciągane granice słów, kłódki SVG, ręczne/wyłączone bloki ciszy `meta_silence_overrides`, Catch-Playhead Page Scroll, cache pionowego zoomu). Sesje `S2`/`S4`/`S5` naprawiają płynność fali, końcówkę osi, atomowe `.npz` i proxy 360p z Resolve; Punkt 14 porządkuje i cementuje całość.
 - **Co obejmuje:** Pamięć podręczna wykresu fali (`.npz`), rysowanie i interakcja na osi NLE (granice słów, kłódki, bloki ciszy, `Shift+Scroll`/`Alt+Scroll`), generowanie lekkiego wideo 360p w tle (plik lokalny i Resolve) oraz przeliczanie statystyk i cięć ciszy przy przesuwaniu suwaków w panelu Cisza.
@@ -759,6 +770,8 @@ TRYB PRACY (domyślny workflow autonomous-delivery):
 - napisz testy regresyjne (tests/ + run_tests.py), przetestuj na żywo generowanie fali/proxy i reakcję suwaków ciszy, zrób zrzuty ekranu wykresu fali oraz panelu ciszy i sam je obejrzyj, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 14 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 - Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
+
+</details>
 
 ---
 

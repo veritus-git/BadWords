@@ -12,7 +12,7 @@ Sidebar activity panel for audio silence detection live editing parameters,
 real-time interactive sliders, animated fade states, and assemble toggles.
 """
 
-from PySide6.QtCore import Qt, QVariantAnimation, QEasingCurve
+from PySide6.QtCore import Qt, QObject, QTimer, QVariantAnimation, QEasingCurve
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLineEdit, QFrame, QGraphicsOpacityEffect
 )
@@ -37,8 +37,44 @@ class _SilencePanelWidget(QWidget):
             cb()
 
 
+def _is_qt_valid(obj) -> bool:
+    """Return True if a PySide6 wrapper still backs a live C++ QObject."""
+    if obj is None:
+        return False
+    try:
+        from shiboken6 import isValid
+        return bool(isValid(obj))
+    except Exception:
+        return True
+
+
+def _stop_and_dispose_timer(tmr) -> None:
+    if not _is_qt_valid(tmr):
+        return
+    try:
+        tmr.stop()
+        tmr.deleteLater()
+    except RuntimeError:
+        pass
+    except Exception:
+        pass
+
+
 def build_silence_panel(win) -> QFrame:
     """Build the Silence Detection activity panel and bind widgets to main window."""
+    # INVARIANT (Point 14): On UI rebuild (e.g. DPI/scale change), flush pending slider
+    # preferences and dispose previous timers BEFORE reloading preferences so user edits
+    # are never lost and old timers never leak or fire on deleted widgets.
+    prev_flush = getattr(win, "_flush_pending_silence_prefs", None)
+    if callable(prev_flush):
+        try:
+            prev_flush()
+        except Exception:
+            pass
+    for _t_attr in ("_silence_pref_save_timer", "_silence_preview_timer"):
+        _stop_and_dispose_timer(getattr(win, _t_attr, None))
+        setattr(win, _t_attr, None)
+
     p_silence = _SilencePanelWidget()
     l_silence = QVBoxLayout(p_silence)
     l_silence.setContentsMargins(config.S(15), config.S(15), config.S(15), config.S(15))
@@ -126,7 +162,88 @@ def build_silence_panel(win) -> QFrame:
 
     win._silence_fade_anim.valueChanged.connect(_on_params_opacity_changed)
 
-    def _param_block(label_text, key, default, lo, hi, scale, decimals, on_change_callback, tooltip_text=""):
+    # Managed debounced preference saver & 16ms preview coalescer for 60 FPS disk-free dragging
+    win._pending_silence_prefs = {}
+    win._silence_preview_dirty = False
+    _tmr_parent = win if isinstance(win, QObject) else w_params
+
+    win._silence_pref_save_timer = QTimer(_tmr_parent)
+    win._silence_pref_save_timer.setSingleShot(True)
+
+    win._silence_preview_timer = QTimer(_tmr_parent)
+    win._silence_preview_timer.setSingleShot(True)
+
+    def _flush_pending_silence_prefs():
+        tmr = getattr(win, "_silence_pref_save_timer", None)
+        if _is_qt_valid(tmr):
+            try:
+                if tmr.isActive():
+                    tmr.stop()
+            except RuntimeError:
+                pass
+        pending = getattr(win, "_pending_silence_prefs", None)
+        if not pending:
+            return
+        snapshot = dict(pending)
+        pending.clear()
+        eng = getattr(win, "engine", None)
+        if eng is not None and hasattr(eng, "save_preferences"):
+            try:
+                loaded = eng.load_preferences() if hasattr(eng, "load_preferences") else {}
+                prefs = dict(loaded) if isinstance(loaded, dict) else {}
+                prefs.update(snapshot)
+                eng.save_preferences(prefs)
+                return
+            except Exception:
+                pass
+        save_one = getattr(win, "_save_single_pref", None)
+        if callable(save_one):
+            for k, v in snapshot.items():
+                save_one(k, v)
+
+    win._flush_pending_silence_prefs = _flush_pending_silence_prefs
+    win._silence_pref_save_timer.timeout.connect(_flush_pending_silence_prefs)
+
+    def _flush_silence_preview():
+        tmr = getattr(win, "_silence_preview_timer", None)
+        if _is_qt_valid(tmr):
+            try:
+                if tmr.isActive():
+                    tmr.stop()
+            except RuntimeError:
+                pass
+        if not getattr(win, "_silence_preview_dirty", False):
+            return
+        win._silence_preview_dirty = False
+        if hasattr(win, "_refresh_cut_preview"):
+            win._refresh_cut_preview()
+
+    win._flush_silence_preview = _flush_silence_preview
+    win._silence_preview_timer.timeout.connect(_flush_silence_preview)
+
+    def _on_preview_change_debounced():
+        win._silence_preview_dirty = True
+        tmr = getattr(win, "_silence_preview_timer", None)
+        if _is_qt_valid(tmr):
+            try:
+                if not tmr.isActive():
+                    tmr.start(16)
+            except RuntimeError:
+                pass
+
+    def _param_block(
+        label_text,
+        key,
+        default,
+        lo,
+        hi,
+        scale,
+        decimals,
+        on_change_callback,
+        tooltip_text="",
+        *,
+        is_preview: bool = False,
+    ):
         v_box = QVBoxLayout()
         v_box.setContentsMargins(0, 0, 0, 0)
         v_box.setSpacing(config.S(2))
@@ -175,14 +292,31 @@ def build_silence_panel(win) -> QFrame:
             real_val = round(v / float(scale), decimals)
             real_val = min(hi, max(c_lo, real_val))
             edit.setText(f"{real_val:.{decimals}f}" if decimals > 0 else str(int(round(real_val))))
-            win._save_single_pref(key, real_val)
-            if on_change_callback:
+            # INVARIANT (Point 14): Zero synchronous disk writes during slider drag;
+            # debounce preference persistence (250ms) and coalesce preview updates (16ms).
+            win._pending_silence_prefs[key] = real_val
+            _save_tmr = getattr(win, "_silence_pref_save_timer", None)
+            if _is_qt_valid(_save_tmr):
+                try:
+                    _save_tmr.start(250)
+                except RuntimeError:
+                    pass
+            if is_preview:
+                _on_preview_change_debounced()
+            elif on_change_callback:
                 on_change_callback()
             _is_syncing[0] = False
 
+        def _on_slider_released():
+            win._flush_pending_silence_prefs()
+            if is_preview:
+                if getattr(win, "_silence_preview_dirty", False):
+                    _flush_silence_preview()
+            elif on_change_callback:
+                on_change_callback()
+
         slider.valueChanged.connect(_on_slider)
-        if on_change_callback:
-            slider.sliderReleased.connect(on_change_callback)
+        slider.sliderReleased.connect(_on_slider_released)
 
         def _on_edit(val=None):
             if _is_syncing[0]:
@@ -199,7 +333,24 @@ def build_silence_panel(win) -> QFrame:
             val = round(val, decimals)
             edit.setText(f"{val:.{decimals}f}" if decimals > 0 else str(int(round(val))))
             slider.setValue(int(round(val * scale)))
+            win._pending_silence_prefs.pop(key, None)
+            _save_tmr = getattr(win, "_silence_pref_save_timer", None)
+            if not win._pending_silence_prefs and _is_qt_valid(_save_tmr):
+                try:
+                    if _save_tmr.isActive():
+                        _save_tmr.stop()
+                except RuntimeError:
+                    pass
             win._save_single_pref(key, val)
+            if is_preview:
+                win._silence_preview_dirty = False
+                _prev_tmr = getattr(win, "_silence_preview_timer", None)
+                if _is_qt_valid(_prev_tmr):
+                    try:
+                        if _prev_tmr.isActive():
+                            _prev_tmr.stop()
+                    except RuntimeError:
+                        pass
             if on_change_callback:
                 on_change_callback()
             _is_syncing[0] = False
@@ -384,7 +535,8 @@ def build_silence_panel(win) -> QFrame:
     vb_pct, win.spin_silence_cut_pct, win.slider_silence_cut_pct, _rst_pct = _param_block(
         win.txt("lbl_silence_cut_pct"), 'silence_cut_pct', 100.0, 0.0, 100.0, 1.0, 0,
         _on_preview_change,
-        win.txt("tt_silence_cut_pct")
+        win.txt("tt_silence_cut_pct"),
+        is_preview=True,
     )
     l_params.addLayout(vb_pct)
     l_params.addSpacing(config.S(2))
@@ -398,7 +550,8 @@ def build_silence_panel(win) -> QFrame:
     vb_min_dur, win.spin_silence_min_dur, win.slider_silence_min_dur, win._rst_silence_min_dur = _param_block(
         win.txt("lbl_min_silence_dur"), 'panel_silence_min_dur', lo_min_dur, lo_min_dur, hi_min_dur, 100.0, 2,
         _on_preview_change,
-        win.txt("tt_min_silence_dur")
+        win.txt("tt_min_silence_dur"),
+        is_preview=True,
     )
     l_params.addLayout(vb_min_dur)
     l_params.addSpacing(config.S(2))
@@ -409,7 +562,8 @@ def build_silence_panel(win) -> QFrame:
     vb_min_clip, win.spin_silence_min_clip, win.slider_silence_min_clip, _rst_min_clip = _param_block(
         win.txt("lbl_silence_min_clip"), 'silence_min_clip', 0.00, 0.00, 5.00, 10.0, 2,
         _on_preview_change,
-        win.txt("tt_silence_min_clip")
+        win.txt("tt_silence_min_clip"),
+        is_preview=True,
     )
     l_params.addLayout(vb_min_clip)
     l_params.addSpacing(config.S(2))
@@ -420,7 +574,8 @@ def build_silence_panel(win) -> QFrame:
     vb_keep, win.spin_silence_keep, win.slider_silence_keep, _rst_keep = _param_block(
         win.txt("lbl_silence_keep"), 'silence_keep', 0.10, 0.00, 1.50, 100.0, 2,
         _on_preview_change,
-        win.txt("tt_silence_keep")
+        win.txt("tt_silence_keep"),
+        is_preview=True,
     )
     l_params.addLayout(vb_keep)
 

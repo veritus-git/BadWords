@@ -186,7 +186,9 @@ class TestRelease420Fixes(unittest.TestCase):
         self.assertLess(lua_text.index('"h264"'), lua_text.index('"dnxhr_lb"'))
 
         rh_text = (SRC / "api" / "resolve_handler.py").read_text(encoding="utf-8")
-        self.assertLess(rh_text.index('"dnxhr_lb"'), rh_text.index('"mpeg4"'))
+        self.assertIn("rank_resolve_proxy_candidates", rh_text)
+        presets_text = (SRC / "engine" / "proxy_presets.py").read_text(encoding="utf-8")
+        self.assertLess(presets_text.index('"dnxhr_lb"'), presets_text.index('"mpeg4"'))
 
         rh = ResolveHandler.__new__(ResolveHandler)
         rh.backend = "bridge"

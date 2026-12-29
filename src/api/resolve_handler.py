@@ -22,6 +22,12 @@ import hashlib
 import builtins
 
 from .resolve_bridge import ResolveBridgeClient
+from engine.proxy_presets import (
+    is_audio_render_format_or_codec as _preset_is_audio_render_format_or_codec,
+    rank_resolve_proxy_candidates as _preset_rank_resolve_proxy_candidates,
+    resolve_proxy_dimensions as _preset_resolve_proxy_dimensions,
+    user_proxy_codec_tokens as _preset_user_proxy_codec_tokens,
+)
 
 # Import OSDoctor (as per architecture)
 try:
@@ -1377,12 +1383,7 @@ class ResolveHandler:
     @staticmethod
     def _is_audio_render_format_or_codec(fmt_val, codec_val) -> bool:
         """Returns True if Resolve render format/codec points to an audio-only target."""
-        f = str(fmt_val or "").strip().lower()
-        c = str(codec_val or "").strip().lower()
-        if "audio" in f or "audio" in c:
-            return True
-        audio_tokens = ("wav", "mp3", "aac", "flac", "aiff", "m4a", "ogg", "lpcm", "pcm")
-        return (f in audio_tokens) or (c in audio_tokens)
+        return _preset_is_audio_render_format_or_codec(fmt_val, codec_val)
 
     def _load_video_render_preset(self):
         """Loads a real video render preset from GetRenderPresetList() instead of hardcoded 'Custom'."""
@@ -1492,30 +1493,12 @@ class ResolveHandler:
     @staticmethod
     def _resolve_proxy_dimensions(resolution_choice: str) -> tuple[int, int]:
         """Maps user proxy resolution choice ('360p'/'480p'/'720p'/'1080p') to (width, height). Default: 360p."""
-        r = str(resolution_choice or "360p").strip().lower()
-        mapping = {
-            "360p": (640, 360),
-            "480p": (854, 480),
-            "720p": (1280, 720),
-            "1080p": (1920, 1080),
-        }
-        return mapping.get(r, (640, 360))
+        return _preset_resolve_proxy_dimensions(resolution_choice)
 
     @staticmethod
     def _user_proxy_codec_tokens(codec_choice: str) -> tuple[str, ...]:
         """Maps user proxy codec preference ('auto', 'h264', 'h265', 'dnxhr_lb', 'prores_proxy', 'mjpeg', 'cineform') to token hints."""
-        c = str(codec_choice or "auto").strip().lower()
-        if not c or c == "auto":
-            return ()
-        mapping = {
-            "h264": ("h264", "h.264", "avc"),
-            "h265": ("h265", "hevc"),
-            "dnxhr_lb": ("dnxhr_lb", "dnxhr lb", "dnxhrlb", "dnxhr"),
-            "prores_proxy": ("prores422proxy", "proxy", "prores422lt", "prores"),
-            "mjpeg": ("mjpeg", "photojpeg", "jpeg"),
-            "cineform": ("cineform", "cfhd"),
-        }
-        return mapping.get(c, (c,))
+        return _preset_user_proxy_codec_tokens(codec_choice)
 
     def render_timeline_video_proxy(
         self,
@@ -1784,62 +1767,7 @@ class ResolveHandler:
                 if codecs:
                     fmt_codecs.append((f_name, f_ext, codecs))
 
-            preferred_codec_tokens = (
-                "h264", "h.264", "avc",
-                "dnxhr_lb", "dnxhr lb",
-                "mjpeg", "photojpeg", "jpeg",
-                "prores422proxy", "proxy", "prores422lt",
-                "cineform", "cfhd",
-                "dnxhr_sq", "dnxhr sq", "dnxhr", "dnxhd",
-                "gv_hq", "grass",
-                "vp9", "av1", "h265", "hevc",
-                "mpeg4", "mp4v",
-            )
-
-            def _is_excluded_proxy_codec(desc, cid):
-                dl, cl = str(desc).lower(), str(cid).lower()
-                return (
-                    "uncompressed" in dl or "uncompressed" in cl
-                    or "apvyuv" in dl or "apvyuv" in cl
-                    or cl.startswith("apv") or "apv " in dl
-                )
-
-            proxy_candidates = []
-            seen_cand = set()
-
-            def _push_cand(f_name, f_ext, desc, cid):
-                for f_arg in (f_ext, f_name):
-                    if not f_arg:
-                        continue
-                    for c_arg in (cid, desc):
-                        if not c_arg:
-                            continue
-                        key = (str(f_arg), str(c_arg))
-                        if key not in seen_cand:
-                            seen_cand.add(key)
-                            proxy_candidates.append((f_arg, c_arg, str(desc)))
-
-            user_codec_tokens = self._user_proxy_codec_tokens(proxy_codec_pref)
-            for tok in user_codec_tokens:
-                for f_name, f_ext, codecs in fmt_codecs:
-                    for desc, cid in codecs.items():
-                        if not _is_excluded_proxy_codec(desc, cid):
-                            if tok in str(cid).lower() or tok in str(desc).lower():
-                                _push_cand(f_name, f_ext, desc, cid)
-
-            for tok in preferred_codec_tokens:
-                for f_name, f_ext, codecs in fmt_codecs:
-                    for desc, cid in codecs.items():
-                        if not _is_excluded_proxy_codec(desc, cid):
-                            if tok in str(cid).lower() or tok in str(desc).lower():
-                                _push_cand(f_name, f_ext, desc, cid)
-            for f_name, f_ext, codecs in fmt_codecs:
-                for desc, cid in codecs.items():
-                    if not _is_excluded_proxy_codec(desc, cid):
-                        _push_cand(f_name, f_ext, desc, cid)
-            for f_name, f_ext, codecs in fmt_codecs:
-                for desc, cid in codecs.items():
-                    _push_cand(f_name, f_ext, desc, cid)
+            proxy_candidates = _preset_rank_resolve_proxy_candidates(fmt_codecs, proxy_codec_pref)
 
             # Match Bridge resilience: up to 12 candidate formats/codecs and up to 3 runtime codec retries
             max_attempts = 12

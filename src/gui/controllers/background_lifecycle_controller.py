@@ -100,10 +100,12 @@ def _resolve_main_window_symbol(name: str, fallback_factory):
 _ISLAND_PCT_RE = re.compile(r"[\s:\u2022\u2013\u2014-]*\d+%\s*$")
 
 
+from engine.proxy_presets import parse_proxy_height as _preset_parse_proxy_height
+
+
 def parse_proxy_height(res_str: str) -> int:
     """Convert a UI proxy resolution string ('360p', '480p', '720p', '1080p') into pixel height."""
-    r = str(res_str or "360p").strip().lower()
-    return {"360p": 360, "480p": 480, "720p": 720, "1080p": 1080}.get(r, 360)
+    return _preset_parse_proxy_height(res_str)
 
 
 def compute_clips_layout(clips_info: list) -> list[dict]:
@@ -2453,7 +2455,20 @@ class BackgroundLifecycleController:
             return
 
         prefs = win.engine.load_preferences() or {}
-        thresh_val = float(prefs.get("panel_silence_threshold_db", prefs.get("silence_threshold_db", -42.0)))
+        thresh_val = None
+        pending_sil = getattr(win, "_pending_silence_prefs", None)
+        if isinstance(pending_sil, dict) and "panel_silence_threshold_db" in pending_sil:
+            try:
+                thresh_val = float(pending_sil["panel_silence_threshold_db"])
+            except Exception:
+                thresh_val = None
+        if thresh_val is None and hasattr(win, "spin_thresh") and win.spin_thresh is not None:
+            try:
+                thresh_val = float(win.spin_thresh.text().replace(",", ".").strip())
+            except Exception:
+                thresh_val = None
+        if thresh_val is None:
+            thresh_val = float(prefs.get("panel_silence_threshold_db", prefs.get("silence_threshold_db", -42.0)))
         min_dur_val = float(prefs.get("silence_min_dur", 0.2))
         pad_s = float(prefs.get("ui_spin_pad", 0.05))
         auto_thresh = (
@@ -2475,6 +2490,12 @@ class BackgroundLifecycleController:
                 return
             # INVARIANT (Point 10C): Ignore stale results from superseded silence workers.
             if worker is not getattr(win, "_silence_detect_worker", None):
+                return
+            # INVARIANT (Point 14): Preserve existing valid silence cuts on transient detection errors.
+            if isinstance(sil_meta, dict) and sil_meta.get("error"):
+                from osdoc import log_warn
+                log_warn(f"Silence recompute failed, preserving existing silences: {sil_meta.get('error')}")
+                self.release_completed_worker("_silence_detect_worker", expected_worker=worker)
                 return
             if canvas and _is_valid_qobj(canvas) and canvas.words_data and isinstance(canvas.words_data[0], dict):
                 canvas.words_data[0]["meta_global_silence"] = new_silences
@@ -3133,6 +3154,14 @@ class BackgroundLifecycleController:
             except Exception:
                 pass
 
+        # Flush any debounced Silence Panel slider preferences before tearing down timers
+        flush_sil = getattr(win, "_flush_pending_silence_prefs", None)
+        if callable(flush_sil):
+            try:
+                flush_sil()
+            except Exception:
+                pass
+
         # Stop all managed timers and animations on MainWindow
         for _tmr_attr in (
             "_bridge_watch_timer",
@@ -3140,6 +3169,8 @@ class BackgroundLifecycleController:
             "_settings_preload_step_timer",
             "_status_timer",
             "_silence_debounce_timer",
+            "_silence_pref_save_timer",
+            "_silence_preview_timer",
             "_hint_timer",
             "_hint_anim_out",
             "_hint_anim_in",

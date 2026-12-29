@@ -653,13 +653,29 @@ class TestNote032ResolveLongRenderAndMultiFileDirect(unittest.TestCase):
             self.assertTrue(mock_dec.called)
 
             # 7d. WaveformExtractor.extract_from_file skips wave.open() on >=3.8 GiB & scales timeout
+            import io
             pcm16 = np.zeros(1600, dtype=np.int16).tobytes()
+            wait_timeouts = []
+
+            class _FakeWFProc:
+                def __init__(self, *args, **kwargs):
+                    self.stdout = io.BytesIO(pcm16)
+                    self.returncode = 0
+
+                def poll(self):
+                    return self.returncode
+
+                def wait(self, timeout=None):
+                    wait_timeouts.append(timeout)
+                    return self.returncode
+
             with patch("os.path.getsize", return_value=4_000_000_000), \
                  patch("wave.open", side_effect=AssertionError("wave.open must be skipped >= 3.8 GiB")), \
-                 patch("engine.waveform.subprocess.run", return_value=SimpleNamespace(returncode=0, stdout=pcm16)) as mock_wf:
+                 patch("engine.waveform.subprocess.Popen", side_effect=_FakeWFProc) as mock_wf:
                 peaks = WaveformExtractor.extract_from_file(big_wav, ffmpeg_cmd="ffmpeg")
             self.assertIsNotNone(peaks)
-            self.assertGreater(mock_wf.call_args.kwargs.get("timeout", 0), 60)
+            self.assertTrue(mock_wf.called)
+            self.assertTrue(wait_timeouts and wait_timeouts[0] > 60)
 
     def test_08_i18n_err_resolve_render_stalled_parity_and_no_long_dashes(self):
         i18n_dir = ROOT / "src" / "i18n"

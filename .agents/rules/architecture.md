@@ -46,6 +46,7 @@ description: Architecture zones, environment isolation, cemented index, coding r
 22. Workers, status & shutdown
 23. Multi-hour perf & #20
 24. Bottom player & sync
+25. NLE waveform, proxy & silence
 
 ## 4. Coding & Verification Rules
 1. **No Monoliths**: Keep subpackages focused; do not bloat `main_window.py`.

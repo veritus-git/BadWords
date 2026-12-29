@@ -29,7 +29,14 @@ import config
 import algorithms
 from osdoc import log_info, log_warn, log_error
 
+import tempfile
 from config.runtime_data import discover_sibling_installed_dir
+from .proxy_presets import (
+    CPU_LIBX264_PROXY_ARGS,
+    is_hardware_encoder_args,
+    probe_fast_video_encoder_args,
+    proxy_bbox_for_height,
+)
 from .preferences import PreferencesMixin
 from .audio_extraction import AudioExtractionMixin
 from .transcription import (
@@ -696,74 +703,18 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             return list(self._cached_video_encoder_args)
 
         sp_kwargs = self.os_doc.get_subprocess_kwargs() if hasattr(self.os_doc, 'get_subprocess_kwargs') else {}
-
-        # 1. Try NVIDIA NVENC
-        try:
-            test_cmd = [
-                self.ffmpeg_cmd, "-y", "-nostdin",
-                "-f", "lavfi", "-i", "testsrc=size=64x64:rate=30",
-                "-t", "0.1",
-                "-c:v", "h264_nvenc",
-                "-f", "null", "-"
-            ]
-            r = subprocess.run(test_cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **sp_kwargs)
-            if r.returncode == 0:
-                self._cached_video_encoder_args = ["-c:v", "h264_nvenc", "-preset", "p1", "-tune", "ll", "-rc", "constqp", "-qp", "32", "-g", "30"]
-                return list(self._cached_video_encoder_args)
-        except Exception:
-            pass
-
-        # 2. Try macOS VideoToolbox
-        if platform.system() == "Darwin":
-            try:
-                test_cmd = [
-                    self.ffmpeg_cmd, "-y", "-nostdin",
-                    "-f", "lavfi", "-i", "testsrc=size=64x64:rate=30",
-                    "-t", "0.1",
-                    "-c:v", "h264_videotoolbox",
-                    "-f", "null", "-"
-                ]
-                r = subprocess.run(test_cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **sp_kwargs)
-                if r.returncode == 0:
-                    self._cached_video_encoder_args = ["-c:v", "h264_videotoolbox", "-b:v", "1200k", "-g", "30"]
-                    return list(self._cached_video_encoder_args)
-            except Exception:
-                pass
-
-        # 3. Try Intel QSV
-        try:
-            test_cmd = [
-                self.ffmpeg_cmd, "-y", "-nostdin",
-                "-f", "lavfi", "-i", "testsrc=size=64x64:rate=30",
-                "-t", "0.1",
-                "-c:v", "h264_qsv",
-                "-f", "null", "-"
-            ]
-            r = subprocess.run(test_cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **sp_kwargs)
-            if r.returncode == 0:
-                self._cached_video_encoder_args = ["-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "32", "-g", "30"]
-                return list(self._cached_video_encoder_args)
-        except Exception:
-            pass
-
-        # 4. Fallback to CPU libx264
-        self._cached_video_encoder_args = ["-c:v", "libx264", "-preset", "ultrafast", "-tune", "fastdecode", "-crf", "32", "-g", "30"]
+        self._cached_video_encoder_args = probe_fast_video_encoder_args(
+            self.ffmpeg_cmd,
+            sp_kwargs=sp_kwargs,
+            timeout_s=8.0,
+            platform_name=platform.system(),
+        )
         return list(self._cached_video_encoder_args)
 
     @staticmethod
     def _proxy_bbox_for_height(target_height: int) -> tuple[int, int]:
         """Maps requested proxy height (360/480/720/1080) to even 16:9 bounding box (w, h)."""
-        try:
-            h_int = int(target_height)
-        except Exception:
-            h_int = 360
-        mapping = {
-            360: (640, 360),
-            480: (854, 480),
-            720: (1280, 720),
-            1080: (1920, 1080),
-        }
-        return mapping.get(h_int, (640, 360))
+        return proxy_bbox_for_height(target_height)
 
     @staticmethod
     def _parse_ffmpeg_out_time_seconds(line: str) -> float | None:
@@ -818,8 +769,10 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
         temp_dir = os.path.dirname(os.path.abspath(output_proxy_mp4))
         os.makedirs(temp_dir, exist_ok=True)
         part_proxies = []
-        concat_txt = os.path.join(temp_dir, f"concat_proxy_{os.getpid()}_{int(time.time())}.txt")
-        v_enc_args = self._get_fast_video_encoder_args()
+        concat_txt = os.path.join(temp_dir, f"concat_proxy_{os.getpid()}_{time.time_ns()}.txt")
+        v_enc_args = list(self._get_fast_video_encoder_args())
+        if "-pix_fmt" not in v_enc_args:
+            v_enc_args = ["-pix_fmt", "yuv420p"] + v_enc_args
 
         clip_durations = [max(0.1, float(c.get("duration") or 0.0)) for c in clips_info]
         total_dur_s = max(0.1, sum(clip_durations))
@@ -853,91 +806,120 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     callback_status(self.txt("status_generating_proxy_bg"))
 
                 clip_dur_s = clip_durations[idx]
-                part_path = os.path.join(temp_dir, f"tmp_proxy_part_{idx}_{os.getpid()}_{int(time.time())}.mp4")
-                if clip.get("has_video"):
-                    cmd = [
-                        self.ffmpeg_cmd, "-y", "-nostdin",
-                        "-progress", "pipe:1",
-                        "-threads", "0",
-                        "-i", clip["path"],
-                        "-sws_flags", "fast_bilinear",
-                        "-vf", f"scale={box_w}:{box_h}:force_original_aspect_ratio=decrease,pad={box_w}:{box_h}:(ow-iw)/2:(oh-ih)/2,setsar=1",
-                        "-r", str(target_fps),
-                    ] + v_enc_args + [
-                        "-c:a", "aac", "-b:a", "64k", "-ar", "48000", "-ac", "1",
-                        part_path
-                    ]
-                else:
-                    cmd = [
-                        self.ffmpeg_cmd, "-y", "-nostdin",
-                        "-progress", "pipe:1",
-                        "-threads", "0",
-                        "-f", "lavfi", "-i", f"color=c=black:s={box_w}x{box_h}:r={target_fps}:d={clip_dur_s}",
-                        "-i", clip["path"],
-                        "-map", "0:v:0", "-map", "1:a:0",
-                    ] + v_enc_args + [
-                        "-c:a", "aac", "-b:a", "64k", "-ar", "48000", "-ac", "1",
-                        "-shortest",
-                        part_path
-                    ]
+                part_path = os.path.join(temp_dir, f"tmp_proxy_part_{idx}_{os.getpid()}_{time.time_ns()}.mp4")
+                part_ok = False
+                rc = -1
+                # INVARIANT (Point 14): If a hardware encoder fails at runtime (e.g. driver limit,
+                # unsupported pixel format or resolution), permanently downgrade to CPU libx264 for
+                # the session and retry this clip once cleanly.
+                for _attempt in range(2):
+                    if clip.get("has_video"):
+                        cmd = [
+                            self.ffmpeg_cmd, "-y", "-nostdin",
+                            "-progress", "pipe:1",
+                            "-threads", "0",
+                            "-i", clip["path"],
+                            "-sws_flags", "fast_bilinear",
+                            "-vf", f"scale={box_w}:{box_h}:force_original_aspect_ratio=decrease,pad={box_w}:{box_h}:(ow-iw)/2:(oh-ih)/2,setsar=1",
+                            "-r", str(target_fps),
+                        ] + v_enc_args + [
+                            "-c:a", "aac", "-b:a", "64k", "-ar", "48000", "-ac", "1",
+                            part_path
+                        ]
+                    else:
+                        cmd = [
+                            self.ffmpeg_cmd, "-y", "-nostdin",
+                            "-progress", "pipe:1",
+                            "-threads", "0",
+                            "-f", "lavfi", "-i", f"color=c=black:s={box_w}x{box_h}:r={target_fps}:d={clip_dur_s}",
+                            "-i", clip["path"],
+                            "-map", "0:v:0", "-map", "1:a:0",
+                        ] + v_enc_args + [
+                            "-c:a", "aac", "-b:a", "64k", "-ar", "48000", "-ac", "1",
+                            "-shortest",
+                            part_path
+                        ]
 
-                proc = subprocess.Popen(
-                    cmd,
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.DEVNULL,
-                    text=True,
-                    bufsize=1,
-                    encoding='utf-8',
-                    errors='replace',
-                    **sp_kwargs,
-                )
-                cancelled = False
-                try:
-                    if proc.stdout is not None:
-                        # Line-buffered readline() avoids Python's 8 KB block buffer so FFmpeg
-                        # `-progress pipe:1` updates stream smoothly every ~0.25-0.5s instead of 10s jumps.
-                        line_iter = iter(proc.stdout.readline, "") if hasattr(proc.stdout, "readline") else proc.stdout
-                        for raw_line in line_iter:
-                            if is_cancelled_cb and is_cancelled_cb():
-                                cancelled = True
-                                break
-                            out_t = self._parse_ffmpeg_out_time_seconds(raw_line)
-                            if out_t is not None:
-                                clip_done = min(clip_dur_s, out_t)
-                                frac = (elapsed_before_s + clip_done) / total_dur_s
-                                _emit_pct(int(min(98.0, max(0.0, frac * 98.0))))
-                    rc = proc.wait()
-                finally:
-                    if cancelled or (is_cancelled_cb and is_cancelled_cb()):
-                        try:
-                            if proc.poll() is None:
-                                proc.terminate()
-                                try:
-                                    proc.wait(timeout=1.0)
-                                except Exception:
-                                    proc.kill()
-                                    proc.wait()
-                        except Exception:
-                            pass
-                        try:
-                            if os.path.exists(part_path):
-                                os.remove(part_path)
-                        except Exception:
-                            pass
-                        _remove_output_if_exists()
-                        return False
+                    proc = subprocess.Popen(
+                        cmd,
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL,
+                        text=True,
+                        bufsize=1,
+                        encoding='utf-8',
+                        errors='replace',
+                        **sp_kwargs,
+                    )
+                    cancelled = False
+                    rc = -1
+                    try:
+                        if proc.stdout is not None:
+                            # Line-buffered readline() avoids Python's 8 KB block buffer so FFmpeg
+                            # `-progress pipe:1` updates stream smoothly every ~0.25-0.5s instead of 10s jumps.
+                            line_iter = iter(proc.stdout.readline, "") if hasattr(proc.stdout, "readline") else proc.stdout
+                            for raw_line in line_iter:
+                                if is_cancelled_cb and is_cancelled_cb():
+                                    cancelled = True
+                                    break
+                                out_t = self._parse_ffmpeg_out_time_seconds(raw_line)
+                                if out_t is not None:
+                                    clip_done = min(clip_dur_s, out_t)
+                                    frac = (elapsed_before_s + clip_done) / total_dur_s
+                                    _emit_pct(int(min(98.0, max(0.0, frac * 98.0))))
+                        # INVARIANT (Point 14): Never block in proc.wait() before terminating
+                        # a cancelled FFmpeg process; terminate immediately in finally.
+                        if not cancelled and not (is_cancelled_cb and is_cancelled_cb()):
+                            rc = proc.wait()
+                        else:
+                            cancelled = True
+                    finally:
+                        if proc.stdout is not None:
+                            try:
+                                proc.stdout.close()
+                            except Exception:
+                                pass
+                        if cancelled or (is_cancelled_cb and is_cancelled_cb()):
+                            try:
+                                if proc.poll() is None:
+                                    proc.terminate()
+                                    try:
+                                        proc.wait(timeout=1.0)
+                                    except Exception:
+                                        proc.kill()
+                                        proc.wait()
+                            except Exception:
+                                pass
+                            try:
+                                if os.path.exists(part_path):
+                                    os.remove(part_path)
+                            except Exception:
+                                pass
+                            _remove_output_if_exists()
+                            return False
 
-                if rc == 0 and os.path.isfile(part_path) and os.path.getsize(part_path) > 0:
-                    part_proxies.append(part_path)
-                    elapsed_before_s += clip_dur_s
-                    _emit_pct(int(min(98.0, (elapsed_before_s / total_dur_s) * 98.0)))
-                else:
+                    if rc == 0 and os.path.isfile(part_path) and os.path.getsize(part_path) > 0:
+                        part_ok = True
+                        break
+
                     try:
                         if os.path.exists(part_path):
                             os.remove(part_path)
                     except Exception:
                         pass
+
+                    if _attempt == 0 and is_hardware_encoder_args(v_enc_args):
+                        log_warn(f"Proxy HW encoder failed for part {idx} (rc={rc}); falling back to CPU libx264.")
+                        v_enc_args = list(CPU_LIBX264_PROXY_ARGS)
+                        self._cached_video_encoder_args = list(CPU_LIBX264_PROXY_ARGS)
+                        continue
+                    break
+
+                if part_ok:
+                    part_proxies.append(part_path)
+                    elapsed_before_s += clip_dur_s
+                    _emit_pct(int(min(98.0, (elapsed_before_s / total_dur_s) * 98.0)))
+                else:
                     log_error(f"Proxy generation failed for part {idx}: rc={rc}")
                     _remove_output_if_exists()
                     return False
@@ -979,21 +961,30 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             try: os.remove(concat_txt)
             except Exception: pass
 
-    def mux_audio_into_proxy(self, proxy_video_path: str, audio_wav_path: str) -> str | None:
+    def mux_audio_into_proxy(
+        self,
+        proxy_video_path: str,
+        audio_wav_path: str,
+        target_height: int = 360,
+        is_cancelled_cb=None,
+    ) -> str | None:
         """
         Muxes an already-extracted timeline WAV into a video-only Resolve proxy clip.
         Uses fast FFmpeg video stream-copy (-c:v copy) when Resolve already produced a
-        lightweight H.264 MP4, and automatically transcodes to a tiny 360p H.264 MP4
+        lightweight H.264 MP4, and automatically transcodes to a target_height H.264 MP4
         when Resolve produced a Linux-Free MOV/DNxHR/MJPEG clip (removing the raw clip).
-        Returns the final playable .mp4 path on success, or None on failure.
+        Returns the final playable .mp4 path on success, or None on failure/cancel.
         """
         if not proxy_video_path or not os.path.isfile(proxy_video_path):
             return None
         if not audio_wav_path or not os.path.isfile(audio_wav_path):
             return None
+        if is_cancelled_cb and is_cancelled_cb():
+            return None
 
         ffmpeg_cmd = getattr(self, "ffmpeg_cmd", None) or "ffmpeg"
         sp_kwargs = self.os_doc.get_subprocess_kwargs() if hasattr(self.os_doc, "get_subprocess_kwargs") else {}
+        _, box_h = self._proxy_bbox_for_height(target_height)
 
         base_no_ext, ext = os.path.splitext(proxy_video_path)
         final_mp4 = proxy_video_path if ext.lower() == ".mp4" else f"{base_no_ext}.mp4"
@@ -1006,11 +997,60 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 except Exception:
                     pass
 
+        def _run_ffmpeg(cmd: list):
+            """Runs FFmpeg with -nostdin/stdin=DEVNULL; polls Popen when cancellable."""
+            if is_cancelled_cb is None:
+                res = subprocess.run(
+                    cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    encoding='utf-8',
+                    errors='replace',
+                    **sp_kwargs,
+                )
+                return res.returncode, (res.stderr or ""), False
+
+            if is_cancelled_cb():
+                return -1, "", True
+
+            with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as err_f:
+                proc = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=err_f,
+                    **sp_kwargs,
+                )
+                try:
+                    while True:
+                        rc = proc.poll()
+                        if rc is not None:
+                            err_f.seek(0)
+                            return rc, err_f.read(), False
+                        if is_cancelled_cb():
+                            return -1, "", True
+                        time.sleep(0.05)
+                finally:
+                    # INVARIANT (Point 14): Guarantee FFmpeg subprocess cleanup on cancel or exception.
+                    try:
+                        if proc.poll() is None:
+                            proc.terminate()
+                            try:
+                                proc.wait(timeout=1.0)
+                            except Exception:
+                                proc.kill()
+                                proc.wait(timeout=2.0)
+                    except Exception:
+                        pass
+
         try:
+            # INVARIANT (Point 14 / Sec. 13): Always pass -nostdin and stdin=DEVNULL to FFmpeg.
             # Fast path: Resolve already rendered an MP4 (H.264 on Win/Mac/Studio)
             if ext.lower() == ".mp4":
                 cmd_copy = [
-                    ffmpeg_cmd, "-y",
+                    ffmpeg_cmd, "-y", "-nostdin",
                     "-i", proxy_video_path,
                     "-i", audio_wav_path,
                     "-map", "0:v:0", "-map", "1:a:0",
@@ -1020,20 +1060,23 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     "-movflags", "+faststart",
                     tmp_muxed,
                 ]
-                res = subprocess.run(cmd_copy, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', **sp_kwargs)
-                if res.returncode == 0 and os.path.isfile(tmp_muxed) and os.path.getsize(tmp_muxed) > 0:
+                rc, _, cancelled = _run_ffmpeg(cmd_copy)
+                if cancelled:
+                    _cleanup_tmp()
+                    return None
+                if rc == 0 and os.path.isfile(tmp_muxed) and os.path.getsize(tmp_muxed) > 0:
                     os.replace(tmp_muxed, final_mp4)
                     return final_mp4
                 _cleanup_tmp()
 
             # Universal fallback (Linux Free QuickTime DNxHR/MJPEG/MPEG4 or incompatible codec):
-            # Transcode swiftly to ultra-lightweight 360p H.264 MP4 so QtMultimedia plays smoothly everywhere.
+            # Transcode swiftly to lightweight target_height H.264 MP4 so QtMultimedia plays smoothly everywhere.
             cmd_transcode = [
-                ffmpeg_cmd, "-y",
+                ffmpeg_cmd, "-y", "-nostdin",
                 "-i", proxy_video_path,
                 "-i", audio_wav_path,
                 "-map", "0:v:0", "-map", "1:a:0",
-                "-vf", "scale=-2:360:flags=fast_bilinear",
+                "-vf", f"scale=-2:{box_h}:flags=fast_bilinear",
                 "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
                 "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-b:a", "128k", "-ar", "48000",
@@ -1041,8 +1084,11 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 "-movflags", "+faststart",
                 tmp_muxed,
             ]
-            res2 = subprocess.run(cmd_transcode, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', **sp_kwargs)
-            if res2.returncode == 0 and os.path.isfile(tmp_muxed) and os.path.getsize(tmp_muxed) > 0:
+            rc2, err2, cancelled2 = _run_ffmpeg(cmd_transcode)
+            if cancelled2:
+                _cleanup_tmp()
+                return None
+            if rc2 == 0 and os.path.isfile(tmp_muxed) and os.path.getsize(tmp_muxed) > 0:
                 os.replace(tmp_muxed, final_mp4)
                 if os.path.abspath(proxy_video_path) != os.path.abspath(final_mp4):
                     try:
@@ -1051,7 +1097,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                         pass
                 return final_mp4
 
-            log_error(f"mux_audio_into_proxy failed: {res2.stderr[-300:] if res2.stderr else 'unknown'}")
+            log_error(f"mux_audio_into_proxy failed: {err2[-300:] if err2 else 'unknown'}")
             return None
         except Exception as e:
             log_error(f"mux_audio_into_proxy exception: {e}")
