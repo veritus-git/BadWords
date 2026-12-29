@@ -865,5 +865,11 @@
     "titlebar_export_txt_clean": "Exportar texto conservado como .txt",
     "titlebar_copy_clipboard_clean": "Copiar texto conservado",
     "msg_transcript_clean_empty": "Nada para exportar - todas las palabras están marcadas para eliminar.",
-    "msg_standalone_analysis_failed": "El análisis de repeticiones no pudo terminar. Tus marcas se han conservado."
+    "msg_standalone_analysis_failed": "El análisis de repeticiones no pudo terminar. Tus marcas se han conservado.",
+    "opt_lang_multilingual": "Multilingüe (Experimental)",
+    "lbl_multilingual_fallback": "Idioma de respaldo",
+    "tt_multilingual_fallback": "Se usa cuando un fragmento breve o poco claro no puede identificarse con fiabilidad mediante el detector de idioma.",
+    "msg_lid_model_internet_notice": "La primera ejecución en modo Multilingüe requiere conexión a internet para descargar un pequeño modelo de detección de idioma (~77 MB).",
+    "status_downloading_lid": "Descargando modelo de detección de idioma...",
+    "msg_lid_download_failed": "No se pudo descargar el modelo de detección de idioma necesario para el modo Multilingüe (carpeta de destino: {path}). Comprueba tu conexión a internet o elige un solo idioma e inténtalo de nuevo."
 }

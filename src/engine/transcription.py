@@ -917,6 +917,37 @@ class TranscriptionMixin:
             log_tag="ONNX-DL",
         )
 
+    def download_lid_model_interactive(
+        self,
+        progress_callback=None,
+        status_callback=None,
+        status_text=None,
+        timeout_s: float = 15.0,
+    ) -> bool:
+        """
+        Downloads the lightweight quantized whisper-base ONNX LID model via the
+        cancellable `model_downloader.py` subprocess.
+        """
+        if self._is_analysis_cancelled():
+            return False
+        safe_models_dir = self.os_doc.get_short_path(self.models_dir)
+        safe_libs_dir = self.os_doc.get_short_path(self.libs_dir)
+        safe_src_dir = self.os_doc.get_short_path(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+        dl_cfg = {
+            "kind": "lid",
+            "models_dir": safe_models_dir,
+            "libs_dir": safe_libs_dir,
+            "src_dir": safe_src_dir,
+            "timeout_s": float(timeout_s or 15.0),
+        }
+        return self._run_model_downloader_subprocess(
+            dl_cfg,
+            progress_callback=progress_callback,
+            status_callback=status_callback,
+            status_text=status_text or self._tx_txt("status_downloading_lid", "Downloading language detection model..."),
+            log_tag="LID-DL",
+        )
+
     @staticmethod
     def _classify_download_failure(captured_lines, return_code: int):
         """Distinguishes disk-space, folder permission, offline/firewall, and technical failures (Decision 4A)."""
@@ -1142,7 +1173,8 @@ elif sys.platform.startswith("linux"):
                     filler_words_list=None, initial_prompt=None, progress_callback=None,
                     islands=None, chunk_callback=None, backend_override=None,
                     hotwords_str="", exp_engine_id=None, status_callback=None,
-                    download_progress_callback=None):
+                    download_progress_callback=None, multilingual_mode=False,
+                    fallback_lang=None, user_custom_prompt=""):
         """
         Unified ASR v2 runner dispatcher invoking the permanent `src/engine/asr_v2_runner.py`
         module across all production backends:
@@ -1236,6 +1268,9 @@ elif sys.platform.startswith("linux"):
                     hotwords_str=hotwords_str,
                     status_callback=status_callback,
                     download_progress_callback=download_progress_callback,
+                    multilingual_mode=multilingual_mode,
+                    fallback_lang=fallback_lang,
+                    user_custom_prompt=user_custom_prompt,
                 )
 
         initial_prompt_str = ""
@@ -1348,6 +1383,9 @@ elif sys.platform.startswith("linux"):
             mlx_repo=MLX_MODEL_REPOS.get(model, MLX_MODEL_REPOS["large-v3"]),
             is_dedicated_gpu=is_dedicated_gpu,
             local_files_only=is_cached_locally,
+            multilingual_mode=bool(multilingual_mode),
+            fallback_lang=fallback_lang,
+            user_custom_prompt=user_custom_prompt or "",
         )
         with open(cfg_file_path, "w", encoding="utf-8") as f:
             json.dump(runner_cfg, f, ensure_ascii=False)
@@ -1492,6 +1530,9 @@ elif sys.platform.startswith("linux"):
                 hotwords_str=hotwords_str,
                 status_callback=status_callback,
                 download_progress_callback=download_progress_callback,
+                multilingual_mode=multilingual_mode,
+                fallback_lang=fallback_lang,
+                user_custom_prompt=user_custom_prompt,
             )
 
         def _raise_low_memory_error() -> None:
@@ -1563,17 +1604,20 @@ elif sys.platform.startswith("linux"):
                             cur_dl_kind = st_match.group(1).strip().lower()
                             if status_callback and cur_dl_kind == "aligner":
                                 status_callback(self._tx_txt('status_downloading_aligner', 'Downloading word alignment model...'))
+                            elif status_callback and cur_dl_kind == "lid":
+                                status_callback(self._tx_txt('status_downloading_lid', 'Downloading language detection model...'))
                         dl_match = re.search(r'DL_PROGRESS:\s*(\d+)', line)
                         if dl_match:
                             dl_pct = max(0, min(100, int(dl_match.group(1))))
                             if dl_prog_cb:
                                 dl_prog_cb(dl_pct if dl_pct > 0 else -1)
                             if status_callback:
-                                base_lbl = (
-                                    self._tx_txt('status_downloading_aligner', 'Downloading word alignment model...')
-                                    if cur_dl_kind == "aligner"
-                                    else self._tx_txt('status_downloading_model', 'Downloading model...')
-                                )
+                                if cur_dl_kind == "aligner":
+                                    base_lbl = self._tx_txt('status_downloading_aligner', 'Downloading word alignment model...')
+                                elif cur_dl_kind == "lid":
+                                    base_lbl = self._tx_txt('status_downloading_lid', 'Downloading language detection model...')
+                                else:
+                                    base_lbl = self._tx_txt('status_downloading_model', 'Downloading model...')
                                 status_callback(f"{base_lbl} ({dl_pct}%)")
                         chunk_match = re.search(r'CHUNK_PROGRESS:\s*(\d+)', line)
                         if chunk_match and progress_callback:

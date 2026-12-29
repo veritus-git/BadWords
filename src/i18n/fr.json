@@ -865,5 +865,11 @@
     "titlebar_export_txt_clean": "Exporter le texte conservé en .txt",
     "titlebar_copy_clipboard_clean": "Copier le texte conservé",
     "msg_transcript_clean_empty": "Rien à exporter - tous les mots sont marqués pour suppression.",
-    "msg_standalone_analysis_failed": "L'analyse des répétitions n'a pas pu se terminer. Vos marquages ont été conservés."
+    "msg_standalone_analysis_failed": "L'analyse des répétitions n'a pas pu se terminer. Vos marquages ont été conservés.",
+    "opt_lang_multilingual": "Multilingue (Expérimental)",
+    "lbl_multilingual_fallback": "Langue de secours",
+    "tt_multilingual_fallback": "Utilisée lorsqu'un segment vocal court ou peu clair ne peut pas être identifié de façon fiable par le détecteur de langue.",
+    "msg_lid_model_internet_notice": "La première exécution en mode Multilingue nécessite un accès internet pour télécharger un petit modèle de détection de langue (~77 MB).",
+    "status_downloading_lid": "Téléchargement du modèle de détection de langue...",
+    "msg_lid_download_failed": "Impossible de télécharger le modèle de détection de langue requis pour le mode Multilingue (dossier cible : {path}). Vérifiez votre connexion internet ou choisissez une seule langue puis réessayez."
 }

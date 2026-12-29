@@ -139,12 +139,14 @@ def resolve_model_key(raw_model: str) -> str:
     return raw.split()[0].lower()
 
 
-def resolve_language_code(raw_lang: str, supported_languages: dict) -> str:
-    """Map a localized/display language name or ISO code to a Whisper language code or 'auto'."""
+def resolve_language_code(raw_lang: str, supported_languages: dict, multilingual_label: str = None) -> str:
+    """Map a localized/display language name or ISO code to a Whisper language code, 'multilingual', or 'auto'."""
     raw = str(raw_lang or "").strip()
     if not raw or raw.lower() == "auto":
         return "auto"
     raw_low = raw.lower()
+    if raw_low == "multilingual" or (multilingual_label and raw_low == str(multilingual_label).strip().lower()):
+        return "multilingual"
     for code, name in (supported_languages or {}).items():
         if str(name).strip().lower() == raw_low or str(code).strip().lower() == raw_low:
             return str(code)
@@ -570,57 +572,73 @@ class BackgroundLifecycleController:
         )
 
         # -- Language validation --
+        def _shake_invalid_dropdown(combo_widget, anim_attr: str):
+            if combo_widget is None:
+                return
+            _err_ss = (
+                f"QPushButton {{"
+                f" background-color: #1e1e1e;"
+                f" color: #d4d4d4;"
+                f" text-align: left;"
+                f" padding: 0px {config.S(8)}px;"
+                f" border: 1px solid #ed4245;"
+                f" border-radius: {config.S(3)}px;"
+                f" min-height: {config.S(20)}px;"
+                f" max-height: {config.S(30)}px;"
+                f" height: {config.S(30)}px;"
+                f" font-family: '{config.UI_FONT_NAME}', sans-serif;"
+                f" font-size: {config.FS_PX(9.5)}px;"
+                f"}}"
+                f"QPushButton:hover {{ border-color: #ed4245; }}"
+            )
+            combo_widget.setStyleSheet(_err_ss)
+
+            if not hasattr(combo_widget, "_orig_pos") or combo_widget._orig_pos is None:
+                combo_widget._orig_pos = combo_widget.pos()
+            pos = combo_widget._orig_pos
+            delta = config.S(6)
+            anim = QPropertyAnimation(combo_widget, b"pos", win if isinstance(win, QObject) else None)
+            anim.setDuration(300)
+            anim.setKeyValueAt(0, pos)
+            anim.setKeyValueAt(0.2, pos + QPoint(delta, 0))
+            anim.setKeyValueAt(0.4, pos - QPoint(delta, 0))
+            anim.setKeyValueAt(0.6, pos + QPoint(delta, 0))
+            anim.setKeyValueAt(0.8, pos - QPoint(delta, 0))
+            anim.setKeyValueAt(1, pos)
+
+            def _on_shake_done(w=combo_widget):
+                if hasattr(w, "_orig_pos") and w._orig_pos is not None:
+                    w.move(w._orig_pos)
+                    w._orig_pos = None
+
+            anim.finished.connect(_on_shake_done)
+            anim.start()
+            setattr(win, anim_attr, anim)
+
+            QTimer.singleShot(
+                1250,
+                lambda c=combo_widget: c._update_text_alignment(c.text()) if _is_valid_qobj(c) else None,
+            )
+
         raw_lang_txt = win._combo_lang.text() if hasattr(win, "_combo_lang") else ""
-        _lang_is_valid = raw_lang_txt.strip() and raw_lang_txt in set(config.SUPPORTED_LANGUAGES.values())
+        _ml_lbl = getattr(win, "_multilingual_lang_label", "") or (win.txt("opt_lang_multilingual") if hasattr(win, "txt") else "")
+        _is_multilingual_sel = bool(
+            raw_lang_txt.strip()
+            and ((_ml_lbl and raw_lang_txt == _ml_lbl) or raw_lang_txt.strip().lower() == "multilingual")
+        )
+        _valid_lang_names = set(config.SUPPORTED_LANGUAGES.values())
+        _lang_is_valid = _is_multilingual_sel or (bool(raw_lang_txt.strip()) and raw_lang_txt in _valid_lang_names)
 
         if not _lang_is_valid:
             if hasattr(win, "_combo_lang"):
-                _err_ss = (
-                    f"QPushButton {{"
-                    f" background-color: #1e1e1e;"
-                    f" color: #d4d4d4;"
-                    f" text-align: left;"
-                    f" padding: 0px {config.S(8)}px;"
-                    f" border: 1px solid #ed4245;"
-                    f" border-radius: {config.S(3)}px;"
-                    f" min-height: {config.S(20)}px;"
-                    f" max-height: {config.S(30)}px;"
-                    f" height: {config.S(30)}px;"
-                    f" font-family: '{config.UI_FONT_NAME}', sans-serif;"
-                    f" font-size: {config.FS_PX(9.5)}px;"
-                    f"}}"
-                    f"QPushButton:hover {{ border-color: #ed4245; }}"
-                )
-                win._combo_lang.setStyleSheet(_err_ss)
-
-                if not hasattr(win._combo_lang, "_orig_pos") or win._combo_lang._orig_pos is None:
-                    win._combo_lang._orig_pos = win._combo_lang.pos()
-                pos = win._combo_lang._orig_pos
-                delta = config.S(6)
-                anim = QPropertyAnimation(win._combo_lang, b"pos", win if isinstance(win, QObject) else None)
-                anim.setDuration(300)
-                anim.setKeyValueAt(0, pos)
-                anim.setKeyValueAt(0.2, pos + QPoint(delta, 0))
-                anim.setKeyValueAt(0.4, pos - QPoint(delta, 0))
-                anim.setKeyValueAt(0.6, pos + QPoint(delta, 0))
-                anim.setKeyValueAt(0.8, pos - QPoint(delta, 0))
-                anim.setKeyValueAt(1, pos)
-
-                def _on_lang_shake_done():
-                    if hasattr(win._combo_lang, "_orig_pos") and win._combo_lang._orig_pos is not None:
-                        win._combo_lang.move(win._combo_lang._orig_pos)
-                        win._combo_lang._orig_pos = None
-
-                anim.finished.connect(_on_lang_shake_done)
-                anim.start()
-                win._lang_shake_anim = anim
-
-                _lang_combo_ref = win._combo_lang
-                QTimer.singleShot(
-                    1250,
-                    lambda c=_lang_combo_ref: c._update_text_alignment(c.text()) if _is_valid_qobj(c) else None,
-                )
+                _shake_invalid_dropdown(win._combo_lang, "_lang_shake_anim")
             return
+
+        if _is_multilingual_sel and hasattr(win, "_combo_fallback_lang"):
+            _fb_txt = win._combo_fallback_lang.text() if win._combo_fallback_lang is not None else ""
+            if not _fb_txt.strip() or _fb_txt not in _valid_lang_names:
+                _shake_invalid_dropdown(win._combo_fallback_lang, "_fallback_lang_shake_anim")
+                return
 
         # -- Script / Scenario validation --
         _script_is_required = hasattr(win, "tgl_more_accurate") and win.tgl_more_accurate.isChecked()
@@ -859,9 +877,20 @@ class BackgroundLifecycleController:
                 }
 
             raw_lang = win._combo_lang.text() if hasattr(win, "_combo_lang") else "Auto"
-            lang_code = resolve_language_code(raw_lang, config.SUPPORTED_LANGUAGES)
+            _ml_lbl_launch = getattr(win, "_multilingual_lang_label", "") or (win.txt("opt_lang_multilingual") if hasattr(win, "txt") else "")
+            lang_code = resolve_language_code(raw_lang, config.SUPPORTED_LANGUAGES, multilingual_label=_ml_lbl_launch)
 
             _current_prefs = win.engine.load_preferences() or {}
+            fb_code = None
+            if lang_code == "multilingual":
+                from engine.language_id import resolve_default_fallback_language
+                raw_fb = win._combo_fallback_lang.text() if hasattr(win, "_combo_fallback_lang") else ""
+                resolved_fb = resolve_language_code(raw_fb, config.SUPPORTED_LANGUAGES)
+                fb_code = (
+                    resolved_fb
+                    if resolved_fb in config.SUPPORTED_LANGUAGES
+                    else resolve_default_fallback_language(_current_prefs)
+                )
             model = resolve_model_key(_current_prefs.get("model") or "large-v3")
 
             _device_val = str(_current_prefs.get("device", "auto") or "auto").upper()
@@ -914,6 +943,8 @@ class BackgroundLifecycleController:
                 "source_files": source_files if is_file_source else None,
                 "audio_stream_selection": audio_stream_sel if is_file_source else None,
             }
+            if fb_code:
+                settings["fallback_lang"] = fb_code
 
             prev_aw = getattr(win, "_analysis_worker", None)
             if prev_aw is not None:
@@ -1228,6 +1259,11 @@ class BackgroundLifecycleController:
         log_error(f"_on_analysis_error: {err}")
 
         win.go_to_page(0)
+        if hasattr(win, "_sync_multilingual_ui"):
+            try:
+                win._sync_multilingual_ui(animated=False)
+            except Exception:
+                pass
         if hasattr(win, "_pre_analysis_panels_state"):
             l_vis, r_vis = win._pre_analysis_panels_state
             if hasattr(win, "_panel_left") and l_vis:
@@ -1511,6 +1547,11 @@ class BackgroundLifecycleController:
             if hasattr(win, "p_main") and win.p_main:
                 win.p_main.resizeEvent(None)
 
+        if hasattr(win, "_sync_multilingual_ui"):
+            try:
+                win._sync_multilingual_ui(animated=False)
+            except Exception:
+                pass
         self._call_hook(
             "_maybe_start_resolve_timeline_proxy",
             self.maybe_start_resolve_timeline_proxy,

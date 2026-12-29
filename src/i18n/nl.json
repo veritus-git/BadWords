@@ -865,5 +865,11 @@
     "titlebar_export_txt_clean": "Behouden tekst exporteren als .txt",
     "titlebar_copy_clipboard_clean": "Behouden tekst kopiëren",
     "msg_transcript_clean_empty": "Niets te exporteren - alle woorden zijn gemarkeerd om te verwijderen.",
-    "msg_standalone_analysis_failed": "De herhalingsanalyse kon niet worden voltooid. Je markeringen zijn behouden."
+    "msg_standalone_analysis_failed": "De herhalingsanalyse kon niet worden voltooid. Je markeringen zijn behouden.",
+    "opt_lang_multilingual": "Meertalig (Experimenteel)",
+    "lbl_multilingual_fallback": "Terugvaltaal",
+    "tt_multilingual_fallback": "Wordt gebruikt wanneer een kort of onduidelijk spraakfragment niet betrouwbaar door de taaldetector kan worden herkend.",
+    "msg_lid_model_internet_notice": "De eerste keer in de Meertalige modus is internet nodig om een klein taaldetectiemodel te downloaden (~77 MB).",
+    "status_downloading_lid": "Taaldetectiemodel downloaden...",
+    "msg_lid_download_failed": "Kan het taaldetectiemodel voor de Meertalige modus niet downloaden (doelmap: {path}). Controleer uw internetverbinding of kies een enkele taal en probeer het opnieuw."
 }

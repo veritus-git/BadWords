@@ -81,6 +81,8 @@ DEFAULT_SETTINGS = {
     "compute_type":         "int8",
     "ai_compute_type":      "Auto",
     "device":               "auto",
+    "multilingual_fallback_lang":   "",
+    "multilingual_fallback_manual": False,
     "ai_initial_prompt":    "",
     "ai_vad_filter":        False,
     "ai_beam_size":             1,

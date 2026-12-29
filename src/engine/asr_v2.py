@@ -2629,6 +2629,7 @@ class Wav2Vec2OnnxAligner:
         words: List[Dict[str, Any]],
         audio_16k: np.ndarray,
         sr: int = 16000,
+        lang: Optional[str] = None,
     ) -> Tuple[List[Dict[str, Any]], bool]:
         """
         Aligns a list of words against 16kHz audio using ONNX CTC forced alignment,
@@ -2637,6 +2638,8 @@ class Wav2Vec2OnnxAligner:
         """
         if not words or audio_16k is None or len(audio_16k) < sr // 10:
             return words, self.available
+
+        effective_lang_key = normalize_language_code(lang) or self.lang_key
 
         total_dur = len(audio_16k) / float(sr)
         if not self.available or self.sess is None:
@@ -2703,7 +2706,7 @@ class Wav2Vec2OnnxAligner:
 
             for w_idx in grp:
                 raw_txt = str(out[w_idx].get("word", "")).strip()
-                expanded = expand_digits_and_romanize_for_ctc(raw_txt, self.lang_key)
+                expanded = expand_digits_and_romanize_for_ctc(raw_txt, effective_lang_key)
                 norm_txt = expanded.upper() if self.is_upper_vocab else expanded.lower()
                 w_toks: List[int] = []
                 for ch in norm_txt:

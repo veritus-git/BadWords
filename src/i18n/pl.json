@@ -865,5 +865,11 @@
     "titlebar_export_txt_clean": "Eksportuj zachowany tekst jako .txt",
     "titlebar_copy_clipboard_clean": "Kopiuj zachowany tekst",
     "msg_transcript_clean_empty": "Brak tekstu do eksportu - wszystkie słowa są oznaczone do usunięcia.",
-    "msg_standalone_analysis_failed": "Analiza powtórzeń nie mogła się zakończyć. Twoje oznaczenia zostały zachowane."
+    "msg_standalone_analysis_failed": "Analiza powtórzeń nie mogła się zakończyć. Twoje oznaczenia zostały zachowane.",
+    "opt_lang_multilingual": "Wielojęzyczny (Eksperymentalny)",
+    "lbl_multilingual_fallback": "Język zapasowy",
+    "tt_multilingual_fallback": "Używany, gdy krótki lub niewyraźny fragment mowy nie może zostać pewnie rozpoznany przez detektor języka.",
+    "msg_lid_model_internet_notice": "Pierwsze uruchomienie w trybie wielojęzycznym wymaga internetu, aby pobrać mały model wykrywania języka (~77 MB).",
+    "status_downloading_lid": "Pobieranie modelu wykrywania języka...",
+    "msg_lid_download_failed": "Nie udało się pobrać modelu wykrywania języka wymaganego w trybie wielojęzycznym (folder docelowy: {path}). Sprawdź połączenie z internetem lub wybierz jeden język i spróbuj ponownie."
 }

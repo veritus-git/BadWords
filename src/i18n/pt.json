@@ -865,5 +865,11 @@
     "titlebar_export_txt_clean": "Exportar texto mantido como .txt",
     "titlebar_copy_clipboard_clean": "Copiar texto mantido",
     "msg_transcript_clean_empty": "Nada para exportar - todas as palavras estão marcadas para remoção.",
-    "msg_standalone_analysis_failed": "A análise de repetições não pôde ser concluída. Suas marcações foram mantidas."
+    "msg_standalone_analysis_failed": "A análise de repetições não pôde ser concluída. Suas marcações foram mantidas.",
+    "opt_lang_multilingual": "Multilíngue (Experimental)",
+    "lbl_multilingual_fallback": "Idioma alternativo",
+    "tt_multilingual_fallback": "Usado quando um segmento curto ou pouco claro não pode ser identificado com segurança pelo detetor de idioma.",
+    "msg_lid_model_internet_notice": "A primeira execução no modo Multilíngue requer acesso à internet para transferir um pequeno modelo de deteção de idioma (~77 MB).",
+    "status_downloading_lid": "A transferir modelo de deteção de idioma...",
+    "msg_lid_download_failed": "Não foi possível transferir o modelo de deteção de idioma necessário para o modo Multilíngue (pasta de destino: {path}). Verifique a ligação à internet ou escolha apenas um idioma e tente novamente."
 }

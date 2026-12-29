@@ -741,6 +741,60 @@ class AIEngineTabMixin:
             device_text=self.dropdown_device.text(),
         )
 
+        # Multilingual fallback language (Basic + Advanced)
+        from engine.language_id import resolve_default_fallback_language
+        _fb_lang_names = list(config.SUPPORTED_LANGUAGES.values())
+        self.dropdown_multilingual_fallback = SearchableDropdown(_fb_lang_names, parent=card_hw)
+        self.dropdown_multilingual_fallback.setFixedHeight(config.S(30))
+        self._multilingual_fallback_manual = bool(prefs.get("multilingual_fallback_manual", False))
+        _ui_fb_code = resolve_default_fallback_language(
+            {"gui_lang": prefs.get("gui_lang", "en"), "multilingual_fallback_manual": False}
+        )
+        _ui_fb_label = config.SUPPORTED_LANGUAGES.get(_ui_fb_code, "English")
+        _eff_fb_code = resolve_default_fallback_language(prefs)
+        _eff_fb_label = config.SUPPORTED_LANGUAGES.get(_eff_fb_code, _ui_fb_label)
+        self.dropdown_multilingual_fallback.setText(_eff_fb_label)
+        self.dropdown_multilingual_fallback.setProperty(
+            "fallback_lang_code", _eff_fb_code if self._multilingual_fallback_manual else ""
+        )
+
+        def _on_multilingual_fallback_changed(val_txt: str):
+            val_low = str(val_txt or "").strip().lower()
+            fb_iso = next(
+                (k for k, v in config.SUPPORTED_LANGUAGES.items() if str(v).strip().lower() == val_low or str(k).strip().lower() == val_low),
+                "",
+            )
+            if fb_iso:
+                self._multilingual_fallback_manual = True
+                self.dropdown_multilingual_fallback.setProperty("fallback_lang_code", fb_iso)
+
+        def _revert_multilingual_fallback(_def_val: str):
+            self._multilingual_fallback_manual = False
+            cur_p = self.engine.load_preferences() or {}
+            def_code = resolve_default_fallback_language(
+                {"gui_lang": cur_p.get("gui_lang", "en"), "multilingual_fallback_manual": False}
+            )
+            def_lbl = config.SUPPORTED_LANGUAGES.get(def_code, "English")
+            self.dropdown_multilingual_fallback.setProperty("fallback_lang_code", "")
+            self.dropdown_multilingual_fallback.blockSignals(True)
+            self.dropdown_multilingual_fallback.setText(def_lbl)
+            self.dropdown_multilingual_fallback.blockSignals(False)
+
+        self.dropdown_multilingual_fallback.valueChanged.connect(_on_multilingual_fallback_changed)
+        self._add_card_row(
+            card_hw,
+            "lbl_multilingual_fallback",
+            self.dropdown_multilingual_fallback,
+            _ui_fb_label,
+            _revert_multilingual_fallback,
+            info_key="tt_multilingual_fallback",
+            is_advanced=False,
+            add_divider_above=True,
+            section_key="sec_ai_hardware",
+            tab_key="tab_ai_engine",
+            keywords_en="multilingual fallback language detection experimental",
+        )
+
         l_ai.addWidget(card_hw)
 
         # Card 2: Audio Pre-Processing & Silence VAD (FFmpeg) - Advanced only

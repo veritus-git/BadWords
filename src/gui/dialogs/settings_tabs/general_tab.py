@@ -502,6 +502,26 @@ class GeneralTabMixin:
                 if not cur_text or config.is_default_whisper_prompt(cur_text):
                     self.textedit_prompt.setPlainText("")
 
+            _live_fb_manual = getattr(
+                self,
+                '_multilingual_fallback_manual',
+                bool(cur_prefs.get('multilingual_fallback_manual', False)),
+            )
+            if not _live_fb_manual:
+                if hasattr(self, 'dropdown_multilingual_fallback') and self.dropdown_multilingual_fallback is not None:
+                    fb_lbl = config.SUPPORTED_LANGUAGES.get(code, 'English')
+                    self.dropdown_multilingual_fallback.setProperty("fallback_lang_code", "")
+                    self.dropdown_multilingual_fallback.blockSignals(True)
+                    self.dropdown_multilingual_fallback.setText(fb_lbl)
+                    self.dropdown_multilingual_fallback.blockSignals(False)
+                if not cur_prefs.get('multilingual_fallback_manual', False):
+                    main_win = self._get_main_window()
+                    if main_win and hasattr(main_win, '_sync_multilingual_ui'):
+                        try:
+                            main_win._sync_multilingual_ui(animated=False)
+                        except Exception:
+                            pass
+
             title = target.get('msg_title_language_changed', 'Language Changed')
             message = target.get('msg_restart_lang_pending', target.get('msg_restart_lang', 'Language changed. Full changes will apply on restart.'))
             ok_text = target.get('btn_ok', 'OK')

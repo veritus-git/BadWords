@@ -865,5 +865,11 @@
     "titlebar_export_txt_clean": "Export kept text as .txt",
     "titlebar_copy_clipboard_clean": "Copy kept text",
     "msg_transcript_clean_empty": "Nothing to export - all words are marked for removal.",
-    "msg_standalone_analysis_failed": "Retake analysis could not finish. Your existing markings were kept safe."
+    "msg_standalone_analysis_failed": "Retake analysis could not finish. Your existing markings were kept safe.",
+    "opt_lang_multilingual": "Multilingual (Experimental)",
+    "lbl_multilingual_fallback": "Fallback language",
+    "tt_multilingual_fallback": "Used when a short or unclear speech segment cannot be identified reliably by the language detector.",
+    "msg_lid_model_internet_notice": "First run in Multilingual mode requires internet access to download a small language detection model (~77 MB).",
+    "status_downloading_lid": "Downloading language detection model...",
+    "msg_lid_download_failed": "Could not download the language detection model required for Multilingual mode (target folder: {path}). Check your internet connection or pick a single language and try again."
 }

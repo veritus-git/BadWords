@@ -865,5 +865,11 @@
     "titlebar_export_txt_clean": "Esporta testo mantenuto come .txt",
     "titlebar_copy_clipboard_clean": "Copia testo mantenuto",
     "msg_transcript_clean_empty": "Nulla da esportare - tutte le parole sono segnate per la rimozione.",
-    "msg_standalone_analysis_failed": "L'analisi delle ripetizioni non è riuscita a completarsi. Le tue marcature sono state mantenute."
+    "msg_standalone_analysis_failed": "L'analisi delle ripetizioni non è riuscita a completarsi. Le tue marcature sono state mantenute.",
+    "opt_lang_multilingual": "Multilingue (Sperimentale)",
+    "lbl_multilingual_fallback": "Lingua di riserva",
+    "tt_multilingual_fallback": "Usata quando un segmento vocale breve o poco chiaro non può essere identificato in modo affidabile dal rilevatore di lingua.",
+    "msg_lid_model_internet_notice": "Il primo avvio in modalità Multilingue richiede una connessione internet per scaricare un piccolo modello di rilevamento lingua (~77 MB).",
+    "status_downloading_lid": "Download del modello di rilevamento lingua...",
+    "msg_lid_download_failed": "Impossibile scaricare il modello di rilevamento lingua richiesto per la modalità Multilingue (cartella di destinazione: {path}). Controlla la connessione internet oppure scegli una singola lingua e riprova."
 }

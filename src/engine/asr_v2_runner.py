@@ -61,6 +61,9 @@ def build_runner_config(
     mlx_repo: str = "",
     is_dedicated_gpu: Optional[bool] = None,
     local_files_only: bool = False,
+    multilingual_mode: bool = False,
+    fallback_lang: Optional[str] = None,
+    user_custom_prompt: str = "",
 ) -> Dict[str, Any]:
     """Builds a JSON-serializable configuration dict for `asr_v2_runner.py`."""
     is_gpu_backend = backend in ("cuda_fw", "wcpp_vulkan", "mlx")
@@ -104,6 +107,9 @@ def build_runner_config(
         "is_gpu_mode": bool(is_gpu_backend),
         "use_async_align": bool(use_async_align),
         "local_files_only": bool(local_files_only),
+        "multilingual_mode": bool(multilingual_mode),
+        "fallback_lang": str(fallback_lang or ""),
+        "user_custom_prompt": str(user_custom_prompt or ""),
     }
 
 
@@ -357,6 +363,9 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
         is_gpu_mode = bool(cfg.get("is_gpu_mode", backend in ("cuda_fw", "wcpp_vulkan", "mlx")))
         use_async_align = bool(cfg.get("use_async_align", False))
         local_files_only = bool(cfg.get("local_files_only", False))
+        multilingual_mode = bool(cfg.get("multilingual_mode", False))
+        fallback_lang = normalize_language_code(cfg.get("fallback_lang")) or "en"
+        user_custom_prompt = str(cfg.get("user_custom_prompt") or "")
 
         mm_base_dir = os.path.dirname(os.path.abspath(json_path)) if json_path else tempfile.gettempdir()
         if not mm_base_dir:
@@ -421,16 +430,67 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
         chunks, vad_intervals = build_silero_vad_chunks(
             audio_array, sr=16000, min_dur=8.0, max_dur=22.0, models_dir=models_dir
         )
-        total_chunks = len(chunks)
-        print(
-            f"[ASRv2] Built {total_chunks} Silero VAD chunk(s), {len(vad_intervals)} island(s) "
-            f"(speech_p85={speech_p85_db:.1f} dB).",
-            flush=True,
-        )
 
-        # Preload ONNX aligner once into CPU RAM if language is already known
+        # Multilingual pre-Whisper ONNX LID pass (never uses Whisper auto-detect)
+        ml_chunks: List[Tuple[float, float, float, float, str, float, str]] = []
+        chunk_lang_meta: List[Dict[str, Any]] = []
+        aligner_cache: Dict[str, Wav2Vec2OnnxAligner] = {}
+        used_aligner_families = set()
+        if multilingual_mode:
+            import gc
+            from engine.language_id import WhisperTinyOnnxLid, build_multilingual_vad_chunks
+            t_lid0 = time.perf_counter()
+            lid = WhisperTinyOnnxLid(models_dir=models_dir)
+            if not lid.available:
+                raise RuntimeError("Multilingual language detection model is missing or failed to initialize")
+            try:
+                ml_chunks, chunk_lang_meta = build_multilingual_vad_chunks(
+                    audio_array,
+                    vad_intervals,
+                    lid,
+                    fallback_lang=fallback_lang,
+                    sr=16000,
+                    min_dur=8.0,
+                    max_dur=22.0,
+                )
+            finally:
+                lid.close()
+                del lid
+                gc.collect()
+            t_lid = time.perf_counter() - t_lid0
+            unique_langs = sorted({c[4] for c in ml_chunks})
+            total_chunks = len(ml_chunks)
+            print(
+                f"[ASRv2] Multilingual LID classified {total_chunks} chunk(s) ({unique_langs}) in {t_lid:.2f}s.",
+                flush=True,
+            )
+        else:
+            total_chunks = len(chunks)
+            print(
+                f"[ASRv2] Built {total_chunks} Silero VAD chunk(s), {len(vad_intervals)} island(s) "
+                f"(speech_p85={speech_p85_db:.1f} dB).",
+                flush=True,
+            )
+
+        # Preload ONNX aligner(s) once into CPU RAM
         preloaded_aligner = None
-        if lang_arg:
+        if multilingual_mode:
+            needed_families = set()
+            sample_lang_for_family: Dict[str, str] = {}
+            for _ps, _pe, _ks, _ke, c_lang, _cf, _sr in ml_chunks:
+                fam = "en" if c_lang == "en" else "mms_fa"
+                needed_families.add(fam)
+                sample_lang_for_family.setdefault(fam, c_lang)
+            for fam in sorted(needed_families):
+                sample_l = sample_lang_for_family[fam]
+                ensure_onnx_aligner_model(sample_l, models_dir, timeout_s=12.0)
+                al_obj = Wav2Vec2OnnxAligner(lang=sample_l, models_dir=models_dir, preroll_s=0.025)
+                aligner_cache[fam] = al_obj
+                print(
+                    f"[ASRv2] Preloaded ONNX aligner family={fam} (sample_lang={sample_l}, available={al_obj.available}).",
+                    flush=True,
+                )
+        elif lang_arg:
             ensure_onnx_aligner_model(lang_arg, models_dir, timeout_s=12.0)
             preloaded_aligner = Wav2Vec2OnnxAligner(lang=lang_arg, models_dir=models_dir, preroll_s=0.025)
             print(
@@ -517,7 +577,14 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
             if not wcpp_model_path:
                 raise RuntimeError(f"whisper.cpp model file missing for {model_size}")
             use_vk = backend == "wcpp_vulkan"
-            use_dtw_flag = preloaded_aligner is not None and not preloaded_aligner.available
+            if multilingual_mode:
+                use_dtw_flag = bool(aligner_cache) and any(not a.available for a in aligner_cache.values())
+                srv_lang = None
+                srv_no_lang_probs = True
+            else:
+                use_dtw_flag = preloaded_aligner is not None and not preloaded_aligner.available
+                srv_lang = lang_arg
+                srv_no_lang_probs = bool(lang_arg)
             wcpp_srv = WhisperCppServer(
                 server_bin=wcpp_bin,
                 model_path=wcpp_model_path,
@@ -525,8 +592,8 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
                 use_gpu=use_vk,
                 threads=model_cpu_threads,
                 use_dtw=use_dtw_flag,
-                lang=lang_arg,
-                no_language_probabilities=bool(lang_arg),
+                lang=srv_lang,
+                no_language_probabilities=srv_no_lang_probs,
             )
             try:
                 load_dt = wcpp_srv.start()
@@ -555,8 +622,8 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
                         use_gpu=False,
                         threads=model_cpu_threads,
                         use_dtw=use_dtw_flag,
-                        lang=lang_arg,
-                        no_language_probabilities=bool(lang_arg),
+                        lang=srv_lang,
+                        no_language_probabilities=srv_no_lang_probs,
                     )
                     wcpp_srv.start()
                     srv_state["srv"] = wcpp_srv
@@ -692,8 +759,8 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
                         use_gpu=False,
                         threads=model_cpu_threads,
                         use_dtw=use_dtw_flag,
-                        lang=lang_arg,
-                        no_language_probabilities=bool(lang_arg),
+                        lang=(None if multilingual_mode else lang_arg),
+                        no_language_probabilities=(True if multilingual_mode else bool(lang_arg)),
                     )
                     wcpp_cpu_srv.start()
                     srv_state["srv"] = wcpp_cpu_srv
@@ -724,7 +791,8 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
             finally:
                 timing_acc["infer"] += max(0.0, time.perf_counter() - t0)
 
-        detected_lang = lang_arg or "en"
+        detected_lang = fallback_lang if multilingual_mode else (lang_arg or "en")
+        lang_word_counts: Dict[str, int] = {}
         align_state: Dict[str, Any] = {
             "aligner": preloaded_aligner,
             "used_onnx": bool(preloaded_aligner and preloaded_aligner.available),
@@ -737,16 +805,31 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
             if not chunk_words:
                 return
             words_proc = sorted(chunk_words, key=lambda x: (x["start"], x["end"]))
-            if align_state["aligner"] is None:
-                ensure_onnx_aligner_model(det_lang_for_chunk, models_dir, timeout_s=12.0)
-                align_state["aligner"] = Wav2Vec2OnnxAligner(
-                    lang=det_lang_for_chunk, models_dir=models_dir, preroll_s=0.025
-                )
+            if multilingual_mode:
+                fam = "en" if det_lang_for_chunk == "en" else "mms_fa"
+                cur_aligner = aligner_cache.get(fam)
+                if cur_aligner is None:
+                    ensure_onnx_aligner_model(det_lang_for_chunk, models_dir, timeout_s=12.0)
+                    cur_aligner = Wav2Vec2OnnxAligner(
+                        lang=det_lang_for_chunk, models_dir=models_dir, preroll_s=0.025
+                    )
+                    aligner_cache[fam] = cur_aligner
+            else:
+                if align_state["aligner"] is None:
+                    ensure_onnx_aligner_model(det_lang_for_chunk, models_dir, timeout_s=12.0)
+                    align_state["aligner"] = Wav2Vec2OnnxAligner(
+                        lang=det_lang_for_chunk, models_dir=models_dir, preroll_s=0.025
+                    )
+                cur_aligner = align_state["aligner"]
             t_al0 = time.perf_counter()
-            words_proc, used_onnx = align_state["aligner"].align_words(words_proc, audio_array, sr=16000)
+            words_proc, used_onnx = cur_aligner.align_words(
+                words_proc, audio_array, sr=16000, lang=det_lang_for_chunk
+            )
             timing_acc["align"] += max(0.0, time.perf_counter() - t_al0)
             if used_onnx:
                 align_state["used_onnx"] = True
+                if multilingual_mode:
+                    used_aligner_families.add("en" if det_lang_for_chunk == "en" else "mms_fa")
             else:
                 words_proc = apply_whisper_bias_compensation(words_proc, total_dur=total_dur)
 
@@ -754,6 +837,8 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
 
             prev_end = align_state["last_word_end"]
             for w in words_proc:
+                if multilingual_mode:
+                    w["lang"] = det_lang_for_chunk
                 if w["start"] < prev_end:
                     w["start"] = round(prev_end, 4)
                 if w["end"] <= w["start"]:
@@ -761,6 +846,8 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
                 prev_end = w["end"]
 
             if words_proc:
+                if multilingual_mode:
+                    lang_word_counts[det_lang_for_chunk] = lang_word_counts.get(det_lang_for_chunk, 0) + len(words_proc)
                 align_state["last_word_end"] = prev_end
                 align_state["all_words"].extend(words_proc)
 
@@ -785,19 +872,41 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
 
         recovered_gaps_total = 0
         effective_lang = lang_arg
+        if multilingual_mode:
+            import config as _bw_cfg
+            from engine.asr_v2 import get_clean_verbatim_prompt
+            iter_chunks = ml_chunks
+        else:
+            iter_chunks = [(ps, pe, ks, ke, None, 1.0, "single") for (ps, pe, ks, ke) in chunks]
         try:
             align_pool = ThreadPoolExecutor(max_workers=1) if srv_state["use_async_align"] else None
             pending_futures = []
             try:
-                for c_idx, (pad_s, pad_e, keep_s, keep_e) in enumerate(chunks):
+                for c_idx, (pad_s, pad_e, keep_s, keep_e, chunk_lang_raw, _chunk_conf, _chunk_src) in enumerate(iter_chunks):
                     is_last = c_idx == total_chunks - 1
-                    print(f"[ASRv2] Chunk {c_idx + 1}/{total_chunks}: {pad_s:.2f}s-{pad_e:.2f}s", flush=True)
+                    if multilingual_mode:
+                        chunk_lang = normalize_language_code(chunk_lang_raw) or fallback_lang
+                        if chunk_lang.lower() in ("auto", "none", "multilingual"):
+                            chunk_lang = fallback_lang
+                        chunk_prompt = get_clean_verbatim_prompt(
+                            chunk_lang, user_custom_prompt, _bw_cfg.get_whisper_prompt_for_lang
+                        )
+                        print(
+                            f"[ASRv2] Chunk {c_idx + 1}/{total_chunks} (lang={chunk_lang}): {pad_s:.2f}s-{pad_e:.2f}s",
+                            flush=True,
+                        )
+                        cur_slice_lang = chunk_lang
+                        cur_slice_prompt = chunk_prompt
+                    else:
+                        print(f"[ASRv2] Chunk {c_idx + 1}/{total_chunks}: {pad_s:.2f}s-{pad_e:.2f}s", flush=True)
+                        cur_slice_lang = effective_lang
+                        cur_slice_prompt = initial_prompt_str
 
                     chunk_words, det_l = _run_slice(
                         pad_s, pad_e, keep_s, keep_e, is_last,
-                        effective_lang, initial_prompt_str, hotwords_str
+                        cur_slice_lang, cur_slice_prompt, hotwords_str
                     )
-                    if effective_lang is None and det_l and (chunk_words or c_idx == 0):
+                    if not multilingual_mode and effective_lang is None and det_l and (chunk_words or c_idx == 0):
                         norm_det = normalize_language_code(det_l) or det_l
                         detected_lang = norm_det
                         if chunk_words:
@@ -808,6 +917,9 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
                                 lang=detected_lang, models_dir=models_dir, preroll_s=0.025
                             )
                             align_state["used_onnx"] = bool(align_state["aligner"].available)
+
+                    rec_lang = chunk_lang if multilingual_mode else detected_lang
+                    rec_prompt_vad = chunk_prompt if multilingual_mode else initial_prompt_str
 
                     # 1. LoopGuard BEFORE alignment
                     pre_loop_spans = detect_hallucination_loop_spans(chunk_words)
@@ -829,7 +941,7 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
                                 rec_pad_e = min(keep_e, le + 0.25)
                                 rec_w, _ = _run_slice(
                                     rec_pad_s, rec_pad_e, ls - 0.10, le + 0.10, False,
-                                    detected_lang, "", ""
+                                    rec_lang, "", ""
                                 )
                                 if rec_w and not detect_hallucination_loop_spans(rec_w):
                                     chunk_words.extend(rec_w)
@@ -858,7 +970,7 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
                             rec_pad_e = min(keep_e, ge + 0.15)
                             rec_words, _ = _run_slice(
                                 rec_pad_s, rec_pad_e, gs - 0.05, ge + 0.05, False,
-                                detected_lang, initial_prompt_str, hotwords_str
+                                rec_lang, rec_prompt_vad, hotwords_str
                             )
                             rec_loops = detect_hallucination_loop_spans(rec_words)
                             rec_cov = (
@@ -869,7 +981,7 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
                             if not rec_words or rec_loops or rec_cov < 0.25 * (ge - gs):
                                 rec_words_fb, _ = _run_slice(
                                     rec_pad_s, rec_pad_e, gs - 0.05, ge + 0.05, False,
-                                    detected_lang, "", ""
+                                    rec_lang, "", ""
                                 )
                                 if rec_words_fb and not detect_hallucination_loop_spans(rec_words_fb):
                                     rec_words = rec_words_fb
@@ -883,12 +995,23 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
                                 chunk_words.extend(rec_words)
                                 recovered_gaps_total += 1
 
+                    if multilingual_mode:
+                        for w in chunk_words:
+                            w["lang"] = rec_lang
+
                     if align_pool is not None and srv_state["use_async_align"]:
                         pending_futures.append(
-                            align_pool.submit(_align_and_emit_chunk, chunk_words, detected_lang, keep_e)
+                            align_pool.submit(_align_and_emit_chunk, chunk_words, rec_lang, keep_e)
                         )
                     else:
-                        _align_and_emit_chunk(chunk_words, detected_lang, keep_e)
+                        # INVARIANT: Drain any in-flight async alignment futures before switching
+                        # to synchronous alignment (e.g. after wcpp_vulkan -> wcpp_cpu fallback)
+                        # so shared align_state and word ordering never race.
+                        if pending_futures:
+                            for fut in pending_futures:
+                                fut.result()
+                            pending_futures.clear()
+                        _align_and_emit_chunk(chunk_words, rec_lang, keep_e)
 
                 for fut in pending_futures:
                     fut.result()
@@ -899,7 +1022,22 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
             _stop_active_server()
 
         all_words = align_state["all_words"]
-        if align_state["used_onnx"]:
+        if multilingual_mode:
+            dominant_lang = (
+                max(lang_word_counts.items(), key=lambda kv: kv[1])[0]
+                if lang_word_counts
+                else fallback_lang
+            )
+            detected_lang = dominant_lang
+            if "en" in used_aligner_families and "mms_fa" in used_aligner_families:
+                al_spec = "hybrid_multilingual_onnx_int8"
+            elif "mms_fa" in used_aligner_families:
+                al_spec = "mms_fa_onnx_int8"
+            elif "en" in used_aligner_families:
+                al_spec = "wav2vec2_onnx_int8"
+            else:
+                al_spec = "whisper_fallback_133ms"
+        elif align_state["used_onnx"]:
             al_spec = (
                 "mms_fa_onnx_int8"
                 if (align_state["aligner"] and align_state["aligner"].is_mms_fa)
@@ -917,7 +1055,7 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
                 "words": all_words,
             })
 
-        final_data = {
+        final_data: Dict[str, Any] = {
             "segments": output_segments,
             "language": detected_lang,
             "asr_version": 2,
@@ -925,6 +1063,10 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
             "asr_align_method": al_spec,
             "asr_vad_recovered_gaps": recovered_gaps_total,
         }
+        if multilingual_mode:
+            final_data["language_mode"] = "multilingual"
+            final_data["fallback_language"] = fallback_lang
+            final_data["detected_languages"] = chunk_lang_meta
         with open(json_path, "w", encoding="utf-8") as f:
             json.dump(final_data, f)
         print(

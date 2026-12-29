@@ -865,5 +865,11 @@
     "titlebar_export_txt_clean": "Behaltenen Text als .txt exportieren",
     "titlebar_copy_clipboard_clean": "Behaltenen Text kopieren",
     "msg_transcript_clean_empty": "Nichts zu exportieren - alle Wörter sind zum Entfernen markiert.",
-    "msg_standalone_analysis_failed": "Die Wiederholungsanalyse konnte nicht abgeschlossen werden. Deine Markierungen blieben erhalten."
+    "msg_standalone_analysis_failed": "Die Wiederholungsanalyse konnte nicht abgeschlossen werden. Deine Markierungen blieben erhalten.",
+    "opt_lang_multilingual": "Mehrsprachig (Experimentell)",
+    "lbl_multilingual_fallback": "Fallback-Sprache",
+    "tt_multilingual_fallback": "Wird verwendet, wenn ein kurzer oder undeutlicher Sprachabschnitt vom Spracherkennungsmodell nicht sicher bestimmt werden kann.",
+    "msg_lid_model_internet_notice": "Der erste Start im Mehrsprachigen Modus erfordert Internetzugang zum Herunterladen eines kleinen Spracherkennungsmodells (~77 MB).",
+    "status_downloading_lid": "Spracherkennungsmodell wird heruntergeladen...",
+    "msg_lid_download_failed": "Das für den Mehrsprachigen Modus erforderliche Spracherkennungsmodell konnte nicht heruntergeladen werden (Zielordner: {path}). Prüfen Sie Ihre Internetverbindung oder wählen Sie eine einzelne Sprache."
 }

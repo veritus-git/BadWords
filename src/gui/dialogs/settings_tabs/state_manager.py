@@ -211,6 +211,12 @@ class SettingsStateMixin:
             'model':                  (self.dropdown_model.property("model_key") if hasattr(self, 'dropdown_model') and self.dropdown_model else None) or self._normalize_model_key(old_prefs.get('model', 'large-v3')),
             'model_manually_selected': bool(getattr(self, '_model_manually_selected', old_prefs.get('model_manually_selected', False))),
             'device':                 self._safe_get('dropdown_device', old_prefs.get('device', 'auto'), 'currentText').lower(),
+            'multilingual_fallback_manual': bool(getattr(self, '_multilingual_fallback_manual', old_prefs.get('multilingual_fallback_manual', False))),
+            'multilingual_fallback_lang': (
+                (self.dropdown_multilingual_fallback.property("fallback_lang_code") or "")
+                if hasattr(self, 'dropdown_multilingual_fallback') and self.dropdown_multilingual_fallback is not None
+                else str(old_prefs.get('multilingual_fallback_lang', '') or '')
+            ),
         }
 
         if not is_basic:
@@ -453,6 +459,20 @@ class SettingsStateMixin:
         self._update_cpu_warning_banner(dev_val)
         self._update_model_status_label(model_key=model_val, device_text=dev_val)
 
+        if hasattr(self, 'dropdown_multilingual_fallback') and self.dropdown_multilingual_fallback is not None:
+            from engine.language_id import resolve_default_fallback_language
+            fb_manual = bool(_g('multilingual_fallback_manual', False))
+            self._multilingual_fallback_manual = fb_manual
+            eff_fb_code = resolve_default_fallback_language({
+                'gui_lang': _g('gui_lang', 'en'),
+                'multilingual_fallback_lang': _g('multilingual_fallback_lang', ''),
+                'multilingual_fallback_manual': fb_manual,
+            })
+            self.dropdown_multilingual_fallback.setProperty("fallback_lang_code", eff_fb_code if fb_manual else "")
+            self.dropdown_multilingual_fallback.blockSignals(True)
+            self.dropdown_multilingual_fallback.setText(config.SUPPORTED_LANGUAGES.get(eff_fb_code, 'English'))
+            self.dropdown_multilingual_fallback.blockSignals(False)
+
         if include_advanced or (include_advanced is None and not is_basic):
             self._safe_set('dropdown_compute', _g('ai_compute_type', 'Auto'), 'setText')
             self._safe_set('textedit_prompt', _g('ai_initial_prompt', ''), 'setPlainText')
@@ -516,6 +536,12 @@ class SettingsStateMixin:
         self._initial_state = self._get_current_state_dict()
 
         main_win = self._get_main_window()
+
+        if main_win and hasattr(main_win, '_sync_multilingual_ui'):
+            try:
+                main_win._sync_multilingual_ui(animated=False)
+            except Exception:
+                pass
 
         if main_win and hasattr(main_win, 'audio_preview') and main_win.audio_preview:
             if new_prefs.get('audio_output_device', 'auto') != old_prefs.get('audio_output_device', 'auto'):
@@ -618,7 +644,7 @@ class SettingsStateMixin:
         new_prefs = self._get_current_state_dict()
         diff = {}
         for k, new_val in new_prefs.items():
-            if k in ('ui_scale_mode', 'ui_scale_pct', 'model_manually_selected'):
+            if k in ('ui_scale_mode', 'ui_scale_pct', 'model_manually_selected', 'multilingual_fallback_manual'):
                 continue
             old_val = old_prefs.get(k)
             if old_val is None:
@@ -723,6 +749,7 @@ class SettingsStateMixin:
 
                 'model': f"{self.txt('tab_ai_engine')}: {self.txt('lbl_ai_model')}",
                 'device': f"{self.txt('tab_ai_engine')}: {self.txt('lbl_device')}",
+                'multilingual_fallback_lang': f"{self.txt('tab_ai_engine')}: {self.txt('lbl_multilingual_fallback')}",
                 'ai_compute_type': f"{self.txt('tab_ai_engine')}: {self.txt('lbl_compute_type')}",
                 'silence_auto_threshold': f"{self.txt('tab_ai_engine')}: {self.txt('lbl_auto_silence_threshold')}",
                 'silence_vad_guard': f"{self.txt('tab_ai_engine')}: {self.txt('lbl_silence_vad_guard')}",

@@ -1328,6 +1328,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
 
         try:
             lang = settings.get('lang')
+            is_multilingual = isinstance(lang, str) and lang.strip().lower() == "multilingual"
             # Whisper expects None for auto-detection, not the string "auto"
             if isinstance(lang, str) and lang.lower() == "auto":
                 lang = None
@@ -1346,6 +1347,12 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 )
 
             saved_prefs = self.os_doc.get_all_prefs()
+            from engine.wcpp_backend import normalize_language_code as _norm_lang
+            from engine.language_id import resolve_default_fallback_language
+            fallback_lang = (
+                _norm_lang(settings.get("fallback_lang"))
+                or resolve_default_fallback_language(saved_prefs)
+            )
             manual_model_flag = settings.get("model_manually_selected")
             if manual_model_flag is None:
                 # Direct pipeline callers that pass an explicit non-default model keep it;
@@ -1374,7 +1381,9 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             from engine.asr_v2 import get_clean_verbatim_prompt, extract_hotwords_v2
 
             ai_initial_prompt = get_clean_verbatim_prompt(
-                lang, user_custom_prompt, config.get_whisper_prompt_for_lang
+                (fallback_lang if is_multilingual else lang),
+                user_custom_prompt,
+                config.get_whisper_prompt_for_lang,
             )
             hotwords_str_native = ""
             expected_script = settings.get('expected_script', '').strip()
@@ -1642,6 +1651,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 is_aligner_cached,
                 normalize_language_code,
             )
+            from engine.language_id import is_lid_model_cached
             ensure_silero_vad_onnx(
                 self.models_dir,
                 download_if_missing=True,
@@ -1650,7 +1660,40 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             )
             if self._is_analysis_cancelled():
                 return None, None
-            if lang and str(lang).lower() not in ("auto", "none", ""):
+            if is_multilingual:
+                if not is_lid_model_cached(self.models_dir):
+                    _lid_label = self.txt("status_downloading_lid", "Downloading language detection model...")
+                    update_status(_lid_label)
+                    update_progress(-1)
+                    lid_ok = self.download_lid_model_interactive(
+                        progress_callback=update_progress,
+                        status_callback=update_status,
+                        status_text=_lid_label,
+                        timeout_s=15.0,
+                    )
+                    if self._is_analysis_cancelled():
+                        return None, None
+                    if not lid_ok or not is_lid_model_cached(self.models_dir):
+                        raise ModelDownloadError(
+                            self.txt("msg_lid_download_failed", path=self.models_dir),
+                            kind="network",
+                        )
+                if not is_aligner_cached(fallback_lang, self.models_dir):
+                    _align_label = self.txt("status_downloading_aligner")
+                    update_status(_align_label)
+                    update_progress(-1)
+                    al_ok = self.download_onnx_aligner_interactive(
+                        fallback_lang,
+                        progress_callback=update_progress,
+                        status_callback=update_status,
+                        status_text=_align_label,
+                        timeout_s=12.0,
+                    )
+                    if self._is_analysis_cancelled():
+                        return None, None
+                    if not al_ok or not is_aligner_cached(fallback_lang, self.models_dir):
+                        log_warn(f"[ASRv2] ONNX aligner unavailable for fallback_lang={fallback_lang!r}; continuing with +133 ms Whisper fallback.")
+            elif lang and str(lang).lower() not in ("auto", "none", ""):
                 if not is_aligner_cached(lang, self.models_dir):
                     _align_label = self.txt("status_downloading_aligner")
                     update_status(_align_label)
@@ -1793,7 +1836,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             # ASR v2 transcribes raw extracted audio directly (preserving quiet dynamics
             # and never touched by the separate P10/P85 silence detector).
             json_path = self.run_whisper(
-                current_wav_path, model, lang, True, device_mode, fw_compute,
+                current_wav_path, model, (None if is_multilingual else lang), True, device_mode, fw_compute,
                 filler_words,
                 initial_prompt=ai_initial_prompt,
                 progress_callback=whisper_live_progress,
@@ -1803,6 +1846,9 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 hotwords_str=hotwords_str_native,
                 status_callback=update_status,
                 download_progress_callback=update_progress,
+                multilingual_mode=is_multilingual,
+                fallback_lang=fallback_lang,
+                user_custom_prompt=user_custom_prompt,
             )
             
             if self._is_analysis_cancelled():
@@ -1843,6 +1889,14 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 words_data[0]['meta_asr_version'] = data.get('asr_version', 2)
                 words_data[0]['meta_asr_backend'] = data.get('asr_backend', asr_backend)
                 words_data[0]['meta_exp_align'] = data.get('asr_align_method', 'wav2vec2_onnx_int8')
+                words_data[0]['meta_language'] = (
+                    data.get('language')
+                    or (fallback_lang if is_multilingual else normalize_language_code(lang))
+                )
+                if is_multilingual or data.get('language_mode') == 'multilingual':
+                    words_data[0]['meta_language_mode'] = 'multilingual'
+                    words_data[0]['meta_fallback_language'] = data.get('fallback_language') or fallback_lang
+                    words_data[0]['meta_detected_languages'] = data.get('detected_languages') or []
                 words_data[0]['meta_silence_auto_threshold_db'] = silence_meta.get('auto_threshold_db')
                 words_data[0]['meta_silence_noise_floor_db'] = silence_meta.get('noise_floor_db')
                 words_data[0]['meta_silence_speech_p85_db'] = silence_meta.get('speech_p85_db')
@@ -2042,6 +2096,8 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                                 w_obj["prob"] = round(p_val, 3)
                         except (TypeError, ValueError):
                             pass
+                    if w.get("lang"):
+                        w_obj["lang"] = str(w["lang"])
                     word_id += 1
 
                     if is_filler_word:
