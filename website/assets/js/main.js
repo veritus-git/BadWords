@@ -789,15 +789,80 @@
       return dd + '.' + mm + '.' + d.getUTCFullYear();
     };
 
-    const summarizeNotes = function (body) {
-      if (!body) return '';
-      const lines = String(body).split(/\r?\n/).map(function (l) {
-        return l.replace(/^[-*•#\s]+/, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').trim();
-      }).filter(function (l) {
-        return l.length > 15 && !/^full changelog/i.test(l) && !/^checksum/i.test(l);
-      });
-      if (!lines.length) return '';
-      return lines.slice(0, 3);
+    const appendFormattedInlineMd = function (parent, text) {
+      const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+      let lastIdx = 0;
+      let m;
+      while ((m = tokenRe.exec(text)) !== null) {
+        if (m.index > lastIdx) {
+          parent.appendChild(document.createTextNode(text.slice(lastIdx, m.index)));
+        }
+        const tok = m[0];
+        if (tok.startsWith('**') && tok.endsWith('**')) {
+          const strong = document.createElement('strong');
+          strong.textContent = tok.slice(2, -2);
+          parent.appendChild(strong);
+        } else if (tok.startsWith('`') && tok.endsWith('`')) {
+          const code = document.createElement('code');
+          code.className = 'kbd';
+          code.textContent = tok.slice(1, -1);
+          parent.appendChild(code);
+        }
+        lastIdx = tokenRe.lastIndex;
+      }
+      if (lastIdx < text.length) {
+        parent.appendChild(document.createTextNode(text.slice(lastIdx)));
+      }
+    };
+
+    const parseReleaseBody = function (body) {
+      if (!body) return { intro: '', items: [] };
+      const rawLines = String(body).split(/\r?\n/);
+      let intro = '';
+      const items = [];
+      let inHtmlBlock = false;
+      for (let i = 0; i < rawLines.length; i++) {
+        const raw = rawLines[i].trim();
+        if (!raw) continue;
+        if (/^<(?:table|div|details)\b/i.test(raw)) {
+          inHtmlBlock = true;
+          continue;
+        }
+        if (inHtmlBlock) {
+          if (/<\/(?:table|div|details)>/i.test(raw)) inHtmlBlock = false;
+          continue;
+        }
+        if (/^#{1,6}\s+/.test(raw)) continue;
+        if (/^!\[[^\]]*\]\([^)]+\)/.test(raw)) continue;
+        if (/^>\s*/.test(raw)) continue;
+        if (/^<[^>]+>/.test(raw)) continue;
+        if (/^[-_*]{3,}$/.test(raw)) continue;
+
+        const isBullet = /^[-*•]\s+/.test(raw);
+        const cleaned = raw
+          .replace(/^[-*•]\s+/, '')
+          .replace(/!\[[^\]]*\]\([^)]+\)/g, '')
+          .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+          .replace(/[\u2014\u2013]/g, '-')
+          .trim();
+
+        if (!cleaned || cleaned.length <= 15) continue;
+        if (/^(?:full\s+user\s+guide|full\s+changelog|checksum|download\s*&)/i.test(cleaned)) continue;
+
+        if (isBullet) {
+          items.push(cleaned);
+        } else if (!intro && !items.length) {
+          intro = cleaned.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1');
+        }
+      }
+      if (!intro && items.length) {
+        const titles = items.slice(0, 4).map(function (it) {
+          const m = it.match(/^\*\*([^*:]+):?\*\*/);
+          return m ? m[1].trim() : it.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1').slice(0, 80);
+        });
+        intro = titles.join(' - ') + '.';
+      }
+      return { intro: intro, items: items.slice(0, 5) };
     };
 
     const applyReleaseData = function (rel) {
@@ -845,10 +910,11 @@
         dateEl.textContent = dateDot;
       }
 
-      const notes = summarizeNotes(rel.body);
+      const parsed = parseReleaseBody(rel.body);
+      const notes = parsed.items;
       const summaryEl = document.querySelector('[data-bw-release-summary]');
-      if (summaryEl && notes && notes.length) {
-        summaryEl.textContent = notes[0];
+      if (summaryEl && parsed.intro) {
+        summaryEl.textContent = parsed.intro;
       }
 
       const releaseListEl = document.querySelector('[data-bw-release-list]');
@@ -859,7 +925,7 @@
           const dot = document.createElement('span');
           dot.className = 'bullet-dot';
           const txt = document.createElement('span');
-          txt.textContent = line;
+          appendFormattedInlineMd(txt, line);
           li.appendChild(dot);
           li.appendChild(txt);
           releaseListEl.appendChild(li);
@@ -878,8 +944,11 @@
         head.className = 'flex flex-wrap items-center justify-between gap-2';
         const h2 = document.createElement('h2');
         h2.className = 'h3-card';
-        h2.style.fontSize = '1.35rem';
-        h2.textContent = 'v' + latestVer + (rel.name && rel.name !== rel.tag_name ? (' - ' + rel.name.replace(/^v?\d+\.\d+\.\d+\s*[-:]?\s*/i, '')) : ' - Latest Release');
+        h2.style.fontSize = '1.32rem';
+        const cleanName = String(rel.name || '')
+          .replace(/^(?:version\s+)?v?\d+\.\d+\.\d+\s*[-:]?\s*/i, '')
+          .trim();
+        h2.textContent = 'v' + latestVer + (cleanName ? (' - ' + cleanName) : '');
         const dateSpan = document.createElement('span');
         dateSpan.className = 'mono-meta text-emerald';
         dateSpan.textContent = (rel.published_at || '').slice(0, 10);
@@ -894,10 +963,12 @@
             const li = document.createElement('li');
             const dot = document.createElement('span');
             dot.className = 'bullet-dot';
+            const wrap = document.createElement('div');
             const txt = document.createElement('span');
-            txt.textContent = line;
+            appendFormattedInlineMd(txt, line);
+            wrap.appendChild(txt);
             li.appendChild(dot);
-            li.appendChild(txt);
+            li.appendChild(wrap);
             ul.appendChild(li);
           });
           card.appendChild(ul);
