@@ -116,31 +116,32 @@ class ResolveTimelineOpsMixin:
                         pass
                 
                 # 3. Fallback: Export and Import DRT
-                if not duplicated:
+                if not duplicated and not self.is_free_21_1_or_newer():
                     log_info("DuplicateTimeline API not available, falling back to DRT duplication...")
-                    import tempfile
-                    temp_dir = tempfile.gettempdir()
-                    drt_path = os.path.join(temp_dir, f"bw_dup_temp.drt")
+                    from osdoc import get_resolve_exchange_temp_dir
+                    from assembler import _snapshot_media_pool, _cleanup_duplicate_media
+                    temp_dir = get_resolve_exchange_temp_dir(self.os_doc, self)
+                    os.makedirs(temp_dir, exist_ok=True)
+                    drt_path = os.path.join(temp_dir, "bw_dup_temp.drt")
                     export_type = getattr(self.resolve, 'EXPORT_DRT', None)
                     if export_type is not None:
                         if target_tl.Export(drt_path, export_type):
+                            pre_import_counts = _snapshot_media_pool(self.media_pool)
                             new_tl = self.media_pool.ImportTimelineFromFile(drt_path)
                             if new_tl:
                                 new_tl.SetName(new_name)
                                 target_tl = new_tl
                                 duplicated = True
-                                
+
                                 # Cleanup Media Pool duplicates created by import
-                                bw_bin = self.get_badwords_resources_bin()
-                                if bw_bin:
-                                    try:
-                                        # Simple cleanup: move everything that is offline/duplicate to resources
-                                        pass # Skipping complex cleanup here for simplicity, just letting it import
-                                    except Exception:
-                                        pass
+                                try:
+                                    _cleanup_duplicate_media(self.media_pool, pre_import_counts, self)
+                                except Exception as cleanup_err:
+                                    log_error(f"delete_clips_by_color: duplicate cleanup error: {cleanup_err}")
                             try:
                                 if os.path.exists(drt_path): os.remove(drt_path)
-                            except: pass
+                            except Exception:
+                                pass
 
                 if duplicated:
                     self.project.SetCurrentTimeline(target_tl)

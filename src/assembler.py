@@ -18,8 +18,19 @@ import copy
 import re
 import json
 import subprocess
+import tempfile
 import xml.etree.ElementTree as ET
+from xml.sax.saxutils import escape as _xml_escape
 
+from engine.frame_math import (
+    RESOLVE_OP_COLOR_MAP,
+    frames_to_timecode,
+    get_exact_fps,
+    get_fcp7_rate_strings,
+    op_resolve_color,
+    sanitize_exchange_basename,
+    timecode_to_frames,
+)
 from osdoc import log_info, log_warn, log_error, get_subprocess_kwargs, get_ffmpeg_cmd, get_ffprobe_cmd
 
 
@@ -27,13 +38,7 @@ from osdoc import log_info, log_warn, log_error, get_subprocess_kwargs, get_ffmp
 # CONSTANTS
 # ══════════════════════════════════════════════════════════════════════════════
 
-COLOR_MAP = {
-    "bad":          "Violet",
-    "repeat":       "Navy",
-    "typo":         "Olive",
-    "inaudible":    "Chocolate",
-    "silence_mark": "Tan",
-}
+COLOR_MAP = dict(RESOLVE_OP_COLOR_MAP)
 
 # All clip element tags we process for cutting
 _CLIP_TAGS = frozenset({
@@ -270,6 +275,11 @@ def find_seq_container_xml(unpacked_timeline_dir, target_tl_name=None):
 
     import re
 
+    escaped_name = _xml_escape(target_tl_name)
+    needles = [f'<Name>{escaped_name}</Name>']
+    if escaped_name != target_tl_name:
+        needles.append(f'<Name>{target_tl_name}</Name>')
+
     # Search MpFolder.xml and project.xml for target_tl_name
     for root_dir, dirs, files in os.walk(unpacked_timeline_dir):
         for fname in files:
@@ -278,42 +288,46 @@ def find_seq_container_xml(unpacked_timeline_dir, target_tl_name=None):
                 try:
                     with open(fpath, 'r', encoding='utf-8', errors='ignore') as xf:
                         content = xf.read()
-                    if target_tl_name not in content:
+                    if escaped_name not in content and target_tl_name not in content:
                         continue
 
-                    idx = 0
-                    needle = f'<Name>{target_tl_name}</Name>'
-                    while True:
-                        idx = content.find(needle, idx)
-                        if idx == -1:
-                            break
-                        chunk = content[idx:idx + 5000]
-                        # Look for hex-encoded SeqRef: 005300650071005200650066 (SeqRef in utf-16-be)
-                        seq_ref_pos = chunk.find('005300650071005200650066')
-                        if seq_ref_pos != -1:
-                            raw_hex = chunk[seq_ref_pos:seq_ref_pos + 400]
-                            try:
-                                decoded = bytes.fromhex(raw_hex).decode('utf-16-be', errors='ignore')
-                                m = re.search(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', decoded)
-                                if m:
-                                    cand = os.path.join(seq_dir, f"{m.group(0).lower()}.xml")
-                                    if os.path.isfile(cand):
-                                        log_info(f"find_seq_container_xml: resolved '{target_tl_name}' via SeqRef -> {cand}")
-                                        return cand
-                            except Exception:
-                                pass
+                    for needle in needles:
+                        idx = 0
+                        while True:
+                            idx = content.find(needle, idx)
+                            if idx == -1:
+                                break
+                            chunk = content[idx:idx + 5000]
+                            # Look for hex-encoded SeqRef: 005300650071005200650066 (SeqRef in utf-16-be)
+                            seq_ref_pos = chunk.find('005300650071005200650066')
+                            if seq_ref_pos != -1:
+                                raw_hex = chunk[seq_ref_pos:seq_ref_pos + 400]
+                                m_hex = re.match(r'[0-9a-fA-F]+', raw_hex)
+                                if m_hex:
+                                    hex_clean = m_hex.group(0)
+                                    hex_clean = hex_clean[:len(hex_clean) - (len(hex_clean) % 2)]
+                                    try:
+                                        decoded = bytes.fromhex(hex_clean).decode('utf-16-be', errors='ignore')
+                                        m = re.search(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', decoded)
+                                        if m:
+                                            cand = os.path.join(seq_dir, f"{m.group(0).lower()}.xml")
+                                            if os.path.isfile(cand):
+                                                log_info(f"find_seq_container_xml: resolved '{target_tl_name}' via SeqRef -> {cand}")
+                                                return cand
+                                    except Exception:
+                                        pass
 
-                        # Match via <Sm2Sequence DbId="...">
-                        m_seq = re.search(r'<Sm2Sequence[^>]+DbId="([^"]+)"', chunk)
-                        if m_seq:
-                            seq_id = m_seq.group(1)
-                            for xf_name in xml_files:
-                                cand_path = os.path.join(seq_dir, xf_name)
-                                with open(cand_path, 'r', encoding='utf-8', errors='ignore') as sc:
-                                    if seq_id in sc.read():
-                                        log_info(f"find_seq_container_xml: resolved '{target_tl_name}' via sequence DbId -> {cand_path}")
-                                        return cand_path
-                        idx += len(needle)
+                            # Match via <Sm2Sequence DbId="...">
+                            m_seq = re.search(r'<Sm2Sequence[^>]+DbId="([^"]+)"', chunk)
+                            if m_seq:
+                                seq_id = m_seq.group(1)
+                                for xf_name in xml_files:
+                                    cand_path = os.path.join(seq_dir, xf_name)
+                                    with open(cand_path, 'r', encoding='utf-8', errors='ignore') as sc:
+                                        if seq_id in sc.read():
+                                            log_info(f"find_seq_container_xml: resolved '{target_tl_name}' via sequence DbId -> {cand_path}")
+                                            return cand_path
+                            idx += len(needle)
                 except Exception as e:
                     log_error(f"find_seq_container_xml scan error in {fpath}: {e}")
 
@@ -354,14 +368,7 @@ def _set_clip_field(clip_el, tag, value):
 
 def _op_color(op):
     """Return the Resolve clip color string for an op, or None."""
-    c = COLOR_MAP.get(op['type'])
-    if not c and str(op['type']).startswith('custom_'):
-        parts = op['type'].split('_', 1)
-        if len(parts) > 1:
-            c = parts[1]
-    if c:
-        c = c.capitalize()
-    return c
+    return op_resolve_color(op)
 
 def _filter_tracks(track_vec, keep_indices, preserve_order=False):
     """Remove track Elements not in keep_indices (1-based), or clear them if preserve_order is True."""
@@ -413,7 +420,11 @@ def apply_ops_to_seq_container(seq_xml_path, ops, base_offset, fps, audio_only_m
         except ET.ParseError as pe:
             log_warn(f"drt_apply_ops: direct XML parse error ({pe}), applying sanitization...")
             try:
-                with open('/tmp/badwords_failed_seq.xml', 'wb') as dbg_f:
+                dbg_path = os.path.join(
+                    os.path.dirname(seq_xml_path) or tempfile.gettempdir(),
+                    "badwords_failed_seq.xml",
+                )
+                with open(dbg_path, 'wb') as dbg_f:
                     dbg_f.write(raw_bytes)
             except Exception:
                 pass
@@ -449,8 +460,12 @@ def apply_ops_to_seq_container(seq_xml_path, ops, base_offset, fps, audio_only_m
         log_info(f"drt_apply_ops: base_offset={base_offset}, ops={len(ops)}, "
                  f"fps={fps}, audio_only={audio_only_mode}, preserve_order={preserve_track_order}")
 
-        # ── 2. Build sorted ops and cumulative dest offsets ───────────────────
-        sorted_ops = sorted(ops, key=lambda x: x['s'])
+        # -- 2. Build sorted ops and cumulative dest offsets -------------------
+        exact_tl_fps = get_exact_fps(fps)
+        sorted_ops = sorted(
+            [op for op in (ops or []) if op.get('type') != 'silence_cut' and int(op['e']) > int(op['s'])],
+            key=lambda x: x['s'],
+        )
         dest_offsets = []
         acc = 0
         for op in sorted_ops:
@@ -526,25 +541,34 @@ def apply_ops_to_seq_container(seq_xml_path, ops, base_offset, fps, audio_only_m
 
                         clip_in = _get_clip_in(clip_el)
 
-                        # ── Decode MediaFrameRate to find source scale ────────
-                        media_fps = fps
+                        # -- Decode MediaFrameRate to find source scale --------
+                        media_fps = exact_tl_fps
                         mfr_el = clip_el.find('MediaFrameRate')
                         if mfr_el is not None and mfr_el.text:
                             hex_str = mfr_el.text.strip()
                             if len(hex_str) >= 16:
                                 try:
                                     import struct
-                                    media_fps = struct.unpack('<d', bytes.fromhex(hex_str[:16]))[0]
+                                    decoded_fps = struct.unpack('<d', bytes.fromhex(hex_str[:16]))[0]
+                                    if decoded_fps > 0:
+                                        media_fps = decoded_fps
                                 except Exception:
                                     pass
-                        
-                        source_scale = media_fps / fps if fps > 0 else 1.0
+
+                        # INVARIANT (Point 17): Normalize both media_fps and timeline fps via
+                        # get_exact_fps() and round source_in_offset so 23.976/29.97/59.94 DRT cuts
+                        # never lose 1 frame per clip from float truncation.
+                        exact_media_fps = get_exact_fps(media_fps) if media_fps and media_fps > 0 else exact_tl_fps
+                        if abs(exact_media_fps - exact_tl_fps) < 0.005:
+                            source_scale = 1.0
+                        else:
+                            source_scale = exact_media_fps / exact_tl_fps
 
                         # Convert to 0-based
                         rel_start = abs_start - base_offset
                         rel_end = rel_start + duration
 
-                        # ── Find all op-overlaps for this clip ────────────────
+                        # -- Find all op-overlaps for this clip ----------------
                         for i, op in enumerate(sorted_ops):
                             overlap_s = max(rel_start, op['s'])
                             overlap_e = min(rel_end, op['e'])
@@ -556,9 +580,9 @@ def apply_ops_to_seq_container(seq_xml_path, ops, base_offset, fps, audio_only_m
                             seg_dur = overlap_e - overlap_s
                             new_dest_rel = dest_offsets[i] + (overlap_s - op['s'])
                             new_abs_start = new_dest_rel + base_offset
-                            
-                            # Adjust In point using source scale
-                            source_in_offset = int(clip_offset * source_scale)
+
+                            # Adjust In point using rounded source scale
+                            source_in_offset = int(round(clip_offset * source_scale))
                             new_in = clip_in + source_in_offset
 
                             # Deep-clone the entire wrapper <Element>
@@ -810,24 +834,28 @@ def assemble_via_drt(resolve_handler, original_tl_name, ops,
         temp_dir = get_resolve_exchange_temp_dir(getattr(resolve_handler, 'os_doc', None), resolve_handler) if hasattr(resolve_handler, 'os_doc') else '/tmp'
     os.makedirs(temp_dir, exist_ok=True)
 
-    safe_name = "".join(c for c in new_tl_name if c.isalnum() or c in '_- ')
-    safe_name = safe_name.replace(' ', '_')
+    safe_name = sanitize_exchange_basename(new_tl_name)
     src_drt_path = os.path.join(temp_dir, f"bw_src_{safe_name}.drt")
     cut_drt_path = os.path.join(temp_dir, f"bw_cut_{safe_name}.drt")
     unpack_dir = os.path.join(temp_dir, f"bw_unpack_{safe_name}")
 
     try:
-        # ── Step 1: Export source timeline as .drt ────────────────────────────
+        # -- Step 1: Export source timeline as .drt ----------------------------
         # Resolve Free 21.1+ does not support DRT export via API/bridge and would hang/fail.
         # Bypass DRT immediately so we jump straight to XML assembly without delay.
         if hasattr(resolve_handler, 'is_free_21_1_or_newer') and resolve_handler.is_free_21_1_or_newer():
-            log_info("drt_assemble: Resolve Free 21.1+ detected — bypassing DRT export directly to XML fallback.")
+            log_info("drt_assemble: Resolve Free 21.1+ detected - bypassing DRT export directly to XML fallback.")
             return False, {}, None
 
         log_info(f"drt_assemble: exporting '{original_tl_name}' as .drt...")
         if resolve_handler.backend == 'bridge':
             export_ok, base_offset = resolve_handler.export_timeline_drt(original_tl_name, src_drt_path)
-            fps = resolve_handler.fps
+            raw_fps = (
+                resolve_handler.get_timeline_fps(original_tl_name)
+                if hasattr(resolve_handler, 'get_timeline_fps')
+                else resolve_handler.fps
+            )
+            fps = get_exact_fps(raw_fps)
             if not export_ok or not os.path.exists(src_drt_path):
                 log_error("drt_assemble: .drt export failed (bridge).")
                 return False, {}, None
@@ -846,7 +874,14 @@ def assemble_via_drt(resolve_handler, original_tl_name, ops,
 
             # Get critical parameters for math
             base_offset = target_tl.GetStartFrame()
-            fps = resolve_handler.fps
+            if hasattr(resolve_handler, 'get_timeline_fps'):
+                raw_fps = resolve_handler.get_timeline_fps(original_tl_name)
+            else:
+                try:
+                    raw_fps = target_tl.GetSetting("timelineFrameRate") or resolve_handler.fps
+                except Exception:
+                    raw_fps = resolve_handler.fps
+            fps = get_exact_fps(raw_fps)
 
             export_type = getattr(resolve_handler.resolve, 'EXPORT_DRT', 1)
             if export_type is None:
@@ -1156,36 +1191,17 @@ def _path_to_fileurl(path: str) -> str:
 def _get_exact_fps(fps: float) -> float:
     """
     Returns exact rational float representation for NTSC frame rates.
-    For example, 23.976 -> 24000.0 / 1001.0, 29.97 -> 30000.0 / 1001.0, 59.94 -> 60000.0 / 1001.0.
+    Delegates to engine.frame_math.get_exact_fps.
     """
-    if abs(fps - 23.976) < 0.01:
-        return 24000.0 / 1001.0
-    if abs(fps - 29.97) < 0.01:
-        return 30000.0 / 1001.0
-    if abs(fps - 47.952) < 0.01:
-        return 48000.0 / 1001.0
-    if abs(fps - 59.94) < 0.01:
-        return 60000.0 / 1001.0
-    return float(fps)
+    return get_exact_fps(fps)
 
 
 def _get_fps_params(fps: float) -> tuple[int, str]:
     """
     Returns (timebase: int, is_ntsc: str) for XML timeline specifications.
-    Uses strict 0.005 threshold so standard integer frame rates (24, 30, 60)
-    remain NTSC="FALSE", while drop-frame/fractional rates (23.976, 29.97, 59.94)
-    are mapped to NTSC="TRUE".
+    Delegates to engine.frame_math.get_fcp7_rate_strings.
     """
-    ntsc_map = {
-        23.976: (24, "TRUE"),
-        29.97:  (30, "TRUE"),
-        47.952: (48, "TRUE"),
-        59.94:  (60, "TRUE"),
-    }
-    for target_fps, (tb, ntsc) in ntsc_map.items():
-        if abs(fps - target_fps) < 0.01:
-            return tb, ntsc
-    return int(round(fps)), "FALSE"
+    return get_fcp7_rate_strings(fps)
 
 
 def _get_fcpxml_fps_params(fps: float, height: int) -> tuple[str, str, any]:
@@ -1222,15 +1238,7 @@ def _get_fcpxml_fps_params(fps: float, height: int) -> tuple[str, str, any]:
 
 def _format_timecode_edl(frame, fps: float) -> str:
     """Calculates non-drop frame timecode string HH:MM:SS:FF for EDL."""
-    r_fps = int(round(fps)) if fps > 0 else 24
-    f_int = int(round(float(frame)))
-    ff = f_int % r_fps
-    total_s = f_int // r_fps
-    ss = total_s % 60
-    total_m = total_s // 60
-    mm = total_m % 60
-    hh = total_m // 60
-    return f"{hh:02d}:{mm:02d}:{ss:02d}:{ff:02d}"
+    return frames_to_timecode(frame, fps, drop_frame=False)
 
 
 def parse_ffmpeg_probe_stderr(stderr_text: str) -> dict:
@@ -1361,7 +1369,8 @@ def get_media_start_timecode_info(file_path: str, fps: float) -> tuple[int, str,
     Returns (start_frames, tc_string, start_seconds).
     Caches results to avoid repeated ffprobe/ffmpeg calls.
     """
-    cache_key = (file_path, round(float(fps), 4))
+    exact_fps = get_exact_fps(fps)
+    cache_key = (file_path, round(exact_fps, 4))
     if cache_key in _MEDIA_TC_CACHE:
         return _MEDIA_TC_CACHE[cache_key]
 
@@ -1395,12 +1404,8 @@ def get_media_start_timecode_info(file_path: str, fps: float) -> tuple[int, str,
                                 sr = int(s["sample_rate"])
                                 break
                         sec = tref / sr
-                        f = int(round(sec * fps))
-                        hh = int(sec // 3600)
-                        mm = int((sec % 3600) // 60)
-                        ss = int(sec % 60)
-                        ff = int(round((sec - int(sec)) * fps))
-                        tc_str = f"{hh:02d}:{mm:02d}:{ss:02d}:{ff:02d}"
+                        f = int(round(sec * exact_fps))
+                        tc_str = frames_to_timecode(f, exact_fps)
                         val = (f, tc_str, sec)
                         _MEDIA_TC_CACHE[cache_key] = val
                         return val
@@ -1417,11 +1422,10 @@ def get_media_start_timecode_info(file_path: str, fps: float) -> tuple[int, str,
                             break
 
                 if tc_tag and isinstance(tc_tag, str):
-                    parts = [int(p) for p in tc_tag.replace(";", ":").split(":") if p.isdigit()]
+                    parts = [p for p in re.split(r"[:;]", tc_tag.strip()) if p.isdigit()]
                     if len(parts) == 4:
-                        hh, mm, ss, ff = parts
-                        f = int(round((hh * 3600 + mm * 60 + ss) * fps + ff))
-                        sec = f / fps
+                        f = timecode_to_frames(tc_tag, exact_fps)
+                        sec = f / exact_fps
                         val = (f, tc_tag, sec)
                         _MEDIA_TC_CACHE[cache_key] = val
                         return val
@@ -1432,12 +1436,8 @@ def get_media_start_timecode_info(file_path: str, fps: float) -> tuple[int, str,
                     try:
                         sec = float(st)
                         if sec > 0.001:
-                            f = int(round(sec * fps))
-                            hh = int(sec // 3600)
-                            mm = int((sec % 3600) // 60)
-                            ss = int(sec % 60)
-                            ff = int(round((sec - int(sec)) * fps))
-                            tc_str = f"{hh:02d}:{mm:02d}:{ss:02d}:{ff:02d}"
+                            f = int(round(sec * exact_fps))
+                            tc_str = frames_to_timecode(f, exact_fps)
                             val = (f, tc_str, sec)
                             _MEDIA_TC_CACHE[cache_key] = val
                             return val
@@ -1455,22 +1455,17 @@ def get_media_start_timecode_info(file_path: str, fps: float) -> tuple[int, str,
             parsed = parse_ffmpeg_probe_stderr(res_ff.stderr or "")
             tc_tag = parsed.get("timecode") or ""
             if tc_tag:
-                parts = [int(p) for p in tc_tag.replace(";", ":").split(":") if p.isdigit()]
+                parts = [p for p in re.split(r"[:;]", tc_tag.strip()) if p.isdigit()]
                 if len(parts) == 4:
-                    hh, mm, ss, ff = parts
-                    f = int(round((hh * 3600 + mm * 60 + ss) * fps + ff))
-                    sec = f / fps
+                    f = timecode_to_frames(tc_tag, exact_fps)
+                    sec = f / exact_fps
                     val = (f, tc_tag, sec)
                     _MEDIA_TC_CACHE[cache_key] = val
                     return val
             sec = float(parsed.get("start_sec") or 0.0)
             if sec > 0.001:
-                f = int(round(sec * fps))
-                hh = int(sec // 3600)
-                mm = int((sec % 3600) // 60)
-                ss = int(sec % 60)
-                ff = int(round((sec - int(sec)) * fps))
-                tc_str = f"{hh:02d}:{mm:02d}:{ss:02d}:{ff:02d}"
+                f = int(round(sec * exact_fps))
+                tc_str = frames_to_timecode(f, exact_fps)
                 val = (f, tc_str, sec)
                 _MEDIA_TC_CACHE[cache_key] = val
                 return val

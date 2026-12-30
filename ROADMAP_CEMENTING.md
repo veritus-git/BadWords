@@ -12,7 +12,7 @@
 
 ## Postęp prac (Checklista punktów 1-22)
 
-> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1, 2 i 3 (Punkty 1-15) oraz Punkt 16 są zamknięte; kolejny otwarty krok to [**Punkt 17**](#punkt-17).*
+> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1, 2 i 3 (Punkty 1-15) oraz Punkty 16-17 są zamknięte; kolejny otwarty krok to [**Punkt 18**](#punkt-18).*
 
 - [x] [**Punkt 1**](#punkt-1) - Start aplikacji, dobór środowiska Pythona i „samoleczenie” przy uruchomieniu *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 6)*
 - [x] [**Punkt 2**](#punkt-2) - Rozdzielenie trybu roboczego (DEV) od wersji dla użytkownika oraz porządek w plikach danych *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 8)*
@@ -33,7 +33,7 @@
 - [x] [**Punkt 14**](#punkt-14) - Oś NLE wykresu fali (kłódki, granice słów, ręczna cisza), podgląd wideo 360p (proxy) i suwaki ciszy na żywo *(✅ ZAKOŃCZONO 2026-12-29 -> `docs/CEMENTED.md` Sekcja 26)*
 - [x] [**Punkt 15**](#punkt-15) - Okno Ustawień (AI Engine, urządzenie audio, skróty NLE, kanał Beta) i biblioteka własnych kontrolek interfejsu *(✅ ZAKOŃCZONO 2026-12-28 -> `docs/CEMENTED.md` Sekcja 22)*
 - [x] [**Punkt 16**](#punkt-16) - Łączność z DaVinci Resolve, mostek Lua dla Free 21.1+ i praca całkowicie bez Resolve *(✅ ZAKOŃCZONO 2026-12-30 -> `docs/CEMENTED.md` Sekcja 27)*
-- [ ] [**Punkt 17**](#punkt-17) - `[WYMAGA ADAPTACJI]` Dokładność klatkowa i montaż osi czasu w DaVinci Resolve (XML 2.0 Stereo vs natywny DRT, `0.0s` ASR v2 i nadpisania ciszy)
+- [x] [**Punkt 17**](#punkt-17) - Dokładność klatkowa i montaż osi czasu w DaVinci Resolve (XML 2.0 Stereo vs natywny DRT, `0.0s` ASR v2 i nadpisania ciszy) *(✅ ZAKOŃCZONO 2026-12-30 -> `docs/CEMENTED.md` Sekcja 28)*
 - [ ] [**Punkt 18**](#punkt-18) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Eksport dla innych programów montażowych w trybie niezależnym (XML, FCPXML 1.8, OTIO, EDL, auto-konwersja audio i cięcie pliku)
 - [ ] [**Punkt 19**](#punkt-19) - `[WYMAGA ADAPTACJI]` Zapis projektu (`.bws` z polami ASR v2 i kłódkami), autozapis, odzyskiwanie po awarii i okno niezapisanych zmian
 - [ ] [**Punkt 20**](#punkt-20) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Nowoczesny instalator (ASR v2, pre-download, VC++ >= 14.40, macOS), launchery i porządek ze starym `setup.py`
@@ -47,7 +47,7 @@
 1. [**Etap 1 (v4.1): Fundamenty, start aplikacji i spójność systemowa**](#etap-1) - punkty 1-4 *(ukończono: 4/4 ✅)*
 2. [**Etap 2 (v4.2): Dźwięk, transkrypcja AI i analiza tekstu**](#etap-2) - punkty 5-9 *(ukończono: 5/5 ✅)*
 3. [**Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień**](#etap-3) - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 9/9 ✅)*
-4. [**Etap 4 (v4.4): DaVinci Resolve, montaż osi czasu, eksport i zapis projektów**](#etap-4) - punkty 16-19 *(ukończono: 1/4)*
+4. [**Etap 4 (v4.4): DaVinci Resolve, montaż osi czasu, eksport i zapis projektów**](#etap-4) - punkty 16-19 *(ukończono: 2/4)*
 5. [**Etap 5 (v4.5): Instalator, aktualizacje, zgłaszanie błędów i sprzątanie**](#etap-5) - punkty 20-22 *(ukończono: 0/3)*
 
 ---
@@ -866,14 +866,20 @@ TRYB PRACY (domyślny workflow autonomous-delivery):
 
 <a id="punkt-17"></a>
 
-### 17. `[WYMAGA ADAPTACJI]` Dokładność klatkowa i montaż osi czasu w DaVinci Resolve (XML 2.0 Stereo vs natywny DRT)
+### 17. ✅ [ZAKOŃCZONO 2026-12-30] Dokładność klatkowa i montaż osi czasu w DaVinci Resolve (XML 2.0 Stereo vs natywny DRT)
 
-- **Status po 4.2.0:** `[WYMAGA ADAPTACJI]` - Doszły: zapytanie `GetTrackSubType` (prawdziwe 2.0 Stereo w Resolve XML), precyzja `0.0s` z ASR v2 (przy zachowaniu `+133 ms` dla starych `.bws` z 4.1.x), ręczne nadpisania ciszy `meta_silence_overrides`, poszanowanie jawnego wyboru `DRT` (poza Free 21.1+), reguła sąsiedztwa ciszy i `meta_audio_duration` z Sesji `S4`.
-- **Co obejmuje:** Przeliczanie oznaczonych wycięć na dokładne przedziały co do klatki (w tym ułamkowe klatkaże 23.976, 29.97, 59.94), składanie nowej osi czasu w Resolve metodą XML (z 2.0 Stereo i linkowaniem A/V) oraz alternatywną metodą natywnego pliku DRT (dla Studio i Free `< 21.1`), przenoszenie kolorowych markerów na oś czasu oraz bezpieczne sprzątanie duplikatów w Media Pool.
-- **Dlaczego to ważne:** Tutaj każda pomyłka o jedną klatkę albo zły punkt startowy z metadanych nagrania (Broadcast Wave) potrafi rozsynchronizować dźwięk z obrazem albo zniszczyć układ stereo.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Zgromadzenie matematyki klatek i reguł składania osi w jednym czystym miejscu zabezpieczy przed rozjazdem między trybami XML i DRT.
+> **Status:** ✅ **ZAKOŃCZONO I ZACEMENTOWANO (2026-12-30)**
+> **Co zostało naprawione dla użytkownika:**
+> - Zebrano całą matematykę klatek, ułamkowych klatkaży NTSC (`23.976`, `29.97`, `47.952`, `59.94`, `119.88`), kodu czasowego SMPTE (Non-Drop Frame i Drop-Frame `;`), mapowania kolorów Resolve oraz nazw plików wymiany w jednym czystym module (`src/engine/frame_math.py`), usuwając rozjazdy między trybem XML, DRT, wykrywaniem ciszy i odczytem kodu czasowego plików (koniec z błędnym kodem `:24`, błędnym przesunięciem 86 klatek na `01:00:00:00` w 23.976 oraz niepoprawnymi bazami czasu `23`/`29`/`59` w FCP7 XML).
+> - Naprawiono utratę 1 klatki synchronizacji na cięciach w trybie DRT przy ułamkowych klatkażach (`MediaFrameRate` zaokrąglane zamiast obcinania) oraz wyszukiwanie właściwej sekwencji w `.drt` dla osi z polskimi znakami i znakami specjalnymi (`&`, `<`, `>`), a tymczasowe pliki wymiany `.drt`/`.xml` mają teraz wyłącznie bezpieczne nazwy ASCII (przy zachowaniu pełnych polskich nazw osi w DaVinci Resolve).
+> - Naprawiono montaż przez FCP7 XML dla osi z przejściami (cross-dissolve / crossfade) i klipami ze zmianą prędkości (np. 0.5x / 2x) lub innym klatkażem źródłowym - klipy obok przejść nie znikają już, nie dostają ujemnego punktu wejścia i zachowują proporcje prędkości, a stare przejścia nie psują ponownego importu do Resolve; poprawiono też wykrywanie przesunięcia kodu czasowego na osiach z pustym początkiem.
+> - Naprawiono malowanie kolorów klipów po imporcie we wszystkich 3 ścieżkach (Studio Native, Python Bridge i Lua Bridge dla Free 21.1+) - wybranie jednego spójnego punktu odniesienia i zawężenie tolerancji do `+-1` klatki całkowicie wyeliminowało przypadkowe kolorowanie krótkich normalnych klipów stojących obok czerwonego cięcia.
+> - Naprawiono rzadkie ucinanie osi czasu przy wybraniu podzbioru ścieżek audio (gdy dwa bardzo krótkie słowa zaokrągliły się do tej samej klatki), pobieranie FPS i klatki startowej właściwej osi (nawet jeśli użytkownik przełączył się w Resolve na inną oś przed kliknięciem Montuj), szybkie przerwanie przy całkowicie pustej osi oraz przekazywanie faktycznej nazwy zaimportowanej osi z mostka.
+> **Gdzie opisano szczegóły i testy:** `docs/CEMENTED.md` (Sekcja 28), `docs/DEV_STATE.md`, testy regresyjne w `tests/test_point17_frame_accuracy_and_assembly.py` (`17/17 PASS` w `0.73s`, R1 pełny zestaw `71/72` modułów / `674` testy + R2 weryfikacja `Gemini Neon High` `9.3/10 PASS`).
 
-**Prompt do wklejenia:**
+<details>
+<summary>Archiwalny prompt zrealizowanego punktu 17 (punkt zamknięty - nie uruchamiaj ponownie)</summary>
+
 ```text
 Zrealizuj autonomicznie (workflow autonomous-delivery) punkt 17 planu cementowania (przekalibrowany po ASR v2, 2.0 Stereo XML i stabilizacji S4/S5): Matematyka klatkowa oraz montaż osi czasu w DaVinci Resolve (tryb XML 2.0 Stereo vs tryb DRT, wielościeżkowość, precyzja 0.0s ASR v2 + 4.1.x compat, `meta_silence_overrides`, markery, łączenie audio-wideo i Media Pool).
 
@@ -894,6 +900,8 @@ TRYB PRACY (domyślny workflow autonomous-delivery):
 - rozbuduj testy dokładności klatkowej i wygenerowanych osi (tests/ + run_tests.py), zweryfikuj na żywo strukturę realnie wygenerowanych plików XML/DRT i przejść na osi czasu, jeśli zmienisz panel montażu - wygeneruj i obejrzyj zrzuty ekranu, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 17 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 - Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
+
+</details>
 
 ---
 

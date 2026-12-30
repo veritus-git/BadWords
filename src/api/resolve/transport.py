@@ -17,6 +17,7 @@ import sys
 import threading
 
 from . import _resolve_time_mod
+from engine.frame_math import get_exact_fps
 
 try:
     from osdoc import log_error, log_info, log_warn
@@ -564,23 +565,68 @@ class ResolveTransportMixin:
                 return False
         return False
 
-    def get_timeline_start_frame(self):
+    def get_timeline_start_frame(self, timeline_name: str = None):
         """Gets the starting timecode of the timeline in frames (cached to avoid 144 Hz GUI IPC)."""
         if self.backend == 'bridge':
             return self.bridge_start_frame
-        if not self.timeline:
+        target_tl = self.timeline
+        if timeline_name and self.project:
+            try:
+                curr_name = target_tl.GetName() if target_tl else ""
+            except Exception:
+                curr_name = ""
+            if curr_name != timeline_name and hasattr(self, '_resolve_target_timeline'):
+                try:
+                    resolved = self._resolve_target_timeline(timeline_name)
+                    if resolved:
+                        target_tl = resolved
+                except Exception as e:
+                    log_error(f"get_timeline_start_frame: resolve '{timeline_name}' failed: {e}")
+        if not target_tl:
             return 0
-        tl_id = id(self.timeline)
-        if self._cached_start_frame is not None and self._cached_start_frame_tl_id == tl_id:
+        is_current_tl = (target_tl is self.timeline)
+        tl_id = id(target_tl)
+        if is_current_tl and self._cached_start_frame is not None and self._cached_start_frame_tl_id == tl_id:
             return self._cached_start_frame
         try:
-            start_f = int(self.timeline.GetStartFrame())
-            self._cached_start_frame = start_f
-            self._cached_start_frame_tl_id = tl_id
+            start_f = int(target_tl.GetStartFrame())
+            if is_current_tl:
+                self._cached_start_frame = start_f
+                self._cached_start_frame_tl_id = tl_id
             return start_f
         except Exception as e:
             log_error(f"get_timeline_start_frame: {e}")
             return 86400  # Fallback 01:00:00:00 at 24fps
+
+    def get_timeline_fps(self, timeline_name: str = None) -> float:
+        """Returns authoritative timeline FPS normalized via get_exact_fps()."""
+        if self.backend == 'native' and self.project:
+            target_tl = self.timeline
+            if timeline_name:
+                try:
+                    curr_name = target_tl.GetName() if target_tl else ""
+                except Exception:
+                    curr_name = ""
+                if curr_name != timeline_name and hasattr(self, '_resolve_target_timeline'):
+                    try:
+                        resolved = self._resolve_target_timeline(timeline_name)
+                        if resolved:
+                            target_tl = resolved
+                    except Exception:
+                        pass
+            if target_tl is None:
+                try:
+                    target_tl = self.project.GetCurrentTimeline()
+                except Exception:
+                    target_tl = None
+            if target_tl is not None:
+                try:
+                    raw_fps = target_tl.GetSetting("timelineFrameRate")
+                    if raw_fps is not None and float(raw_fps) > 0:
+                        return get_exact_fps(float(raw_fps))
+                except (TypeError, ValueError, Exception):
+                    pass
+        return get_exact_fps(self.fps or 24.0)
 
     def _async_worker(self):
         """Background thread worker to process UI jump/timeline sync without blocking Qt main thread."""
@@ -662,6 +708,18 @@ class ResolveTransportMixin:
                 res = self.bridge_client.call("SetCurrentTimeline", {"timeline_name": timeline_name}, timeout_secs=3.0)
                 if res and res.get("ok"):
                     self.bridge_timeline_name = timeline_name
+                    if "start_frame" in res and res["start_frame"] is not None:
+                        try:
+                            self.bridge_start_frame = int(res["start_frame"])
+                        except (TypeError, ValueError):
+                            pass
+                    if "fps" in res and res["fps"] is not None:
+                        try:
+                            sfps = float(res["fps"])
+                            if sfps > 0:
+                                self.fps = get_exact_fps(sfps)
+                        except (TypeError, ValueError):
+                            pass
                     self._cached_start_frame = None
                     self._cached_start_frame_tl_id = None
                     return True
@@ -712,7 +770,8 @@ class ResolveTransportMixin:
     def _do_jump_to_seconds(self, seconds, timeline_name: str = None):
         if self.backend == 'bridge':
             try:
-                payload = {"seconds": seconds, "fps": self.fps}
+                exact_fps = get_exact_fps(self.fps)
+                payload = {"seconds": seconds, "fps": exact_fps}
                 if timeline_name:
                     payload["timeline_name"] = timeline_name
                 self.bridge_client.call("JumpToSeconds", payload, timeout_secs=2.0)
@@ -732,7 +791,7 @@ class ResolveTransportMixin:
             self.resolve.OpenPage("edit")
             
             start_tc = self.get_timeline_start_frame()
-            target_frame = start_tc + round(seconds * self.fps)
+            target_frame = start_tc + round(seconds * get_exact_fps(self.fps))
             
             self.timeline.SetCurrentTimecode(self._frames_to_tc(target_frame))
         except Exception as e:

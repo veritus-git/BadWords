@@ -2375,6 +2375,18 @@ handlers.JumpToSeconds = function(req)
     if not fps or fps <= 0 then
         fps = tonumber(tl:GetSetting("timelineFrameRate")) or tonumber(proj:GetSetting("timelineFrameRate")) or 24.0
     end
+    -- INVARIANT (Point 17): Snap fractional NTSC rates to exact rationals before secs * fps.
+    if math.abs(fps - 24000.0 / 1001.0) <= 0.015 then
+        fps = 24000.0 / 1001.0
+    elseif math.abs(fps - 30000.0 / 1001.0) <= 0.015 then
+        fps = 30000.0 / 1001.0
+    elseif math.abs(fps - 48000.0 / 1001.0) <= 0.015 then
+        fps = 48000.0 / 1001.0
+    elseif math.abs(fps - 60000.0 / 1001.0) <= 0.015 then
+        fps = 60000.0 / 1001.0
+    elseif math.abs(fps - 120000.0 / 1001.0) <= 0.020 then
+        fps = 120000.0 / 1001.0
+    end
     local start_f = tonumber(tl:GetStartFrame()) or 0
     local target_f = start_f + floor(secs * fps + 0.5)
 
@@ -2436,9 +2448,10 @@ handlers.ReapplyClipColors = function(req)
     end
 
     local tl_start = tl:GetStartFrame() or 0
+    local all_starts = {}
     local min_clip_start = nil
 
-    -- Find earliest clip start frame
+    -- Find all clip start frames and earliest clip start frame
     for _, track_type in ipairs({"video", "audio"}) do
         local count = tl:GetTrackCount(track_type) or 0
         for tr = 1, count do
@@ -2447,6 +2460,7 @@ handlers.ReapplyClipColors = function(req)
                 for _, clip in ipairs(items) do
                     local s = tonumber(clip:GetStart())
                     if s then
+                        all_starts[#all_starts + 1] = s
                         if not min_clip_start or s < min_clip_start then
                             min_clip_start = s
                         end
@@ -2460,15 +2474,33 @@ handlers.ReapplyClipColors = function(req)
     if min_clip_start and min_clip_start ~= tl_start then
         candidate_offsets[#candidate_offsets + 1] = min_clip_start
     end
-    candidate_offsets[#candidate_offsets + 1] = 0
+    if tl_start ~= 0 and min_clip_start ~= 0 then
+        candidate_offsets[#candidate_offsets + 1] = 0
+    end
+
+    -- INVARIANT (Point 17): Select ONE winning base_off by maximizing exact
+    -- (delta == 0) hits (preferring tl_start on tie), and narrow fuzzy tolerance
+    -- to {0, -1, 1} so 2-frame normal clips adjacent to colored clips stay unpainted.
+    local best_off = candidate_offsets[1]
+    local best_hits = -1
+    for _, off in ipairs(candidate_offsets) do
+        local hits = 0
+        for _, s in ipairs(all_starts) do
+            if sched[s - off] then
+                hits = hits + 1
+            end
+        end
+        if hits > best_hits then
+            best_hits = hits
+            best_off = off
+        end
+    end
 
     local function get_color_for_start(item_start)
-        for _, off in ipairs(candidate_offsets) do
-            local rel = item_start - off
-            for _, delta in ipairs({0, -1, 1, -2, 2}) do
-                local c = sched[rel + delta]
-                if c then return c end
-            end
+        local rel = item_start - best_off
+        for _, delta in ipairs({0, -1, 1}) do
+            local c = sched[rel + delta]
+            if c then return c end
         end
         return nil
     end

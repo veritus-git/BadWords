@@ -37,6 +37,7 @@ from .proxy_presets import (
     probe_fast_video_encoder_args,
     proxy_bbox_for_height,
 )
+from .frame_math import get_exact_fps, sanitize_exchange_basename
 from .preferences import PreferencesMixin
 from .audio_extraction import AudioExtractionMixin
 from .transcription import (
@@ -2427,9 +2428,10 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             except (TypeError, ValueError):
                 return default
 
+        eff_fps = get_exact_fps(fps)
         pct = min(100.0, max(0.0, _num('silence_cut_pct', 100.0)))
-        min_clip_f = int(round(max(0.0, _num('silence_min_clip', 0.0)) * fps))
-        keep_f = int(round(max(0.0, _num('silence_keep', 0.1)) * fps))
+        min_clip_f = int(round(max(0.0, _num('silence_min_clip', 0.0)) * eff_fps))
+        keep_f = int(round(max(0.0, _num('silence_keep', 0.1)) * eff_fps))
         ranges = sorted(r for r in s_ranges if r[1] > r[0])
 
         if pct < 100.0 and ranges:
@@ -2650,8 +2652,13 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             return ops, cuts
 
         head_meta = words_data[0] if isinstance(words_data[0], dict) else {}
+        _asr_ver = head_meta.get('meta_asr_version')
+        try:
+            _is_v2_ver = int(_asr_ver) == 2
+        except (TypeError, ValueError):
+            _is_v2_ver = False
         is_asr_v2 = (
-            head_meta.get('meta_asr_version') == 2
+            _is_v2_ver
             or head_meta.get('meta_exp_align') in (
                 'wav2vec2_onnx_int8', 'mms_fa_onnx_int8', 'whisper_fallback_133ms'
             )
@@ -2667,13 +2674,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
         raw_auto_cut = settings.get('auto_cut_colors', [])
         auto_cut_colors = [c.lower() for c in raw_auto_cut] if isinstance(raw_auto_cut, list) else []
 
-        def _get_exact_fps(f_rate):
-            if abs(f_rate - 23.976) < 0.01: return 24000.0 / 1001.0
-            if abs(f_rate - 29.97) < 0.01: return 30000.0 / 1001.0
-            if abs(f_rate - 47.952) < 0.01: return 48000.0 / 1001.0
-            if abs(f_rate - 59.94) < 0.01: return 60000.0 / 1001.0
-            return float(f_rate)
-        eff_fps = _get_exact_fps(fps)
+        eff_fps = get_exact_fps(fps)
 
         _round = round
         _int = int
@@ -2830,6 +2831,11 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             c_status, w0, chunk_end_w, prev_spoken_end_s = chunks[i]
             block_start_f = current_time_f
             block_start_s = current_time_s
+            # INVARIANT (Point 17): When audio_end_cap_s is set, clamp cut_f = min(cut_f, audio_end_f)
+            # and skip emitting any chunk op where block_start_f >= audio_end_f so no op exceeds
+            # cap_f or has s >= e.
+            if audio_end_cap_s and block_start_f >= audio_end_f:
+                break
             w0_locked = bool(
                 ('manual_locked_start' in w0 and w0['manual_locked_start'])
                 or ('manual_edited_start' in w0 and w0['manual_edited_start'])
@@ -2846,16 +2852,24 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 )
                 raw_nf = _int(_round(next_chunk_start * eff_fps))
                 cut_f = raw_nf if use_exact else (raw_nf + offset_f)
+                if audio_end_cap_s and cut_f > audio_end_f:
+                    cut_f = audio_end_f
 
                 if cut_f < block_start_f:
                     cut_f = block_start_f + 1
                 block_end_f = cut_f
+                # INVARIANT (Point 17): Skip zero-frame rounded chunks without aborting the loop;
+                # only terminate when block_start_f has reached audio_end_f.
+                if audio_end_cap_s and block_end_f <= block_start_f:
+                    continue
                 # 2B: Keep exact sub-frame boundary for visual timeline preview so colors align 1:1 with lines
                 block_end_s = (next_chunk_start if next_chunk_start > block_start_s else block_start_s) if use_exact else (cut_f / eff_fps)
             else:
                 e_f = _int(_round(chunk_end_w * eff_fps))
                 raw_block_end = (e_f if e_f > audio_end_f else audio_end_f) + pad_f
                 block_end_f = audio_end_f if raw_block_end > audio_end_f else raw_block_end
+                if audio_end_cap_s and block_end_f <= block_start_f:
+                    break
                 cand_s = block_end_f / eff_fps
                 block_end_s = cand_s if cand_s > block_start_s else block_start_s
 
@@ -2929,7 +2943,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                         if is_fast_silence_track or last_s >= max(0, last_word_end_f - 1):
                             s_ranges[-1] = (last_s, audio_end_f)
 
-                s_ranges = self.tune_silence_ranges(s_ranges, settings, fps, audio_end_f)
+                s_ranges = self.tune_silence_ranges(s_ranges, settings, eff_fps, audio_end_f)
 
             effective_silences = self._apply_silence_overrides(
                 s_ranges,
@@ -3917,19 +3931,25 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 if audio_end_cap_s:
                     log_info(f"assemble_timeline: audio cap at {audio_end_cap_s:.3f}s")
 
-            # ── CALCULATE CUTS ────────────────────────────────────────────────
+            # -- CALCULATE CUTS ------------------------------------------------
             set_status(self.txt("status_calc_cuts"))
-            fps = self.resolve_handler.fps
+            if hasattr(self.resolve_handler, 'get_timeline_fps'):
+                fps = self.resolve_handler.get_timeline_fps(original_tl_name)
+            else:
+                fps = self.resolve_handler.fps
             calc_settings = dict(settings)
             if audio_end_cap_s:
                 calc_settings["audio_end_cap_s"] = audio_end_cap_s
             clean_ops = self.calculate_timeline_structure(words_data, fps, calc_settings)
+            if not clean_ops:
+                log_warn("assemble_timeline: clean_ops is empty - aborting assembly before Resolve export/import.")
+                return False, "empty_ops", None, None
             time.sleep(0.05)
 
-            # ── NAME FOR NEW TIMELINE ─────────────────────────────────────────
+            # -- NAME FOR NEW TIMELINE -----------------------------------------
             clean_name, next_idx = self.resolve_handler.get_next_badwords_edit_index(original_tl_name)
             new_tl_name = f"{clean_name} BadWords Edit {next_idx}"
-            safe_name = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in new_tl_name)
+            safe_name = sanitize_exchange_basename(new_tl_name)
 
             from osdoc import get_resolve_exchange_temp_dir
             temp_dir = get_resolve_exchange_temp_dir(self.os_doc, self.resolve_handler)
@@ -4059,7 +4079,10 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     else:
                         # Get the authoritative timeline start frame from Resolve API
                         # (same as DRT path uses target_tl.GetStartFrame())
-                        tl_start_frame = self.resolve_handler.get_timeline_start_frame()
+                        try:
+                            tl_start_frame = self.resolve_handler.get_timeline_start_frame(original_tl_name)
+                        except TypeError:
+                            tl_start_frame = self.resolve_handler.get_timeline_start_frame()
                         audio_track_subtypes = self.resolve_handler.get_audio_track_subtypes(original_tl_name)
                         link_av = settings.get("link_av_clips", True)
                         link_all = settings.get("link_all_cut_tracks", False)
@@ -4084,7 +4107,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                             if self.resolve_handler.backend == 'bridge':
                                 ok_imp = self.resolve_handler.import_timeline_xml(cut_xml_path, new_tl_name)
                                 if ok_imp:
-                                    xml_tl_name = new_tl_name
+                                    xml_tl_name = getattr(self.resolve_handler, '_last_imported_timeline_name', None) or new_tl_name
                                     xml_success = True
                                     log_info(f"assemble_timeline: XML import OK (bridge) -> '{xml_tl_name}'")
                                     set_status(self.txt("status_assembly_colors"))

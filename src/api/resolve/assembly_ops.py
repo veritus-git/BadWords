@@ -14,6 +14,7 @@ import re
 import sys
 
 from . import _resolve_time_mod
+from engine.frame_math import get_fcp7_rate_params, op_resolve_color
 
 try:
     from osdoc import log_error, log_info, log_warn
@@ -197,6 +198,7 @@ class ResolveAssemblyOpsMixin:
                 res = self.bridge_client.call("ImportTimelineXml", payload, timeout_secs=30.0)
                 if res and res.get("ok"):
                     imported_name = res.get("timeline_name") or timeline_name
+                    self._last_imported_timeline_name = imported_name or ""
                     if imported_name and imported_name not in self.bridge_timelines:
                         self.bridge_timelines.append(imported_name)
                     return True
@@ -230,6 +232,13 @@ class ResolveAssemblyOpsMixin:
                 )
             if not new_tl:
                 new_tl = self.media_pool.ImportTimelineFromFile(xml_path)
+            if new_tl is not None:
+                try:
+                    self._last_imported_timeline_name = new_tl.GetName() or timeline_name or ""
+                except Exception:
+                    self._last_imported_timeline_name = timeline_name or ""
+            else:
+                self._last_imported_timeline_name = ""
             return bool(new_tl is not None)
         except Exception as e:
             log_error(f"import_timeline_xml error: {e}")
@@ -448,14 +457,6 @@ class ResolveAssemblyOpsMixin:
                 return True
             return False
 
-        COLOR_MAP = {
-            "bad":          "Violet",
-            "repeat":       "Navy",
-            "typo":         "Olive",
-            "inaudible":    "Chocolate",
-            "silence_mark": "Tan",
-        }
-        
         _AUDIO_EXTS = {
             '.wav', '.mp3', '.aac', '.m4a', '.flac', '.ogg', '.wma', '.aiff', '.aif'
         }
@@ -472,7 +473,10 @@ class ResolveAssemblyOpsMixin:
                     tl_start_frame = 0
 
             min_abs_start = None
-            for ci in root.iter('clipitem'):
+            max_abs_end = None
+            for ci in root.iter():
+                if ci.tag not in ('clipitem', 'generatoritem', 'transitionitem'):
+                    continue
                 s_el = ci.find('start')
                 if s_el is not None and s_el.text and s_el.text.strip() != '-1':
                     try:
@@ -481,9 +485,31 @@ class ResolveAssemblyOpsMixin:
                             min_abs_start = v
                     except ValueError:
                         pass
+                e_el = ci.find('end')
+                if e_el is not None and e_el.text and e_el.text.strip() != '-1':
+                    try:
+                        v = int(e_el.text)
+                        if v >= 0 and (max_abs_end is None or v > max_abs_end):
+                            max_abs_end = v
+                    except ValueError:
+                        pass
 
-            if min_abs_start is not None and min_abs_start >= tl_start_frame and tl_start_frame > 0:
-                xml_base_offset = tl_start_frame
+            seq_duration = 0
+            seq_dur_txt = root.findtext('.//sequence/duration')
+            if seq_dur_txt:
+                try:
+                    seq_duration = int(seq_dur_txt.strip())
+                except (ValueError, TypeError):
+                    seq_duration = 0
+
+            # INVARIANT (Point 17): Distinguish 0-based Resolve XML with a leading gap
+            # past tl_start_frame from timecode-absolute XML by checking max_abs_end
+            # against <sequence><duration>.
+            if tl_start_frame > 0 and min_abs_start is not None and min_abs_start >= tl_start_frame:
+                if seq_duration > 0 and max_abs_end is not None and max_abs_end <= seq_duration and min_abs_start != tl_start_frame:
+                    xml_base_offset = 0
+                else:
+                    xml_base_offset = tl_start_frame
             else:
                 xml_base_offset = 0
 
@@ -789,8 +815,11 @@ class ResolveAssemblyOpsMixin:
                 if audio_track_filter is not None:
                     _filter_section_tracks(audio_sec, audio_track_filter, preserve_track_order, logical_groups=logical_audio_groups)
 
-            # ── 2. Build dest_offset lookup: for a 0-based src frame, return dest frame ──
-            sorted_ops = sorted(ops, key=lambda x: x['s'])
+            # -- 2. Build dest_offset lookup: for a 0-based src frame, return dest frame --
+            sorted_ops = sorted(
+                [op for op in (ops or []) if op.get('type') != 'silence_cut' and int(op['e']) > int(op['s'])],
+                key=lambda x: x['s'],
+            )
             dest_offsets = []
             acc = 0
             for op in sorted_ops:
@@ -798,17 +827,22 @@ class ResolveAssemblyOpsMixin:
                 acc += (op['e'] - op['s'])
             total_dest_frames = acc
 
-            def op_color_for_src(src_0based):
-                """Return the color string for the op containing src_0based, or None."""
-                for op in sorted_ops:
-                    if op['s'] <= src_0based < op['e']:
-                        c = COLOR_MAP.get(op['type'])
-                        if not c and str(op['type']).startswith('custom_'):
-                            c = op['type'].split('_')[1]
-                        return c
-                return None
+            def _transition_cut_point(tr_el):
+                try:
+                    ts = int(tr_el.findtext('start'))
+                    te = int(tr_el.findtext('end'))
+                except (TypeError, ValueError):
+                    return None
+                align = (tr_el.findtext('alignment') or 'center').strip().lower()
+                if align == 'start':
+                    cp = ts
+                elif align == 'end':
+                    cp = te
+                else:
+                    cp = (ts + te) // 2
+                return cp, ts, te
 
-            # ── 3. Process all tracks ──────────────────────────────────────────────────────
+            # -- 3. Process all tracks -----------------------------------------------------
             color_schedule = {}  # dest_start -> color|None
             ci_id_counter = [0]
             emitted_fids = set()
@@ -823,9 +857,33 @@ class ResolveAssemblyOpsMixin:
                     for track_idx_0, track in enumerate(tracks):
                         track_idx = track_idx_0 + 1
                         track_ci_counter = 0
-                        original_items = [ci for ci in track if ci.tag in ('clipitem', 'generatoritem')]
+                        track_children = list(track)
+                        original_items = [ci for ci in track_children if ci.tag in ('clipitem', 'generatoritem')]
+                        transition_items = [tr_el for tr_el in track_children if tr_el.tag == 'transitionitem']
                         for ci in original_items:
                             track.remove(ci)
+                        # INVARIANT (Point 17): Remove stale <transitionitem> elements so Resolve
+                        # never rejects stale pre-cut transition bounds on re-import.
+                        for tr_el in transition_items:
+                            track.remove(tr_el)
+
+                        # Map immediately adjacent transitions in document order for -1 boundary resolution
+                        prev_tr_by_id = {}
+                        next_tr_by_id = {}
+                        last_tr = None
+                        for el in track_children:
+                            if el.tag == 'transitionitem':
+                                last_tr = _transition_cut_point(el)
+                            elif el.tag in ('clipitem', 'generatoritem'):
+                                prev_tr_by_id[id(el)] = last_tr
+                                last_tr = None
+                        next_tr = None
+                        for el in reversed(track_children):
+                            if el.tag == 'transitionitem':
+                                next_tr = _transition_cut_point(el)
+                            elif el.tag in ('clipitem', 'generatoritem'):
+                                next_tr_by_id[id(el)] = next_tr
+                                next_tr = None
 
                         has_normal_clips = any(item.find('file') is not None for item in original_items)
 
@@ -849,20 +907,83 @@ class ResolveAssemblyOpsMixin:
                             except (ValueError, TypeError):
                                 continue
 
+                            # Source in/out (media head offsets) parsed before -1 boundary resolution
+                            try:
+                                src_in = int(in_el.text) if in_el is not None and in_el.text else 0
+                            except (ValueError, AttributeError) as e:
+                                log_error(f"apply_ops_cuts: failed to parse src_in '{in_el.text if in_el is not None else None}': {e}")
+                                src_in = 0
+                            raw_src_out = None
+                            if out_el is not None and out_el.text:
+                                try:
+                                    raw_src_out = int(out_el.text)
+                                except (ValueError, AttributeError) as e:
+                                    log_error(f"apply_ops_cuts: failed to parse src_out '{out_el.text}': {e}")
+                                    raw_src_out = None
+
+                            # INVARIANT (Point 17): Resolve -1 clip boundaries caused by FCP7 XML
+                            # <transitionitem> handles so clips adjacent to transitions are preserved
+                            # without negative <in> or losing retimed/different-rate ratios.
+                            raw_src_dur = (raw_src_out - src_in) if raw_src_out is not None else 0
+                            if abs_s == -1 or abs_e == -1:
+                                prev_tr = prev_tr_by_id.get(id(ci))
+                                next_tr = next_tr_by_id.get(id(ci))
+                                if abs_s == -1 and abs_e == -1:
+                                    if prev_tr is not None and next_tr is not None:
+                                        p_cp, p_ts, p_te = prev_tr
+                                        n_cp, n_ts, n_te = next_tr
+                                        abs_s = p_cp
+                                        abs_e = n_cp
+                                        if abs_e > abs_s and raw_src_dur > 0:
+                                            if raw_src_dur == (abs_e - abs_s):
+                                                pass
+                                            elif n_te > p_ts and (p_cp > p_ts or n_te > n_cp):
+                                                scale_h = raw_src_dur / float(n_te - p_ts)
+                                                src_in = max(0, src_in + int(round((p_cp - p_ts) * scale_h)))
+                                                raw_src_out = max(src_in + 1, src_in + max(1, int(round((abs_e - abs_s) * scale_h))))
+                                    else:
+                                        continue
+                                elif abs_e == -1:
+                                    if next_tr is not None:
+                                        n_cp, n_ts, n_te = next_tr
+                                        abs_e = n_cp
+                                        if abs_e > abs_s and raw_src_dur > 0:
+                                            if raw_src_dur == (abs_e - abs_s):
+                                                pass
+                                            elif raw_src_dur == (n_te - abs_s):
+                                                raw_src_out = src_in + (abs_e - abs_s)
+                                            elif n_te > abs_s and n_te > abs_e:
+                                                trimmed_dur = max(1, int(round(raw_src_dur * (abs_e - abs_s) / float(n_te - abs_s))))
+                                                raw_src_out = src_in + trimmed_dur
+                                    else:
+                                        abs_e = abs_s + max(1, raw_src_dur) if raw_src_dur > 0 else abs_s
+                                elif abs_s == -1:
+                                    if prev_tr is not None:
+                                        p_cp, p_ts, p_te = prev_tr
+                                        abs_s = p_cp
+                                        if abs_e > abs_s and raw_src_dur > 0:
+                                            if raw_src_dur == (abs_e - abs_s):
+                                                pass
+                                            elif raw_src_dur == (abs_e - p_ts):
+                                                src_in = max(0, raw_src_out - (abs_e - abs_s))
+                                            elif abs_e > p_ts and p_cp > p_ts:
+                                                trimmed_dur = max(1, int(round(raw_src_dur * (abs_e - abs_s) / float(abs_e - p_ts))))
+                                                src_in = max(0, raw_src_out - trimmed_dur)
+                                    else:
+                                        abs_s = max(0, abs_e - max(1, raw_src_dur)) if raw_src_dur > 0 else abs_e
+
+                            if abs_s < 0 or abs_e <= abs_s:
+                                continue
+                            src_in = max(0, src_in)
+                            if raw_src_out is None or raw_src_out <= src_in:
+                                raw_src_out = src_in + (abs_e - abs_s)
+
                             # Convert to 0-based
                             src_s = abs_s - xml_base_offset
                             src_e = abs_e - xml_base_offset
                             orig_dur = src_e - src_s
-
-                            # Source in/out (media head offsets)
-                            try:    src_in  = int(in_el.text)  if in_el  is not None and in_el.text  else 0
-                            except (ValueError, AttributeError) as e:
-                                log_error(f"apply_ops_cuts: failed to parse src_in '{in_el.text if in_el is not None else None}': {e}")
-                                src_in  = 0
-                            try:    src_out = int(out_el.text) if out_el is not None and out_el.text else src_in + orig_dur
-                            except (ValueError, AttributeError) as e:
-                                log_error(f"apply_ops_cuts: failed to parse src_out '{out_el.text if out_el is not None else None}': {e}")
-                                src_out = src_in + orig_dur
+                            src_out = raw_src_out if raw_src_out is not None else (src_in + orig_dur)
+                            src_dur = src_out - src_in
 
                             # Find all op-overlaps for this clipitem
                             for i, op in enumerate(sorted_ops):
@@ -877,8 +998,16 @@ class ResolveAssemblyOpsMixin:
                                 new_dest_rel = dest_offsets[i] + (overlap_s - op['s'])
                                 new_dest_s = new_dest_rel + xml_base_offset
                                 new_dest_e = new_dest_s + seg_dur
-                                new_src_in  = src_in  + clip_offset
-                                new_src_out = new_src_in + seg_dur
+                                # INVARIANT (Point 17): Scale <in>/<out> proportionally for retimed
+                                # or different-rate clips (src_dur != orig_dur) while preserving
+                                # exact integer arithmetic for normal 1:1 clips.
+                                if orig_dur > 0 and src_dur > 0 and src_dur != orig_dur:
+                                    scale = src_dur / float(orig_dur)
+                                    new_src_in = src_in + int(round(clip_offset * scale))
+                                    new_src_out = max(new_src_in + 1, src_in + int(round((clip_offset + seg_dur) * scale)))
+                                else:
+                                    new_src_in  = src_in  + clip_offset
+                                    new_src_out = new_src_in + seg_dur
 
                                 new_ci = copy.deepcopy(ci)
                                 ci_id_counter[0] += 1
@@ -943,7 +1072,7 @@ class ResolveAssemblyOpsMixin:
                                             new_ci.remove(st)
 
                                 track.append(new_ci)
-                                color_schedule[new_dest_rel] = op_color_for_src(op['s'])
+                                color_schedule[new_dest_rel] = op_resolve_color(op)
 
                                 item_meta = {
                                     'elem': new_ci,
@@ -1251,34 +1380,9 @@ class ResolveAssemblyOpsMixin:
     def _get_fps_params(self, fps):
         """
         Returns (timebase_int, is_ntsc) for FCP7 XML <rate> elements.
-
-        FCP7 XML encodes FPS as an integer <timebase> + boolean <ntsc>.
-        NTSC fractional rates (23.976, 29.97, 59.94 etc.) must set ntsc=TRUE
-        so Resolve reconstructs the exact rational rate (e.g. 24000/1001).
-
-        24fps, 30fps, 48fps, 60fps are CLEAN integer rates - ntsc=FALSE.
+        Delegates to engine.frame_math.get_fcp7_rate_params.
         """
-        # NTSC rates: map the rounded integer (as Resolve reports it) to the
-        # exact fractional value. ONLY the fractional variants are NTSC.
-        # 24/30/48/60 are clean rates and must NOT appear in this map.
-        NTSC_MAP = {
-            23: 23.976,   # 23.976 rounds to 23 in some APIs, or to 24
-            29: 29.97,    # 29.97 rounds to 30
-            47: 47.952,   # 47.952 rounds to 48
-            59: 59.94,    # 59.94 rounds to 60
-        }
-        rounded = int(round(fps))
-        # Primary detection: if actual fps differs from its nearest integer by >0.01
-        # it is definitively a fractional (NTSC) rate.
-        if abs(fps - rounded) > 0.01:
-            return rounded, True
-        # Secondary: catch values like 23.976 or 29.97 that some Resolve versions
-        # report with higher floating-point precision.
-        for tb, ntsc_rate in NTSC_MAP.items():
-            if abs(fps - ntsc_rate) < 0.02:
-                return tb, True
-        # Clean integer rate (24, 30, 48, 60, etc.)
-        return rounded, False
+        return get_fcp7_rate_params(fps)
 
     def _build_source_clip_map(self, timeline, track_type, track_idx, tl_start_frame=0):
         """
@@ -1349,15 +1453,6 @@ class ResolveAssemblyOpsMixin:
           enabling reapply_clip_colors() to verify/correct colors with 100% coverage.
         """
         import xml.etree.ElementTree as ET
-
-        # Resolve clip colors - same map used in XML and in API verification pass
-        COLOR_MAP = {
-            "bad":          "Violet",
-            "repeat":       "Navy",
-            "typo":         "Olive",
-            "inaudible":    "Chocolate",
-            "silence_mark": "Tan",
-        }
 
         try:
             # ── 1. Find source timeline ───────────────────────────────────────
@@ -1613,9 +1708,7 @@ class ResolveAssemblyOpsMixin:
                     dest_pos = 0
                     for op in kept_ops:
                         op_dur = op["e"] - op["s"]
-                        color  = COLOR_MAP.get(op["type"])
-                        if not color and str(op["type"]).startswith("custom_"):
-                            color = op["type"].split("_")[1]
+                        color  = op_resolve_color(op)
                         segs = op_to_clipitems(op, vclips)
                         for seg in segs:
                             # dest_start accounts for where in the op this segment begins
@@ -1678,9 +1771,7 @@ class ResolveAssemblyOpsMixin:
                     dest_pos = 0
                     for op in kept_ops:
                         op_dur = op["e"] - op["s"]
-                        color  = COLOR_MAP.get(op["type"])
-                        if not color and str(op["type"]).startswith("custom_"):
-                            color = op["type"].split("_")[1]
+                        color  = op_resolve_color(op)
                         segs = op_to_clipitems(op, aclips)
                         for seg in segs:
                             ci_dest_start = dest_pos + seg["op_offset"]
@@ -1779,7 +1870,8 @@ class ResolveAssemblyOpsMixin:
 
             tl_start = int(target_tl.GetStartFrame() or 0)
 
-            # Find earliest clip start across tracks to handle timecode offsets
+            # Collect all clip start frames to select ONE winning base offset
+            all_starts = []
             min_clip_start = None
             for track_type in ("video", "audio"):
                 tc = target_tl.GetTrackCount(track_type) or 0
@@ -1788,6 +1880,7 @@ class ResolveAssemblyOpsMixin:
                         if it:
                             try:
                                 s = int(it.GetStart())
+                                all_starts.append(s)
                                 if min_clip_start is None or s < min_clip_start:
                                     min_clip_start = s
                             except Exception:
@@ -1799,14 +1892,27 @@ class ResolveAssemblyOpsMixin:
             if 0 not in candidate_offsets:
                 candidate_offsets.append(0)
 
+            # INVARIANT (Point 17): Select ONE winning base_off by maximizing exact
+            # (delta == 0) hits across all timeline items (preferring tl_start on tie),
+            # and narrow fuzzy tolerance to (0, -1, 1) so 2-frame normal clips adjacent
+            # to colored clips are never falsely painted.
+            best_off = candidate_offsets[0]
+            best_hits = -1
+            for off in candidate_offsets:
+                hits = sum(1 for s in all_starts if (s - off) in norm_schedule)
+                if hits > best_hits:
+                    best_hits = hits
+                    best_off = off
+
             def sched_color(item_start):
-                """Returns expected color for a clip at item_start with +/-2 frames tolerance."""
-                for off in candidate_offsets:
-                    rel = item_start - off
-                    for delta in (0, -1, 1, -2, 2):
-                        test_key = rel + delta
-                        if test_key in norm_schedule:
-                            return norm_schedule[test_key]
+                """Returns expected color for a clip at item_start using winning base_off (+/-1 frame tolerance)."""
+                rel = item_start - best_off
+                if rel in norm_schedule:
+                    return norm_schedule[rel]
+                for delta in (-1, 1):
+                    test_key = rel + delta
+                    if test_key in norm_schedule and norm_schedule[test_key] is not None:
+                        return norm_schedule[test_key]
                 return False  # not found
 
             corrected = 0
@@ -1856,12 +1962,6 @@ class ResolveAssemblyOpsMixin:
 
     def generate_timeline_from_ops(self, ops, source_item, new_tl_name, audio_only_mode=False, progress_callback=None):
         if not self.media_pool or not ops: return False
-        
-        COLOR_MAP = {
-            "bad": "Violet", "repeat": "Navy", "typo": "Olive",
-            "inaudible": "Chocolate", "silence_mark": "Tan",
-            "silence_cut": None, "normal": None 
-        }
         
         # [CRITICAL OPTIMIZATION] Lock UI rendering by switching to the Media page
         if self.resolve:
@@ -1936,19 +2036,13 @@ class ResolveAssemblyOpsMixin:
             if video_items:
                 for i, item in enumerate(video_items):
                     if item and i < len(valid_ops):
-                        op_type = str(valid_ops[i]['type'])
-                        color = COLOR_MAP.get(op_type)
-                        if not color and op_type.startswith("custom_"):
-                            color = op_type.split("_")[1]
+                        color = op_resolve_color(valid_ops[i])
                         if color: item.SetClipColor(color)
             
             if len(audio_items) == len(valid_ops):
                  for i, item in enumerate(audio_items):
                     if item:
-                        op_type = str(valid_ops[i]['type'])
-                        color = COLOR_MAP.get(op_type)
-                        if not color and op_type.startswith("custom_"):
-                            color = op_type.split("_")[1]
+                        color = op_resolve_color(valid_ops[i])
                         if color: item.SetClipColor(color)
             else:
                 current_rec_head = new_tl.GetStartFrame()
@@ -1963,10 +2057,7 @@ class ResolveAssemblyOpsMixin:
                     a_start = a_item.GetStart()
                     match = next((m for m in ops_map if abs(m['start'] - a_start) <= 2), None)
                     if match:
-                        op_type = str(match['op']['type'])
-                        color = COLOR_MAP.get(op_type)
-                        if not color and op_type.startswith("custom_"):
-                            color = op_type.split("_")[1]
+                        color = op_resolve_color(match['op'])
                         if color: a_item.SetClipColor(color)
 
             # Reset Playhead

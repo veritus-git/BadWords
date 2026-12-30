@@ -2132,6 +2132,17 @@ class ResolvePythonBridge:
         fps = _as_float(req.get("fps"), 0.0)
         if fps <= 0:
             fps = _as_float(tl.GetSetting("timelineFrameRate"), 0.0) or _as_float(proj.GetSetting("timelineFrameRate"), 24.0) or 24.0
+        # INVARIANT (Point 17): Snap fractional NTSC rates to exact rationals before secs * fps.
+        if abs(fps - 24000.0 / 1001.0) <= 0.015:
+            fps = 24000.0 / 1001.0
+        elif abs(fps - 30000.0 / 1001.0) <= 0.015:
+            fps = 30000.0 / 1001.0
+        elif abs(fps - 48000.0 / 1001.0) <= 0.015:
+            fps = 48000.0 / 1001.0
+        elif abs(fps - 60000.0 / 1001.0) <= 0.015:
+            fps = 60000.0 / 1001.0
+        elif abs(fps - 120000.0 / 1001.0) <= 0.020:
+            fps = 120000.0 / 1001.0
         start_f = _as_int(tl.GetStartFrame(), 0)
         target_f = start_f + int(secs * fps + 0.5)
         fps_int = max(1, int(fps + 0.5))
@@ -2176,13 +2187,16 @@ class ResolvePythonBridge:
             return {"ok": True, "applied": 0}, None
 
         tl_start = _as_int(tl.GetStartFrame(), 0)
+        all_starts: List[int] = []
         min_clip_start: Optional[int] = None
         for tt in ("video", "audio"):
             for tr in range(1, _as_int(tl.GetTrackCount(tt), 0) + 1):
                 for clip in _as_list(tl.GetItemListInTrack(tt, tr)):
                     s = _as_int(clip.GetStart(), -1)
-                    if s >= 0 and (min_clip_start is None or s < min_clip_start):
-                        min_clip_start = s
+                    if s >= 0:
+                        all_starts.append(s)
+                        if min_clip_start is None or s < min_clip_start:
+                            min_clip_start = s
 
         offsets = [tl_start]
         if min_clip_start is not None and min_clip_start != tl_start:
@@ -2190,13 +2204,23 @@ class ResolvePythonBridge:
         if 0 not in offsets:
             offsets.append(0)
 
+        # INVARIANT (Point 17): Select ONE winning base_off by maximizing exact
+        # (delta == 0) hits (preferring tl_start on tie), and narrow fuzzy tolerance
+        # to (0, -1, 1) so 2-frame normal clips adjacent to colored clips stay unpainted.
+        best_off = offsets[0]
+        best_hits = -1
+        for off in offsets:
+            hits = sum(1 for s in all_starts if (s - off) in sched)
+            if hits > best_hits:
+                best_hits = hits
+                best_off = off
+
         def _get_color(item_start: int) -> Optional[str]:
-            for off in offsets:
-                rel = item_start - off
-                for delta in (0, -1, 1, -2, 2):
-                    c = sched.get(rel + delta)
-                    if c:
-                        return c
+            rel = item_start - best_off
+            for delta in (0, -1, 1):
+                c = sched.get(rel + delta)
+                if c:
+                    return c
             return None
 
         applied_count = 0
