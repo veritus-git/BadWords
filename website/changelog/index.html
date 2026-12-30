@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BadWords Changelog (v1.0.0 - v4.2.4) - Releases</title>
-  <meta name="description" content="Complete BadWords release history from v1.0.0 to v4.2.4 matching GitHub CHANGELOG.md: standalone mode, ASR v2, waveform editor, Resolve Lua Bridge, and DPI scaling." />
+  <title>BadWords Changelog (v1.0.0 - v4.2.5) - Releases</title>
+  <meta name="description" content="Complete BadWords release history from v1.0.0 to v4.2.5 matching GitHub CHANGELOG.md: standalone mode, ASR v2, waveform editor, Resolve Lua Bridge, and DPI scaling." />
   <meta name="keywords" content="BadWords changelog, BadWords releases, BadWords version history, DaVinci Resolve AI plugin updates" />
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
   <link rel="canonical" href="https://badwords.dev/changelog" />
 
   <meta property="og:type" content="website" />
-  <meta property="og:title" content="Changelog (v1.0.0 - v4.2.4) - BadWords" />
+  <meta property="og:title" content="Changelog (v1.0.0 - v4.2.5) - BadWords" />
   <meta property="og:description" content="Full release timeline of BadWords across v4, v3, v2, and v1." />
   <meta property="og:url" content="https://badwords.dev/changelog" />
   <meta property="og:image" content="https://badwords.dev/assets/img/og-image.png?v=20261209a" />
@@ -21,7 +21,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/assets/css/styles.css?v=202612282229" />
+  <link rel="stylesheet" href="/assets/css/styles.css?v=20261230a" />
 
   <script type="application/ld+json">
   {
@@ -79,7 +79,7 @@
         <p class="eyebrow">Complete Release History (2026)</p>
         <h1 class="h1-page">BadWords Changelog</h1>
         <p class="lead">
-          Complete release history matching <a href="https://github.com/veritus-git/BadWords/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer" class="text-emerald">CHANGELOG.md</a> from v1.0.0 to v4.2.4. All tags and binaries are archived on <a href="https://github.com/veritus-git/BadWords/releases" target="_blank" rel="noopener noreferrer" class="text-emerald">GitHub Releases</a>.
+          Complete release history matching <a href="https://github.com/veritus-git/BadWords/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer" class="text-emerald">CHANGELOG.md</a> from v1.0.0 to v4.2.5. All tags and binaries are archived on <a href="https://github.com/veritus-git/BadWords/releases" target="_blank" rel="noopener noreferrer" class="text-emerald">GitHub Releases</a>.
         </p>
       </div>
     </section>
@@ -87,7 +87,30 @@
     <section class="section section-alt">
       <div class="container">
         <div id="changelogList" class="mx-auto" style="max-width:56rem; display:flex; flex-direction:column; gap:1.35rem;">
-        <article class="card card-lg card-accent" data-release-major="4" data-release-version="4.2.4">
+        <article class="card card-lg card-accent" data-release-major="4" data-release-version="4.2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="h3-card" style="font-size:1.32rem;">v4.2.5</h2>
+            <span class="mono-meta text-emerald">2026-12-30</span>
+          </div>
+          <p class="eyebrow" style="margin-top:1rem;">Added</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Multilingual (Experimental) Mode (src/engine/language_id.py, src/engine/asr_v2_runner.py, welcome_view.py):</strong> Added 100% offline, zero-extra-download shared-encoder language detection (<code class="kbd">encode()</code> once -&gt; <code class="kbd">detect_language()</code> -&gt; <code class="kbd">B_zeros</code> intra-chunk switch splitting with language-agnostic session active-language prior) on NVIDIA CUDA (<code class="kbd">faster-whisper</code>) and Apple Silicon (<code class="kbd">mlx-whisper</code>) GPUs, with a <strong>Fallback language</strong> selector, smooth Y-centered Welcome expansion, clean icon-free neutral-charcoal info card, and Vulkan/CPU gating with explanatory tooltips across all 11 locales (<code class="kbd">874</code> keys).</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Isolated Standalone Subprocess &amp; Streaming Waveform (src/engine/standalone_analyze_runner.py, src/engine/waveform.py, src/engine/proxy_presets.py):</strong> Added permanent subprocess isolation for <strong>Analyze (Standalone)</strong> (<code class="kbd">LiquidProgressBar</code> stays 144Hz-smooth with zero GIL contention), bounded streaming waveform peak loading for multi-hour audio, centralized proxy encoder presets with automatic hardware-to-CPU (<code class="kbd">libx264</code>) fallback, and instant mid-clip local proxy cancellation.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Changed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>Multi-Hour Editor &amp; Waveform Responsiveness (Point 12B, Point 14, #20):</strong> Replaced quadratic <code class="kbd">O(M*S)</code> cut/silence sweeps with linear <code class="kbd">O(M+S)</code> single-pass calculation, added 256 px Y-bucket spatial canvas indexing, hoisted layout/paint caches, 20 ms live resize coalescing, cached tiled diagonal cut hatching, stride-sampled visual auto-gain, binary-searched silence/cut handles, disk-free debounced Silence Panel sliders (<code class="kbd">250 ms</code> flush, <code class="kbd">16 ms</code> preview coalescing), and adaptive large-project autosave throttling (<code class="kbd">10s</code>/<code class="kbd">45s</code> when <code class="kbd">&gt;= 40 MB</code> or <code class="kbd">&gt;= 4000</code> words).</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Decoupled Lifecycle, Player &amp; Waveform Architecture (Point 10C, Point 13, Point 14):</strong> Extracted background lifecycle/shutdown (<code class="kbd">background_lifecycle_controller.py</code>), bottom media player (<code class="kbd">player/</code>), and NLE waveform timeline (<code class="kbd">waveform/</code>) into focused Green-Zone modules, and updated <code class="kbd">README.md</code>, <code class="kbd">docs/guide/</code>, <code class="kbd">docs/technical/</code>, and <code class="kbd">website/docs/index.html</code>.</span></div></li>
+          </ul>
+          <p class="eyebrow" style="margin-top:1rem;">Fixed</p>
+          <ul class="bullet-list">
+            <li><span class="bullet-dot"></span><div><span><strong>UI Scale Change Segfault with 101-150% Boost (audio_preview.py, workspace_controller.py, settings_dialog.py):</strong> Fixed deterministic <code class="kbd">SIGSEGV</code> during live UI scale rebuild when <code class="kbd">QAudioBufferOutput</code> was attached (<code class="kbd">preview_audio_volume &gt; 100%</code>) by destroying <code class="kbd">QAudioBufferOutput</code> synchronously before <code class="kbd">QMediaPlayer</code> teardown (working around the Qt 6 <code class="kbd">QtMultimedia</code> dangling-pointer bug), eliminated <code class="kbd">QWidget::mapTo()</code> parent-hierarchy warnings on scale rebuild, and cleaned up stale Settings animations/timers/tooltip filters.</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Playback, Hotplug, Hardware Probe &amp; Safe Teardown:</strong> Replaced anonymous skip-cut unmute timers with cancellable state-restoring timers (fixing stuck mute on pause/stop/EOF), preserved <code class="kbd">101-150%</code> volume boost across audio device hotplug, widened high-speed (<code class="kbd">1.5x</code>-<code class="kbd">3.0x</code>) seek settle tolerance, fixed missing <code class="kbd">global _NVIDIA_DRIVER_CACHE</code> in <code class="kbd">hardware.py::probe_nvidia_driver_info()</code>, and fixed <code class="kbd">QThread</code> shutdown races (<code class="kbd">release_completed_worker</code> + <code class="kbd">_retire_current_worker</code> TOCTOU guards).</span></div></li>
+            <li><span class="bullet-dot"></span><div><span><strong>Undo/Redo Layout &amp; ASR Parity:</strong> Stripped stale <code class="kbd">_calc_w</code> / <code class="kbd">_display_text</code> / <code class="kbd">_ts_calc_w</code> measurements on snapshot Undo/Redo and <code class="kbd">load_data()</code> after editor font/scale changes, fixed ASR v1 negative offset <code class="kbd">anchor_start</code> parity, and added MLX per-word <code class="kbd">lang</code> metadata tagging.</span></div></li>
+          </ul>
+        </article>
+
+        <article class="card card-lg" data-release-major="4" data-release-version="4.2.4">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h2 class="h3-card" style="font-size:1.32rem;">v4.2.4</h2>
             <span class="mono-meta text-emerald">2026-12-28</span>
@@ -709,7 +732,7 @@
             <li><a href="/download/windows">Windows Setup</a></li>
             <li><a href="/download/mac">macOS Setup</a></li>
             <li><a href="/download/linux">Linux Setup</a></li>
-            <li><a href="/docs">Documentation (v4.2.4)</a></li>
+            <li><a href="/docs">Documentation (v4.2.5)</a></li>
           </ul>
         </div>
         <div>
@@ -726,11 +749,11 @@
         </div>
       </div>
       <div class="footer-bottom">
-        <span>BadWords v4.2.4 - MIT Open Source (c) 2026 Szymon Wolarz</span>
+        <span>BadWords v4.2.5 - MIT Open Source (c) 2026 Szymon Wolarz</span>
         <span>Not affiliated with Blackmagic Design.</span>
       </div>
     </div>
   </footer>
-  <script src="/assets/js/main.js?v=202612282229" defer></script>
+  <script src="/assets/js/main.js?v=20261230a" defer></script>
 </body>
 </html>

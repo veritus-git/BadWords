@@ -3,6 +3,20 @@
 All notable changes to the **BadWords** project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [4.2.5] - 2026-12-30
+### Added
+- **Multilingual (Experimental) Mode (`src/engine/language_id.py`, `src/engine/asr_v2_runner.py`, `welcome_view.py`)**: Added 100% offline, zero-extra-download shared-encoder language detection (`encode()` once -> `detect_language()` -> `B_zeros` intra-chunk switch splitting with language-agnostic session active-language prior) on NVIDIA CUDA (`faster-whisper`) and Apple Silicon (`mlx-whisper`) GPUs, with a **Fallback language** selector, smooth Y-centered Welcome expansion, clean icon-free neutral-charcoal info card, and Vulkan/CPU gating with explanatory tooltips across all 11 locales (`874` keys).
+- **Isolated Standalone Subprocess & Streaming Waveform (`src/engine/standalone_analyze_runner.py`, `src/engine/waveform.py`, `src/engine/proxy_presets.py`)**: Added permanent subprocess isolation for **Analyze (Standalone)** (`LiquidProgressBar` stays 144Hz-smooth with zero GIL contention), bounded streaming waveform peak loading for multi-hour audio, centralized proxy encoder presets with automatic hardware-to-CPU (`libx264`) fallback, and instant mid-clip local proxy cancellation.
+
+### Changed
+- **Multi-Hour Editor & Waveform Responsiveness (`Point 12B`, `Point 14`, `#20`)**: Replaced quadratic `O(M*S)` cut/silence sweeps with linear `O(M+S)` single-pass calculation, added 256 px Y-bucket spatial canvas indexing, hoisted layout/paint caches, 20 ms live resize coalescing, cached tiled diagonal cut hatching, stride-sampled visual auto-gain, binary-searched silence/cut handles, disk-free debounced Silence Panel sliders (`250 ms` flush, `16 ms` preview coalescing), and adaptive large-project autosave throttling (`10s`/`45s` when `>= 40 MB` or `>= 4000` words).
+- **Decoupled Lifecycle, Player & Waveform Architecture (`Point 10C`, `Point 13`, `Point 14`)**: Extracted background lifecycle/shutdown (`background_lifecycle_controller.py`), bottom media player (`player/`), and NLE waveform timeline (`waveform/`) into focused Green-Zone modules, and updated `README.md`, `docs/guide/`, `docs/technical/`, and `website/docs/index.html`.
+
+### Fixed
+- **UI Scale Change Segfault with 101-150% Boost (`audio_preview.py`, `workspace_controller.py`, `settings_dialog.py`)**: Fixed deterministic `SIGSEGV` during live UI scale rebuild when `QAudioBufferOutput` was attached (`preview_audio_volume > 100%`) by destroying `QAudioBufferOutput` synchronously before `QMediaPlayer` teardown (working around the Qt 6 `QtMultimedia` dangling-pointer bug), eliminated `QWidget::mapTo()` parent-hierarchy warnings on scale rebuild, and cleaned up stale Settings animations/timers/tooltip filters.
+- **Playback, Hotplug, Hardware Probe & Safe Teardown**: Replaced anonymous skip-cut unmute timers with cancellable state-restoring timers (fixing stuck mute on pause/stop/EOF), preserved `101-150%` volume boost across audio device hotplug, widened high-speed (`1.5x`-`3.0x`) seek settle tolerance, fixed missing `global _NVIDIA_DRIVER_CACHE` in `hardware.py::probe_nvidia_driver_info()`, and fixed `QThread` shutdown races (`release_completed_worker` + `_retire_current_worker` TOCTOU guards).
+- **Undo/Redo Layout & ASR Parity**: Stripped stale `_calc_w` / `_display_text` / `_ts_calc_w` measurements on snapshot Undo/Redo and `load_data()` after editor font/scale changes, fixed ASR v1 negative offset `anchor_start` parity, and added MLX per-word `lang` metadata tagging.
+
 ## [4.2.4] - 2026-12-28
 ### Added
 - **Standalone v6.1 Retake Detection Engine**: Replaced scriptless analysis with a language-agnostic acoustic + sequence engine (+50.8% real mistakes caught, false cuts 34 -> 0 across 8 EN+PL clips), added a sensitivity selector in `Settings -> Editor & Canvas`, and moved all Standalone runs to a background worker with Compare's progress bar.
