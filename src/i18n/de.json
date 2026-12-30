@@ -872,5 +872,10 @@
     "msg_multilingual_info": "Experimenteller Modus für Aufnahmen mit häufigen Sprachwechseln. Die Transkription ist spürbar langsamer, manche Wechsel werden eventuell übersehen und sehr schnelles Hin- und Herspringen kann fehlschlagen. Wähle als Ersatzsprache die seltenere Sprache, da sie schwerer zu erkennen ist. Bei einsprachigen Aufnahmen empfiehlt es sich dringend, die Sprache direkt auszuwählen.",
     "tt_multilingual_unavailable_vulkan": "Mehrsprachig (Experimentell) ist nur auf NVIDIA (CUDA) und Apple Silicon (MLX) GPUs verfügbar. Nicht unterstützt auf Vulkan.",
     "tt_multilingual_unavailable_cpu": "Mehrsprachig (Experimentell) erfordert eine NVIDIA (CUDA) oder Apple Silicon (MLX) GPU. Im reinen CPU-Modus nicht verfügbar.",
-    "msg_multilingual_unsupported_backend": "Der Modus Mehrsprachig (Experimentell) wird nur auf NVIDIA (CUDA) und Apple Silicon (MLX) GPUs unterstützt. Bitte wähle eine einzelne Aufnahmesprache oder aktiviere die GPU-Beschleunigung in den Einstellungen."
+    "msg_multilingual_unsupported_backend": "Der Modus Mehrsprachig (Experimentell) wird nur auf NVIDIA (CUDA) und Apple Silicon (MLX) GPUs unterstützt. Bitte wähle eine einzelne Aufnahmesprache oder aktiviere die GPU-Beschleunigung in den Einstellungen.",
+    "fmt_direct_video": "Direkter Videoschnitt (.mp4)",
+    "fmt_direct_audio": "Direkter Audioschnitt (.wav)",
+    "hint_fmt_direct_media": "Rendert ein fertiges geschnittenes Video (.mp4) oder Audio (.wav) direkt mit FFmpeg. Bildgenau auch bei gemischten Bildraten und Auflösungen.",
+    "msg_export_invalid_dir": "Der ausgewählte Ausgabeordner konnte nicht erstellt oder geöffnet werden. Bitte wählen Sie einen gültigen Ordner.",
+    "msg_export_cancelled": "Export abgebrochen."
 }

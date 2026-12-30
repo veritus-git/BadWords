@@ -12,7 +12,7 @@
 
 ## Postęp prac (Checklista punktów 1-22)
 
-> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1, 2 i 3 (Punkty 1-15) oraz Punkty 16-17 są zamknięte; kolejny otwarty krok to [**Punkt 18**](#punkt-18).*
+> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1, 2 i 3 (Punkty 1-15) oraz Punkty 16-18 są zamknięte; kolejny otwarty krok to [**Punkt 19**](#punkt-19).*
 
 - [x] [**Punkt 1**](#punkt-1) - Start aplikacji, dobór środowiska Pythona i „samoleczenie” przy uruchomieniu *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 6)*
 - [x] [**Punkt 2**](#punkt-2) - Rozdzielenie trybu roboczego (DEV) od wersji dla użytkownika oraz porządek w plikach danych *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 8)*
@@ -34,7 +34,7 @@
 - [x] [**Punkt 15**](#punkt-15) - Okno Ustawień (AI Engine, urządzenie audio, skróty NLE, kanał Beta) i biblioteka własnych kontrolek interfejsu *(✅ ZAKOŃCZONO 2026-12-28 -> `docs/CEMENTED.md` Sekcja 22)*
 - [x] [**Punkt 16**](#punkt-16) - Łączność z DaVinci Resolve, mostek Lua dla Free 21.1+ i praca całkowicie bez Resolve *(✅ ZAKOŃCZONO 2026-12-30 -> `docs/CEMENTED.md` Sekcja 27)*
 - [x] [**Punkt 17**](#punkt-17) - Dokładność klatkowa i montaż osi czasu w DaVinci Resolve (XML 2.0 Stereo vs natywny DRT, `0.0s` ASR v2 i nadpisania ciszy) *(✅ ZAKOŃCZONO 2026-12-30 -> `docs/CEMENTED.md` Sekcja 28)*
-- [ ] [**Punkt 18**](#punkt-18) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Eksport dla innych programów montażowych w trybie niezależnym (XML, FCPXML 1.8, OTIO, EDL, auto-konwersja audio i cięcie pliku)
+- [x] [**Punkt 18**](#punkt-18) - Eksport dla innych programów montażowych w trybie niezależnym (XML, FCPXML 1.8, OTIO, EDL, auto-konwersja audio i cięcie pliku FFmpeg) *(✅ ZAKOŃCZONO 2026-12-30 -> `docs/CEMENTED.md` Sekcja 29)*
 - [ ] [**Punkt 19**](#punkt-19) - `[WYMAGA ADAPTACJI]` Zapis projektu (`.bws` z polami ASR v2 i kłódkami), autozapis, odzyskiwanie po awarii i okno niezapisanych zmian
 - [ ] [**Punkt 20**](#punkt-20) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Nowoczesny instalator (ASR v2, pre-download, VC++ >= 14.40, macOS), launchery i porządek ze starym `setup.py`
 - [ ] [**Punkt 21**](#punkt-21) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Jedna, spójna ścieżka aktualizacji aplikacji (w tym domknięcie po Beta/Pre-release z S6B) i usunięcie powielonych skryptów
@@ -47,7 +47,7 @@
 1. [**Etap 1 (v4.1): Fundamenty, start aplikacji i spójność systemowa**](#etap-1) - punkty 1-4 *(ukończono: 4/4 ✅)*
 2. [**Etap 2 (v4.2): Dźwięk, transkrypcja AI i analiza tekstu**](#etap-2) - punkty 5-9 *(ukończono: 5/5 ✅)*
 3. [**Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień**](#etap-3) - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 9/9 ✅)*
-4. [**Etap 4 (v4.4): DaVinci Resolve, montaż osi czasu, eksport i zapis projektów**](#etap-4) - punkty 16-19 *(ukończono: 2/4)*
+4. [**Etap 4 (v4.4): DaVinci Resolve, montaż osi czasu, eksport i zapis projektów**](#etap-4) - punkty 16-19 *(ukończono: 3/4)*
 5. [**Etap 5 (v4.5): Instalator, aktualizacje, zgłaszanie błędów i sprzątanie**](#etap-5) - punkty 20-22 *(ukończono: 0/3)*
 
 ---
@@ -907,14 +907,19 @@ TRYB PRACY (domyślny workflow autonomous-delivery):
 
 <a id="punkt-18"></a>
 
-### 18. `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Eksport dla innych programów montażowych w trybie niezależnym (XML, FCPXML, OTIO, EDL i cięcie pliku)
+### 18. ✅ [ZAKOŃCZONO 2026-12-30] Eksport dla innych programów montażowych w trybie niezależnym (XML, FCPXML, OTIO, EDL i cięcie pliku FFmpeg)
 
-- **Status po 4.2.0:** `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` - W 4.2.0 i Sesji `S4` wdrożono FCPXML `1.8`, BWF `tc_frames` w OTIO, `* SOURCE FILE:` w EDL, auto-konwersję `.ogg`/`.opus`/`.wma` -> `.wav` w `QThread` oraz poprawne rozdzielanie Stereo -> 2x Mono przy `Preserve original audio tracks` (bez psucia 2.0 Stereo). Punkt 18 ujednolica wspólną matematykę między 4 formatami oraz cementuje bezpośrednie cięcie pliku FFmpeg (w tym mieszane FPS/rozdzielczości).
-- **Co obejmuje:** Okno eksportu w trybie bez DaVinci Resolve: wykrywanie domyślnego klatkażu i rozdzielczości wrzuconych plików, generowanie osi czasu dla Premiere Pro, Final Cut Pro, Resolve i innych programów (FCP7 XML, FCPXML, OTIO, EDL) wskazujących zawsze oryginalne pliki (nigdy lekkie wideo podglądu 360p), konwersja nieobsługiwanego audio oraz bezpośrednie wycinanie do gotowego pliku audio/wideo bez programu montażowego.
-- **Dlaczego to ważne:** Tryb niezależny musi gwarantować bezbłędne ścieżki dyskowe, kod czasowy i zgodność z każdym dużym programem NLE na Windows, macOS i Linux.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Ujednolicenie wspólnej logiki klatek i czasu startowego dla 4 formatów ułatwi w przyszłości dodanie kolejnych formatów eksportu (np. napisów SRT).
+> **Status:** ✅ **ZAKOŃCZONO I ZACEMENTOWANO (2026-12-30)**
+> **Co zostało naprawione dla użytkownika:**
+> - Wydzielono całą logikę eksportu w trybie bez DaVinci Resolve (FCP7 XML, OTIO, FCPXML 1.8, EDL, konwersję `.ogg`/`.opus`/`.wma` -> `.wav` oraz bezpośrednie cięcie FFmpeg) do czystego modułu `src/engine/standalone_export.py` (z pełną kompatybilnością wsteczną w `src/assembler.py`) i ujednolicono wspólne wyliczanie klatek oraz ułamkowych klatkaży NTSC (`23.976`, `29.97`, `47.952`, `59.94`, `119.88`) między wszystkimi 5 wyjściami - zawsze wskazując oryginalne pliki źródłowe (nigdy podglądowe proxy 360p).
+> - Dodano w oknie **Eksportuj oś czasu** 5. tryb **Bezpośrednie cięcie wideo (.mp4) / Bezpośrednie cięcie audio (.wav)** przez FFmpeg z dokładnością do klatki, obsługą wielu klipów o różnych klatkażach i rozdzielczościach, niemych przebitek B-roll oraz podglądem postępu `%` i możliwością przerwania przyciskiem Anuluj (w 11 językach, 879 kluczy).
+> - Naprawiono krytyczne błędy w 4 formatach NLE: rozjazd nagłówka `DROP FRAME` z kodem czasowym w EDL przy `29.97`/`59.94` FPS, awarię `NameError` w eksporcie OTIO przy zainstalowanej bibliotece, powielanie kanałów audio na pustych ścieżkach A3/A4 w wieloklipowym XML (np. OBS 4-kanałowe + lektor 1-kanałowy, podniesiono też limit ścieżek z 8 do 32), obsługę niemych klipów B-roll, brak duplikatów zasobów i pełne luki `<gap>` w FCPXML 1.8 oraz poprawne adresy UNC Windowsa (`\\serwer\udzial`).
+> - Dopracowano okno eksportu: usunięto natywny dymek systemowy nakładający się na podpowiedź formatu, zabezpieczono znaki niedozwolone w nazwie pliku (`/`, `:`, `*`, `?`), naprawiono obsługę nieistniejącego folderu docelowego, dodano dynamiczną szerokość przycisku Eksportuj (koniec z ucinaniem napisu `Eksportuj` po polsku) oraz spójne przygaszanie (`0.35`) wyłączonych przełączników, rozdzielczości i banera `.ogg` przy bezpośrednim cięciu.
+> **Gdzie opisano szczegóły i testy:** `docs/CEMENTED.md` (Sekcja 29), `docs/DEV_STATE.md`, testy regresyjne i na żywo z FFmpeg w `tests/test_point18_standalone_export_and_cutting.py` (`8/8 PASS` w `1.997s`, R1 pełny zestaw `71/73` modułów / `682/684` testy + R2 weryfikacja `Gemini Neon High` `9.6/10 PASS`).
 
-**Prompt do wklejenia:**
+<details>
+<summary>Archiwalny prompt zrealizowanego punktu 18 (punkt zamknięty - nie uruchamiaj ponownie)</summary>
+
 ```text
 Zrealizuj autonomicznie (workflow autonomous-delivery) punkt 18 planu cementowania (przekalibrowany po stabilizacji S4): Eksport w trybie samodzielnym (FCP7 XML Stereo/Mono, FCPXML 1.8, OTIO BWF, EDL, auto-konwersja .ogg/.opus/.wma -> .wav), bezpośrednie cięcie pliku medialnego oraz okno dialogowe eksportu.
 
@@ -934,6 +939,8 @@ TRYB PRACY (domyślny workflow autonomous-delivery):
 - napisz testy dla wszystkich formatów (XML, FCPXML, OTIO, EDL) w tests/ + run_tests.py, przetestuj na żywo generowanie realnych plików eksportu i cięcie FFmpeg na próbce wideo, wygeneruj i obejrzyj zrzuty ekranu okna eksportu, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 18 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 - Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
+
+</details>
 
 ---
 

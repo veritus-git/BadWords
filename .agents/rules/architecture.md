@@ -49,12 +49,13 @@ description: Architecture zones, environment isolation, cemented index, coding r
 25. NLE waveform, proxy & silence
 26. Resolve connectivity & Bridge
 27. Frame math & XML/DRT
+28. Standalone export & FFmpeg cut
 
 ## 4. Coding & Verification Rules
 1. **No Monoliths**: Keep subpackages focused; do not bloat `main_window.py`.
 2. **License Header**: New `.py`, `.rs`, `.cpp`, `.sh` start with `#Copyright (c) 2026 Szymon Wolarz` + MIT license line.
 3. **GitHub CLI**: `gh` is authenticated (issues, PRs, releases).
-4. **UI & Animation**: QSS/themes; **ZERO system emojis** (SVG/Qt icons only); dim disabled controls (`200-250ms`, `1.0 <-> 0.35`, `Qt.WA_TransparentForMouseEvents`).
-5. **Cementing**: new `# INVARIANT:` guards, tests, docs: see `cementing` skill.
+4. **UI & Animation**: QSS/themes; **ZERO system emojis** (SVG/Qt icons only); dim disabled controls (`200-250ms`, `1.0 <-> 0.35`, `WA_TransparentForMouseEvents`).
+5. **Cementing**: `# INVARIANT:` guards, tests, docs: `cementing` skill.
 6. **Empirical, Resolve & Git**: Test live. Check Resolve 21.1+ limits. Never commit `.dev_workspace/`, `settings.json`, `user.json`, `*.log`, `saves/`, `temp/`, `models/`, `venv/`, `__pycache__/`, `raport/`, `devlogs/`.
 7. **Closeout**: checks, PNGs, VMs, DEV_STATE, sync `BadWords FILES/`, commit, `git push all`: `session-closeout`.

@@ -872,5 +872,10 @@
     "msg_multilingual_info": "Experimentele modus voor opnamen met regelmatige taalwisselingen. De transcriptie duurt merkbaar langer, sommige wisselingen kunnen worden gemist en heel snel schakelen kan mislukken. Kies als reservetaal de taal die het minst vaak voorkomt, want die is lastiger te herkennen. Voor opnamen in één taal wordt sterk aangeraden die taal rechtstreeks te kiezen.",
     "tt_multilingual_unavailable_vulkan": "Meertalig (Experimenteel) is alleen beschikbaar op NVIDIA (CUDA) en Apple Silicon (MLX) GPU's. Niet ondersteund op Vulkan.",
     "tt_multilingual_unavailable_cpu": "Meertalig (Experimenteel) vereist een NVIDIA (CUDA) of Apple Silicon (MLX) GPU. Niet beschikbaar in alleen-CPU-modus.",
-    "msg_multilingual_unsupported_backend": "Meertalig (Experimenteel) wordt alleen ondersteund op NVIDIA (CUDA) en Apple Silicon (MLX) GPU's. Kies een enkele opnametaal of schakel GPU-versnelling in via Instellingen."
+    "msg_multilingual_unsupported_backend": "Meertalig (Experimenteel) wordt alleen ondersteund op NVIDIA (CUDA) en Apple Silicon (MLX) GPU's. Kies een enkele opnametaal of schakel GPU-versnelling in via Instellingen.",
+    "fmt_direct_video": "Directe videosnede (.mp4)",
+    "fmt_direct_audio": "Directe audiosnede (.wav)",
+    "hint_fmt_direct_media": "Rendert direct een geknipt video- (.mp4) of audiobestand (.wav) via FFmpeg. Framenauwkeurig bij gemengde framerates en resoluties.",
+    "msg_export_invalid_dir": "De geselecteerde uitvoermap kon niet worden aangemaakt of geopend. Kies een geldige map.",
+    "msg_export_cancelled": "Export geannuleerd."
 }

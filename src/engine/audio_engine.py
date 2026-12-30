@@ -284,9 +284,9 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                                 if "/" in rf:
                                     n, d = rf.split("/", 1)
                                     if float(d) > 0:
-                                        fps = float(n) / float(d)
+                                        fps = get_exact_fps(float(n) / float(d))
                                 elif rf.replace(".", "").isdigit():
-                                    fps = float(rf)
+                                    fps = get_exact_fps(float(rf))
                             elif s.get("codec_type") == "audio":
                                 s_ch = max(1, int(s.get("channels", 2)))
                                 s_sr = 48000
@@ -413,6 +413,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                         "duration": 0.0,
                         "offset": 0.0,
                         "has_video": ext in video_exts,
+                        "has_audio": True,
                         "fps": 24.0,
                         "width": 1920,
                         "height": 1080,
@@ -434,7 +435,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 if fp and os.path.isfile(fp):
                     probed = self.probe_media_files([fp])
                     if probed and float(probed[0].get("duration") or 0.0) > 0.0:
-                        for k in ("duration", "has_video", "fps", "width", "height", "audio_channels", "audio_streams"):
+                        for k in ("duration", "has_video", "has_audio", "fps", "width", "height", "audio_channels", "audio_streams"):
                             c[k] = probed[0][k]
 
         # Fallback duration from project metadata / word timestamps if any clip still has duration <= 0.0
@@ -3847,10 +3848,52 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             source_snapshot   = settings.get("source_snapshot") or {}
             source_file       = source_snapshot.get("source_file") or settings.get("source_file")
 
-            # ── STANDALONE MEDIA FILE ASSEMBLY (SEAMLESS CUT) ─────────────────
+            # -- STANDALONE MEDIA FILE ASSEMBLY (SEAMLESS / DIRECT CUT) --------
+            source_files_list = list(source_snapshot.get("source_files") or settings.get("source_files") or [])
+            direct_accurate = bool(settings.get("direct_cut_accurate"))
+            if (len(source_files_list) > 1 or (direct_accurate and source_files_list)) or (
+                source_file and os.path.isfile(source_file) and direct_accurate
+            ):
+                import assembler
+                clips_info = list(settings.get("clips_info") or [])
+                if not clips_info:
+                    paths_to_probe = [p for p in source_files_list if p and os.path.isfile(p)]
+                    if not paths_to_probe and source_file and os.path.isfile(source_file):
+                        paths_to_probe = [source_file]
+                    if paths_to_probe:
+                        clips_info = self.probe_media_files(paths_to_probe)
+                if clips_info:
+                    first_clip = clips_info[0]
+                    raw_fps = settings.get("fps") or first_clip.get("fps") or 24.0
+                    fps = get_exact_fps(raw_fps)
+                    width = int(settings.get("width") or first_clip.get("width") or 1920)
+                    height = int(settings.get("height") or first_clip.get("height") or 1080)
+                    calc_settings = dict(settings)
+                    clean_ops = self.calculate_timeline_structure(words_data, fps, calc_settings)
+                    base_p = first_clip.get("original_path") or first_clip.get("path") or source_file or "output.mp4"
+                    base, ext = os.path.splitext(base_p)
+                    any_vid = any(c.get("has_video") for c in clips_info)
+                    default_ext = ".mp4" if any_vid else (ext or ".wav")
+                    output_path = settings.get("output_path") or f"{base}_cut{default_ext}"
+                    ok, res_path = assembler.assemble_direct_media(
+                        clips_info=clips_info,
+                        ops=clean_ops,
+                        output_path=output_path,
+                        fps=fps,
+                        width=width,
+                        height=height,
+                        temp_dir=self.os_doc.get_temp_folder(),
+                        callback_status=set_status,
+                        callback_progress=set_progress,
+                        ffmpeg_cmd=self.ffmpeg_cmd,
+                    )
+                    if ok:
+                        return True, None, res_path, clean_ops
+                    return False, res_path, None, None
+
             if source_file and os.path.isfile(source_file):
                 log_info(f"assemble_timeline: Standalone file assembly via Seamless Cut -> '{source_file}'")
-                fps = self._get_file_fps(source_file)
+                fps = get_exact_fps(self._get_file_fps(source_file))
                 calc_settings = dict(settings)
                 clean_ops = self.calculate_timeline_structure(words_data, fps, calc_settings)
 

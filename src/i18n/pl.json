@@ -872,5 +872,10 @@
     "msg_multilingual_info": "Tryb eksperymentalny dla nagrań z częstymi zmianami języka. Wyraźnie wydłuża transkrypcję, może pominąć część przełączeń i nie radzić sobie przy bardzo szybkiej wymianie języków. Jako język zapasowy wybierz ten rzadszy, bo trudniej go wykryć. Przy nagraniu w jednym języku zdecydowanie lepiej wskazać go wprost z listy.",
     "tt_multilingual_unavailable_vulkan": "Tryb wielojęzyczny (Eksperymentalny) działa wyłącznie na kartach NVIDIA (CUDA) oraz Apple Silicon (MLX). Nie jest obsługiwany na Vulkan.",
     "tt_multilingual_unavailable_cpu": "Tryb wielojęzyczny (Eksperymentalny) wymaga karty NVIDIA (CUDA) lub Apple Silicon (MLX). Niedostępny w trybie samego CPU.",
-    "msg_multilingual_unsupported_backend": "Tryb wielojęzyczny (Eksperymentalny) jest obsługiwany wyłącznie na kartach NVIDIA (CUDA) i Apple Silicon (MLX). Wybierz pojedynczy język nagrania lub włącz przyspieszenie GPU w Ustawieniach."
+    "msg_multilingual_unsupported_backend": "Tryb wielojęzyczny (Eksperymentalny) jest obsługiwany wyłącznie na kartach NVIDIA (CUDA) i Apple Silicon (MLX). Wybierz pojedynczy język nagrania lub włącz przyspieszenie GPU w Ustawieniach.",
+    "fmt_direct_video": "Bezpośrednie cięcie wideo (.mp4)",
+    "fmt_direct_audio": "Bezpośrednie cięcie audio (.wav)",
+    "hint_fmt_direct_media": "Renderuje gotowy plik wideo (.mp4) lub audio (.wav) bezpośrednio przez FFmpeg. Dokładność co do klatki również przy różnych FPS i rozdzielczościach.",
+    "msg_export_invalid_dir": "Nie udało się utworzyć ani otworzyć wybranego folderu zapisu. Wybierz poprawny folder.",
+    "msg_export_cancelled": "Eksport anulowany."
 }

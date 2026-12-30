@@ -872,5 +872,10 @@
     "msg_multilingual_info": "Modo experimental para grabaciones con cambios frecuentes de idioma. La transcripción es bastante más lenta, puede pasar por alto algunos cambios y fallar ante alternancias muy rápidas. Elige como idioma alternativo el menos frecuente, ya que es más difícil de detectar. Si tu audio está en un solo idioma, se recomienda encarecidamente seleccionarlo directamente.",
     "tt_multilingual_unavailable_vulkan": "Multilingüe (Experimental) solo está disponible en GPUs NVIDIA (CUDA) y Apple Silicon (MLX). No compatible con Vulkan.",
     "tt_multilingual_unavailable_cpu": "Multilingüe (Experimental) requiere una GPU NVIDIA (CUDA) o Apple Silicon (MLX). No disponible en modo solo CPU.",
-    "msg_multilingual_unsupported_backend": "El modo Multilingüe (Experimental) solo es compatible con GPUs NVIDIA (CUDA) y Apple Silicon (MLX). Selecciona un solo idioma de grabación o activa la aceleración GPU en Ajustes."
+    "msg_multilingual_unsupported_backend": "El modo Multilingüe (Experimental) solo es compatible con GPUs NVIDIA (CUDA) y Apple Silicon (MLX). Selecciona un solo idioma de grabación o activa la aceleración GPU en Ajustes.",
+    "fmt_direct_video": "Corte directo de vídeo (.mp4)",
+    "fmt_direct_audio": "Corte directo de audio (.wav)",
+    "hint_fmt_direct_media": "Renderiza un vídeo (.mp4) o audio (.wav) cortado listo para compartir directamente con FFmpeg. Precisión por fotograma incluso con distintas tasas y resoluciones.",
+    "msg_export_invalid_dir": "No se pudo crear ni acceder a la carpeta de salida seleccionada. Elige una carpeta válida.",
+    "msg_export_cancelled": "Exportación cancelada."
 }

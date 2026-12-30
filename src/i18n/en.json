@@ -872,5 +872,10 @@
     "msg_multilingual_info": "Experimental mode for audio with frequent language switches. Transcription is noticeably slower, some switches may be missed, and rapid back-and-forth switching can fail. Set Fallback language to the less common language, as it is harder to detect. For single-language recordings, selecting that language directly is strongly recommended.",
     "tt_multilingual_unavailable_vulkan": "Multilingual (Experimental) is only available on NVIDIA (CUDA) and Apple Silicon (MLX) GPUs. Not supported on Vulkan.",
     "tt_multilingual_unavailable_cpu": "Multilingual (Experimental) requires an NVIDIA (CUDA) or Apple Silicon (MLX) GPU. Not available in CPU-only mode.",
-    "msg_multilingual_unsupported_backend": "Multilingual (Experimental) mode is only supported on NVIDIA (CUDA) and Apple Silicon (MLX) GPUs. Please select a single recording language or enable GPU acceleration in Settings."
+    "msg_multilingual_unsupported_backend": "Multilingual (Experimental) mode is only supported on NVIDIA (CUDA) and Apple Silicon (MLX) GPUs. Please select a single recording language or enable GPU acceleration in Settings.",
+    "fmt_direct_video": "Direct Video Cut (.mp4)",
+    "fmt_direct_audio": "Direct Audio Cut (.wav)",
+    "hint_fmt_direct_media": "Renders a ready-to-share cut video (.mp4) or audio (.wav) file directly via FFmpeg. Frame-accurate across mixed clip rates and resolutions.",
+    "msg_export_invalid_dir": "The selected output folder could not be created or accessed. Please choose a valid folder.",
+    "msg_export_cancelled": "Export cancelled."
 }

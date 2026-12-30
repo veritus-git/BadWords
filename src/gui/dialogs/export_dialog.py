@@ -15,6 +15,8 @@ All generated XML/OTIO files strictly reference original media files on disk (ne
 """
 
 import os
+import re
+import threading
 import time
 from PySide6.QtCore import Qt, QUrl, QSize, QThread, Signal
 from PySide6.QtWidgets import (
@@ -34,12 +36,14 @@ from gui.utils import (
     create_info_icon, render_svg_pixmap, get_vector_pixmap,
     get_export_icon, get_export_pixmap, get_layout_icon_path,
 )
+from engine.frame_math import get_exact_fps
 import assembler
 
 
 class _ExportWorker(QThread):
-    """Runs NLE audio conversion and timeline serialization off the GUI thread."""
+    """Runs NLE audio conversion, timeline serialization, or direct media cutting off the GUI thread."""
     finished_signal = Signal(bool, str)
+    progress_signal = Signal(int)
 
     def __init__(
         self,
@@ -74,23 +78,56 @@ class _ExportWorker(QThread):
         self.link_av = link_av
         self.convert_nle = convert_nle
         self.ffmpeg_bin = ffmpeg_bin
+        self._cancel_event = threading.Event()
+
+    def request_cancel(self):
+        self._cancel_event.set()
+
+    def is_cancelled(self) -> bool:
+        return self._cancel_event.is_set()
 
     def run(self):
         ok = False
         msg = ""
         try:
             export_clips_info = self.clips_info
+            if self.fmt_id == "direct_media":
+                ok, msg = assembler.assemble_direct_media(
+                    clips_info=export_clips_info,
+                    ops=self.ops,
+                    output_path=self.out_path,
+                    fps=self.target_fps,
+                    width=self.width,
+                    height=self.height,
+                    callback_progress=lambda pct: self.progress_signal.emit(int(pct)),
+                    ffmpeg_cmd=self.ffmpeg_bin,
+                    cancel_cb=self.is_cancelled,
+                )
+                if self.is_cancelled():
+                    self.finished_signal.emit(False, "Cancelled")
+                    return
+                self.finished_signal.emit(bool(ok), str(msg or ""))
+                return
+
             if self.convert_nle:
                 conv_ok, conv_clips, conv_err = assembler.convert_nle_incompatible_clips_to_wav(
                     self.clips_info,
                     self.dest_dir,
                     ffmpeg_bin=self.ffmpeg_bin,
                     media_folder_name=self.seq_name,
+                    cancel_cb=self.is_cancelled,
                 )
+                if self.is_cancelled() or str(conv_err or "") == "Cancelled":
+                    self.finished_signal.emit(False, "Cancelled")
+                    return
                 if not conv_ok:
                     self.finished_signal.emit(False, str(conv_err or "Audio conversion failed."))
                     return
                 export_clips_info = conv_clips
+
+            if self.is_cancelled():
+                self.finished_signal.emit(False, "Cancelled")
+                return
 
             if self.fmt_id == "fcp7_xml":
                 ok, msg = assembler.build_standalone_fcp7_xml(
@@ -138,7 +175,10 @@ class _ExportWorker(QThread):
                 )
             self.finished_signal.emit(bool(ok), str(msg or ""))
         except Exception as exc:
-            self.finished_signal.emit(False, str(exc))
+            if self.is_cancelled():
+                self.finished_signal.emit(False, "Cancelled")
+            else:
+                self.finished_signal.emit(False, str(exc))
 
 
 class ExportDialog(FramelessWindowMixin, _BaseDialog):
@@ -187,26 +227,27 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
             except Exception:
                 prefs = {}
 
-        valid_formats = {"fcp7_xml", "otio", "fcpxml", "edl"}
+        valid_formats = {"fcp7_xml", "otio", "fcpxml", "edl", "direct_media"}
         saved_fmt = str(prefs.get("export_format") or "fcp7_xml").strip().lower()
         self.saved_format_id = saved_fmt if saved_fmt in valid_formats else "fcp7_xml"
+        self._has_any_video = any(bool(c.get("has_video")) for c in self.clips_info)
 
-        video_fps_list = [c["fps"] for c in self.clips_info if c.get("has_video") and c.get("fps", 0) > 0]
+        video_fps_list = [get_exact_fps(c["fps"]) for c in self.clips_info if c.get("has_video") and c.get("fps", 0) > 0]
         if video_fps_list:
-            first_fps = video_fps_list[0]
+            first_fps = get_exact_fps(video_fps_list[0])
             if all(abs(f - first_fps) < 0.05 for f in video_fps_list):
                 self.default_fps = round(first_fps, 3)
                 self.fps_hint = self._t("hint_fps_uniform", f"All video clips have {self.default_fps:g} FPS").replace("{fps}", f"{self.default_fps:g}")
             else:
                 self.default_fps = round(first_fps, 3)
-                details = ", ".join(f"{f:g} FPS" for f in video_fps_list[:3])
+                details = ", ".join(f"{round(f, 3):g} FPS" for f in video_fps_list[:3])
                 self.fps_hint = self._t("hint_fps_mixed", f"Different frame rates detected: {details}").replace("{details}", details)
         else:
             saved_fps = 24.0
             try:
                 cand_fps = float(prefs.get("export_fps", 24.0))
                 if cand_fps > 0:
-                    saved_fps = cand_fps
+                    saved_fps = get_exact_fps(cand_fps)
             except Exception:
                 pass
             self.default_fps = round(saved_fps, 3)
@@ -230,7 +271,7 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
         self._incompat_audio_clips = assembler.find_nle_incompatible_audio_clips(self.clips_info)
         self._has_nle_incompat_audio = bool(self._incompat_audio_clips)
 
-        first_path = self.clips_info[0]["path"] if self.clips_info else ""
+        first_path = (self.clips_info[0].get("original_path") or self.clips_info[0].get("path") or "") if self.clips_info else ""
         if first_path and os.path.isfile(first_path):
             fallback_dir = os.path.dirname(os.path.abspath(first_path))
             base_stem = os.path.splitext(os.path.basename(first_path))[0]
@@ -345,11 +386,17 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
         lbl_fmt.setStyleSheet(f"color: #bbbbbb; font-size: {config.FS_PX(8.5)}px; font-family: '{config.UI_FONT_NAME}';")
         r_fmt.addWidget(lbl_fmt)
 
+        direct_label = (
+            self._t("fmt_direct_video", "Direct Video Cut (.mp4)")
+            if self._has_any_video
+            else self._t("fmt_direct_audio", "Direct Audio Cut (.wav)")
+        )
         self.format_items = [
-            ("fcp7_xml", "Final Cut Pro 7 XML (.xml)"),
-            ("otio",     "OpenTimelineIO (.otio)"),
-            ("fcpxml",   "Apple FCPXML (.fcpxml)"),
-            ("edl",      "CMX 3600 EDL (.edl)"),
+            ("fcp7_xml",     "Final Cut Pro 7 XML (.xml)"),
+            ("otio",         "OpenTimelineIO (.otio)"),
+            ("fcpxml",       "Apple FCPXML (.fcpxml)"),
+            ("edl",          "CMX 3600 EDL (.edl)"),
+            ("direct_media", direct_label),
         ]
         self.format_labels = [name for _, name in self.format_items]
         self.combo_fmt = CustomDropdown(self.format_labels)
@@ -473,10 +520,10 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
         # ── 4. Timeline Resolution ────────────────────────────────────────────
         r_res = QHBoxLayout()
         r_res.setSpacing(config.S(8))
-        lbl_res = QLabel(self._t("lbl_export_res", "Timeline resolution:"))
-        lbl_res.setFixedWidth(label_w)
-        lbl_res.setStyleSheet(f"color: #bbbbbb; font-size: {config.FS_PX(8.5)}px; font-family: '{config.UI_FONT_NAME}';")
-        r_res.addWidget(lbl_res)
+        self.lbl_res = QLabel(self._t("lbl_export_res", "Timeline resolution:"))
+        self.lbl_res.setFixedWidth(label_w)
+        self.lbl_res.setStyleSheet(f"color: #bbbbbb; font-size: {config.FS_PX(8.5)}px; font-family: '{config.UI_FONT_NAME}';")
+        r_res.addWidget(self.lbl_res)
 
         self.res_items = [
             ("original",  f"{self.default_width} x {self.default_height} ({self._t('lbl_res_original', 'Original')})"),
@@ -525,9 +572,9 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
         # ── 5B. Unsupported NLE Audio (.ogg / .opus / .wma) Banner + WAV Auto-Convert ─
         if self._has_nle_incompat_audio:
             incompat_exts = ", ".join(sorted({
-                os.path.splitext(str(c.get("path") or ""))[1].lower()
+                os.path.splitext(str(c.get("original_path") or c.get("path") or ""))[1].lower()
                 for c in self._incompat_audio_clips
-                if c.get("path")
+                if (c.get("original_path") or c.get("path"))
             }))
             self.nle_notice_banner = QFrame()
             self.nle_notice_banner.setObjectName("nleNoticeBanner")
@@ -543,20 +590,20 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
             b_lay.setSpacing(config.S(8))
 
             dpr = self.devicePixelRatioF() if hasattr(self, "devicePixelRatioF") else 2.0
-            b_icon = QLabel()
-            b_icon.setFixedSize(config.S(16), config.S(16))
-            b_icon.setAlignment(Qt.AlignTop | Qt.AlignHCenter)
-            b_icon.setPixmap(self._render_svg_icon("exclamation-icon.svg", config.S(14), "#ffaa00", dpr))
-            b_lay.addWidget(b_icon, 0, Qt.AlignTop)
+            self.nle_notice_icon = QLabel()
+            self.nle_notice_icon.setFixedSize(config.S(16), config.S(16))
+            self.nle_notice_icon.setAlignment(Qt.AlignTop | Qt.AlignHCenter)
+            self.nle_notice_icon.setPixmap(self._render_svg_icon("exclamation-icon.svg", config.S(14), "#ffaa00", dpr))
+            b_lay.addWidget(self.nle_notice_icon, 0, Qt.AlignTop)
 
             notice_tmpl = self._t(
                 "lbl_export_nle_audio_notice",
                 "Source file ({exts}) is not natively supported by DaVinci Resolve and many video editors. Keep auto-conversion enabled so the exported timeline links to compatible 48 kHz .wav copies."
             )
-            lbl_notice = QLabel(notice_tmpl.replace("{exts}", incompat_exts or ".ogg"))
-            lbl_notice.setWordWrap(True)
-            lbl_notice.setStyleSheet(f"color: #ffd580; font-size: {config.FS_PX(8)}px; font-family: '{config.UI_FONT_NAME}';")
-            b_lay.addWidget(lbl_notice, 1)
+            self.lbl_nle_notice = QLabel(notice_tmpl.replace("{exts}", incompat_exts or ".ogg"))
+            self.lbl_nle_notice.setWordWrap(True)
+            self.lbl_nle_notice.setStyleSheet(f"color: #ffd580; font-size: {config.FS_PX(8)}px; font-family: '{config.UI_FONT_NAME}';")
+            b_lay.addWidget(self.lbl_nle_notice, 1)
             c_lay.addWidget(self.nle_notice_banner)
 
             w_nle_conv = QWidget()
@@ -575,8 +622,10 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
             r_conv.addWidget(self.info_convert_nle)
             r_conv.addStretch(1)
 
+            self._convert_nle_pref = self.saved_convert_nle_wav
             self.tgl_convert_nle_wav = ToggleSwitch()
-            self.tgl_convert_nle_wav.setChecked(self.saved_convert_nle_wav, animated=False)
+            self.tgl_convert_nle_wav.setChecked(self._convert_nle_pref, animated=False)
+            self.tgl_convert_nle_wav.toggled.connect(self._on_convert_nle_toggled)
             r_conv.addWidget(self.tgl_convert_nle_wav)
             c_lay.addWidget(w_nle_conv)
 
@@ -633,19 +682,19 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
         self.btn_export = QPushButton()
         self.btn_export.setCursor(Qt.PointingHandCursor)
         self.btn_export.setFixedHeight(config.S(32))
-        self.btn_export.setMinimumWidth(config.S(110))
-        self.btn_export.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.btn_export.setMinimumWidth(config.S(115))
+        self.btn_export.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
         self.btn_export.setStyleSheet(f"""
             QPushButton {{
                 background-color: #1a7a3e; color: #ffffff; border: none;
-                border-radius: {config.S(4)}px; padding: 0px {config.S(16)}px;
+                border-radius: {config.S(4)}px; padding: 0px;
                 font-family: "{config.UI_FONT_NAME}"; font-size: {config.FS_PX(9.5)}px; font-weight: bold;
             }}
             QPushButton:hover {{ background-color: #219653; }}
         """)
 
         btn_exp_lay = QHBoxLayout(self.btn_export)
-        btn_exp_lay.setContentsMargins(config.S(14), 0, config.S(14), 0)
+        btn_exp_lay.setContentsMargins(config.S(16), 0, config.S(16), 0)
         btn_exp_lay.setSpacing(config.S(8))
         btn_exp_lay.addStretch(1)
 
@@ -660,6 +709,8 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
         self.lbl_btn_export_icon.setPixmap(get_export_pixmap(config.S(11), "#ffffff"))
         btn_exp_lay.addWidget(self.lbl_btn_export_icon)
         btn_exp_lay.addStretch(1)
+        self._btn_exp_lay = btn_exp_lay
+        self._sync_export_button_width()
 
         self.btn_export.clicked.connect(self._on_execute_export)
         h_actions.addWidget(self.btn_export)
@@ -722,17 +773,41 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
                 hint_text = self._t("hint_fmt_edl", "Traditional CMX 3600 EDL format for a single clip. Limited to 1 video track and stereo audio.")
                 pix = self._render_svg_icon("question-mark-sign-icon.svg", config.S(13), "#888888", dpr)
 
+        elif fmt_id == "direct_media":
+            hint_text = self._t(
+                "hint_fmt_direct_media",
+                "Renders a ready-to-share cut video (.mp4) or audio (.wav) file directly via FFmpeg. Frame-accurate across mixed clip rates and resolutions.",
+            )
+            pix = self._render_svg_icon("question-mark-sign-icon.svg", config.S(13), "#38c172", dpr)
+
         self.info_fmt.setPixmap(pix)
         self.info_fmt.custom_tooltip_text = hint_text
-        self.info_fmt.setToolTip(hint_text)
+        self.info_fmt.setToolTip("")
 
     def _on_audio_toggled(self, checked: bool):
         if self._get_selected_format_id() == "fcp7_xml":
             self._audio_pref = checked
 
+    def _on_convert_nle_toggled(self, checked: bool):
+        if self._get_selected_format_id() != "direct_media":
+            self._convert_nle_pref = checked
+
+    def _sync_export_button_width(self):
+        if not hasattr(self, "btn_export") or not self.btn_export:
+            return
+        lay = getattr(self, "_btn_exp_lay", None)
+        if lay is not None:
+            lay.activate()
+            hint_w = lay.sizeHint().width()
+        else:
+            hint_w = 0
+        self.btn_export.setMinimumWidth(max(config.S(115), hint_w + config.S(4)))
+
     def _update_audio_toggle_state(self, animate: bool = True):
         fmt_id = self._get_selected_format_id()
         is_supported = (fmt_id == "fcp7_xml")
+        is_direct_audio_only = (fmt_id == "direct_media" and not self._has_any_video)
+        is_nle_conv_supported = (fmt_id != "direct_media")
 
         self.w_audio_container.setEnabled(is_supported)
         self.w_audio_container.setAttribute(Qt.WA_TransparentForMouseEvents, not is_supported)
@@ -752,6 +827,8 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
 
         # Update toggle switch
         self.tgl_audio.setEnabled(is_supported)
+        if hasattr(self.tgl_audio, "set_opacity"):
+            self.tgl_audio.set_opacity(1.0 if is_supported else 0.35)
         self.tgl_audio.blockSignals(True)
         if is_supported:
             self.tgl_audio.setChecked(self._audio_pref, animated=animate)
@@ -759,6 +836,71 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
             self.tgl_audio.setChecked(False, animated=animate)
         self.tgl_audio.blockSignals(False)
         self.tgl_audio.update()
+
+        # Dim resolution dropdown only for audio-only direct media export
+        if hasattr(self, "combo_res") and self.combo_res is not None:
+            res_enabled = not is_direct_audio_only
+            self.combo_res.setEnabled(res_enabled)
+            self.combo_res.setAttribute(Qt.WA_TransparentForMouseEvents, not res_enabled)
+            if hasattr(self.combo_res, "set_opacity"):
+                self.combo_res.set_opacity(1.0 if res_enabled else 0.35)
+        if hasattr(self, "lbl_res") and self.lbl_res is not None:
+            res_color = "#bbbbbb" if not is_direct_audio_only else "#555555"
+            self.lbl_res.setStyleSheet(
+                f"color: {res_color}; font-size: {config.FS_PX(8.5)}px; font-family: '{config.UI_FONT_NAME}';"
+            )
+
+        # Dim NLE .ogg/.opus/.wma -> .wav conversion option and banner for direct media export
+        if hasattr(self, "nle_notice_banner") and self.nle_notice_banner is not None:
+            if is_nle_conv_supported:
+                self.nle_notice_banner.setStyleSheet(f"""
+                    QFrame#nleNoticeBanner {{
+                        background-color: rgba(255, 170, 0, 0.08);
+                        border: 1px solid rgba(255, 170, 0, 0.45);
+                        border-radius: {config.S(4)}px;
+                    }}
+                """)
+            else:
+                self.nle_notice_banner.setStyleSheet(f"""
+                    QFrame#nleNoticeBanner {{
+                        background-color: rgba(255, 170, 0, 0.03);
+                        border: 1px solid rgba(255, 170, 0, 0.16);
+                        border-radius: {config.S(4)}px;
+                    }}
+                """)
+        if hasattr(self, "nle_notice_icon") and self.nle_notice_icon is not None:
+            dpr = self.devicePixelRatioF() if hasattr(self, "devicePixelRatioF") else 2.0
+            ic_color = "#ffaa00" if is_nle_conv_supported else "#6a5425"
+            self.nle_notice_icon.setPixmap(self._render_svg_icon("exclamation-icon.svg", config.S(14), ic_color, dpr))
+        if hasattr(self, "lbl_nle_notice") and self.lbl_nle_notice is not None:
+            n_color = "#ffd580" if is_nle_conv_supported else "#6f644d"
+            self.lbl_nle_notice.setStyleSheet(
+                f"color: {n_color}; font-size: {config.FS_PX(8)}px; font-family: '{config.UI_FONT_NAME}';"
+            )
+        if hasattr(self, "w_nle_conv") and self.w_nle_conv is not None:
+            self.w_nle_conv.setEnabled(is_nle_conv_supported)
+            self.w_nle_conv.setAttribute(Qt.WA_TransparentForMouseEvents, not is_nle_conv_supported)
+        if hasattr(self, "lbl_convert_nle") and self.lbl_convert_nle is not None:
+            conv_color = "#bbbbbb" if is_nle_conv_supported else "#555555"
+            self.lbl_convert_nle.setStyleSheet(
+                f"color: {conv_color}; font-size: {config.FS_PX(8.5)}px; font-family: '{config.UI_FONT_NAME}';"
+            )
+        if hasattr(self, "info_convert_nle") and self.info_convert_nle is not None:
+            if hasattr(self.info_convert_nle, "set_dimmed"):
+                self.info_convert_nle.set_dimmed(not is_nle_conv_supported, animated=animate)
+            else:
+                self.info_convert_nle.setEnabled(is_nle_conv_supported)
+        if hasattr(self, "tgl_convert_nle_wav") and self.tgl_convert_nle_wav is not None:
+            self.tgl_convert_nle_wav.setEnabled(is_nle_conv_supported)
+            if hasattr(self.tgl_convert_nle_wav, "set_opacity"):
+                self.tgl_convert_nle_wav.set_opacity(1.0 if is_nle_conv_supported else 0.35)
+            self.tgl_convert_nle_wav.blockSignals(True)
+            if is_nle_conv_supported:
+                self.tgl_convert_nle_wav.setChecked(getattr(self, "_convert_nle_pref", self.saved_convert_nle_wav), animated=animate)
+            else:
+                self.tgl_convert_nle_wav.setChecked(False, animated=animate)
+            self.tgl_convert_nle_wav.blockSignals(False)
+            self.tgl_convert_nle_wav.update()
 
     def _on_browse_dest(self):
         folder = QFileDialog.getExistingDirectory(self, self._t("lbl_export_dest", "Save location:"), self.txt_dest_dir.text())
@@ -792,7 +934,7 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
             prefs["export_resolution"] = res_key
             prefs["export_preserve_audio"] = bool(self._audio_pref)
             if hasattr(self, "tgl_convert_nle_wav"):
-                prefs["export_convert_nle_wav"] = bool(convert_nle)
+                prefs["export_convert_nle_wav"] = bool(getattr(self, "_convert_nle_pref", convert_nle))
             if dest_dir and os.path.isdir(dest_dir):
                 prefs["export_dest_dir"] = dest_dir
             self.engine.save_preferences(prefs)
@@ -816,6 +958,7 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
             self.lbl_btn_export_text.setText(self._t("btn_export", "Export"))
         if hasattr(self, "lbl_btn_export_icon") and self.lbl_btn_export_icon:
             self.lbl_btn_export_icon.show()
+        self._sync_export_button_width()
         if hasattr(self, "btn_cancel") and self.btn_cancel:
             self.btn_cancel.setEnabled(True)
 
@@ -832,19 +975,40 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
                 break
 
         ext_map = {
-            "fcp7_xml": ".xml",
-            "otio":     ".otio",
-            "fcpxml":   ".fcpxml",
-            "edl":      ".edl",
+            "fcp7_xml":     ".xml",
+            "otio":         ".otio",
+            "fcpxml":       ".fcpxml",
+            "edl":          ".edl",
+            "direct_media": ".mp4" if self._has_any_video else ".wav",
         }
         ext = ext_map.get(fmt_id, ".xml")
 
         seq_name = self.txt_seq_name.text().strip() or "BadWords_Sequence"
+        safe_file_stem = re.sub(r'[\\/:*?"<>|]+', "_", seq_name).strip(" .") or "BadWords_Sequence"
         dest_dir = self.txt_dest_dir.text().strip()
-        if not dest_dir or not os.path.isdir(dest_dir):
-            dest_dir = os.path.expanduser("~")
+        if not dest_dir:
+            err_dlg = CustomMsgBox(
+                self,
+                self._t("dlg_export_error", "Export Error"),
+                self._t("msg_export_invalid_dir", "The selected output folder could not be created or accessed. Please choose a valid folder."),
+                self._t("btn_ok", "OK"),
+            )
+            err_dlg.exec()
+            return
+        if not os.path.isdir(dest_dir):
+            try:
+                os.makedirs(dest_dir, exist_ok=True)
+            except Exception:
+                err_dlg = CustomMsgBox(
+                    self,
+                    self._t("dlg_export_error", "Export Error"),
+                    self._t("msg_export_invalid_dir", "The selected output folder could not be created or accessed. Please choose a valid folder."),
+                    self._t("btn_ok", "OK"),
+                )
+                err_dlg.exec()
+                return
 
-        out_filename = f"{seq_name}{ext}"
+        out_filename = f"{safe_file_stem}{ext}"
         out_path = os.path.join(dest_dir, out_filename)
 
         # Overwrite protection: prompt user before replacing an existing file
@@ -892,7 +1056,8 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
         link_av = prefs.get("link_av_clips", True)
 
         convert_nle = bool(
-            self._has_nle_incompat_audio
+            fmt_id != "direct_media"
+            and self._has_nle_incompat_audio
             and hasattr(self, "tgl_convert_nle_wav")
             and self.tgl_convert_nle_wav.isChecked()
         )
@@ -904,9 +1069,10 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
 
         self.btn_export.setEnabled(False)
         if hasattr(self, "btn_cancel") and self.btn_cancel:
-            self.btn_cancel.setEnabled(False)
+            self.btn_cancel.setEnabled(True)
         self.lbl_btn_export_text.setText(self._t("btn_exporting", "Exporting..."))
         self.lbl_btn_export_icon.hide()
+        self._sync_export_button_width()
         QApplication.processEvents()
 
         try:
@@ -929,6 +1095,7 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
             )
             self._export_worker = worker
             self._active_export_ctx = (out_path, dest_dir, target_fps)
+            worker.progress_signal.connect(self._on_export_progress)
             worker.finished_signal.connect(self._on_export_finished)
             worker.start()
         except Exception as exc:
@@ -942,8 +1109,17 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
             )
             err_dlg.exec()
 
+    def _on_export_progress(self, pct: int):
+        if hasattr(self, "lbl_btn_export_text") and self.lbl_btn_export_text:
+            base = self._t("btn_exporting", "Exporting...")
+            self.lbl_btn_export_text.setText(f"{base} {max(0, min(100, int(pct)))}%")
+            self._sync_export_button_width()
+
     def _on_export_finished(self, ok: bool, msg: str):
         worker = self._export_worker
+        was_cancelled = (str(msg or "") == "Cancelled") or (
+            worker is not None and hasattr(worker, "is_cancelled") and worker.is_cancelled()
+        )
         out_path, dest_dir, target_fps = getattr(self, "_active_export_ctx", ("", "", self.default_fps))
         accepted = False
         try:
@@ -953,6 +1129,8 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
             self._export_worker = None
             self._restore_export_button()
 
+            if was_cancelled:
+                return
             if ok:
                 succ_dlg = CustomMsgBox(
                     self,
@@ -980,6 +1158,10 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
 
     def reject(self):
         if self._export_worker is not None and self._export_worker.isRunning():
+            if hasattr(self._export_worker, "request_cancel"):
+                self._export_worker.request_cancel()
+            if hasattr(self, "btn_cancel") and self.btn_cancel:
+                self.btn_cancel.setEnabled(False)
             return
         tip = getattr(self.parent_gui, 'shared_tooltip', None) or getattr(self, '_local_tooltip', None)
         if tip:
@@ -994,6 +1176,8 @@ class ExportDialog(FramelessWindowMixin, _BaseDialog):
 
     def closeEvent(self, event):
         if self._export_worker is not None and self._export_worker.isRunning():
+            if hasattr(self._export_worker, "request_cancel"):
+                self._export_worker.request_cancel()
             self._export_worker.wait(5000)
         tip = getattr(self.parent_gui, 'shared_tooltip', None) or getattr(self, '_local_tooltip', None)
         if tip:
