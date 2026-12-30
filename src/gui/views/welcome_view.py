@@ -2028,10 +2028,8 @@ def build_welcome_view(win) -> QWidget:
     win._combo_fallback_lang.setText(_init_fb_label)
     _ml_fb_lay.addWidget(win._combo_fallback_lang)
 
-    _ml_card_pad_x = config.S(11)
-    _ml_card_pad_y = config.S(9)
-    _ml_card_gap = config.S(8)
-    _ml_ico_sz = config.S(14)
+    _ml_card_pad_x = config.S(12)
+    _ml_card_pad_y = config.S(10)
 
     win._w_multilingual_info_card = QWidget()
     win._w_multilingual_info_card.setStyleSheet("background: transparent;")
@@ -2048,40 +2046,27 @@ def build_welcome_view(win) -> QWidget:
         f"  border-radius: {config.S(4)}px;"
         f"}}"
     )
-    _ml_info_lay = QHBoxLayout(_ml_info_frame)
+    _ml_info_lay = QVBoxLayout(_ml_info_frame)
     _ml_info_lay.setContentsMargins(_ml_card_pad_x, _ml_card_pad_y, _ml_card_pad_x, _ml_card_pad_y)
-    _ml_info_lay.setSpacing(_ml_card_gap)
+    _ml_info_lay.setSpacing(0)
 
-    _ml_info_ico_wrap = QWidget(_ml_info_frame)
-    _ml_info_ico_wrap.setStyleSheet("background: transparent; border: none;")
-    _ml_info_ico_wrap_lay = QVBoxLayout(_ml_info_ico_wrap)
-    _ml_info_ico_wrap_lay.setContentsMargins(0, config.S(2), 0, 0)
-    _ml_info_ico_wrap_lay.setSpacing(0)
-    _ml_info_ico = QLabel(_ml_info_ico_wrap)
-    _ml_info_ico.setPixmap(get_vector_pixmap("info", _ml_ico_sz, "#9e9e9e"))
-    _ml_info_ico.setFixedSize(_ml_ico_sz, _ml_ico_sz)
-    _ml_info_ico.setAlignment(Qt.AlignCenter)
-    _ml_info_ico.setStyleSheet("background: transparent; border: none;")
-    _ml_info_ico_wrap_lay.addWidget(_ml_info_ico, 0, Qt.AlignTop | Qt.AlignHCenter)
-    _ml_info_lay.addWidget(_ml_info_ico_wrap, 0, Qt.AlignTop)
-
-    _ml_info_avail_w = max(config.S(160), _ml_col_w - 2 * _ml_card_pad_x - _ml_ico_sz - _ml_card_gap - 2)
+    _ml_info_avail_w = max(config.S(160), _ml_col_w - 2 * _ml_card_pad_x - 2)
     _ml_info_lbl = QLabel(
         win.txt("msg_multilingual_info"),
         _ml_info_frame,
     )
-    _ml_info_lbl.setFont(config.make_font(config.UI_FONT_NAME, 8.3))
+    _ml_info_lbl.setFont(config.make_font(config.UI_FONT_NAME, 9.0))
     _ml_info_lbl.setWordWrap(True)
     _ml_info_lbl.setAlignment(Qt.AlignTop | Qt.AlignLeft)
     _ml_info_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
     _ml_info_lbl.setFixedWidth(_ml_info_avail_w)
     _ml_info_lbl.setStyleSheet(
         f"color: #b8b8b8; font-family: '{config.UI_FONT_NAME}';"
-        f" font-size: {config.FS_PX(8.3)}px; background: transparent; border: none;"
+        f" font-size: {config.FS_PX(9.0)}px; background: transparent; border: none;"
         f" padding: 0; margin: 0;"
     )
     win._ml_info_lbl = _ml_info_lbl
-    _ml_info_lay.addWidget(_ml_info_lbl, 1, Qt.AlignTop)
+    _ml_info_lay.addWidget(_ml_info_lbl, 0, Qt.AlignTop)
     _ml_info_outer_lay.addWidget(_ml_info_frame)
 
     _ml_fb_lay.addWidget(win._w_multilingual_info_card)

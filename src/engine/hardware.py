@@ -779,6 +779,7 @@ def probe_nvidia_driver_info(
     # INVARIANT: Always passes an explicit timeout to nvidia-smi so a hung driver
     can never block startup, Settings, or analysis indefinitely.
     """
+    global _NVIDIA_DRIVER_CACHE
     mac = (sys.platform == "darwin") if is_mac is None else bool(is_mac)
     empty = {
         "present": False,

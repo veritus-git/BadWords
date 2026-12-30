@@ -28,12 +28,36 @@ class AutoSaveManager:
         self._pending_packet_fn = None
         self._DEBOUNCE_MS = 3000
         self._MAX_WAIT_MS = 15000
+        self._LARGE_PROJECT_BYTES = 40 * 1024 * 1024
+        self._LARGE_PROJECT_WORDS = 4000
+        self._LARGE_DEBOUNCE_MS = 10000
+        self._LARGE_MAX_WAIT_MS = 45000
+        self._last_word_count = 0
         self._first_dirty_mono = None
         self._save_lock = threading.Lock()
         self._worker_running = False
         self._resave_pending = False
         self._stopped = False
         self._save_thread = None
+
+    def _is_large_project(self) -> bool:
+        import os
+        if int(getattr(self, "_last_word_count", 0) or 0) >= int(getattr(self, "_LARGE_PROJECT_WORDS", 4000)):
+            return True
+        try:
+            if os.path.exists(self._save_path) and os.path.getsize(self._save_path) >= int(getattr(self, "_LARGE_PROJECT_BYTES", 40 * 1024 * 1024)):
+                return True
+        except Exception:
+            pass
+        return False
+
+    def _effective_timings(self):
+        base_debounce = int(getattr(self, "_DEBOUNCE_MS", 3000))
+        base_max_wait = int(getattr(self, "_MAX_WAIT_MS", 15000))
+        # Preserve custom test overrides while adapting default timings for huge projects
+        if base_debounce == 3000 and base_max_wait == 15000 and self._is_large_project():
+            return int(getattr(self, "_LARGE_DEBOUNCE_MS", 10000)), int(getattr(self, "_LARGE_MAX_WAIT_MS", 45000))
+        return base_debounce, base_max_wait
 
     def schedule(self, data_packet_fn):
         """Schedule an auto-save with trailing debounce and max-wait cap."""
@@ -48,14 +72,14 @@ class AutoSaveManager:
         if self._first_dirty_mono is None:
             self._first_dirty_mono = now
         elapsed_ms = (now - self._first_dirty_mono) * 1000.0
-        max_wait_ms = getattr(self, "_MAX_WAIT_MS", 15000)
+        debounce_ms, max_wait_ms = self._effective_timings()
         remaining_ms = max_wait_ms - elapsed_ms
         if remaining_ms <= 0:
             self._timer.stop()
             self._first_dirty_mono = None
             self._do_save()
             return
-        delay_ms = int(min(self._DEBOUNCE_MS, remaining_ms))
+        delay_ms = int(min(debounce_ms, remaining_ms))
         self._timer.start(max(1, delay_ms))
 
     def stop(self, wait_timeout_s: float = 0.5) -> None:
@@ -112,6 +136,13 @@ class AutoSaveManager:
                 packet, bws_extras = result
             else:
                 packet, bws_extras = result, {}
+            try:
+                words_list = packet.get("words_data", []) if isinstance(packet, dict) else []
+                self._last_word_count = len(words_list) if words_list is not None else 0
+                eff_debounce, _ = self._effective_timings()
+                self._timer.setInterval(max(1, int(eff_debounce)))
+            except Exception:
+                pass
         except Exception:
             return
         import threading

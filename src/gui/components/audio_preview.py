@@ -329,6 +329,15 @@ class AudioPreviewWidget(QFrame):
         self.content_layout.addWidget(self.media_container)
 
         # Media player engine (defensively guarded for systems without GPU/Media Feature Pack)
+        # INVARIANT: Create QAudioBufferOutput BEFORE QMediaPlayer on parent `self` so Qt's
+        # creation-order deleteChildren() also destroys QAudioBufferOutput before QMediaPlayer.
+        self._audio_buffer_output = None
+        if QAudioBufferOutput is not None:
+            try:
+                self._audio_buffer_output = QAudioBufferOutput(self)
+            except Exception:
+                self._audio_buffer_output = None
+
         self.player = None
         self.audio_output = None
         self._media_devices = None
@@ -359,6 +368,7 @@ class AudioPreviewWidget(QFrame):
             log_warn(f"AudioPreview could not initialize QMediaPlayer/QAudioOutput ({e}); playback preview disabled.")
             self.player = None
             self.audio_output = None
+            self._teardown_audio_buffer_output()
 
         self._local_vol_tooltip = None
         self._vol_hovered = False
@@ -383,7 +393,6 @@ class AudioPreviewWidget(QFrame):
         # Software boost pipeline (>100% volume via QAudioBufferOutput + soft limiter -> QAudioSink)
         self._boost_volume_pct = int(saved_vol)
         self._boost_rate = 1.0
-        self._audio_buffer_output = None
         self._audio_sink = None
         self._audio_sink_io = None
         self._sink_format = None
@@ -393,12 +402,13 @@ class AudioPreviewWidget(QFrame):
         self._boost_drain_timer.setTimerType(Qt.PreciseTimer)
         self._boost_drain_timer.setInterval(8)
         self._boost_drain_timer.timeout.connect(self._drain_boost_sink)
-        if QAudioBufferOutput is not None and self.player is not None:
+        if self._audio_buffer_output is not None and self.player is not None:
             try:
-                self._audio_buffer_output = QAudioBufferOutput(self)
                 self._audio_buffer_output.audioBufferReceived.connect(self._on_boost_audio_buffer)
             except Exception:
-                self._audio_buffer_output = None
+                self._teardown_audio_buffer_output()
+        elif self._audio_buffer_output is not None:
+            self._teardown_audio_buffer_output()
 
         self.btn_play.clicked.connect(self.toggle_play)
         self.btn_prev.clicked.connect(self.skip_backward)
@@ -816,6 +826,7 @@ class AudioPreviewWidget(QFrame):
                 player.setSource(QUrl())
                 if hasattr(player, "setAudioBufferOutput"):
                     player.setAudioBufferOutput(None)
+                self._teardown_audio_buffer_output()
                 if hasattr(player, "setVideoSink"):
                     player.setVideoSink(None)
                 player.setVideoOutput(None)
@@ -823,6 +834,8 @@ class AudioPreviewWidget(QFrame):
                 player.deleteLater()
             except Exception:
                 pass
+        else:
+            self._teardown_audio_buffer_output()
         if audio_out is not None:
             try:
                 audio_out.deleteLater()
@@ -2666,6 +2679,40 @@ class AudioPreviewWidget(QFrame):
             except Exception:
                 self._teardown_boost_sink()
 
+    def _teardown_audio_buffer_output(self) -> None:
+        # INVARIANT: Always destroy QAudioBufferOutput synchronously BEFORE QMediaPlayer is deleted
+        # (Qt 6 QtMultimedia UAF bug: setAudioBufferOutput(None) leaves QAudioBufferOutputPrivate::mediaPlayer dangling).
+        abo = getattr(self, "_audio_buffer_output", None)
+        self._audio_buffer_output = None
+        player = getattr(self, "player", None)
+        if player is not None:
+            try:
+                import shiboken6
+                player_valid = bool(shiboken6.isValid(player))
+            except Exception:
+                player_valid = True
+            if player_valid and hasattr(player, "setAudioBufferOutput"):
+                try:
+                    player.setAudioBufferOutput(None)
+                except Exception:
+                    pass
+        if abo is None:
+            return
+        try:
+            abo.audioBufferReceived.disconnect(self._on_boost_audio_buffer)
+        except Exception:
+            pass
+        try:
+            import shiboken6
+            if shiboken6.isValid(abo):
+                shiboken6.delete(abo)
+        except Exception:
+            try:
+                abo.setParent(None)
+                abo.deleteLater()
+            except Exception:
+                pass
+
     def _teardown_boost_sink(self) -> None:
         if hasattr(self, "_boost_drain_timer") and self._boost_drain_timer.isActive():
             self._boost_drain_timer.stop()
@@ -2837,6 +2884,7 @@ class AudioPreviewWidget(QFrame):
                     pass
                 self.player.stop()
                 self.player.setSource(QUrl())
+            self._teardown_audio_buffer_output()
             self._teardown_boost_sink()
             wt = getattr(self, "waveform_timeline", None)
             if wt is not None:

@@ -1502,9 +1502,9 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         show_inaudible = prefs.get('show_inaudible', True)
 
         import copy
-        pre_words = copy.deepcopy(self.text_canvas.words_data)
+        pre_words = [dict(w) if isinstance(w, dict) else w for w in self.text_canvas.words_data]
         pre_manual = copy.deepcopy(getattr(self.text_canvas, 'manual_edits', {}))
-        work_words = copy.deepcopy(self.text_canvas.words_data)
+        work_words = [dict(w) if isinstance(w, dict) else w for w in self.text_canvas.words_data]
 
         class _StandaloneWorker(QThread):
             finished_ok = Signal(object)
@@ -1552,11 +1552,20 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 log_error(f"[StandaloneWorker] Finalize failed: {exc}")
             finally:
                 if not getattr(self, '_is_closing', False) and is_valid_qobj(self):
-                    if hasattr(self, '_show_transcript_view'):
-                        self._show_transcript_view()
-                    evs = getattr(self, 'editor_view_stack', None)
-                    if evs is not None and is_valid_qobj(evs):
-                        evs.setCurrentIndex(0)
+                    bar = getattr(self, 'sbs_loading_bar', None)
+                    if bar is not None and is_valid_qobj(bar):
+                        bar.set_value(100)
+
+                    def _finish_view():
+                        if getattr(self, '_is_closing', False) or not is_valid_qobj(self):
+                            return
+                        if hasattr(self, '_show_transcript_view'):
+                            self._show_transcript_view()
+                        evs = getattr(self, 'editor_view_stack', None)
+                        if evs is not None and is_valid_qobj(evs):
+                            evs.setCurrentIndex(0)
+
+                    QTimer.singleShot(150, _finish_view)
 
         def _on_err(err_msg):
             _cleanup_worker()

@@ -604,11 +604,44 @@ class SettingsDialog(
 
             old_central = self.takeCentralWidget()
 
+            # Clean up stale hover tooltip filters bound to old_central widgets before rebuilding chrome
+            old_filters = list(getattr(self, "_ide_tooltip_filters", []) or [])
+            self._ide_tooltip_filters = []
+            seen_tt = getattr(self, "_ide_tt_bound_ids", None)
+            if seen_tt is not None:
+                seen_tt.clear()
+            for flt in old_filters:
+                try:
+                    tmr = getattr(flt, "_timer", None)
+                    if tmr is not None:
+                        tmr.stop()
+                except Exception:
+                    pass
+                try:
+                    flt.deleteLater()
+                except Exception:
+                    pass
+
             build_prefs = dict(self.engine.load_preferences() or {})
             build_prefs['settings_view_mode'] = 'basic' if saved_basic else 'advanced'
             self._build_dialog_chrome(build_prefs)
 
             if old_central is not None:
+                # Stop any running animations/timers inside old_central before deferred deletion
+                try:
+                    from PySide6.QtCore import QAbstractAnimation
+                    for anim in old_central.findChildren(QAbstractAnimation):
+                        try:
+                            anim.stop()
+                        except Exception:
+                            pass
+                    for tmr in old_central.findChildren(QTimer):
+                        try:
+                            tmr.stop()
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
                 # Keep old_central hidden & parented until deleteLater() - never call setParent(None),
                 # which converts a child widget into a top-level window on macOS Desktop Space.
                 old_central.hide()

@@ -715,7 +715,14 @@ class WorkspaceController:
             parent_ref = getattr(win, 'slider_widget', None)
             ref_widget = getattr(win, 'tgl_more_accurate', None) or getattr(win, 'w_row_acc', None)
             target_h = 0
-            if ref_widget and parent_ref and win.welcome_script_edit.parentWidget():
+            if (
+                _is_qt_valid(ref_widget)
+                and _is_qt_valid(parent_ref)
+                and _is_qt_valid(win.welcome_script_edit)
+                and win.welcome_script_edit.parentWidget() is not None
+                and parent_ref.isAncestorOf(ref_widget)
+                and parent_ref.isAncestorOf(win.welcome_script_edit)
+            ):
                 bottom_pt = ref_widget.mapTo(parent_ref, QPoint(0, ref_widget.height()))
                 top_y = win.welcome_script_edit.mapTo(parent_ref, QPoint(0, 0)).y()
                 if top_y <= 0:

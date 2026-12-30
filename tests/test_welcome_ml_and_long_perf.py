@@ -198,7 +198,7 @@ class TestWelcomeMultilingualLayoutAndI18n(unittest.TestCase):
             self.assertLessEqual(lang_bot, ml_top, f"Language overlaps ML container in {loc}")
             self.assertLessEqual(ml_bot, acc_top, f"ML container overlaps More accurate row in {loc}")
 
-            # Symmetric top/bottom padding and pure neutral charcoal palette inside #MultilingualInfoCard
+            # Symmetric padding, icon-free layout, 9.0pt font, and pure neutral charcoal palette inside #MultilingualInfoCard
             frame = win._w_multilingual_info_card.findChild(QFrame, "MultilingualInfoCard")
             self.assertIsNotNone(frame)
             frame_qss = frame.styleSheet().lower()
@@ -206,14 +206,22 @@ class TestWelcomeMultilingualLayoutAndI18n(unittest.TestCase):
             self.assertIn("#353535", frame_qss)
             self.assertNotIn("#1f2124", frame_qss)
             self.assertNotIn("#34373c", frame_qss)
+            frame_labels = frame.findChildren(QLabel)
+            self.assertEqual(len(frame_labels), 1, f"Expected icon-free single QLabel in {loc}, got {len(frame_labels)}")
             lbl = win._ml_info_lbl
+            self.assertIs(frame_labels[0], lbl)
+            self.assertEqual(lbl.font().pixelSize(), config.FS_PX(9.0))
             lbl_qss = lbl.styleSheet().lower()
             self.assertIn("#b8b8b8", lbl_qss)
+            self.assertIn(f"font-size: {config.FS_PX(9.0)}px", lbl_qss)
             self.assertNotIn("#c2c7cc", lbl_qss)
             top_pad = lbl.geometry().top()
             bot_pad = frame.height() - lbl.geometry().bottom() - 1
-            self.assertLessEqual(abs(top_pad - bot_pad), 2, f"Asymmetric padding in {loc}: top={top_pad}, bot={bot_pad}")
-            self.assertGreaterEqual(frame.height(), lbl.height() + 2 * config.S(9))
+            left_pad = lbl.geometry().left()
+            right_pad = frame.width() - lbl.geometry().right() - 1
+            self.assertLessEqual(abs(top_pad - bot_pad), 2, f"Asymmetric V padding in {loc}: top={top_pad}, bot={bot_pad}")
+            self.assertLessEqual(abs(left_pad - right_pad), 2, f"Asymmetric H padding in {loc}: left={left_pad}, right={right_pad}")
+            self.assertGreaterEqual(frame.height(), lbl.height() + 2 * config.S(10))
 
             # Script box bottom tracks More accurate toggle bottom
             acc_bot_s = win.tgl_more_accurate.mapTo(win.slider_widget, QPoint(0, win.tgl_more_accurate.height())).y()
@@ -637,6 +645,190 @@ class TestMultilingualPrecisionAndMlxParity(unittest.TestCase):
         self.assertEqual(src, "lid")
         self.assertEqual(len(words_out), 2)
         self.assertEqual([w["lang"] for w in words_out], ["en", "en"])
+
+
+class TestScaleSegfaultStandaloneAndHardwareFixes(unittest.TestCase):
+    def test_scale_rebuild_with_boost_volume_150_no_segfault_and_no_mapto_warning(self):
+        from PySide6.QtCore import QEventLoop, QTimer, qInstallMessageHandler
+        from gui.dialogs.update_dialog import UpdateCheckThread
+        from gui.main_window import BadWordsGUI
+
+        UpdateCheckThread._checked = True
+        UpdateCheckThread._cached_result = ("4.0.1", "https://github.com", "https://gitlab.com", "")
+
+        orig_mode = config.UI_SCALE_MODE
+        orig_pct = config.UI_SCALE_PERCENT
+        qt_warnings = []
+
+        def _msg_handler(mode, ctx, msg):
+            qt_warnings.append(str(msg))
+
+        prev_handler = qInstallMessageHandler(_msg_handler)
+
+        prefs = dict(config.DEFAULT_SETTINGS)
+        prefs["gui_lang"] = "en"
+        prefs["preview_audio_volume"] = 150
+        prefs["auto_check_updates"] = False
+        prefs["ui_scale_mode"] = "manual"
+        prefs["ui_scale_pct"] = 100
+
+        state = dict(prefs)
+        engine = MagicMock()
+        engine.load_preferences.side_effect = lambda: dict(state)
+        engine.save_preferences.side_effect = lambda d: state.update(d or {})
+        engine.get_available_models.return_value = []
+        engine.get_multilingual_support_status.return_value = (True, "cuda_fw")
+        engine.os_doc = MagicMock()
+        engine.os_doc.get_temp_folder.return_value = tempfile.gettempdir()
+        engine.os_doc.get_saves_folder.return_value = tempfile.gettempdir()
+        engine.os_doc.get_resolve_installation_info.return_value = {"installed": False, "edition": "None"}
+
+        rh = MagicMock()
+        rh.is_connected.return_value = False
+        rh.is_bridge_connected.return_value = False
+        rh.get_all_timelines.return_value = []
+        rh.get_resolve_edition_info.return_value = {"installed": False, "edition": "None"}
+        rh.fps = 24.0
+        engine.resolve_handler = rh
+
+        orig_pop = BadWordsGUI._populate_timeline_track_combos
+        orig_tel = BadWordsGUI.check_telemetry
+        orig_upd = BadWordsGUI._start_update_check
+        orig_pre = BadWordsGUI._preload_settings
+        BadWordsGUI._populate_timeline_track_combos = lambda self, *a, **kw: None
+        BadWordsGUI.check_telemetry = lambda self, *a, **kw: None
+        BadWordsGUI._start_update_check = lambda self, *a, **kw: None
+        BadWordsGUI._preload_settings = lambda self, *a, **kw: None
+
+        def _pump_ms(ms: int) -> None:
+            loop = QEventLoop()
+            QTimer.singleShot(ms, loop.quit)
+            loop.exec()
+            QCoreApplication.processEvents()
+
+        win = None
+        try:
+            config.apply_ui_scaling(mode="manual", pct=100)
+            win = BadWordsGUI(engine, rh)
+            win.show()
+            win.resize(1100, 740)
+            _pump_ms(40)
+
+            # Ensure boost QAudioBufferOutput path is active at 150% volume when QtMultimedia supports it
+            ap = getattr(win, "audio_preview", None)
+            self.assertIsNotNone(ap)
+            if ap.player is not None and ap._audio_buffer_output is not None and hasattr(ap.player, "audioBufferOutput"):
+                self.assertIs(ap.player.audioBufferOutput(), ap._audio_buffer_output)
+
+            qt_warnings.clear()
+
+            # Rebuild 100% -> 125% -> 100% and wait >= 100ms after each so deleteLater() fires cleanly
+            for pct in (125, 100):
+                state["ui_scale_pct"] = pct
+                config.apply_ui_scaling(mode="manual", pct=pct)
+                win.rebuild_ui_for_scale()
+                _pump_ms(120)
+
+            mapto_warns = [w for w in qt_warnings if "mapTo" in w and "parent hierarchy" in w]
+            self.assertEqual(mapto_warns, [], f"Unexpected mapTo warnings during scale rebuild: {mapto_warns}")
+        finally:
+            BadWordsGUI._populate_timeline_track_combos = orig_pop
+            BadWordsGUI.check_telemetry = orig_tel
+            BadWordsGUI._start_update_check = orig_upd
+            BadWordsGUI._preload_settings = orig_pre
+            if win is not None:
+                try:
+                    _APP.removeEventFilter(win)
+                    if getattr(win, "_global_app_filter", None):
+                        _APP.removeEventFilter(win._global_app_filter)
+                except Exception:
+                    pass
+                try:
+                    if getattr(win, "audio_preview", None) is not None:
+                        win.audio_preview._teardown_audio_buffer_output()
+                except Exception:
+                    pass
+                win.closeEvent = lambda e: e.accept()
+                win.close()
+                win.deleteLater()
+                _pump_ms(60)
+            config.apply_ui_scaling(mode=orig_mode, pct=orig_pct)
+            qInstallMessageHandler(prev_handler)
+
+    def test_standalone_subprocess_parity_and_temp_cleanup(self):
+        import copy
+        import algorithms
+
+        runner_path = ROOT / "src" / "engine" / "standalone_analyze_runner.py"
+        self.assertTrue(runner_path.is_file(), "standalone_analyze_runner.py must exist permanently")
+
+        sample_words = [
+            {"id": 0, "text": "Today", "start": 0.0, "end": 0.3, "status": "normal"},
+            {"id": 1, "text": "we", "start": 0.32, "end": 0.45, "status": "normal"},
+            {"id": 2, "text": "talk", "start": 0.47, "end": 0.7, "status": "normal"},
+            {"id": 3, "text": "about", "start": 0.72, "end": 1.0, "status": "normal"},
+            {"id": 4, "text": "Today", "start": 1.5, "end": 1.8, "status": "normal"},
+            {"id": 5, "text": "we", "start": 1.82, "end": 1.95, "status": "normal"},
+            {"id": 6, "text": "talk", "start": 1.97, "end": 2.2, "status": "normal"},
+            {"id": 7, "text": "about", "start": 2.22, "end": 2.5, "status": "normal"},
+            {"id": 8, "text": "editing", "start": 2.52, "end": 3.0, "status": "normal"},
+        ]
+
+        expected_words, expected_count = algorithms.analyze_repeats(copy.deepcopy(sample_words), show_inaudible=True)
+        expected_words = algorithms.absorb_inaudible_into_repeats(expected_words)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            eng = AudioEngine.__new__(AudioEngine)
+            eng.os_doc = MagicMock()
+            eng.os_doc.get_temp_folder.return_value = tmpdir
+            eng.os_doc.get_subprocess_kwargs.return_value = {}
+            eng._get_python_executable = lambda: sys.executable
+
+            sub_words, sub_count = eng.run_standalone_in_subprocess(copy.deepcopy(sample_words), show_inaudible=True)
+            self.assertEqual(sub_count, expected_count)
+            self.assertEqual([w.get("status") for w in sub_words], [w.get("status") for w in expected_words])
+            self.assertEqual([w.get("algo_status") for w in sub_words], [w.get("algo_status") for w in expected_words])
+            leftovers = [f for f in os.listdir(tmpdir) if f.startswith("standalone_") and f.endswith(".json")]
+            self.assertEqual(leftovers, [], f"Leftover temp JSON files: {leftovers}")
+
+    def test_probe_nvidia_driver_info_no_unbound_local_error(self):
+        from engine import hardware
+
+        hardware.reset_hardware_caches()
+        fake_res = SimpleNamespace(returncode=0, stdout="560.35.03, NVIDIA GeForce GTX 1080 Ti, 6.1\n", stderr="")
+
+        # First call with force=True + custom runner
+        info_forced = hardware.probe_nvidia_driver_info(force=True, runner=lambda *a, **kw: fake_res, is_mac=False)
+        self.assertTrue(info_forced["present"])
+        self.assertEqual(info_forced["driver_major"], 560)
+        self.assertTrue(info_forced["cuda_12_ok"])
+
+        # Cached path (force=False, runner=None, is_mac=None) MUST NOT raise UnboundLocalError
+        with patch.object(hardware, "is_subprocess_mocked", return_value=False), \
+             patch.object(hardware, "find_nvidia_smi", return_value="/usr/bin/nvidia-smi"), \
+             patch.object(hardware.subprocess, "run", return_value=fake_res):
+            hardware.reset_hardware_caches()
+            info_cached_1 = hardware.probe_nvidia_driver_info(force=False)
+            self.assertTrue(info_cached_1["present"])
+            self.assertIsNotNone(hardware._NVIDIA_DRIVER_CACHE)
+            self.assertEqual(hardware._NVIDIA_DRIVER_CACHE["driver_major"], 560)
+            info_cached_2 = hardware.probe_nvidia_driver_info(force=False)
+            self.assertEqual(info_cached_2["driver_major"], 560)
+        hardware.reset_hardware_caches()
+
+    def test_autosave_adaptive_large_project_timings(self):
+        from handlers.autosave_manager import AutoSaveManager
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            mgr = AutoSaveManager(MagicMock(), tmpdir)
+            self.assertEqual(mgr._effective_timings(), (3000, 15000))
+            mgr._last_word_count = 4500
+            self.assertEqual(mgr._effective_timings(), (10000, 45000))
+            # Custom test overrides remain respected
+            mgr._DEBOUNCE_MS = 50
+            mgr._MAX_WAIT_MS = 200
+            self.assertEqual(mgr._effective_timings(), (50, 200))
+            mgr.stop()
 
 
 if __name__ == "__main__":

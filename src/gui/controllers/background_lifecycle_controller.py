@@ -3227,6 +3227,12 @@ class BackgroundLifecycleController:
                     _cancel_cmp()
                 except Exception:
                     pass
+            _cancel_sa = getattr(win.engine, "cancel_standalone_subprocess", None)
+            if callable(_cancel_sa):
+                try:
+                    _cancel_sa()
+                except Exception:
+                    pass
             _rh_close = getattr(win.engine, "resolve_handler", None)
             _bc_close = getattr(_rh_close, "bridge_client", None) if _rh_close is not None else None
             if _bc_close is not None and hasattr(_bc_close, "request_cancel"):
@@ -3257,6 +3263,11 @@ class BackgroundLifecycleController:
             if ut_ap is not None and _is_valid_qobj(ut_ap):
                 try:
                     ut_ap.stop()
+                except Exception:
+                    pass
+            if hasattr(ap_close, "_teardown_audio_buffer_output"):
+                try:
+                    ap_close._teardown_audio_buffer_output()
                 except Exception:
                     pass
             if hasattr(ap_close, "_teardown_boost_sink"):

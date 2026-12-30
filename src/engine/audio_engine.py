@@ -3413,6 +3413,159 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
     # 6. WRAPPERS (Logic Orchestration)
     # ==========================================
 
+    def cancel_standalone_subprocess(self):
+        """Terminates any active standalone repeat-analysis subprocess cleanly (e.g. on app close)."""
+        self._standalone_cancelled = True
+        proc = getattr(self, "_active_standalone_proc", None)
+        if proc is not None:
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=2.0)
+                    except Exception:
+                        proc.kill()
+            except Exception:
+                pass
+            self._active_standalone_proc = None
+
+    def run_standalone_in_subprocess(self, words_data, show_inaudible=True, algo_settings=None, audio_path=None):
+        """
+        Runs standalone repeat analysis via the permanent `engine/standalone_analyze_runner.py`
+        module with a UTF-8 JSON config file so heavy retake detection never contends with the
+        Qt GUI GIL. Falls back cleanly to in-process execution if the subprocess fails.
+        """
+        import time
+        import subprocess
+
+        self._standalone_cancelled = False
+        self.last_standalone_error = ""
+
+        # Resolve WAV audio path from arguments, words_data[0] metadata, or active engine session
+        resolved_audio = audio_path
+        if not resolved_audio and words_data and isinstance(words_data[0], dict):
+            resolved_audio = words_data[0].get("meta_audio_path")
+        if not resolved_audio:
+            resolved_audio = getattr(self, "current_analysis_audio_path", None) or getattr(self, "last_audio_path", None)
+        if resolved_audio and not os.path.isfile(str(resolved_audio)):
+            resolved_audio = None
+
+        def _fallback_in_process():
+            pw, cnt = algorithms.analyze_repeats(
+                words_data,
+                show_inaudible=show_inaudible,
+                algo_settings=algo_settings or {},
+                audio_path=resolved_audio,
+            )
+            pw = algorithms.absorb_inaudible_into_repeats(pw)
+            return pw, cnt
+
+        unique_name = f"standalone_{os.getpid()}_{int(time.time() * 1000)}"
+        cfg_json_path = None
+        output_json_path = None
+        proc = None
+        try:
+            output_dir = self.os_doc.get_temp_folder()
+            if not isinstance(output_dir, (str, os.PathLike)) or not str(output_dir):
+                return _fallback_in_process()
+            os.makedirs(output_dir, exist_ok=True)
+
+            cfg_json_path = os.path.join(output_dir, f"{unique_name}_cfg.json")
+            output_json_path = os.path.join(output_dir, f"{unique_name}_out.json")
+            # INVARIANT: Always execute permanent src/engine/standalone_analyze_runner.py (never write temp .py scripts).
+            runner_module_path = os.path.abspath(
+                os.path.join(os.path.dirname(__file__), "standalone_analyze_runner.py")
+            )
+
+            clean_words = []
+            for w in words_data:
+                if isinstance(w, dict):
+                    clean_w = {}
+                    for k, v in w.items():
+                        if isinstance(v, (str, int, float, bool, type(None), list, dict)):
+                            clean_w[k] = v
+                    clean_words.append(clean_w)
+                else:
+                    clean_words.append(w)
+
+            with open(cfg_json_path, "w", encoding="utf-8") as f:
+                json.dump(
+                    {
+                        "words_data": clean_words,
+                        "show_inaudible": bool(show_inaudible),
+                        "algo_settings": algo_settings or {},
+                        "audio_path": resolved_audio or "",
+                        "output_json_path": output_json_path,
+                    },
+                    f,
+                    ensure_ascii=False,
+                )
+
+            python_exec = self._get_python_executable()
+            env = os.environ.copy()
+            env["PYTHONUTF8"] = "1"
+            cmd = [python_exec, runner_module_path, "--config", cfg_json_path]
+
+            log_info(f"Running StandaloneAnalysis via permanent runner: {runner_module_path}")
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=env,
+                **self.os_doc.get_subprocess_kwargs(),
+            )
+            self._active_standalone_proc = proc
+            stdout, _ = proc.communicate()
+
+            if getattr(self, "_standalone_cancelled", False):
+                return words_data, 0
+
+            if proc.returncode != 0:
+                err_detail = ""
+                for ln in (stdout or "").splitlines():
+                    if ln.startswith("STANDALONE_ERROR:"):
+                        err_detail = ln.split("STANDALONE_ERROR:", 1)[1].strip()
+                self.last_standalone_error = err_detail or f"exit_code={proc.returncode}"
+                log_error(f"Standalone subprocess failed (falling back in-process):\n{stdout}")
+                return _fallback_in_process()
+
+            if not os.path.exists(output_json_path):
+                self.last_standalone_error = "missing_output"
+                log_error("Standalone subprocess finished but output json not found; falling back in-process.")
+                return _fallback_in_process()
+
+            with open(output_json_path, "r", encoding="utf-8") as f:
+                payload = json.load(f)
+
+            if isinstance(payload, dict) and "words_data" in payload:
+                out_words = payload.get("words_data", words_data)
+                out_count = int(payload.get("count", 0) or 0)
+                return out_words, out_count
+            return _fallback_in_process()
+        except Exception as e:
+            if getattr(self, "_standalone_cancelled", False):
+                return words_data, 0
+            self.last_standalone_error = str(e)
+            log_error(f"Error launching standalone subprocess (falling back in-process): {e}")
+            return _fallback_in_process()
+        finally:
+            if getattr(self, "_active_standalone_proc", None) is proc:
+                self._active_standalone_proc = None
+            if cfg_json_path:
+                try:
+                    os.remove(cfg_json_path)
+                except Exception:
+                    pass
+            if output_json_path:
+                try:
+                    os.remove(output_json_path)
+                except Exception:
+                    pass
+
     def run_standalone_analysis(self, words_data, show_inaudible=True, audio_path=None):
         prefs = self.os_doc.get_all_prefs()
         algo_settings = {
@@ -3432,19 +3585,29 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
         if not resolved_audio:
             resolved_audio = getattr(self, 'current_analysis_audio_path', None) or getattr(self, 'last_audio_path', None)
 
-        processed_words, count = algorithms.analyze_repeats(
-            words_data,
-            show_inaudible=show_inaudible,
-            algo_settings=algo_settings,
-            audio_path=resolved_audio,
-        )
-        processed_words = algorithms.absorb_inaudible_into_repeats(processed_words)
+        # Respect unit-test monkeypatches on algorithms.analyze_repeats; run isolated subprocess in production.
+        if getattr(algorithms.analyze_repeats, '__module__', '') != 'algorithms':
+            processed_words, count = algorithms.analyze_repeats(
+                words_data,
+                show_inaudible=show_inaudible,
+                algo_settings=algo_settings,
+                audio_path=resolved_audio,
+            )
+            processed_words = algorithms.absorb_inaudible_into_repeats(processed_words)
+        else:
+            processed_words, count = self.run_standalone_in_subprocess(
+                words_data,
+                show_inaudible=show_inaudible,
+                algo_settings=algo_settings,
+                audio_path=resolved_audio,
+            )
+
         processed_words = self._enforce_hallucination_status(processed_words)
-        
+
         # Re-index IDs to prevent UI selection desync after word deletion
         for i, w in enumerate(processed_words):
             w['id'] = i
-            
+
         return processed_words, count
 
     def cancel_compare_subprocess(self):
