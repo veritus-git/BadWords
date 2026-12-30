@@ -59,7 +59,7 @@ In Standalone File Mode, clicking **Export** opens the **Export Timeline** dialo
 ![BadWords Top Titlebar Project, Transcript, and Version Menus](images/10b_titlebar_project.png)
 
 - **Project:** **Export Project** saves a portable `.bws` archive (transcript, timestamps, audio preview file, manual markers, Auto-Cut rules, script text, and silence overrides). **Import Project** restores any `.bws` archive later.
-- **Transcript:** **Export as `.txt`** saves a clean plain-text transcript; **Copy to clipboard** copies it directly.
+- **Transcript:** **Export as `.txt`**, **Export kept text as `.txt`** (omits cut words), **Copy to clipboard**, **Copy kept text**, **Hidden words (N)...**, and **Show hidden word markers**.
 - **Version:** Tracks every edit iteration (`Original`, `BadWords Edit 1`, `BadWords Edit 2`...) so you can switch back to earlier marker states anytime (and automatically sync Resolve's active timeline when enabled).
 - **Center Source Indicator:** Always shows your exact `Source Timeline` / file name and `Tracks` used for transcription.
 - **AutoSave & Crash Recovery:** BadWords saves session progress silently in the background; if your OS or NLE closes unexpectedly, BadWords offers one-click **Restore** on the next launch.

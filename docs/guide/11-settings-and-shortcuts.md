@@ -39,7 +39,7 @@ Click the gear icon in the bottom-left corner (or press <kbd>Escape</kbd>) to op
 ![Settings Editor and Canvas Tab](images/15_settings_editor.png)
 
 - **Display Mode:** Switch between **Segmented blocks** (dialogue chunks with timestamps) and **Continuous Flow** (single running paragraph).
-- **Left Mouse Button (LMB):** Choose `Text Selection (Notepad)`, `Marquee Box Selection`, `Brush Painting`, or `Disabled`.
+- **Left Mouse Button (LMB):** Choose `Text Selection (Notepad)`, `Marquee Box Selection`, or `Brush Painting`.
 - **Line Chunking & Timestamps** *(Advanced, applies to Segmented blocks)*: Configure **Max chunk words** (`15`), **Lookahead words** (`3`), **Min chunk chars** (`7`), and **Precise timestamps (ms)** (`[01:08.432]`). Note: changing chunking parameters applies on the next **Analyze**.
 
 ### 4. DaVinci Resolve
@@ -57,13 +57,13 @@ Customize marker keys, mouse **Jump to word** combo (`CTRL`/`ALT`/`SHIFT` + `Lef
 Create custom DaVinci clip-color categories (for example *B-Roll*, *Zoom*, *SFX*), drag rows to reorder them, assign shortcuts, and **Export** / **Import** marker presets as JSON.
 
 ### 7. AI Engine *(Advanced parameters)*
-Choose **Whisper Model**, **Device** (`Auto` / `CPU` / `GPU`), **Compute type** (`Auto`, `float16`, `int8`, `float32`, `int8_float16`, `int8_float32`), FFmpeg silence defaults, **Initial prompt**, **VAD Filter**, **Condition on Previous Text**, **Beam Size**, **Temperature**, **Log-Prob Threshold**, **No-Speech Threshold**, **Patience**, **Compression Ratio**, **No-Repeat N-Gram Size**, **Length Penalty**, and **Repetition Penalty**.
+Choose **Whisper Model**, **Device** (`Auto` / `CPU` / `GPU`), **Compute type** (`Auto`, `float16`, `int8`, `float32`, `int8_float16`, `int8_float32`), **Fallback language** (visible when Multilingual mode is active on NVIDIA/MLX), the **Auto-threshold** silence calibration toggle, FFmpeg silence defaults, **Initial prompt**, **VAD Filter**, **Condition on Previous Text**, **Beam Size**, **Temperature**, **Log-Prob Threshold**, **No-Speech Threshold**, **Patience**, **Compression Ratio**, **No-Repeat N-Gram Size**, **Length Penalty**, and **Repetition Penalty**.
 
 ### 8. Support & Feedback
 Submit a **Bug / Crash Report**, **Feature Suggestion**, or **Question / Feedback** directly from inside the app. You can attach up to 5 screenshots (drag & drop, browse, or paste via <kbd>Ctrl</kbd>+<kbd>V</kbd>), and BadWords automatically attaches scrubbed diagnostic logs (usernames, personal paths, and media filenames stripped).
 
 ### 9. About & Privacy
-View version/license info, links to GitHub/email/Buy Me a Coffee, and manage two **independent** privacy toggles (isolated in `user.json`): **Enable Anonymous Telemetry** (+ optional **Share your general location**) and **Automatic Error & Crash Reports**.
+View version/license info, links to GitHub/email/Buy Me a Coffee, manage **Local Usage Stats** (tracks total audio processed, sessions, words, and estimated tokens locally in `user.json` with a **Reset stats** button; never uploaded and excluded from settings export/import), and manage two **independent** privacy toggles (isolated in `user.json`): **Enable Anonymous Telemetry** (+ optional **Share your general location**) and **Automatic Error & Crash Reports**.
 
 ## Default Keyboard & Mouse Shortcuts
 

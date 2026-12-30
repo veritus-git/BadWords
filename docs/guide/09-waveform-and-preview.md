@@ -42,13 +42,15 @@ The bottom media dock gives you a 60-144 FPS NLE-style waveform timeline and a r
 - **Resize Dock:** Drag the top edge handle above the dock up or down to resize the waveform height (double-click to reset).
 - **Drag Word & Silence Edges:** Zoom in on the waveform to drag word boundaries or silence cut edges horizontally.
 - **Boundary Padlocks:** After manually adjusting a word boundary, a padlock icon appears above the edge (auto-locking after 3 seconds, or click the padlock immediately to lock/unlock). Locked word and silence blocks are protected from automatic re-calculations and silence slider updates.
+- **Visual Auto-Gain & Multi-Hour Performance:** Quiet microphone tracks automatically scale visually for readability (without altering audio), and tiled cut hatching keeps zooming and panning smooth even on 1.5h-5h recordings.
+- **Hidden Word Cues:** Words hidden from the transcript appear as subtle neutral dashed cues along the bottom edge of the waveform; right-click a cue to restore the word back into the transcript.
 - **Right-Click Context Menu on Waveform:**
   - *On a word:* **Show '...' in transcript**, **Lock boundary** / **Unlock boundary**, **Reset boundary to BadWords default**, **Add silence block here**, **Zoom to fit (`Shift+Z`)**.
   - *On a silence block:* **Lock silence block** / **Unlock silence block**, **Keep this audio (don't cut silence)** (or **Don't mark this silence**), **Restore automatic silence**, **Reset to automatic silence**, **Remove manual silence block**.
 
 ## Video Preview Monitor & Proxy Thresholds
 
-- **Standalone File Mode:** Plays your local video directly by default. When you load high-resolution footage (`>1080p`), a subtle bar appears at the bottom of the monitor offering **Enable proxy (360p)** (or **Hide**). You can also configure automatic local proxies permanently under **Settings -> General -> Local Files Preview Proxy**:
+- **Standalone File Mode:** Plays your local video directly by default. When you load high-resolution footage (`>1080p`), a subtle bar appears at the bottom of the monitor offering **Enable proxy (360p)** (or **Hide**), with instant proxy render cancellation and automatic CPU (`libx264`) fallback if a hardware encoder fails. You can also configure automatic local proxies permanently under **Settings -> General -> Local Files Preview Proxy**:
   - **Render Local File Proxy** *(OFF by default)*
   - **Generate Proxy For:** `All videos`, `Above 720p (1080p+)`, `Above 1080p (1440p / 4K+)` *(default)*, or `Above 1440p (4K+)`.
   - **Local Proxy Resolution:** `360p (640x360)` *(default)*, `480p`, `720p`, or `1080p`.

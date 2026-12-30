@@ -34,6 +34,14 @@ Configure your model, device, and decoding parameters under **Settings -> AI Eng
 - **Pre-downloaded During Setup:** The installer pre-downloads **Large v3** plus the ONNX word aligners (`wav2vec2-base-960h` ~95 MB for English; `MMS-FA` ~317 MB for multilingual audio) and Silero VAD v6.
 - **Local Status Indicator:** Under **Settings -> AI Engine**, BadWords checks your `models/` folder with zero lag and displays either `Downloaded locally` (green check) or `Requires internet connection to download on next analysis (~X GB)`.
 - **Low-RAM Safety Guard:** Before loading heavy weights, BadWords checks available free RAM (`1.2 / 2.2 / 3.5 GB` depending on backend) and warns you clearly if other heavy apps need to be closed or if a lighter model should be selected.
+- **Streaming Low-RAM Decoding & Long-Audio Safety:** Audio is decoded in streaming chunks to keep memory usage low, with `>4 GB` long-audio WAV safety for multi-hour projects.
+
+## Multilingual (Experimental) Mode
+
+- **Zero Extra Download & 100% Offline:** Reuses the already-loaded Whisper encoder (`0 MB` extra download) to detect the spoken language per speech block and split mid-block language switches on **NVIDIA CUDA** and **Apple Silicon (MLX)** GPUs.
+- **Experimental & Slower:** Noticeably slower than single-language mode, and rapid back-and-forth language switching can fail. For single-language recordings, choosing that language directly is strongly recommended.
+- **Fallback Language Tip:** Set **Fallback language** to the language spoken less often in the recording, as it is harder to auto-detect.
+- **Hardware Availability:** Not available on Vulkan or CPU-only backends (greyed out in the language picker with an explanatory tooltip).
 
 ## Hardware Acceleration Backends (ASR v2)
 

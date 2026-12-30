@@ -37,15 +37,14 @@ Configure how your Left Mouse Button behaves under **Settings -> Editor & Canvas
 - **Text Selection (Notepad)** *(Default LMB)*: Drag across lines cleanly like selecting text in a text editor; releasing applies the active marker color.
 - **Marquee Box Selection** *(Default RMB)*: Drag a rectangular selection box over multiple words at once.
 - **Brush Painting**: Paint individual words continuously as the cursor touches them.
-- **Disabled**: Turns off LMB drag-marking if you prefer to navigate without accidental paints.
 
 Right-click any word in the transcript to open its context menu:
 
-- **Edit word:** Edit the word's text inline (useful to fix spelling before exporting `.txt` or `.srt`-style reference scripts) without breaking its audio timestamps. Press <kbd>Enter</kbd> to save or <kbd>Esc</kbd> to cancel.
+- **Edit word:** Edit the word's text with an in-flow inline editor that expands smoothly without covering neighboring words (useful to fix spelling before exporting `.txt` or reference scripts) without breaking its audio timestamps. Press <kbd>Enter</kbd> to save or <kbd>Esc</kbd> to cancel.
 - **Transcribe (...):** Appears on `(...)` inaudible tokens to manually type what was spoken.
 - **Split word (add space):** Splits a merged token into two separate words.
 - **Jump to waveform:** Scrolls and centers the bottom waveform timeline directly on that word.
-- **Delete from transcript:** Removes a hallucinated word token from the transcript.
+- **Hide from text (keeps audio):** Non-destructively hides a hallucinated or unwanted word from the transcript without changing audio timing. A subtle vertical 3-dash marker appears between neighboring words (toggleable in **Transcript -> Show hidden word markers**); click the marker, right-click the bottom-edge cue on the waveform, or open **Transcript -> Hidden words (N)...** to restore any word or all hidden words anytime (saved inside `.bws` projects).
 
 ## Workspace & Markers Panel (Right Sidebar)
 

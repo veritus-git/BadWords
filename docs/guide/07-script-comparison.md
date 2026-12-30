@@ -23,6 +23,7 @@ Open the **Script Comparison** panel (top icon on the left sidebar) when you wan
    - **Repeated attempts and false starts** are painted **2 - Blue** (Retakes).
    - **Filler words, stumbles, and wrong lines** are painted **1 - Red** (Errors).
    - **Minor phrasing tweaks or misheard words** are painted **3 - Green** (Typos). You can toggle green typo highlights anytime via **Show detected typos** in the [Assembly panel](10-assembly-and-export.md).
+   - *Compare v2.5 matching:* Automatically matches spoken numbers to digits (e.g. `twenty-four` <-> `24`), applies phonetic alignment on misheard words, and displays bracketed `[director cues]` in muted grey italics without flagging them as missing lines.
 4. Any words you already painted manually keep their manual color (`manual_status` always overrides automatic passes).
 
 ## Side-by-Side View (BETA)
@@ -35,4 +36,4 @@ Click **Side-by-Side View (BETA)** in the **Script Comparison** panel to switch 
 
 ## Script-Free Repetition Detection (`Analyze (Standalone)`)
 
-When editing unscripted footage (podcasts, interviews, vlogs, commentary), leave the script box empty and click **Analyze (Standalone)**. BadWords scans the spoken transcript for false starts, stutters, and repeated phrases, highlighting earlier discarded takes in **2 - Blue** so you can review and cut them quickly.
+When editing unscripted footage (podcasts, interviews, vlogs, commentary), leave the script box empty and click **Analyze (Standalone)**. Standalone analysis (v6.1) runs in the background with a progress bar (never blocking the editor), using language-agnostic retake and self-correction detection to highlight earlier discarded takes in **2 - Blue** so you can review and cut them quickly.

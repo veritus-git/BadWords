@@ -28,7 +28,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/assets/css/styles.css?v=202612282229" />
+  <link rel="stylesheet" href="/assets/css/styles.css?v=6d0f6e16c5" />
 
   <script type="application/ld+json">
   {
@@ -259,7 +259,7 @@
               <p>Use this tab for dialogue videos, tutorials, interviews, and scripted takes where you want verbatim speech-to-text, filler detection, script matching, and word-level cutting:</p>
               <ul>
               <li><strong>Source:</strong> Choose <strong>File</strong> to edit local video/audio files without opening any NLE, or <strong>DaVinci Resolve</strong> to pull directly from an open Resolve project. Hover or click the <code class="kbd">(i)</code> icon next to <strong>Source</strong> to inspect detected Resolve edition status (Free / Studio / Mac App Store).</li>
-              <li><strong>Language:</strong> Pick the spoken language of your recording from the searchable dropdown (supports 60+ languages with verbatim prompts that preserve filler sounds and stutters).</li>
+              <li><strong>Language:</strong> Pick the spoken language of your recording from the searchable dropdown (supports 60+ languages with verbatim prompts that preserve filler sounds and stutters). On <strong>NVIDIA CUDA</strong> and <strong>Apple Silicon (MLX)</strong> GPUs, an offline <strong>Multilingual (Experimental)</strong> mode is also available (zero extra download; pick the less frequent language as <strong>Fallback language</strong>). For single-language audio, selecting that language directly is strongly recommended.</li>
               <li><strong>More accurate transcription:</strong> Toggle this ON to expand a script box right on the Welcome screen. Paste text or click <strong>Import Script</strong> (<code class="kbd">.txt</code>, <code class="kbd">.docx</code>, or <code class="kbd">.pdf</code>) before clicking <strong>Analyze</strong>. BadWords extracts unique technical terms, names, and paths as Whisper hotwords and automatically runs <a class="text-emerald font-semibold" href="#script-analysis">Script Comparison</a> as soon as transcription finishes.</li>
               <li><strong>Import Project:</strong> Load an existing <code class="kbd">.bws</code> project archive to resume editing, adjust silence sliders, or export again without re-transcribing.</li>
               <li><strong>Analyze:</strong> Starts audio extraction, local AI transcription, and initial silence detection, then opens the main editor.</li>
@@ -268,8 +268,8 @@
               <p>Click <strong>Silence Detection</strong> in the top switcher when you only want to strip dead air with zero speech recognition (ideal for podcasts, gaming clips, music-heavy edits, or long multi-hour recordings).</p>
               <div class="tilt-stage mt-5"><button class="lightbox-trigger tilt-shot" data-lightbox-caption="Welcome Screen in Fast Silence Mode" data-lightbox-src="/assets/img/docs/01b_welcome_fast_silence.webp?v=791f479b" type="button"><img alt="Welcome Screen in Fast Silence Mode" height="1440" loading="lazy" src="/assets/img/docs/01b_welcome_fast_silence.webp?v=791f479b" width="2560"/></button></div>
               <ul>
-              <li><strong>Built-in Auto-Normalization:</strong> BadWords normalizes audio loudness automatically before scanning, so the default <code class="kbd">-42.0 dB</code> threshold works reliably across different microphones out of the box.</li>
-              <li><strong>Silence threshold (dB):</strong> Volume floor below which normalized audio counts as silence (default <code class="kbd">-42.0</code>). Click the reset icon <code class="kbd">↺</code> to restore default.</li>
+              <li><strong>Auto-threshold:</strong> ON by default. Calibrates the silence threshold automatically from your recording's noise floor and speech level down to <code class="kbd">-78 dB</code>, dimming the manual dB input. Turn it OFF to set a manual threshold such as <code class="kbd">-42.0 dB</code>.</li>
+              <li><strong>Silence threshold (dB):</strong> Manual volume floor used when <strong>Auto-threshold</strong> is OFF (default <code class="kbd">-42.0</code>). Click the reset icon <code class="kbd">↺</code> to restore default.</li>
               <li><strong>Padding (s):</strong> Safety margin kept around speech edges so word starts and trailing consonants are never clipped (default <code class="kbd">0.1</code>).</li>
               <li><strong>Min silence duration (s):</strong> Minimum pause length required before a gap is marked as silence (default <code class="kbd">0.2</code>).</li>
               <li><strong>In DaVinci Resolve mode:</strong> Choose between <strong>Cut silence directly</strong> (ripple-deletes pauses on a brand-new timeline) or <strong>Mark silence with color</strong> (keeps clips intact and tags quiet gaps with <strong>Tan</strong> clip color in Resolve). Clicking <strong>Run Detection</strong> builds <code class="kbd">&lt;Timeline-Name&gt; BadWords Edit 1</code> immediately.</li>
@@ -283,7 +283,7 @@
               <li><strong>Mixed Frame Rates &amp; Resolutions:</strong> BadWords probes every queued clip and preserves source frame rates and audio track layouts when exporting your final timeline via the <a class="text-emerald font-semibold" href="#assembly-export">Export Dialog</a>.</li>
               <li><strong>Non-Destructive:</strong> Your source files on disk are never modified or overwritten. Temporary preview proxies (if enabled) are cleaned up automatically when the session closes.</li>
               </ul>
-              <p>At the bottom-left corner of the Welcome Screen, click the <strong>Settings</strong> gear icon (or press <span class="kbd">Escape</span>) anytime to configure scaling, AI models, shortcuts, and proxy thresholds.</p>
+              <p>At the bottom-left corner of the Welcome Screen, click the <strong>Settings</strong> gear icon (or press <span class="kbd">Escape</span>) anytime to configure scaling, AI models, shortcuts, and proxy thresholds. Next to it at the bottom-center, once at least one session has been completed, sits a discreet <strong>Local Usage Stats</strong> pill showing total audio processed, sessions, and estimated tokens stored locally in <code class="kbd">user.json</code> (click it to open <strong>Settings -&gt; About &amp; Privacy</strong>).</p>
             </section>
 
             <section id="ai-models" data-keywords="whisper faster-whisper whisper.cpp vulkan mlx cuda gpu cpu nvidia amd intel apple silicon offline models large-v3 turbo medium onnx aligner fp16 q8_0 int8 vram ram">
@@ -353,6 +353,14 @@
               <li><strong>Pre-downloaded During Setup:</strong> The installer pre-downloads <strong>Large v3</strong> plus the ONNX word aligners (<code class="kbd">wav2vec2-base-960h</code> ~95 MB for English; <code class="kbd">MMS-FA</code> ~317 MB for multilingual audio) and Silero VAD v6.</li>
               <li><strong>Local Status Indicator:</strong> Under <strong>Settings -&gt; AI Engine</strong>, BadWords checks your <code class="kbd">models/</code> folder with zero lag and displays either <code class="kbd">Downloaded locally</code> (green check) or <code class="kbd">Requires internet connection to download on next analysis (~X GB)</code>.</li>
               <li><strong>Low-RAM Safety Guard:</strong> Before loading heavy weights, BadWords checks available free RAM (<code class="kbd">1.2 / 2.2 / 3.5 GB</code> depending on backend) and warns you clearly if other heavy apps need to be closed or if a lighter model should be selected.</li>
+              <li><strong>Streaming Low-RAM Decoding &amp; Long-Audio Safety:</strong> Audio is decoded in streaming chunks to keep memory usage low, with <code class="kbd">&gt;4 GB</code> long-audio WAV safety for multi-hour projects.</li>
+              </ul>
+              <h3 id="ai-models-multilingual-experimental-mode">Multilingual (Experimental) Mode</h3>
+              <ul>
+              <li><strong>Zero Extra Download &amp; 100% Offline:</strong> Reuses the already-loaded Whisper encoder (<code class="kbd">0 MB</code> extra download) to detect the spoken language per speech block and split mid-block language switches on <strong>NVIDIA CUDA</strong> and <strong>Apple Silicon (MLX)</strong> GPUs.</li>
+              <li><strong>Experimental &amp; Slower:</strong> Noticeably slower than single-language mode, and rapid back-and-forth language switching can fail. For single-language recordings, choosing that language directly is strongly recommended.</li>
+              <li><strong>Fallback Language Tip:</strong> Set <strong>Fallback language</strong> to the language spoken less often in the recording, as it is harder to auto-detect.</li>
+              <li><strong>Hardware Availability:</strong> Not available on Vulkan or CPU-only backends (greyed out in the language picker with an explanatory tooltip).</li>
               </ul>
               <h3 id="ai-models-hardware-acceleration-backends-asr-v2">Hardware Acceleration Backends (ASR v2)</h3>
               <p>When <strong>Device</strong> is set to <strong>Auto</strong>, BadWords picks the fastest reliable backend on your machine automatically:</p>
@@ -438,15 +446,14 @@
               <li><strong>Text Selection (Notepad)</strong> <em>(Default LMB)</em>: Drag across lines cleanly like selecting text in a text editor; releasing applies the active marker color.</li>
               <li><strong>Marquee Box Selection</strong> <em>(Default RMB)</em>: Drag a rectangular selection box over multiple words at once.</li>
               <li><strong>Brush Painting</strong>: Paint individual words continuously as the cursor touches them.</li>
-              <li><strong>Disabled</strong>: Turns off LMB drag-marking if you prefer to navigate without accidental paints.</li>
               </ul>
               <p>Right-click any word in the transcript to open its context menu:</p>
               <ul>
-              <li><strong>Edit word:</strong> Edit the word's text inline (useful to fix spelling before exporting <code class="kbd">.txt</code> or <code class="kbd">.srt</code>-style reference scripts) without breaking its audio timestamps. Press <span class="kbd">Enter</span> to save or <span class="kbd">Esc</span> to cancel.</li>
+              <li><strong>Edit word:</strong> Edit the word's text with an in-flow inline editor that expands smoothly without covering neighboring words (useful to fix spelling before exporting <code class="kbd">.txt</code> or reference scripts) without breaking its audio timestamps. Press <span class="kbd">Enter</span> to save or <span class="kbd">Esc</span> to cancel.</li>
               <li><strong>Transcribe (...):</strong> Appears on <code class="kbd">(...)</code> inaudible tokens to manually type what was spoken.</li>
               <li><strong>Split word (add space):</strong> Splits a merged token into two separate words.</li>
               <li><strong>Jump to waveform:</strong> Scrolls and centers the bottom waveform timeline directly on that word.</li>
-              <li><strong>Delete from transcript:</strong> Removes a hallucinated word token from the transcript.</li>
+              <li><strong>Hide from text (keeps audio):</strong> Non-destructively hides a hallucinated or unwanted word from the transcript without changing audio timing. A subtle vertical 3-dash marker appears between neighboring words (toggleable in <strong>Transcript -&gt; Show hidden word markers</strong>); click the marker, right-click the bottom-edge cue on the waveform, or open <strong>Transcript -&gt; Hidden words (N)...</strong> to restore any word or all hidden words anytime (saved inside <code class="kbd">.bws</code> projects).</li>
               </ul>
               <h3 id="transcript-editor-workspace-markers-panel-right-sidebar">Workspace &amp; Markers Panel (Right Sidebar)</h3>
               <div class="tilt-stage mt-5" style="max-width:373px;"><button class="lightbox-trigger tilt-shot" data-lightbox-caption="Workspace and Markers Sidebar Panel" data-lightbox-src="/assets/img/docs/05a_panel_main.webp?v=2b4c22b8" type="button"><img alt="Workspace and Markers Sidebar Panel" height="993" loading="lazy" src="/assets/img/docs/05a_panel_main.webp?v=2b4c22b8" width="373"/></button></div>
@@ -482,7 +489,8 @@
                  - Clean <strong>1:1 matching lines</strong> stay uncolored and untouched.
                  - <strong>Repeated attempts and false starts</strong> are painted <span class="badge-blue">2 - Blue</span> (Retakes).
                  - <strong>Filler words, stumbles, and wrong lines</strong> are painted <span class="badge-red">1 - Red</span> (Errors).
-                 - <strong>Minor phrasing tweaks or misheard words</strong> are painted <span class="badge-green">3 - Green</span> (Typos). You can toggle green typo highlights anytime via <strong>Show detected typos</strong> in the <a class="text-emerald font-semibold" href="#assembly-export">Assembly panel</a>.</li>
+                 - <strong>Minor phrasing tweaks or misheard words</strong> are painted <span class="badge-green">3 - Green</span> (Typos). You can toggle green typo highlights anytime via <strong>Show detected typos</strong> in the <a class="text-emerald font-semibold" href="#assembly-export">Assembly panel</a>.
+                 - <em>Compare v2.5 matching:</em> Automatically matches spoken numbers to digits (e.g. <code class="kbd">twenty-four</code> &lt;-&gt; <code class="kbd">24</code>), applies phonetic alignment on misheard words, and displays bracketed <code class="kbd">[director cues]</code> in muted grey italics without flagging them as missing lines.</li>
               <li>Any words you already painted manually keep their manual color (<code class="kbd">manual_status</code> always overrides automatic passes).</li>
               </ol>
               <h3 id="script-analysis-side-by-side-view-beta">Side-by-Side View (BETA)</h3>
@@ -493,7 +501,7 @@
               <li>Click <strong>Go back to default view</strong> in the <strong>Script Comparison</strong> sidebar whenever you want to return to the standard single-column transcript editor.</li>
               </ul>
               <h3 id="script-analysis-script-free-repetition-detection-analyze-standalone">Script-Free Repetition Detection (<code class="kbd">Analyze (Standalone)</code>)</h3>
-              <p>When editing unscripted footage (podcasts, interviews, vlogs, commentary), leave the script box empty and click <strong>Analyze (Standalone)</strong>. BadWords scans the spoken transcript for false starts, stutters, and repeated phrases, highlighting earlier discarded takes in <span class="badge-blue">2 - Blue</span> so you can review and cut them quickly.</p>
+              <p>When editing unscripted footage (podcasts, interviews, vlogs, commentary), leave the script box empty and click <strong>Analyze (Standalone)</strong>. Standalone analysis (v6.1) runs in the background with a progress bar (never blocking the editor), using language-agnostic retake and self-correction detection to highlight earlier discarded takes in <span class="badge-blue">2 - Blue</span> so you can review and cut them quickly.</p>
             </section>
 
             <section id="silence-fillers" data-keywords="silence detection -42db padding keep pause island absorption filler words dictionary override lock">
@@ -509,9 +517,10 @@
               <li>At the bottom of the panel, a live counter shows exactly how much time is being saved (for example <code class="kbd">20 pauses cut · 0:18 removed (16%)</code>).</li>
               </ul>
               <h4 id="silence-fillers-real-time-in-ram-sliders-5-ms">Real-Time In-RAM Sliders (&lt; 5 ms)</h4>
-              <p>Because BadWords normalizes audio loudness automatically and pre-scans quiet segments once during analysis, dragging any slider recalculates cut boundaries directly in RAM in under 5 ms with zero FFmpeg waiting:</p>
+              <p>Because BadWords calibrates the silence floor automatically and pre-scans quiet segments once during analysis, dragging any slider recalculates cut boundaries directly in RAM in under 5 ms with zero disk writes during drags (zero FFmpeg waiting), keeping even multi-hour (1.5h-5h) projects responsive:</p>
               <ul>
-              <li><strong>Silence threshold (dB)</strong> <em>(default <code class="kbd">-42.0</code>)</em>: Volume level below which normalized audio is treated as silence. Lower values (e.g. <code class="kbd">-50.0</code>) catch only deep silence; higher values (e.g. <code class="kbd">-30.0</code>) also cut room hum or soft background noise.</li>
+              <li><strong>Auto-threshold</strong> <em>(ON by default)</em>: Automatically calibrates the silence floor from your audio's noise floor and speech level (<code class="kbd">P10/P85</code> + Silero VAD pauses) down to <code class="kbd">-78 dB</code>. Turn OFF to adjust <strong>Silence threshold (dB)</strong> manually.</li>
+              <li><strong>Silence threshold (dB)</strong> <em>(manual override, default <code class="kbd">-42.0</code>)</em>: Volume level below which audio is treated as silence when <strong>Auto-threshold</strong> is OFF. Lower values (e.g. <code class="kbd">-50.0</code>) catch only deep silence; higher values (e.g. <code class="kbd">-30.0</code>) also cut room hum or soft background noise.</li>
               <li><strong>Pauses to remove (%)</strong> <em>(default <code class="kbd">100</code>)</em>: Removes the longest pauses first until this percentage of total pause time is cut. Lower it (e.g. <code class="kbd">70%</code>) to tighten pacing while keeping natural rhythm for slower speakers.</li>
               <li><strong>Min silence duration (s)</strong> <em>(default <code class="kbd">0.20</code>)</em>: Minimum pause length required to count as a cuttable silence. Prevents chopping natural micro-pauses between words.</li>
               <li><strong>Min clip duration (s)</strong> <em>(default <code class="kbd">0.00</code>)</em>: Never leaves a kept audio snippet shorter than this value between two silence cuts (keeps only the longer cut of two nearby pauses to avoid jumpy micro-cuts). Set to <code class="kbd">0.00</code> to turn off.</li>
@@ -563,13 +572,15 @@
               <li><strong>Resize Dock:</strong> Drag the top edge handle above the dock up or down to resize the waveform height (double-click to reset).</li>
               <li><strong>Drag Word &amp; Silence Edges:</strong> Zoom in on the waveform to drag word boundaries or silence cut edges horizontally.</li>
               <li><strong>Boundary Padlocks:</strong> After manually adjusting a word boundary, a padlock icon appears above the edge (auto-locking after 3 seconds, or click the padlock immediately to lock/unlock). Locked word and silence blocks are protected from automatic re-calculations and silence slider updates.</li>
+              <li><strong>Visual Auto-Gain &amp; Multi-Hour Performance:</strong> Quiet microphone tracks automatically scale visually for readability (without altering audio), and tiled cut hatching keeps zooming and panning smooth even on 1.5h-5h recordings.</li>
+              <li><strong>Hidden Word Cues:</strong> Words hidden from the transcript appear as subtle neutral dashed cues along the bottom edge of the waveform; right-click a cue to restore the word back into the transcript.</li>
               <li><strong>Right-Click Context Menu on Waveform:</strong></li>
               <li><em>On a word:</em> <strong>Show '...' in transcript</strong>, <strong>Lock boundary</strong> / <strong>Unlock boundary</strong>, <strong>Reset boundary to BadWords default</strong>, <strong>Add silence block here</strong>, <strong>Zoom to fit (<code class="kbd">Shift+Z</code>)</strong>.</li>
               <li><em>On a silence block:</em> <strong>Lock silence block</strong> / <strong>Unlock silence block</strong>, <strong>Keep this audio (don't cut silence)</strong> (or <strong>Don't mark this silence</strong>), <strong>Restore automatic silence</strong>, <strong>Reset to automatic silence</strong>, <strong>Remove manual silence block</strong>.</li>
               </ul>
               <h3 id="waveform-preview-video-preview-monitor-proxy-thresholds">Video Preview Monitor &amp; Proxy Thresholds</h3>
               <ul>
-              <li><strong>Standalone File Mode:</strong> Plays your local video directly by default. When you load high-resolution footage (<code class="kbd">&gt;1080p</code>), a subtle bar appears at the bottom of the monitor offering <strong>Enable proxy (360p)</strong> (or <strong>Hide</strong>). You can also configure automatic local proxies permanently under <strong>Settings -&gt; General -&gt; Local Files Preview Proxy</strong>:</li>
+              <li><strong>Standalone File Mode:</strong> Plays your local video directly by default. When you load high-resolution footage (<code class="kbd">&gt;1080p</code>), a subtle bar appears at the bottom of the monitor offering <strong>Enable proxy (360p)</strong> (or <strong>Hide</strong>), with instant proxy render cancellation and automatic CPU (<code class="kbd">libx264</code>) fallback if a hardware encoder fails. You can also configure automatic local proxies permanently under <strong>Settings -&gt; General -&gt; Local Files Preview Proxy</strong>:</li>
               <li><strong>Render Local File Proxy</strong> <em>(OFF by default)</em></li>
               <li><strong>Generate Proxy For:</strong> <code class="kbd">All videos</code>, <code class="kbd">Above 720p (1080p+)</code>, <code class="kbd">Above 1080p (1440p / 4K+)</code> <em>(default)</em>, or <code class="kbd">Above 1440p (4K+)</code>.</li>
               <li><strong>Local Proxy Resolution:</strong> <code class="kbd">360p (640x360)</code> <em>(default)</em>, <code class="kbd">480p</code>, <code class="kbd">720p</code>, or <code class="kbd">1080p</code>.</li>
@@ -621,7 +632,7 @@
               <div class="tilt-stage mt-5"><button class="lightbox-trigger tilt-shot" data-lightbox-caption="BadWords Top Titlebar Project, Transcript, and Version Menus" data-lightbox-src="/assets/img/docs/10b_titlebar_project.webp?v=53393588" type="button"><img alt="BadWords Top Titlebar Project, Transcript, and Version Menus" height="43" loading="lazy" src="/assets/img/docs/10b_titlebar_project.webp?v=53393588" width="2560"/></button></div>
               <ul>
               <li><strong>Project:</strong> <strong>Export Project</strong> saves a portable <code class="kbd">.bws</code> archive (transcript, timestamps, audio preview file, manual markers, Auto-Cut rules, script text, and silence overrides). <strong>Import Project</strong> restores any <code class="kbd">.bws</code> archive later.</li>
-              <li><strong>Transcript:</strong> <strong>Export as <code class="kbd">.txt</code></strong> saves a clean plain-text transcript; <strong>Copy to clipboard</strong> copies it directly.</li>
+              <li><strong>Transcript:</strong> <strong>Export as <code class="kbd">.txt</code></strong>, <strong>Export kept text as <code class="kbd">.txt</code></strong> (omits cut words), <strong>Copy to clipboard</strong>, <strong>Copy kept text</strong>, <strong>Hidden words (N)...</strong>, and <strong>Show hidden word markers</strong>.</li>
               <li><strong>Version:</strong> Tracks every edit iteration (<code class="kbd">Original</code>, <code class="kbd">BadWords Edit 1</code>, <code class="kbd">BadWords Edit 2</code>...) so you can switch back to earlier marker states anytime (and automatically sync Resolve's active timeline when enabled).</li>
               <li><strong>Center Source Indicator:</strong> Always shows your exact <code class="kbd">Source Timeline</code> / file name and <code class="kbd">Tracks</code> used for transcription.</li>
               <li><strong>AutoSave &amp; Crash Recovery:</strong> BadWords saves session progress silently in the background; if your OS or NLE closes unexpectedly, BadWords offers one-click <strong>Restore</strong> on the next launch.</li>
@@ -659,7 +670,7 @@
               <div class="tilt-stage mt-5"><button class="lightbox-trigger tilt-shot" data-lightbox-caption="Settings Editor and Canvas Tab" data-lightbox-src="/assets/img/docs/15_settings_editor.webp?v=d1a4e812" type="button"><img alt="Settings Editor and Canvas Tab" height="931" loading="lazy" src="/assets/img/docs/15_settings_editor.webp?v=d1a4e812" width="1357"/></button></div>
               <ul>
               <li><strong>Display Mode:</strong> Switch between <strong>Segmented blocks</strong> (dialogue chunks with timestamps) and <strong>Continuous Flow</strong> (single running paragraph).</li>
-              <li><strong>Left Mouse Button (LMB):</strong> Choose <code class="kbd">Text Selection (Notepad)</code>, <code class="kbd">Marquee Box Selection</code>, <code class="kbd">Brush Painting</code>, or <code class="kbd">Disabled</code>.</li>
+              <li><strong>Left Mouse Button (LMB):</strong> Choose <code class="kbd">Text Selection (Notepad)</code>, <code class="kbd">Marquee Box Selection</code>, or <code class="kbd">Brush Painting</code>.</li>
               <li><strong>Line Chunking &amp; Timestamps</strong> <em>(Advanced, applies to Segmented blocks)</em>: Configure <strong>Max chunk words</strong> (<code class="kbd">15</code>), <strong>Lookahead words</strong> (<code class="kbd">3</code>), <strong>Min chunk chars</strong> (<code class="kbd">7</code>), and <strong>Precise timestamps (ms)</strong> (<code class="kbd">[01:08.432]</code>). Note: changing chunking parameters applies on the next <strong>Analyze</strong>.</li>
               </ul>
               <h4 id="settings-reference-4-davinci-resolve">4. DaVinci Resolve</h4>
@@ -674,11 +685,11 @@
               <h4 id="settings-reference-6-custom-markers">6. Custom Markers</h4>
               <p>Create custom DaVinci clip-color categories (for example <em>B-Roll</em>, <em>Zoom</em>, <em>SFX</em>), drag rows to reorder them, assign shortcuts, and <strong>Export</strong> / <strong>Import</strong> marker presets as JSON.</p>
               <h4 id="settings-reference-7-ai-engine-advanced-parameters">7. AI Engine <em>(Advanced parameters)</em></h4>
-              <p>Choose <strong>Whisper Model</strong>, <strong>Device</strong> (<code class="kbd">Auto</code> / <code class="kbd">CPU</code> / <code class="kbd">GPU</code>), <strong>Compute type</strong> (<code class="kbd">Auto</code>, <code class="kbd">float16</code>, <code class="kbd">int8</code>, <code class="kbd">float32</code>, <code class="kbd">int8_float16</code>, <code class="kbd">int8_float32</code>), FFmpeg silence defaults, <strong>Initial prompt</strong>, <strong>VAD Filter</strong>, <strong>Condition on Previous Text</strong>, <strong>Beam Size</strong>, <strong>Temperature</strong>, <strong>Log-Prob Threshold</strong>, <strong>No-Speech Threshold</strong>, <strong>Patience</strong>, <strong>Compression Ratio</strong>, <strong>No-Repeat N-Gram Size</strong>, <strong>Length Penalty</strong>, and <strong>Repetition Penalty</strong>.</p>
+              <p>Choose <strong>Whisper Model</strong>, <strong>Device</strong> (<code class="kbd">Auto</code> / <code class="kbd">CPU</code> / <code class="kbd">GPU</code>), <strong>Compute type</strong> (<code class="kbd">Auto</code>, <code class="kbd">float16</code>, <code class="kbd">int8</code>, <code class="kbd">float32</code>, <code class="kbd">int8_float16</code>, <code class="kbd">int8_float32</code>), <strong>Fallback language</strong> (visible when Multilingual mode is active on NVIDIA/MLX), the <strong>Auto-threshold</strong> silence calibration toggle, FFmpeg silence defaults, <strong>Initial prompt</strong>, <strong>VAD Filter</strong>, <strong>Condition on Previous Text</strong>, <strong>Beam Size</strong>, <strong>Temperature</strong>, <strong>Log-Prob Threshold</strong>, <strong>No-Speech Threshold</strong>, <strong>Patience</strong>, <strong>Compression Ratio</strong>, <strong>No-Repeat N-Gram Size</strong>, <strong>Length Penalty</strong>, and <strong>Repetition Penalty</strong>.</p>
               <h4 id="settings-reference-8-support-feedback">8. Support &amp; Feedback</h4>
               <p>Submit a <strong>Bug / Crash Report</strong>, <strong>Feature Suggestion</strong>, or <strong>Question / Feedback</strong> directly from inside the app. You can attach up to 5 screenshots (drag &amp; drop, browse, or paste via <span class="kbd">Ctrl</span>+<span class="kbd">V</span>), and BadWords automatically attaches scrubbed diagnostic logs (usernames, personal paths, and media filenames stripped).</p>
               <h4 id="settings-reference-9-about-privacy">9. About &amp; Privacy</h4>
-              <p>View version/license info, links to GitHub/email/Buy Me a Coffee, and manage two <strong>independent</strong> privacy toggles (isolated in <code class="kbd">user.json</code>): <strong>Enable Anonymous Telemetry</strong> (+ optional <strong>Share your general location</strong>) and <strong>Automatic Error &amp; Crash Reports</strong>.</p>
+              <p>View version/license info, links to GitHub/email/Buy Me a Coffee, manage <strong>Local Usage Stats</strong> (tracks total audio processed, sessions, words, and estimated tokens locally in <code class="kbd">user.json</code> with a <strong>Reset stats</strong> button; never uploaded and excluded from settings export/import), and manage two <strong>independent</strong> privacy toggles (isolated in <code class="kbd">user.json</code>): <strong>Enable Anonymous Telemetry</strong> (+ optional <strong>Share your general location</strong>) and <strong>Automatic Error &amp; Crash Reports</strong>.</p>
               <h3 id="settings-reference-default-keyboard-mouse-shortcuts">Default Keyboard &amp; Mouse Shortcuts</h3>
               <div class="table-wrap mt-4"><table class="compare-table" style="min-width:460px;">
               <thead>
@@ -846,6 +857,6 @@
       <div class="lightbox-frame"><img id="lightboxImg" src="" alt="" /></div>
     </div>
   </div>
-  <script src="/assets/js/main.js?v=202612282229" defer></script>
+  <script src="/assets/js/main.js?v=9e6aa3d390" defer></script>
 </body>
 </html>

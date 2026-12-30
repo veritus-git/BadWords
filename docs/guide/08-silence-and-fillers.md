@@ -25,9 +25,10 @@ Click the silence icon on the left sidebar to open **Silence Detection**:
 
 ### Real-Time In-RAM Sliders (< 5 ms)
 
-Because BadWords normalizes audio loudness automatically and pre-scans quiet segments once during analysis, dragging any slider recalculates cut boundaries directly in RAM in under 5 ms with zero FFmpeg waiting:
+Because BadWords calibrates the silence floor automatically and pre-scans quiet segments once during analysis, dragging any slider recalculates cut boundaries directly in RAM in under 5 ms with zero disk writes during drags (zero FFmpeg waiting), keeping even multi-hour (1.5h-5h) projects responsive:
 
-- **Silence threshold (dB)** *(default `-42.0`)*: Volume level below which normalized audio is treated as silence. Lower values (e.g. `-50.0`) catch only deep silence; higher values (e.g. `-30.0`) also cut room hum or soft background noise.
+- **Auto-threshold** *(ON by default)*: Automatically calibrates the silence floor from your audio's noise floor and speech level (`P10/P85` + Silero VAD pauses) down to `-78 dB`. Turn OFF to adjust **Silence threshold (dB)** manually.
+- **Silence threshold (dB)** *(manual override, default `-42.0`)*: Volume level below which audio is treated as silence when **Auto-threshold** is OFF. Lower values (e.g. `-50.0`) catch only deep silence; higher values (e.g. `-30.0`) also cut room hum or soft background noise.
 - **Pauses to remove (%)** *(default `100`)*: Removes the longest pauses first until this percentage of total pause time is cut. Lower it (e.g. `70%`) to tighten pacing while keeping natural rhythm for slower speakers.
 - **Min silence duration (s)** *(default `0.20`)*: Minimum pause length required to count as a cuttable silence. Prevents chopping natural micro-pauses between words.
 - **Min clip duration (s)** *(default `0.00`)*: Never leaves a kept audio snippet shorter than this value between two silence cuts (keeps only the longer cut of two nearby pauses to avoid jumpy micro-cuts). Set to `0.00` to turn off.
