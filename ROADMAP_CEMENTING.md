@@ -12,7 +12,7 @@
 
 ## Postęp prac (Checklista punktów 1-22)
 
-> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1, 2 i 3 (Punkty 1-15) są w pełni zamknięte; kolejny otwarty krok to [**Punkt 16**](#punkt-16).*
+> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1, 2 i 3 (Punkty 1-15) oraz Punkt 16 są zamknięte; kolejny otwarty krok to [**Punkt 17**](#punkt-17).*
 
 - [x] [**Punkt 1**](#punkt-1) - Start aplikacji, dobór środowiska Pythona i „samoleczenie” przy uruchomieniu *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 6)*
 - [x] [**Punkt 2**](#punkt-2) - Rozdzielenie trybu roboczego (DEV) od wersji dla użytkownika oraz porządek w plikach danych *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 8)*
@@ -32,7 +32,7 @@
 - [x] [**Punkt 13**](#punkt-13) - Dolny odtwarzacz audio/wideo (`QVideoSink`, seekbar czasu końcowego, hotplug audio), omijanie cięć i głośność *(✅ ZAKOŃCZONO 2026-12-29 -> `docs/CEMENTED.md` Sekcja 25)*
 - [x] [**Punkt 14**](#punkt-14) - Oś NLE wykresu fali (kłódki, granice słów, ręczna cisza), podgląd wideo 360p (proxy) i suwaki ciszy na żywo *(✅ ZAKOŃCZONO 2026-12-29 -> `docs/CEMENTED.md` Sekcja 26)*
 - [x] [**Punkt 15**](#punkt-15) - Okno Ustawień (AI Engine, urządzenie audio, skróty NLE, kanał Beta) i biblioteka własnych kontrolek interfejsu *(✅ ZAKOŃCZONO 2026-12-28 -> `docs/CEMENTED.md` Sekcja 22)*
-- [ ] [**Punkt 16**](#punkt-16) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Łączność z DaVinci Resolve, mostek Lua dla Free 21.1+ i praca całkowicie bez Resolve
+- [x] [**Punkt 16**](#punkt-16) - Łączność z DaVinci Resolve, mostek Lua dla Free 21.1+ i praca całkowicie bez Resolve *(✅ ZAKOŃCZONO 2026-12-30 -> `docs/CEMENTED.md` Sekcja 27)*
 - [ ] [**Punkt 17**](#punkt-17) - `[WYMAGA ADAPTACJI]` Dokładność klatkowa i montaż osi czasu w DaVinci Resolve (XML 2.0 Stereo vs natywny DRT, `0.0s` ASR v2 i nadpisania ciszy)
 - [ ] [**Punkt 18**](#punkt-18) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Eksport dla innych programów montażowych w trybie niezależnym (XML, FCPXML 1.8, OTIO, EDL, auto-konwersja audio i cięcie pliku)
 - [ ] [**Punkt 19**](#punkt-19) - `[WYMAGA ADAPTACJI]` Zapis projektu (`.bws` z polami ASR v2 i kłódkami), autozapis, odzyskiwanie po awarii i okno niezapisanych zmian
@@ -47,14 +47,14 @@
 1. [**Etap 1 (v4.1): Fundamenty, start aplikacji i spójność systemowa**](#etap-1) - punkty 1-4 *(ukończono: 4/4 ✅)*
 2. [**Etap 2 (v4.2): Dźwięk, transkrypcja AI i analiza tekstu**](#etap-2) - punkty 5-9 *(ukończono: 5/5 ✅)*
 3. [**Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień**](#etap-3) - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 9/9 ✅)*
-4. [**Etap 4 (v4.4): DaVinci Resolve, montaż osi czasu, eksport i zapis projektów**](#etap-4) - punkty 16-19 *(ukończono: 0/4)*
+4. [**Etap 4 (v4.4): DaVinci Resolve, montaż osi czasu, eksport i zapis projektów**](#etap-4) - punkty 16-19 *(ukończono: 1/4)*
 5. [**Etap 5 (v4.5): Instalator, aktualizacje, zgłaszanie błędów i sprzątanie**](#etap-5) - punkty 20-22 *(ukończono: 0/3)*
 
 ---
 
 ## Powiązane zgłoszenia z GitHuba (stan bieżący)
 
-- **Otwarte zgłoszenie `#23`** (*błąd analizy po 10 minutach przy 2 długich plikach ~7h na osi czasu w DaVinci Resolve Studio - sztywny 600s timeout na natywnym `render_audio()` przy 64% postępu + brak wieloplikowego Direct Audio FFmpeg; pełny raport w `raport/notes/2026-12-23_032_issue_23_resolve_long_render_timeout/`*) -> wpięte bezpośrednio do **Punktu 16** (oraz do szybkiej poprawki przed kolejnym wydaniem).
+- **Zamknięte i zacementowane zgłoszenie `#23`** (*błąd analizy po 10 minutach przy 2 długich plikach ~7h na osi czasu w DaVinci Resolve Studio - sztywny 600s timeout na natywnym `render_audio()` przy 64% postępu + brak wieloplikowego Direct Audio FFmpeg*) -> naprawione i zamknięte w notatce `#032` oraz w pełni zacementowane w **Punkcie 16** (`docs/CEMENTED.md` Sekcja 27).
 - **Zamknięte i w pełni zacementowane zgłoszenie `#20`** (*lagowanie aplikacji przy filmach trwających ponad 3-5 godzin za każdym razem, gdy słowo jest zaznaczane na czerwono*) -> zamknięte w `4.2.0` i całkowicie wyeliminowane + zacementowane w **Punkcie 12B** (`docs/CEMENTED.md` Sekcja 24).
 - **Otwarte zgłoszenie `#8`** (*propozycja nowej dużej funkcji: nieliniowe dopasowanie scenariusza i obsługa pracy z AI przy wywiadach*) → uwzględnione jako kontekst przyszłego rozwoju przy porządkowaniu „pod spodem” w **Punkcie 9** (nie wdrażamy tej nowej funkcji podczas cementowania i nie zamykamy zgłoszenia `#8`).
 - **Zamknięte zgłoszenia do weryfikacji, czy nic nie wróciło (`#19`, `#18`, `#7`, `#5`, `#3`)** → wplecione w odpowiednie punkty (`1` [zweryfikowano i zamknięto w Punkcie 1], `6`, `7`, `16`, `20`), aby upewnić się, że dawne poprawki są kompletne i zabezpieczone testami.
@@ -824,14 +824,20 @@ TRYB PRACY (domyślny workflow autonomous-delivery):
 
 <a id="punkt-16"></a>
 
-### 16. `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Łączność z DaVinci Resolve, mostek dla darmowej wersji 21.1+ i praca całkowicie bez Resolve
+### 16. ✅ [ZAKOŃCZONO 2026-12-30] Łączność z DaVinci Resolve, mostek dla darmowej wersji 21.1+ i praca całkowicie bez Resolve
 
-- **Status po 4.2.0:** `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` - W 4.2.0 i Sesji `S5` dodano nieblokujące proxy RPC (`Start/Poll/Cancel`), naprawiono stabilność mostka Lua na macOS i Windows (`loadfile` retry, `SavePrefs()` check, pojedyncze ponowienie w `resolve_bridge.py`, brak dublowanego `GetTimelineInfo`), `export_source_drt` w Bridge i ścisłą izolację trybu plikowego. Ten punkt rozbija ponad 4400-linijkowy `resolve_handler.py` na czysty transport (Native vs Bridge) i operacje na osi.
-- **Co obejmuje:** Automatyczne wykrywanie wersji i edycji DaVinci Resolve (Free przed 21.1, Free 21.1+, Studio, wersja z Mac App Store), wdrażanie skryptów startowych do Resolve, działanie mostka komunikacyjnego (skrypt Lua + skrzynka wymiany plików) dla zablokowanego darmowego Resolve 21.1+ (zgłoszenie `#5`), płynne kolejkowanie skoków odtwarzacza oraz czyste działanie w trybie samodzielnym bez zainstalowanego Resolve.
-- **Dlaczego to ważne:** To najbardziej wrażliwy na zmiany zewnętrzne element aplikacji (aktualizacje DaVinci Resolve potrafią zmieniać blokady i ścieżki).
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Rozdzielenie samej komunikacji (bezpośrednia vs mostek Lua) od operacji na osiach ułatwi w przyszłości dodanie integracji z innymi programami montażowymi.
+> **Status:** ✅ **ZAKOŃCZONO I ZACEMENTOWANO (2026-12-30)**
+> **Co zostało naprawione dla użytkownika:**
+> - Rozbito gigantyczny 5 477-linijkowy plik łączności z DaVinci Resolve (`src/api/resolve_handler.py`) na 4 czyste, wyspecjalizowane moduły w pakiecie `src/api/resolve/` (`transport.py`, `rendering.py`, `timeline_ops.py`, `assembly_ops.py`) przy 100% zachowaniu kompatybilności wstecznej i wszystkich istniejących zabezpieczeń.
+> - Naprawiono ukryty błąd w wykrywaniu wielościeżkowych nagrań (np. OBS: gra + mikrofon) dla szybkiego trybu Direct Audio (`import subprocess` w `timeline_ops.py`), dzięki czemu BadWords niezawodnie wykrywa pliki z wieloma ścieżkami audio i bezpiecznie przełącza się na render z Resolve zamiast analizować złą ścieżkę.
+> - Naprawiono kolejkowanie skoków głowicy i zmiany osi czasu (koniec z mieszaniem kolejności zmiany osi względem skoków i zawieszaniem kolejki przy zamykaniu), dodano czyste zamykanie połączenia i wątku w tle przy zamykaniu aplikacji oraz czyszczenie starych danych projektu po rozłączeniu z Resolve.
+> - Naprawiono uruchamianie BadWords ze środka DaVinci Resolve na niestandardowych ścieżkach instalacji (w tym Linux `/home/resolve`), zachowując 100% izolację trybu samodzielnego bez zainstalowanego Resolve (zero prób ładowania bibliotek i zero opóźnień startu).
+> - Uszczelniono mostek Lua dla Resolve Free 21.1+ / 21.2+ (poprawne dekodowanie znaków Unicode `\uXXXX` w Lua 5.1, odporny odczyt `Fusion.prefs` z ukośnikami/cudzysłowami, poprawna strona kodowa Windows poza Polską, czysta izolacja folderu `bridge` w trybie DEV) oraz wyrównano instalator Rust (obsługa krótkich ścieżek 8.3 Windowsa z polskimi znakami, ochrona mostka w Mac App Store Studio i wykrywanie `/home/resolve` na Linuksie).
+> **Gdzie opisano szczegóły i testy:** `docs/CEMENTED.md` (Sekcja 27), `docs/DEV_STATE.md`, testy regresyjne w `tests/test_point16_resolve_connectivity_and_bridge.py` (`15/15 PASS` w `0.87s`, plus pełny zestaw i weryfikacja `Gemini Neon High` `9.5/10 PASS`).
 
-**Prompt do wklejenia:**
+<details>
+<summary>Archiwalny prompt zrealizowanego punktu 16 (punkt zamknięty - nie uruchamiaj ponownie)</summary>
+
 ```text
 Zrealizuj autonomicznie (workflow autonomous-delivery) punkt 16 planu cementowania (przekalibrowany po stabilizacji S5 i Sekcji 11/12): Wykrywanie i łączność z DaVinci Resolve, mostek Lua dla darmowej wersji 21.1+ oraz pełna izolacja w trybie bez Resolve.
 
@@ -853,6 +859,8 @@ TRYB PRACY (domyślny workflow autonomous-delivery):
 - napisz testy symulujące wszystkie tryby (brak Resolve, Free 21.1+, Studio) oraz przetestuj na żywo komunikację mostka (prawdziwy zapis/odczyt pliku request.lua i odpowiedź w stylu Fusion.prefs), wygeneruj i obejrzyj zrzuty ekranu ewentualnych komunikatów połączenia, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 16 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 - Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
+
+</details>
 
 ---
 

@@ -1208,18 +1208,21 @@ class OSDoctor:
                         break
 
         elif self.is_linux:
-            paths.extend([
-                "/opt/resolve/Developer/Scripting/Modules",
-                "/opt/resolve/libs/Fusion/Modules",
-            ])
+            for _linux_root in ("/opt/resolve", "/home/resolve"):
+                paths.append(os.path.join(_linux_root, "Developer", "Scripting", "Modules"))
+                paths.append(os.path.join(_linux_root, "libs", "Fusion", "Modules"))
             if "RESOLVE_SCRIPT_LIB" not in os.environ:
-                c = "/opt/resolve/libs/Fusion/fusionscript.so"
-                if os.path.exists(c):
-                    os.environ["RESOLVE_SCRIPT_LIB"] = c
+                for _linux_root in ("/opt/resolve", "/home/resolve"):
+                    c = os.path.join(_linux_root, "libs", "Fusion", "fusionscript.so")
+                    if os.path.exists(c):
+                        os.environ["RESOLVE_SCRIPT_LIB"] = c
+                        break
             if "RESOLVE_SCRIPT_API" not in os.environ:
-                api_dir = "/opt/resolve/Developer/Scripting"
-                if os.path.isdir(api_dir):
-                    os.environ["RESOLVE_SCRIPT_API"] = api_dir
+                for _linux_root in ("/opt/resolve", "/home/resolve"):
+                    api_dir = os.path.join(_linux_root, "Developer", "Scripting")
+                    if os.path.isdir(api_dir):
+                        os.environ["RESOLVE_SCRIPT_API"] = api_dir
+                        break
             
         for p in paths:
             if os.path.exists(p):
@@ -1389,13 +1392,20 @@ class OSDoctor:
                         log_warn(f"Failed to read Info.plist: {e}")
 
         elif self.is_linux:
-            resolve_bin = "/opt/resolve/bin/resolve"
-            if os.path.isfile(resolve_bin):
+            resolve_root = None
+            resolve_bin = None
+            for _cand_root in ("/opt/resolve", "/home/resolve"):
+                _cand_bin = os.path.join(_cand_root, "bin", "resolve")
+                if os.path.isfile(_cand_bin):
+                    resolve_root = _cand_root
+                    resolve_bin = _cand_bin
+                    break
+            if resolve_bin:
                 info["installed"] = True
 
-                # 1. Check documentation files in /opt/resolve/docs/
+                # 1. Check documentation files in <resolve_root>/docs/
                 for doc_name in ("ReadMe.html", "Welcome.txt", "License.html"):
-                    doc_path = os.path.join("/opt/resolve/docs", doc_name)
+                    doc_path = os.path.join(resolve_root, "docs", doc_name)
                     if os.path.isfile(doc_path):
                         try:
                             with open(doc_path, "r", encoding="utf-8", errors="ignore") as f:
@@ -1490,7 +1500,7 @@ class OSDoctor:
 
                 # 5. Check license directory (.license with files)
                 if info["edition"] != "Studio":
-                    lic_dir = "/opt/resolve/.license"
+                    lic_dir = os.path.join(resolve_root, ".license")
                     if os.path.isdir(lic_dir):
                         try:
                             if any(not f.startswith('.') for f in os.listdir(lic_dir)):
@@ -1547,6 +1557,9 @@ class OSDoctor:
             dirs.append(os.path.join(os.path.expanduser("~"), ".local", "share", "DaVinciResolve", "Fusion", "Scripts", "Utility"))
             dirs.append(os.path.join("/opt", "resolve", "libs", "Fusion", "Scripts", "Utility"))
             dirs.append(os.path.join("/opt", "resolve", "Fusion", "Scripts", "Utility"))
+            if os.path.isdir("/home/resolve"):
+                dirs.append(os.path.join("/home", "resolve", "libs", "Fusion", "Scripts", "Utility"))
+                dirs.append(os.path.join("/home", "resolve", "Fusion", "Scripts", "Utility"))
 
         unique = []
         for d in dirs:
@@ -1599,7 +1612,7 @@ class OSDoctor:
         try:
             if getattr(self, "is_dev", False) and os.environ.get("BADWORDS_DEV_SYNC_RESOLVE") != "1":
                 if not getattr(self, "_dev_sync_logged", False):
-                    log_info("[Resolve Sync] DEV mode active — skipping writes to DaVinci Resolve script directories.")
+                    log_info("[Resolve Sync] DEV mode active - skipping writes to DaVinci Resolve script directories.")
                     self._dev_sync_logged = True
                 return
 

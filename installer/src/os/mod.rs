@@ -505,6 +505,10 @@ pub fn resolve_script_dirs() -> Vec<PathBuf> {
         }
         raw_paths.push(PathBuf::from("/opt/resolve/libs/Fusion/Scripts/Utility"));
         raw_paths.push(PathBuf::from("/opt/resolve/Fusion/Scripts/Utility"));
+        if PathBuf::from("/home/resolve").is_dir() {
+            raw_paths.push(PathBuf::from("/home/resolve/libs/Fusion/Scripts/Utility"));
+            raw_paths.push(PathBuf::from("/home/resolve/Fusion/Scripts/Utility"));
+        }
     }
 
     // Deduplicate while preserving order

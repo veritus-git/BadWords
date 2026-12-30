@@ -190,9 +190,14 @@ class ResolveBridgeClient:
         base_str = str(install_dir) if install_dir else ""
         if install_dir:
             p = Path(install_dir)
-            candidates.append(p / "bridge")
-            if p.name == "src":
-                candidates.append(p.parent / "bridge")
+            # INVARIANT (Point 16): Never create src/bridge/ inside a DEV git checkout;
+            # route DEV src/ install_dir to <repo>/.dev_workspace/bridge.
+            if p.name == "src" and (p.parent / ".git").exists():
+                candidates.append(p.parent / ".dev_workspace" / "bridge")
+            else:
+                candidates.append(p / "bridge")
+                if p.name == "src":
+                    candidates.append(p.parent / "bridge")
 
         sibling_dir = discover_sibling_installed_dir(base_str)
         if sibling_dir:
@@ -463,7 +468,19 @@ class ResolveBridgeClient:
                 continue
 
             start = pos + needle_len
-            end = block.find('"', start)
+            cur = start
+            escaped = False
+            end = -1
+            while cur < text_len:
+                ch = block[cur]
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    end = cur
+                    break
+                cur += 1
             if end != -1:
                 result = block[start:end]
                 offset = end + 1
@@ -484,6 +501,28 @@ class ResolveBridgeClient:
         raw_bytes = bytearray()
         has_bytes = False
 
+        def _flush_raw_bytes(buf: bytearray) -> str:
+            try:
+                return buf.decode("utf-8")
+            except UnicodeDecodeError:
+                pass
+            if sys.platform == "win32":
+                import locale
+                encodings = []
+                try:
+                    pref = locale.getpreferredencoding(False)
+                    if pref:
+                        encodings.append(pref)
+                except Exception:
+                    pass
+                encodings.extend(["cp1250", "latin-1"])
+                for enc in encodings:
+                    try:
+                        return buf.decode(enc)
+                    except (UnicodeDecodeError, LookupError):
+                        continue
+            return buf.decode("latin-1", errors="replace")
+
         while i < n:
             chunk = payload_str[i:i + 6]
             if len(chunk) == 6 and chunk[:4].lower() == "\\ue0":
@@ -497,14 +536,7 @@ class ResolveBridgeClient:
                 except ValueError:
                     pass
             if has_bytes:
-                # Flush collected raw bytes
-                try:
-                    chars.append(raw_bytes.decode('utf-8'))
-                except UnicodeDecodeError:
-                    try:
-                        chars.append(raw_bytes.decode('cp1250' if sys.platform == 'win32' else 'latin-1', errors='replace'))
-                    except Exception:
-                        chars.append(raw_bytes.decode('latin-1', errors='replace'))
+                chars.append(_flush_raw_bytes(raw_bytes))
                 raw_bytes.clear()
                 has_bytes = False
 
@@ -512,13 +544,7 @@ class ResolveBridgeClient:
             i += 1
 
         if has_bytes:
-            try:
-                chars.append(raw_bytes.decode('utf-8'))
-            except UnicodeDecodeError:
-                try:
-                    chars.append(raw_bytes.decode('cp1250' if sys.platform == 'win32' else 'latin-1', errors='replace'))
-                except Exception:
-                    chars.append(raw_bytes.decode('latin-1', errors='replace'))
+            chars.append(_flush_raw_bytes(raw_bytes))
 
         return "".join(chars)
 
@@ -672,6 +698,11 @@ class ResolveBridgeClient:
                     f.write(content_str)
                 self.request_tmp.replace(self.request_file)
             except Exception as e:
+                try:
+                    if self.request_tmp.exists():
+                        self.request_tmp.unlink()
+                except Exception:
+                    pass
                 raise IOError(f"Failed to write mailbox request: {e}")
 
         with self._lock:

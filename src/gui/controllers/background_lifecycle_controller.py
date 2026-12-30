@@ -3240,6 +3240,11 @@ class BackgroundLifecycleController:
                     _bc_close.request_cancel()
                 except Exception:
                     pass
+            if _rh_close is not None and hasattr(_rh_close, "shutdown"):
+                try:
+                    _rh_close.shutdown(timeout_secs=0.5)
+                except Exception:
+                    pass
 
         # Stop widget-owned workers (DropZone, TrackOptions, AudioPreview, WaveformTimeline)
         for _dz_attr in ("drop_zone_0", "drop_zone_1"):

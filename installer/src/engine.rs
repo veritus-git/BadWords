@@ -5466,12 +5466,20 @@ fn detect_resolve_info() -> ResolveInfo {
         is_21_1_or_newer: false,
     };
 
-    let bin = std::path::Path::new("/opt/resolve/bin/resolve");
-    if bin.is_file() {
+    let mut resolve_root: Option<&std::path::Path> = None;
+    for cand in &["/opt/resolve", "/home/resolve"] {
+        let p = std::path::Path::new(cand);
+        if p.join("bin").join("resolve").is_file() {
+            resolve_root = Some(p);
+            break;
+        }
+    }
+    if let Some(root) = resolve_root {
+        let bin = root.join("bin").join("resolve");
         info.installed = true;
 
         for doc in &["ReadMe.html", "Welcome.txt", "License.html"] {
-            let doc_path = std::path::Path::new("/opt/resolve/docs").join(doc);
+            let doc_path = root.join("docs").join(doc);
             if let Ok(content) = std::fs::read_to_string(&doc_path) {
                 let lower = content.to_lowercase();
                 if lower.contains("davinci resolve studio") {
@@ -5486,7 +5494,7 @@ fn detect_resolve_info() -> ResolveInfo {
         }
 
         if info.edition != ResolveEdition::Studio {
-            let lic_dir = std::path::Path::new("/opt/resolve/.license");
+            let lic_dir = root.join(".license");
             if lic_dir.is_dir() {
                 if let Ok(entries) = std::fs::read_dir(lic_dir) {
                     if entries
@@ -5499,7 +5507,7 @@ fn detect_resolve_info() -> ResolveInfo {
             }
         }
 
-        if let Ok(out) = std::process::Command::new("/opt/resolve/bin/resolve")
+        if let Ok(out) = std::process::Command::new(&bin)
             .arg("-v")
             .output()
         {
@@ -5588,10 +5596,42 @@ fn detect_resolve_info() -> ResolveInfo {
     }
 }
 
-/// Generates the BadWords Bridge Lua script with target_dir templated
+#[cfg(target_os = "windows")]
+fn short_path_or_fallback(target_dir: &Path, fallback: &str) -> String {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetShortPathNameW(lpsz_long_path: *const u16, lpsz_short_path: *mut u16, cch_buffer: u32) -> u32;
+    }
+    let wide: Vec<u16> = target_dir
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let needed = unsafe { GetShortPathNameW(wide.as_ptr(), std::ptr::null_mut(), 0) };
+    if needed > 0 {
+        let mut buf = vec![0u16; needed as usize];
+        let written = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), needed) };
+        if written > 0 && (written as usize) < buf.len() {
+            let os_s = std::ffi::OsString::from_wide(&buf[..written as usize]);
+            return os_s.to_string_lossy().replace('\\', "/");
+        }
+    }
+    fallback.to_string()
+}
+
+#[cfg(not(target_os = "windows"))]
+fn short_path_or_fallback(_target_dir: &Path, fallback: &str) -> String {
+    fallback.to_string()
+}
+
+/// Generates the BadWords Bridge Lua script with target_dir and short path templated
 pub fn generate_davinci_bridge(target_dir: &Path) -> String {
     let clean_target = target_dir.to_string_lossy().replace('\\', "/");
-    BRIDGE_LUA_CODE.replace("__BADWORDS_INSTALL_DIR__", &clean_target)
+    let short_target = short_path_or_fallback(target_dir, &clean_target);
+    BRIDGE_LUA_CODE
+        .replace("__BADWORDS_INSTALL_DIR__", &clean_target)
+        .replace("__BADWORDS_SHORT_INSTALL_DIR__", &short_target)
 }
 
 /// Deploys DaVinci Resolve scripts:
@@ -5629,10 +5669,15 @@ pub fn deploy_davinci_wrapper(target_dir: &Path, sender: &EventSender) -> bool {
     let mut any_deployed = false;
 
     if is_studio {
-        // ── STUDIO EDITION ─────────────────────────────────────────────────────────────
-        // 1. BadWords Bridge.lua MUST NOT be installed. If present, delete it.
+        // -- STUDIO EDITION ------------------------------------------------------------
+        // 1. BadWords Bridge.lua MUST NOT be installed on standard Studio dirs (remove if present),
+        //    but NEVER delete it inside a Mac App Store sandbox container (/Library/Containers/).
         // 2. BadWords.py MUST be installed for native scripting.
         for r_dir in &resolve_dirs {
+            let dir_norm = r_dir.to_string_lossy().replace('\\', "/");
+            if dir_norm.contains("/Library/Containers/") {
+                continue;
+            }
             let bridge_path = r_dir.join("BadWords Bridge.lua");
             if bridge_path.exists() {
                 let _ = fs::remove_file(&bridge_path);
@@ -6043,6 +6088,15 @@ GPU1:
         assert!(!generated.contains("__BADWORDS_INSTALL_DIR__"));
         assert!(!generated.contains("ctypes.CDLL(os.path.join(_bin_p"));
         assert!(generated.contains("PYTHONNOUSERSITE"));
+    }
+
+    #[test]
+    fn test_generate_davinci_bridge_replaces_both_placeholders() {
+        let p = PathBuf::from(r"C:\Users\Test\BadWords");
+        let generated = generate_davinci_bridge(&p);
+        assert!(generated.contains("C:/Users/Test/BadWords"));
+        assert!(!generated.contains("__BADWORDS_INSTALL_DIR__"));
+        assert!(!generated.contains("__BADWORDS_SHORT_INSTALL_DIR__"));
     }
 
     #[test]

@@ -144,10 +144,25 @@ local function scan_string(str, pos)
             elseif esc == 't' then chars[#chars + 1] = '\t'
             elseif esc == 'u' then
                 local hex = strsub(str, pos + 1, pos + 4)
-                if #hex == 4 then
+                if #hex == 4 and hex:match("^[0-9a-fA-F]+$") then
                     local cp = tonumber(hex, 16)
-                    if cp and cp < 128 then
-                        chars[#chars + 1] = strchar(cp)
+                    if cp and cp >= 0 then
+                        if cp < 0x80 then
+                            chars[#chars + 1] = strchar(cp)
+                        elseif cp < 0x800 then
+                            -- Pure-Lua 2-byte UTF-8 encoding (BMP U+0080..U+07FF)
+                            chars[#chars + 1] = strchar(
+                                0xC0 + floor(cp / 0x40),
+                                0x80 + (cp % 0x40)
+                            )
+                        else
+                            -- Pure-Lua 3-byte UTF-8 encoding (BMP U+0800..U+FFFF)
+                            chars[#chars + 1] = strchar(
+                                0xE0 + floor(cp / 0x1000),
+                                0x80 + (floor(cp / 0x40) % 0x40),
+                                0x80 + (cp % 0x40)
+                            )
+                        end
                     else
                         chars[#chars + 1] = "\\u" .. hex
                     end
