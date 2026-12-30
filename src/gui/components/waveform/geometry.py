@@ -91,6 +91,11 @@ def compute_visual_gain(peaks_max: np.ndarray, peaks_min: np.ndarray) -> float:
     p_min = np.asarray(peaks_min, dtype=np.float32)
     if p_max.size == 0 or p_min.size == 0:
         return 1.0
+    n_pts = min(p_max.size, p_min.size)
+    if n_pts > 65536:
+        step = max(1, n_pts // 65536)
+        p_max = p_max[:n_pts:step]
+        p_min = p_min[:n_pts:step]
     amp_all = np.maximum(np.abs(p_max), np.abs(p_min))
     p99_amp = float(np.percentile(amp_all, 99.0)) if amp_all.size > 0 else 1.0
     if 1e-4 < p99_amp < 0.35:

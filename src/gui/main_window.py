@@ -1588,6 +1588,10 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 break
                 
         if target_idx == -1: return
+        # Sync active chapter words before switching away so single-chapter edits are never lost.
+        prev_idx = getattr(self, '_current_chapter_idx', -1)
+        if 0 <= prev_idx < len(self._chapters) and hasattr(self, 'text_canvas') and self.text_canvas.words_data:
+            self._chapters[prev_idx]['words'] = self._get_clean_words_data()
         self._current_chapter_idx = target_idx
         if getattr(self, 'undo_manager', None) is not None:
             self.undo_manager.clear()
@@ -2274,9 +2278,9 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
     def is_color_cut(self, status: str) -> bool:
         return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).is_color_cut(status)
 
-    def _update_text_cut_preview(self, surviving_ops=None, cut_ops=None):
+    def _update_text_cut_preview(self, surviving_ops=None, cut_ops=None, *, auto_cut_colors=None):
         return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).update_text_cut_preview(
-            surviving_ops, cut_ops
+            surviving_ops, cut_ops, auto_cut_colors=auto_cut_colors
         )
 
     def _update_color_legend(self, surviving_ops, cut_ops):
@@ -2545,7 +2549,10 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         
         # --- CHAPTER REGISTRATION ---
         new_words = self._get_clean_words_data()
-                
+        prev_ch_idx = getattr(self, '_current_chapter_idx', -1)
+        if 0 <= prev_ch_idx < len(self._chapters):
+            self._chapters[prev_ch_idx]['words'] = [w.copy() for w in new_words]
+
         chapter_name = f"Edit {len(self._chapters)}"
         new_chapter = {
             "name": chapter_name,

@@ -116,6 +116,8 @@ class WaveformTimelineWidget(WaveformPainterMixin, WaveformBoundariesMixin, Wave
         self._cut_ranges: List[Tuple[float, float, str]] = []  # (start_s, end_s, type)
         self._timeline_segments: List[Dict[str, Any]] = []
         self._seg_ends: List[float] = []
+        self._cached_sil_segs: List[Dict[str, Any]] = []
+        self._cached_sil_ends: List[float] = []
         self._cuts_version: int = 0
         self._word_timings_version: int = 0
         self._words_cache_gen: int = 0
@@ -458,6 +460,8 @@ class WaveformTimelineWidget(WaveformPainterMixin, WaveformBoundariesMixin, Wave
         self._cut_ranges.clear()
         self._timeline_segments = []
         self._seg_ends = []
+        self._cached_sil_segs = []
+        self._cached_sil_ends = []
         self._duration = 0.0
         self._zoom_level = 1.0
         self._view_start_time = 0.0
@@ -555,6 +559,7 @@ class WaveformTimelineWidget(WaveformPainterMixin, WaveformBoundariesMixin, Wave
         self._words_data = new_words
         if timings_changed:
             self._word_timings_version += 1
+            self._words_cache_gen += 1
         if self._duration <= 0.0 and self._words_data:
             try:
                 max_end = max(
@@ -585,7 +590,8 @@ class WaveformTimelineWidget(WaveformPainterMixin, WaveformBoundariesMixin, Wave
                 self._cached_default_offset = float(_p.get("offset", 0.133))
             except Exception:
                 self._cached_default_offset = 0.0
-        self._recalculate_cut_ranges()
+        skip_anchor_wb = bool(color_only and not timings_changed)
+        self._recalculate_cut_ranges(skip_anchor_writeback=skip_anchor_wb)
         if not (streaming_mode and self._peaks is not None and self._wf_unit_pixmap is not None):
             self._needs_pixmap_rebuild = True
         self.update()
@@ -686,11 +692,13 @@ class WaveformTimelineWidget(WaveformPainterMixin, WaveformBoundariesMixin, Wave
             if hasattr(self, "_cursor_follow_throttle_timer") and not self._cursor_follow_throttle_timer.isActive():
                 self._cursor_follow_throttle_timer.start()
 
-    def _recalculate_cut_ranges(self) -> None:
+    def _recalculate_cut_ranges(self, skip_anchor_writeback: bool = False) -> None:
         """Extracts solid clip segments and cut ranges directly from engine calculation."""
         self._cut_ranges.clear()
         self._timeline_segments = []
         self._seg_ends = []
+        self._cached_sil_segs = []
+        self._cached_sil_ends = []
 
         total_dur = self._duration if self._duration > 0 else 0.0
 
@@ -712,7 +720,6 @@ class WaveformTimelineWidget(WaveformPainterMixin, WaveformBoundariesMixin, Wave
                 if hasattr(self.main_window, '_update_text_cut_preview'):
                     self.main_window._update_text_cut_preview([], [])
             self._cuts_version += 1
-            self._words_cache_gen += 1
             self.segments_changed.emit()
             return
 
@@ -746,19 +753,19 @@ class WaveformTimelineWidget(WaveformPainterMixin, WaveformBoundariesMixin, Wave
         _pending_sil = getattr(self.main_window, '_pending_silence_prefs', None)
         if isinstance(_pending_sil, dict) and _pending_sil:
             prefs.update(_pending_sil)
-        if hasattr(self.main_window, '_get_active_auto_cut_colors'):
-            prefs['auto_cut_colors'] = self.main_window._get_active_auto_cut_colors()
-        else:
-            auto_cut = list(prefs.get('auto_cut_colors', []))
-            if hasattr(self.main_window, 'color_cut_buttons'):
-                for c_name, btn in self.main_window.color_cut_buttons.items():
-                    aliases = self.main_window._normalize_color_aliases(c_name) if hasattr(self.main_window, '_normalize_color_aliases') else {c_name.lower()}
-                    if btn.isChecked():
-                        if not any(c.lower() in aliases for c in auto_cut):
-                            auto_cut.append(c_name)
-                    else:
-                        auto_cut = [c for c in auto_cut if c.lower() not in aliases]
-            prefs['auto_cut_colors'] = auto_cut
+        default_auto_cut = getattr(config, 'DEFAULT_SETTINGS', {}).get('auto_cut_colors', ['Violet'])
+        raw_auto_cut = prefs.get('auto_cut_colors', default_auto_cut)
+        auto_cut = list(raw_auto_cut) if isinstance(raw_auto_cut, list) else []
+        if hasattr(self.main_window, 'color_cut_buttons') and self.main_window.color_cut_buttons:
+            norm_fn = getattr(self.main_window, '_normalize_color_aliases', None)
+            for c_name, btn in self.main_window.color_cut_buttons.items():
+                aliases = norm_fn(c_name) if callable(norm_fn) else {c_name.lower()}
+                if btn.isChecked():
+                    if not any(str(c).lower() in aliases for c in auto_cut):
+                        auto_cut.append(c_name)
+                else:
+                    auto_cut = [c for c in auto_cut if str(c).lower() not in aliases]
+        prefs['auto_cut_colors'] = auto_cut
 
         fps = 60.0
         if hasattr(self.main_window.engine, 'resolve_handler') and self.main_window.engine.resolve_handler:
@@ -769,22 +776,43 @@ class WaveformTimelineWidget(WaveformPainterMixin, WaveformBoundariesMixin, Wave
         self._silence_mark_mode = bool(prefs.get('silence_mark', False) and not prefs.get('silence_cut', False))
         self._silence_active_mode = bool(prefs.get('silence_cut', False) or prefs.get('silence_mark', False))
 
-        surviving_ops, cut_ops = self.main_window.engine.calculate_timeline_structure_with_cuts(
-            self._words_data, fps, prefs
-        )
+        if skip_anchor_writeback:
+            try:
+                surviving_ops, cut_ops = self.main_window.engine.calculate_timeline_structure_with_cuts(
+                    self._words_data, fps, prefs, update_anchors=False
+                )
+            except TypeError:
+                surviving_ops, cut_ops = self.main_window.engine.calculate_timeline_structure_with_cuts(
+                    self._words_data, fps, prefs
+                )
+        else:
+            surviving_ops, cut_ops = self.main_window.engine.calculate_timeline_structure_with_cuts(
+                self._words_data, fps, prefs
+            )
         if hasattr(self.main_window, '_update_silence_stats'):
             self.main_window._update_silence_stats(surviving_ops, cut_ops, total_dur)
         if hasattr(self.main_window, '_update_color_legend'):
             self.main_window._update_color_legend(surviving_ops, cut_ops)
         if hasattr(self.main_window, '_update_text_cut_preview'):
-            self.main_window._update_text_cut_preview(surviving_ops, cut_ops)
+            try:
+                self.main_window._update_text_cut_preview(
+                    surviving_ops, cut_ops, auto_cut_colors=prefs['auto_cut_colors']
+                )
+            except TypeError:
+                self.main_window._update_text_cut_preview(surviving_ops, cut_ops)
 
         filled, cut_ranges = build_filled_timeline_segments(surviving_ops, cut_ops, total_dur, fps)
         self._cut_ranges.extend(cut_ranges)
         self._timeline_segments = filled
         self._seg_ends = [float(s["end_s"]) for s in filled]
+        sil_segs = [
+            s for s in filled
+            if s.get("type") in ("silence_cut", "silence_mark")
+            and float(s.get("end_s", 0.0)) > float(s.get("start_s", 0.0))
+        ]
+        self._cached_sil_segs = sil_segs
+        self._cached_sil_ends = [float(s["end_s"]) for s in sil_segs]
         self._cuts_version += 1
-        self._words_cache_gen += 1
         self.segments_changed.emit()
 
     def set_playhead_time(self, seconds: float) -> None:
@@ -928,6 +956,8 @@ class WaveformTimelineWidget(WaveformPainterMixin, WaveformBoundariesMixin, Wave
         self._zoom_level = 1.0
         self._view_start_time = 0.0
         self._seg_ends = []
+        self._cached_sil_segs = []
+        self._cached_sil_ends = []
         self._sync_scrollbar()
         self._needs_pixmap_rebuild = True
         self._cuts_version += 1
@@ -983,7 +1013,6 @@ class WaveformTimelineWidget(WaveformPainterMixin, WaveformBoundariesMixin, Wave
         self._sync_scrollbar()
         self._needs_pixmap_rebuild = True
         self._cuts_version += 1
-        self._words_cache_gen += 1
         self.update()
 
     def zoom_in(self) -> None:

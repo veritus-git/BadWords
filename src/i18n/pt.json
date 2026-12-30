@@ -868,8 +868,8 @@
     "msg_standalone_analysis_failed": "A análise de repetições não pôde ser concluída. Suas marcações foram mantidas.",
     "opt_lang_multilingual": "Multilíngue (Experimental)",
     "lbl_multilingual_fallback": "Idioma alternativo",
-    "tt_multilingual_fallback": "Usado quando um segmento curto ou pouco claro não pode ser identificado com segurança pelo detetor de idioma.",
-    "msg_multilingual_info": "Para gravações que mudam de idioma entre frases ou secções (GPU NVIDIA / Apple Silicon, sem transferência adicional). Deteta o idioma por bloco de fala de 8-22 s - breves comentários noutra língua dentro de uma frase podem manter o idioma do bloco, e fala pouco clara usa o idioma alternativo.",
+    "tt_multilingual_fallback": "Usado quando um trecho curto ou pouco claro não pode ser identificado com confiança. Dica: escolha o idioma menos frequente na gravação, porque é mais difícil de reconhecer automaticamente.",
+    "msg_multilingual_info": "Modo experimental para gravações com trocas frequentes de idioma. A transcrição fica visivelmente mais lenta, algumas trocas podem passar despercebidas e alternâncias muito rápidas podem falhar. Defina como idioma alternativo o que aparece menos, pois é mais difícil de detetar. Para áudio num único idioma, recomenda-se vivamente selecioná-lo diretamente da lista.",
     "tt_multilingual_unavailable_vulkan": "Multilíngue (Experimental) só está disponível em GPUs NVIDIA (CUDA) e Apple Silicon (MLX). Não suportado em Vulkan.",
     "tt_multilingual_unavailable_cpu": "Multilíngue (Experimental) requer uma GPU NVIDIA (CUDA) ou Apple Silicon (MLX). Indisponível no modo apenas CPU.",
     "msg_multilingual_unsupported_backend": "O modo Multilíngue (Experimental) só é suportado em GPUs NVIDIA (CUDA) e Apple Silicon (MLX). Selecione um único idioma de gravação ou ative a aceleração por GPU nas Definições."

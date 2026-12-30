@@ -868,8 +868,8 @@
     "msg_standalone_analysis_failed": "De herhalingsanalyse kon niet worden voltooid. Je markeringen zijn behouden.",
     "opt_lang_multilingual": "Meertalig (Experimenteel)",
     "lbl_multilingual_fallback": "Terugvaltaal",
-    "tt_multilingual_fallback": "Wordt gebruikt wanneer een kort of onduidelijk spraakfragment niet betrouwbaar door de taaldetector kan worden herkend.",
-    "msg_multilingual_info": "Voor opnamen die tussen zinnen of secties van taal wisselen (NVIDIA / Apple Silicon GPU, geen extra download). Detecteert taal per spraakblok van 8-22 s - korte opmerkingen in een andere taal binnen een zin kunnen in de taal van het blok blijven, en onduidelijke spraak gebruikt de reservetaal.",
+    "tt_multilingual_fallback": "Wordt gebruikt wanneer een kort of onduidelijk fragment niet betrouwbaar kan worden herkend. Tip: kies de taal die minder vaak voorkomt in je opname, omdat automatische detectie die moeilijker oppikt.",
+    "msg_multilingual_info": "Experimentele modus voor opnamen met regelmatige taalwisselingen. De transcriptie duurt merkbaar langer, sommige wisselingen kunnen worden gemist en heel snel schakelen kan mislukken. Kies als reservetaal de taal die het minst vaak voorkomt, want die is lastiger te herkennen. Voor opnamen in één taal wordt sterk aangeraden die taal rechtstreeks te kiezen.",
     "tt_multilingual_unavailable_vulkan": "Meertalig (Experimenteel) is alleen beschikbaar op NVIDIA (CUDA) en Apple Silicon (MLX) GPU's. Niet ondersteund op Vulkan.",
     "tt_multilingual_unavailable_cpu": "Meertalig (Experimenteel) vereist een NVIDIA (CUDA) of Apple Silicon (MLX) GPU. Niet beschikbaar in alleen-CPU-modus.",
     "msg_multilingual_unsupported_backend": "Meertalig (Experimenteel) wordt alleen ondersteund op NVIDIA (CUDA) en Apple Silicon (MLX) GPU's. Kies een enkele opnametaal of schakel GPU-versnelling in via Instellingen."

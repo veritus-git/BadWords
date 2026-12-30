@@ -50,23 +50,34 @@ class CanvasPainterMixin:
         }
 
         cut_preview = self._cut_preview
+        mw = self.main_window
+        mark_inaudible = bool(mw.tgl_mark_inaudible.isChecked()) if (mw is not None and hasattr(mw, 'tgl_mark_inaudible')) else True
+        show_typos = bool(mw.tgl_show_typos.isChecked()) if (mw is not None and hasattr(mw, 'tgl_show_typos')) else True
+        normal_fg = QColor(config.WORD_NORMAL_FG)
+        custom_color_cache = {}
+        dimmed_bg_cache = {}
 
         def get_status(w):
             s = w.get('status')
-            if s == 'inaudible' and hasattr(self.main_window, 'tgl_mark_inaudible') and not self.main_window.tgl_mark_inaudible.isChecked():
+            if s == 'inaudible' and not mark_inaudible:
                 if w.get('manual_status') != 'inaudible' or w.get('is_auto', False):
                     return None
-            if s == 'typo' and hasattr(self.main_window, 'tgl_show_typos') and not self.main_window.tgl_show_typos.isChecked():
+            if s == 'typo' and not show_typos:
                 if w.get('manual_status') != 'typo' or w.get('is_auto', False):
                     return None
             return s
 
         def get_color_tuple(status_val):
-            if status_val in color_map:
-                return color_map[status_val]
+            c = color_map.get(status_val)
+            if c is not None:
+                return c
             if status_val and str(status_val).startswith("custom_"):
-                c_name = status_val.split("_")[1]
-                return (QColor(config.RESOLVE_COLORS_HEX.get(c_name, "#ffffff")), QColor("#ffffff"))
+                c = custom_color_cache.get(status_val)
+                if c is None:
+                    c_name = status_val.split("_")[1]
+                    c = (QColor(config.RESOLVE_COLORS_HEX.get(c_name, "#ffffff")), QColor("#ffffff"))
+                    custom_color_cache[status_val] = c
+                return c
             return None
 
         def get_base_bg_fg(w):
@@ -75,17 +86,31 @@ class CanvasPainterMixin:
             if c_res:
                 bg, fg = c_res[0], c_res[1]
                 if w.get('is_assembled_cut'):
-                    r = int(bg.red() * 0.2 + 30 * 0.8)
-                    g = int(bg.green() * 0.2 + 30 * 0.8)
-                    b = int(bg.blue() * 0.2 + 30 * 0.8)
-                    bg = QColor(r, g, b, 255)
+                    key = (status, 'asm')
+                    dbg = dimmed_bg_cache.get(key)
+                    if dbg is None:
+                        dbg = QColor(
+                            int(bg.red() * 0.2 + 30 * 0.8),
+                            int(bg.green() * 0.2 + 30 * 0.8),
+                            int(bg.blue() * 0.2 + 30 * 0.8),
+                            255,
+                        )
+                        dimmed_bg_cache[key] = dbg
+                    bg = dbg
                 elif cut_preview.get(w.get('id')) == 'cut':
-                    r = int(bg.red() * 0.45 + 30 * 0.55)
-                    g = int(bg.green() * 0.45 + 30 * 0.55)
-                    b = int(bg.blue() * 0.45 + 30 * 0.55)
-                    bg = QColor(r, g, b, 255)
+                    key = (status, 'cut')
+                    dbg = dimmed_bg_cache.get(key)
+                    if dbg is None:
+                        dbg = QColor(
+                            int(bg.red() * 0.45 + 30 * 0.55),
+                            int(bg.green() * 0.45 + 30 * 0.55),
+                            int(bg.blue() * 0.45 + 30 * 0.55),
+                            255,
+                        )
+                        dimmed_bg_cache[key] = dbg
+                    bg = dbg
                 return bg, fg, False
-            return None, QColor(config.WORD_NORMAL_FG), True
+            return None, normal_fg, True
 
         p.setPen(Qt.NoPen)
 

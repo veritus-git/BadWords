@@ -868,8 +868,8 @@
     "msg_standalone_analysis_failed": "Die Wiederholungsanalyse konnte nicht abgeschlossen werden. Deine Markierungen blieben erhalten.",
     "opt_lang_multilingual": "Mehrsprachig (Experimentell)",
     "lbl_multilingual_fallback": "Fallback-Sprache",
-    "tt_multilingual_fallback": "Wird verwendet, wenn ein kurzer oder undeutlicher Sprachabschnitt vom Spracherkennungsmodell nicht sicher bestimmt werden kann.",
-    "msg_multilingual_info": "Für Aufnahmen mit Sprachwechseln zwischen Sätzen oder Abschnitten (NVIDIA / Apple Silicon GPU, kein zusätzlicher Download). Erkennt die Sprache pro 8-22 s Sprachblock - kurze Einwürfe in einer anderen Sprache innerhalb eines Satzes bleiben möglicherweise in der Blocksprache, und unklare Sprache nutzt die Ersatzsprache.",
+    "tt_multilingual_fallback": "Wird genutzt, wenn eine kurze oder undeutliche Passage nicht sicher erkannt werden kann. Tipp: Wähle die Sprache, die in deiner Aufnahme seltener vorkommt, da sie von der Automatik schwerer erfasst wird.",
+    "msg_multilingual_info": "Experimenteller Modus für Aufnahmen mit häufigen Sprachwechseln. Die Transkription ist spürbar langsamer, manche Wechsel werden eventuell übersehen und sehr schnelles Hin- und Herspringen kann fehlschlagen. Wähle als Ersatzsprache die seltenere Sprache, da sie schwerer zu erkennen ist. Bei einsprachigen Aufnahmen empfiehlt es sich dringend, die Sprache direkt auszuwählen.",
     "tt_multilingual_unavailable_vulkan": "Mehrsprachig (Experimentell) ist nur auf NVIDIA (CUDA) und Apple Silicon (MLX) GPUs verfügbar. Nicht unterstützt auf Vulkan.",
     "tt_multilingual_unavailable_cpu": "Mehrsprachig (Experimentell) erfordert eine NVIDIA (CUDA) oder Apple Silicon (MLX) GPU. Im reinen CPU-Modus nicht verfügbar.",
     "msg_multilingual_unsupported_backend": "Der Modus Mehrsprachig (Experimentell) wird nur auf NVIDIA (CUDA) und Apple Silicon (MLX) GPUs unterstützt. Bitte wähle eine einzelne Aufnahmesprache oder aktiviere die GPU-Beschleunigung in den Einstellungen."

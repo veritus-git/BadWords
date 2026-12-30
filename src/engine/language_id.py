@@ -19,7 +19,7 @@ Supported on NVIDIA CUDA (`cuda_fw`) and Apple Silicon (`mlx`) GPUs only.
 from __future__ import annotations
 
 import inspect
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
 
@@ -230,37 +230,47 @@ def group_chunk_vad_probe_windows(
 def detect_b_zeros_window_switch(
     probs_sorted: List[Tuple[str, float]],
     chunk_lang: str,
+    active_langs: Optional[Iterable[str]] = None,
 ) -> Tuple[str, float, str]:
     """
     Detects whether a masked `B_zeros` encoder probe window genuinely switched away from
     `chunk_lang` using empirically calibrated two-rule gating:
       - Rule A (Strong Top-1 switch): `l1 != chunk_lang`, `p1 >= 0.55`, `(p1 - p2) >= 0.18`.
+        Remains open to all 99 Whisper languages.
       - Rule B (Context-leakage rescued Top-2): `l1 == chunk_lang`, `p1 <= 0.48`,
-        `l2 != chunk_lang`, `p2 >= 0.24`, `p2 >= 1.5 * max(p3, 1e-6)`.
+        `l2 != chunk_lang`:
+          * If `active_langs` is provided (non-empty) and `l2` is NOT in `active_langs`,
+            require stronger evidence (`p2 >= 0.40` and `p2 >= 2.0 * max(p3, 1e-6)`).
+          * Otherwise (`active_langs is None` or `l2` is already active), keep
+            `p2 >= 0.24` and `p2 >= 1.5 * max(p3, 1e-6)`.
     """
     chunk_code = _safe_fallback_code(chunk_lang)
     cleaned = _clean_sorted_lang_probs(probs_sorted)
     if not cleaned:
         return chunk_code, 0.0, "chunk"
 
+    active_set = None
+    if active_langs is not None:
+        norm_active = {_clean_lang_token(x) for x in active_langs}
+        norm_active.discard(None)
+        if norm_active:
+            active_set = norm_active
+
     l1, p1 = cleaned[0]
     l2, p2 = cleaned[1] if len(cleaned) > 1 else ("", 0.0)
     _l3, p3 = cleaned[2] if len(cleaned) > 2 else ("", 0.0)
 
-    # Rule A: Strong Top-1 switch
+    # Rule A: Strong Top-1 switch (open to all supported languages)
     if l1 != chunk_code and p1 >= 0.55 and (p1 - p2) >= 0.18:
         return l1, p1, "lid"
 
     # Rule B: Context-leakage rescued Top-2 switch
-    if (
-        l1 == chunk_code
-        and p1 <= 0.48
-        and l2
-        and l2 != chunk_code
-        and p2 >= 0.24
-        and p2 >= 1.5 * max(p3, 1e-6)
-    ):
-        return l2, p2, "lid_sub"
+    if l1 == chunk_code and p1 <= 0.48 and l2 and l2 != chunk_code:
+        if active_set is not None and l2 not in active_set:
+            if p2 >= 0.40 and p2 >= 2.0 * max(p3, 1e-6):
+                return l2, p2, "lid_sub"
+        elif p2 >= 0.24 and p2 >= 1.5 * max(p3, 1e-6):
+            return l2, p2, "lid_sub"
 
     return chunk_code, (p1 if l1 == chunk_code else 0.0), "chunk"
 
@@ -494,6 +504,7 @@ def transcribe_chunk_fw_shared_encoder(
     pad_e: Optional[float] = None,
     sub_spans_out: Optional[List[Dict[str, Any]]] = None,
     sub_transcribe_fn: Optional[Callable[[np.ndarray, float, float, float, bool, str], List[Dict[str, Any]]]] = None,
+    active_langs: Optional[Iterable[str]] = None,
 ) -> Tuple[List[Dict[str, Any]], str, float, str]:
     """
     Single-pass faster-whisper multilingual chunk transcription with optional `B_zeros`
@@ -632,7 +643,9 @@ def transcribe_chunk_fw_shared_encoder(
                         if (win_det_batch and wi < len(win_det_batch))
                         else []
                     )
-                    dl, dc, ds = detect_b_zeros_window_switch(w_probs, chosen_lang)
+                    dl, dc, ds = detect_b_zeros_window_switch(
+                        w_probs, chosen_lang, active_langs=active_langs
+                    )
                     probe_results.append((la, lb, dl, dc, ds))
                 switch_spans = build_intra_chunk_switch_spans(
                     probe_results,
@@ -838,6 +851,8 @@ def transcribe_chunk_mlx_shared_encoder(
         ]
         seg_kept = _filter_midpoint_words(raw_seg, keep_s, keep_e, is_last, filter_fn=filter_fn)
         if seg_kept:
+            for kw in seg_kept:
+                kw["lang"] = chosen_lang
             words_out.extend(seg_kept)
 
     return words_out, chosen_lang, float(conf), src

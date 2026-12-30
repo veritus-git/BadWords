@@ -2638,7 +2638,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
 
         return resolved
 
-    def calculate_timeline_structure_with_cuts(self, words_data, fps, settings):
+    def calculate_timeline_structure_with_cuts(self, words_data, fps, settings, *, update_anchors: bool = True):
         """
         Calculates both the surviving timeline clips and the cut segments.
         Returns: (surviving_ops, cut_ops)
@@ -2677,8 +2677,6 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
 
         _round = round
         _int = int
-        def t2f(t): return _int(_round(t * eff_fps))
-        
         offset_f = _int(_round(offset_s * eff_fps))
         pad_f = _int(_round(pad_s * eff_fps))
 
@@ -2701,12 +2699,12 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     for s in raw_silence
                     if min(float(s['e']), _audio_end_s) > float(s['s'])
                 ]
-        audio_end_f = t2f(_audio_end_s)
+        audio_end_f = _int(_round(_audio_end_s * eff_fps))
 
         # ── CAP to selected track duration ──
         audio_end_cap_s = settings.get("audio_end_cap_s")
         if audio_end_cap_s:
-            cap_f = t2f(audio_end_cap_s)
+            cap_f = _int(_round(audio_end_cap_s * eff_fps))
             log_info(f"calculate_timeline_structure: audio_end_f={audio_end_f} cap_f={cap_f} audio_end_cap_s={audio_end_cap_s:.3f}s")
             if cap_f < audio_end_f:
                 log_info(f"calculate_timeline_structure: capping audio_end_f {audio_end_f} → {cap_f}.")
@@ -2719,23 +2717,36 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             words_data = [w for w in words_data if w.get('start', 0.0) < audio_end_cap_s]
 
         silence_blocks = []
-        processed_words = []
+        processed_count = 0
+        first_processed = None
+        last_processed = None
         _inaud_auto_cut = ("chocolate" in auto_cut_colors or "inaudible" in auto_cut_colors)
-        chunks = []
-        current_chunk = None
+        chunks = []  # tuples: (status, first_w, last_end_w, prev_spoken_end_s)
         current_status = None
-        current_words = None
+        current_first_w = None
+        current_last_end = 0.0
+        current_prev_spoken_end_s = 0.0
+        running_spoken_end_s = 0.0
+        _append_chunk = chunks.append
+        _append_silence = silence_blocks.append
 
-        # Single-pass filter + chunk grouping + anchor_start writeback (Point 12B, zero repeated .get() overhead)
+        # Single-pass filter + chunk grouping + fused anchor_start writeback (Point 12B)
+        # Note: _use_offset only shifts spoken ends when offset_s > 0; anchor_start must
+        # include offset_f whenever offset_f != 0 (including negative offset_s < 0).
         _use_offset = (not is_asr_v2 and offset_s > 0)
+        _zero_offset = (offset_f == 0 and not _use_offset)
         for w in words_data:
             w_type = w.get('type')
             if w_type == 'silence':
-                silence_blocks.append(w)
+                _append_silence(w)
                 continue
             if not do_show_inaudible and (w_type == 'inaudible' or ('is_inaudible' in w and w['is_inaudible'])):
                 continue
-            processed_words.append(w)
+
+            if processed_count == 0:
+                first_processed = w
+            last_processed = w
+            processed_count += 1
 
             status = w['status'] if 'status' in w else 'normal'
             if status is None:
@@ -2745,35 +2756,80 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             elif status == 'inaudible' and not do_mark_inaudible and not _inaud_auto_cut:
                 status = 'normal'
 
-            if current_words is None:
+            if current_first_w is None:
                 current_status = status
-                current_words = [w]
-            elif current_status == status:
-                current_words.append(w)
-            else:
-                chunks.append({'status': current_status, 'words': current_words})
+                current_first_w = w
+                current_prev_spoken_end_s = running_spoken_end_s
+            elif current_status != status:
+                _append_chunk((current_status, current_first_w, current_last_end, current_prev_spoken_end_s))
                 current_status = status
-                current_words = [w]
+                current_first_w = w
+                current_prev_spoken_end_s = running_spoken_end_s
 
-        if not processed_words:
+            w_end = w['end'] if 'end' in w else 0.0
+            current_last_end = w_end
+
+            need_anchor = update_anchors or ('anchor_start' not in w)
+            has_manual = (
+                'manual_time_edited' in w
+                or 'manual_locked_start' in w
+                or 'manual_edited_start' in w
+            )
+            if _zero_offset and not has_manual:
+                if need_anchor:
+                    _cw_start = w['start'] if 'start' in w else 0.0
+                    w_start_f = _int(_round(_cw_start * eff_fps))
+                    new_anchor = (w_start_f if w_start_f > 0 else 0) / eff_fps
+                    if 'anchor_start' not in w or w['anchor_start'] != new_anchor:
+                        w['anchor_start'] = new_anchor
+                _cw_end = float(w_end or 0.0)
+            else:
+                if need_anchor:
+                    _cw_start = w['start'] if 'start' in w else 0.0
+                    _start_moved = (
+                        ('manual_locked_start' in w and w['manual_locked_start'])
+                        or ('manual_edited_start' in w and w['manual_edited_start'])
+                        or ('manual_time_edited' in w and w['manual_time_edited'] and 'manual_edited_start' not in w and 'orig_end' not in w)
+                    )
+                    if _start_moved:
+                        _sf = float(_cw_start)
+                        new_anchor = _round(_sf if _sf > 0.0 else 0.0, 4)
+                    else:
+                        w_start_f = _int(_round(_cw_start * eff_fps)) + offset_f
+                        if w_start_f < 0:
+                            w_start_f = 0
+                        new_anchor = w_start_f / eff_fps
+                    if 'anchor_start' not in w or w['anchor_start'] != new_anchor:
+                        w['anchor_start'] = new_anchor
+
+                _cw_end = float(w_end or 0.0)
+                if _use_offset:
+                    _end_moved = (
+                        ('manual_locked_end' in w and w['manual_locked_end'])
+                        or ('manual_edited_end' in w and w['manual_edited_end'])
+                        or ('manual_time_edited' in w and w['manual_time_edited'] and 'manual_edited_end' not in w and 'orig_end' not in w)
+                    )
+                    if not _end_moved:
+                        _cw_end += offset_s
+            if _cw_end > running_spoken_end_s:
+                running_spoken_end_s = _cw_end
+
+        if processed_count == 0:
             return [], []
-        if current_words is not None:
-            chunks.append({'status': current_status, 'words': current_words})
+        if current_first_w is not None:
+            _append_chunk((current_status, current_first_w, current_last_end, current_prev_spoken_end_s))
 
         ops_raw = []
         current_time_f = 0
         current_time_s = 0.0
-        running_spoken_end_s = 0.0
         n_chunks = len(chunks)
         last_chunk_i = n_chunks - 1
         _append_op = ops_raw.append
 
-        for i, chunk in enumerate(chunks):
-            c_words = chunk['words']
-            chunk_end_w = c_words[-1]['end']
+        for i in range(n_chunks):
+            c_status, w0, chunk_end_w, prev_spoken_end_s = chunks[i]
             block_start_f = current_time_f
             block_start_s = current_time_s
-            w0 = c_words[0]
             w0_locked = bool(
                 ('manual_locked_start' in w0 and w0['manual_locked_start'])
                 or ('manual_edited_start' in w0 and w0['manual_edited_start'])
@@ -2781,7 +2837,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             )
 
             if i < last_chunk_i:
-                next_w0 = chunks[i + 1]['words'][0]
+                next_w0 = chunks[i + 1][1]
                 next_chunk_start = float(next_w0['start'])
                 use_exact = bool(
                     ('manual_locked_start' in next_w0 and next_w0['manual_locked_start'])
@@ -2808,40 +2864,13 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 'e': block_end_f,
                 'start_s_exact': block_start_s,
                 'end_s_exact': block_end_s,
-                'type': chunk['status'],
+                'type': c_status,
                 'is_chunk_head': True,
                 'chunk_start_locked': w0_locked,
-                'prev_spoken_end_s': running_spoken_end_s,
+                'prev_spoken_end_s': prev_spoken_end_s,
             })
             current_time_f = block_end_f
             current_time_s = block_end_s
-            for _cw in c_words:
-                _cw_start = _cw['start'] if 'start' in _cw else 0.0
-                _start_moved = (
-                    ('manual_locked_start' in _cw and _cw['manual_locked_start'])
-                    or ('manual_edited_start' in _cw and _cw['manual_edited_start'])
-                    or ('manual_time_edited' in _cw and _cw['manual_time_edited'] and 'manual_edited_start' not in _cw and 'orig_end' not in _cw)
-                )
-                if _start_moved:
-                    _sf = float(_cw_start)
-                    _cw['anchor_start'] = _round(_sf if _sf > 0.0 else 0.0, 4)
-                else:
-                    w_start_f = _int(_round(_cw_start * eff_fps)) + offset_f
-                    if w_start_f < 0:
-                        w_start_f = 0
-                    _cw['anchor_start'] = w_start_f / eff_fps
-
-                _cw_end = float(_cw['end'] or 0.0) if 'end' in _cw else 0.0
-                if _use_offset:
-                    _end_moved = (
-                        ('manual_locked_end' in _cw and _cw['manual_locked_end'])
-                        or ('manual_edited_end' in _cw and _cw['manual_edited_end'])
-                        or ('manual_time_edited' in _cw and _cw['manual_time_edited'] and 'manual_edited_end' not in _cw and 'orig_end' not in _cw)
-                    )
-                    if not _end_moved:
-                        _cw_end += offset_s
-                if _cw_end > running_spoken_end_s:
-                    running_spoken_end_s = _cw_end
 
         cut_ops = []
 
@@ -2866,27 +2895,35 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                     min_sil_s = 0.2
 
                 if raw_silence is not None:
+                    _append_sr = s_ranges.append
                     for s in raw_silence:
-                        if (s['e'] - s['s']) < min_sil_s: continue
-                        s_ranges.append((t2f(s['s']), t2f(s['e'])))
+                        s_s = s['s']
+                        s_e = s['e']
+                        if (s_e - s_s) < min_sil_s:
+                            continue
+                        _append_sr((_int(_round(s_s * eff_fps)), _int(_round(s_e * eff_fps))))
                 else:
+                    _append_sr = s_ranges.append
                     for s in silence_blocks:
-                        if (s['end'] - s['start']) < min_sil_s: continue
-                        s_ranges.append((t2f(s['start']), t2f(s['end'])))
+                        s_s = s['start']
+                        s_e = s['end']
+                        if (s_e - s_s) < min_sil_s:
+                            continue
+                        _append_sr((_int(_round(s_s * eff_fps)), _int(_round(s_e * eff_fps))))
 
                 # Snap trailing silence ending within (pad_s + keep_s) / ~0.15s of EOF to audio_end_f
                 # when it starts after the last spoken word (or on a Fast Silence track) so no untouchable tail remains.
                 if s_ranges and audio_end_f > 0:
                     is_fast_silence_track = (
-                        len(processed_words) == 1
-                        and processed_words[0].get('text') == '[FAST_SILENCE_TRACK]'
+                        processed_count == 1
+                        and first_processed.get('text') == '[FAST_SILENCE_TRACK]'
                     )
-                    last_word_end_f = 0 if is_fast_silence_track else t2f(float(processed_words[-1].get('end', 0.0) or 0.0))
+                    last_word_end_f = 0 if is_fast_silence_track else _int(_round(float(last_processed.get('end', 0.0) or 0.0) * eff_fps))
                     try:
                         _keep_s_cfg = max(0.0, float(settings.get('silence_keep', 0.1)))
                     except (TypeError, ValueError):
                         _keep_s_cfg = 0.1
-                    _tail_snap_f = max(2, t2f(max(0.15, float(pad_s) + _keep_s_cfg)))
+                    _tail_snap_f = max(2, _int(_round(max(0.15, float(pad_s) + _keep_s_cfg) * eff_fps)))
                     last_s, last_e = s_ranges[-1]
                     if last_e < audio_end_f and (audio_end_f - last_e) <= _tail_snap_f:
                         if is_fast_silence_track or last_s >= max(0, last_word_end_f - 1):
@@ -2904,7 +2941,17 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             )
 
             effective_silences.sort(key=lambda item: (item['s'], item['e']))
-            ops_raw.sort(key=lambda x: x['s'])
+            if len(ops_raw) > 1:
+                _prev_s = ops_raw[0]['s']
+                _need_sort = False
+                for _op_chk in ops_raw[1:]:
+                    _cur_s = _op_chk['s']
+                    if _cur_s < _prev_s:
+                        _need_sort = True
+                        break
+                    _prev_s = _cur_s
+                if _need_sort:
+                    ops_raw.sort(key=lambda x: x['s'])
 
             # INVARIANT (Point 12B): Linear O(M + S) two-pointer sweep over sorted effective_silences
             # replaces the quadratic O(M * S) nested loop that stalled 5h edits (~7.7s -> <50ms).
@@ -2997,7 +3044,17 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                             'silence_locked': sil['locked'],
                         })
 
-        ops_raw.sort(key=lambda x: x['s'])
+        if len(ops_raw) > 1:
+            _prev_s = ops_raw[0]['s']
+            _need_sort = False
+            for _op_chk in ops_raw[1:]:
+                _cur_s = _op_chk['s']
+                if _cur_s < _prev_s:
+                    _need_sort = True
+                    break
+                _prev_s = _cur_s
+            if _need_sort:
+                ops_raw.sort(key=lambda x: x['s'])
         
         merged_ops = []
         if ops_raw:

@@ -250,6 +250,9 @@ def compute_legend_stats(surviving_ops, cut_ops) -> tuple[dict, tuple]:
     return stats, sig
 
 
+_CANONICAL_LOWER_STATUSES = frozenset({'bad', 'repeat', 'typo', 'inaudible'})
+
+
 def compute_text_cut_preview(
     words_data,
     *,
@@ -322,7 +325,10 @@ def compute_text_cut_preview(
             continue
 
         if status != 'normal' and status != 'silence':
-            if status in auto_cut_set or is_status_auto_cut(status, auto_cut_set):
+            if status in _CANONICAL_LOWER_STATUSES:
+                if status in auto_cut_set:
+                    preview[wid] = 'cut'
+            elif status in auto_cut_set or is_status_auto_cut(status, auto_cut_set):
                 preview[wid] = 'cut'
 
     _flush_inaud_run()
@@ -505,7 +511,7 @@ class EditorStatsController:
 
         ch_idx = getattr(win, '_current_chapter_idx', -1)
         chapters = getattr(win, '_chapters', None) or []
-        if 0 <= ch_idx < len(chapters):
+        if len(chapters) > 1 and 0 <= ch_idx < len(chapters):
             chapters[ch_idx]['words'] = win._get_clean_words_data()
 
         # INVARIANT (Point 9, Decision 3A): Rebuild live Side-by-Side rows whenever
@@ -517,10 +523,7 @@ class EditorStatsController:
             if _cur_script:
                 win.text_canvas.sbs_rows = _alg.build_side_by_side_alignment(_cur_script, words)
 
-        if hasattr(win.text_canvas, 'recalculate_layout'):
-            win.text_canvas.recalculate_layout()
-        else:
-            win.text_canvas._calculate_layout()
+        win.text_canvas._calculate_layout()
         win.text_canvas.update()
 
         if hasattr(win, 'waveform_timeline') and win.waveform_timeline:
@@ -794,13 +797,16 @@ class EditorStatsController:
             return False
         return is_status_auto_cut(status, self.get_active_auto_cut_set())
 
-    def update_text_cut_preview(self, surviving_ops=None, cut_ops=None) -> None:
+    def update_text_cut_preview(self, surviving_ops=None, cut_ops=None, *, auto_cut_colors=None) -> None:
         """Updates text canvas cut strikethrough preview using a single O(N) pass."""
         win = self.win
         canvas = getattr(win, 'text_canvas', None)
         if canvas is None or not hasattr(canvas, 'set_cut_preview'):
             return
-        auto_cut_set = self.get_active_auto_cut_set()
+        if auto_cut_colors is not None:
+            auto_cut_set = build_auto_cut_alias_set(auto_cut_colors)
+        else:
+            auto_cut_set = self.get_active_auto_cut_set()
         mark_inaudible = win.tgl_mark_inaudible.isChecked() if hasattr(win, 'tgl_mark_inaudible') else False
         show_typos = win.tgl_show_typos.isChecked() if hasattr(win, 'tgl_show_typos') else True
         preview = compute_text_cut_preview(

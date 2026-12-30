@@ -868,8 +868,8 @@
     "msg_standalone_analysis_failed": "L'analisi delle ripetizioni non è riuscita a completarsi. Le tue marcature sono state mantenute.",
     "opt_lang_multilingual": "Multilingue (Sperimentale)",
     "lbl_multilingual_fallback": "Lingua di riserva",
-    "tt_multilingual_fallback": "Usata quando un segmento vocale breve o poco chiaro non può essere identificato in modo affidabile dal rilevatore di lingua.",
-    "msg_multilingual_info": "Per registrazioni che cambiano lingua tra frasi o sezioni (GPU NVIDIA / Apple Silicon, nessun download aggiuntivo). Rileva la lingua per blocchi vocali da 8-22 s - brevi commenti in un'altra lingua dentro una frase possono restare nella lingua del blocco e il parlato poco chiaro usa la lingua di riserva.",
+    "tt_multilingual_fallback": "Usata quando una frase breve o poco chiara non può essere identificata in modo affidabile. Consiglio: scegli la lingua meno presente nella registrazione, perché è più difficile da rilevare automaticamente.",
+    "msg_multilingual_info": "Modalità sperimentale per registrazioni con frequenti cambi di lingua. La trascrizione risulta sensibilmente più lenta, alcuni passaggi possono sfuggire e le alternanze molto rapide possono fallire. Imposta come lingua di riserva quella meno frequente, perché è più difficile da individuare. Per audio in una sola lingua, si consiglia vivamente di sceglierla direttamente dall'elenco.",
     "tt_multilingual_unavailable_vulkan": "Multilingue (Sperimentale) è disponibile solo su GPU NVIDIA (CUDA) e Apple Silicon (MLX). Non supportato su Vulkan.",
     "tt_multilingual_unavailable_cpu": "Multilingue (Sperimentale) richiede una GPU NVIDIA (CUDA) o Apple Silicon (MLX). Non disponibile in modalità solo CPU.",
     "msg_multilingual_unsupported_backend": "La modalità Multilingue (Sperimentale) è supportata solo su GPU NVIDIA (CUDA) e Apple Silicon (MLX). Seleziona una singola lingua di registrazione o abilita l'accelerazione GPU nelle Impostazioni."

@@ -16,6 +16,7 @@ Adheres strictly to the BadWords design system: dark aesthetics, zero emojis,
 vector SVG icons, and embedded Ubuntu font consistency across all platforms.
 """
 
+import math
 import os
 import sys
 from PySide6.QtCore import Qt, QSize, QEasingCurve, QVariantAnimation, QPropertyAnimation, QRectF, QTimer, QCoreApplication, QEvent, QThread, Signal
@@ -23,7 +24,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QStackedWidget,
     QLineEdit, QTextEdit, QSizePolicy, QGraphicsOpacityEffect, QFrame, QScrollArea
 )
-from PySide6.QtGui import QPixmap, QPainter, QColor, QPen, QLinearGradient, QFontMetrics
+from PySide6.QtGui import QPixmap, QPainter, QColor, QPen, QLinearGradient, QFontMetrics, QTextDocument
 from PySide6.QtSvg import QSvgRenderer
 
 import config
@@ -1169,9 +1170,9 @@ class WelcomePageView(QWidget):
                 self.switch_workspace_instant(idx)
         win.welcome_stack.setCurrentIndex = _on_stack_set_index
 
-    def _sync_content_height(self):
+    def _sync_content_height(self, min_ws_h: int = 0):
         """Ensure H_MAX_CONTENT fits the tallest stacked workspace page across all DPI scales."""
-        needed = config.S(548)
+        needed = max(config.S(548), int(min_ws_h))
         stack = getattr(self.win, 'welcome_stack', None)
         if stack is not None and _is_valid_qobj(stack):
             for i in range(stack.count()):
@@ -1188,6 +1189,59 @@ class WelcomePageView(QWidget):
             stack.setFixedHeight(self.H_MAX_CONTENT)
         if hasattr(self, 'fade_canvas') and _is_valid_qobj(self.fade_canvas):
             self.fade_canvas.setGeometry(0, 0, self.width(), self.H_MAX_CONTENT)
+
+    def _compute_vis_height(self, idx: int, source_type: str = None, ws_height_override: int = None) -> int:
+        vis_h = self.get_visual_height(idx, source_type)
+        if ws_height_override is not None:
+            if ws_height_override > 0:
+                vis_h = max(vis_h, self.H_HEADER + int(ws_height_override))
+            return vis_h
+        active_w = None
+        if hasattr(self.win, 'welcome_stack') and self.win.welcome_stack:
+            active_w = self.win.welcome_stack.widget(idx)
+        if active_w is not None and active_w.layout():
+            ws_needed_h = active_w.layout().sizeHint().height()
+            if ws_needed_h > 0:
+                vis_h = max(vis_h, self.H_HEADER + ws_needed_h)
+        return vis_h
+
+    def sync_layout_and_scroll(self, idx: int = None, extra_content_h: int = 0, *, move_root: bool = True):
+        """Synchronizes H_MAX_CONTENT, welcome_root height, and _scroll_canvas height with breathing room."""
+        target_idx = self._current_idx if idx is None else int(idx)
+        w = max(1, self.width())
+        h = max(1, self.height())
+        min_ws_h = 0
+        if extra_content_h > 0:
+            stack = getattr(self.win, 'welcome_stack', None)
+            active_w = stack.widget(target_idx) if (stack is not None and _is_valid_qobj(stack)) else None
+            base_sh = active_w.layout().sizeHint().height() if (active_w is not None and active_w.layout() is not None) else 0
+            min_ws_h = base_sh + int(extra_content_h) + config.S(16)
+        self._sync_content_height(min_ws_h=min_ws_h)
+        root_h = self.H_HEADER + self.H_MAX_CONTENT
+        ws_override = None
+        if extra_content_h > 0:
+            ws_override = max(0, min_ws_h - config.S(16))
+        vis_h = self._compute_vis_height(target_idx, ws_height_override=ws_override)
+        cur_y = self._target_y(target_idx, ws_height_override=ws_override)
+        canvas_h = max(h, cur_y + vis_h + config.S(64))
+        if hasattr(self, '_scroll_canvas') and _is_valid_qobj(self._scroll_canvas):
+            self._scroll_canvas.setFixedSize(w, canvas_h)
+        if _is_valid_qobj(self.welcome_root):
+            self.welcome_root.setFixedWidth(w)
+            self.welcome_root.setFixedHeight(root_h)
+        stack = getattr(self.win, 'welcome_stack', None)
+        if stack is not None and _is_valid_qobj(stack):
+            stack.setFixedSize(w, self.H_MAX_CONTENT)
+            for i in range(stack.count()):
+                widget = stack.widget(i)
+                if widget is not None:
+                    widget.resize(w, self.H_MAX_CONTENT)
+                    if widget.layout() is not None:
+                        widget.layout().activate()
+        if move_root and not self._is_animating and _is_valid_qobj(self.welcome_root):
+            self.welcome_root.move(0, cur_y)
+        self.root_layout.activate()
+        return cur_y
 
     def preload(self, target_w: int = 0, target_h: int = 0):
         if target_w <= 0 or target_h <= 0:
@@ -1234,15 +1288,8 @@ class WelcomePageView(QWidget):
 
         return self.H_HEADER + content_h
 
-    def _target_y(self, idx: int, source_type: str = None) -> int:
-        vis_h = self.get_visual_height(idx, source_type)
-        active_w = None
-        if hasattr(self.win, 'welcome_stack') and self.win.welcome_stack:
-            active_w = self.win.welcome_stack.widget(idx)
-        if active_w is not None and active_w.layout():
-            ws_needed_h = active_w.layout().sizeHint().height()
-            if ws_needed_h > 0:
-                vis_h = max(vis_h, self.H_HEADER + ws_needed_h)
+    def _target_y(self, idx: int, source_type: str = None, ws_height_override: int = None) -> int:
+        vis_h = self._compute_vis_height(idx, source_type=source_type, ws_height_override=ws_height_override)
         avail_h = self.height()
         if avail_h <= 0:
             avail_h = config.S(800)
@@ -1285,36 +1332,9 @@ class WelcomePageView(QWidget):
             return
         if hasattr(self, '_scroll') and self._scroll:
             self._scroll.setGeometry(0, 0, w, h)
-        self._sync_content_height()
-        root_h = self.H_HEADER + self.H_MAX_CONTENT
-        vis_h = self.get_visual_height(self._current_idx)
-        active_w = None
-        if hasattr(self.win, 'welcome_stack') and self.win.welcome_stack:
-            active_w = self.win.welcome_stack.widget(self._current_idx)
-        if active_w is not None and active_w.layout():
-            ws_needed_h = active_w.layout().sizeHint().height()
-            if ws_needed_h > 0:
-                vis_h = max(vis_h, self.H_HEADER + ws_needed_h)
-        cur_y = self._target_y(self._current_idx)
-        canvas_h = max(h, cur_y + vis_h + config.S(48))
-        if hasattr(self, '_scroll_canvas') and self._scroll_canvas:
-            self._scroll_canvas.setFixedSize(w, canvas_h)
-        self.welcome_root.setFixedWidth(w)
-        self.welcome_root.setFixedHeight(root_h)
         self.workspace_container.setFixedWidth(w)
-        if hasattr(self.win, 'welcome_stack') and self.win.welcome_stack:
-            self.win.welcome_stack.setFixedSize(w, self.H_MAX_CONTENT)
-            for i in range(self.win.welcome_stack.count()):
-                widget = self.win.welcome_stack.widget(i)
-                if widget:
-                    widget.resize(w, self.H_MAX_CONTENT)
-                    if widget.layout():
-                        widget.layout().activate()
+        self.sync_layout_and_scroll(self._current_idx, move_root=not self._is_animating)
         self.fade_canvas.setGeometry(0, 0, w, self.H_MAX_CONTENT)
-        if not self._is_animating:
-            cur_y = self._target_y(self._current_idx)
-            self.welcome_root.move(0, cur_y)
-        self.root_layout.activate()
         self._layout_footer_widgets()
 
     def showEvent(self, event):
@@ -1970,9 +1990,18 @@ def build_welcome_view(win) -> QWidget:
     win.settings_layout.addLayout(_row(win.txt("lbl_lang"), win._combo_lang))
 
     # Collapsible Fallback Language + Honest Explanation Card (zero QGraphicsOpacityEffect, 0 MB extra download)
+    # Outer container clips cleanly with setFixedHeight(); inner container stays at natural height so children never squash mid-animation.
+    _ml_col_w = config.S(325)
     win._multilingual_fallback_container = QWidget()
     win._multilingual_fallback_container.setStyleSheet("background: transparent;")
-    _ml_fb_lay = QVBoxLayout(win._multilingual_fallback_container)
+    win._multilingual_fallback_container.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+    win._multilingual_fallback_container.setFixedWidth(_ml_col_w)
+
+    win._ml_fb_inner = QWidget(win._multilingual_fallback_container)
+    win._ml_fb_inner.setStyleSheet("background: transparent;")
+    win._ml_fb_inner.move(0, 0)
+    win._ml_fb_inner.setFixedWidth(_ml_col_w)
+    _ml_fb_lay = QVBoxLayout(win._ml_fb_inner)
     _ml_fb_lay.setContentsMargins(0, 0, 0, 0)
     _ml_fb_lay.setSpacing(0)
     _ml_fb_lay.addSpacing(config.S(10))
@@ -1999,6 +2028,11 @@ def build_welcome_view(win) -> QWidget:
     win._combo_fallback_lang.setText(_init_fb_label)
     _ml_fb_lay.addWidget(win._combo_fallback_lang)
 
+    _ml_card_pad_x = config.S(11)
+    _ml_card_pad_y = config.S(9)
+    _ml_card_gap = config.S(8)
+    _ml_ico_sz = config.S(14)
+
     win._w_multilingual_info_card = QWidget()
     win._w_multilingual_info_card.setStyleSheet("background: transparent;")
     _ml_info_outer_lay = QVBoxLayout(win._w_multilingual_info_card)
@@ -2009,31 +2043,42 @@ def build_welcome_view(win) -> QWidget:
     _ml_info_frame.setObjectName("MultilingualInfoCard")
     _ml_info_frame.setStyleSheet(
         f"#MultilingualInfoCard {{"
-        f"  background-color: #202020;"
-        f"  border: 1px solid #353535;"
-        f"  border-radius: {config.S(4)}px;"
+        f"  background-color: #1f2124;"
+        f"  border: 1px solid #34373c;"
+        f"  border-radius: {config.S(5)}px;"
         f"}}"
     )
     _ml_info_lay = QHBoxLayout(_ml_info_frame)
-    _ml_info_lay.setContentsMargins(config.S(8), config.S(7), config.S(8), config.S(7))
-    _ml_info_lay.setSpacing(config.S(7))
-    _ml_info_ico = QLabel(_ml_info_frame)
-    _ml_info_ico.setPixmap(get_vector_pixmap("info", config.S(13), "#9aa0a6"))
-    _ml_info_ico.setFixedSize(config.S(14), config.S(14))
-    _ml_info_ico.setAlignment(Qt.AlignTop | Qt.AlignHCenter)
+    _ml_info_lay.setContentsMargins(_ml_card_pad_x, _ml_card_pad_y, _ml_card_pad_x, _ml_card_pad_y)
+    _ml_info_lay.setSpacing(_ml_card_gap)
+
+    _ml_info_ico_wrap = QWidget(_ml_info_frame)
+    _ml_info_ico_wrap.setStyleSheet("background: transparent; border: none;")
+    _ml_info_ico_wrap_lay = QVBoxLayout(_ml_info_ico_wrap)
+    _ml_info_ico_wrap_lay.setContentsMargins(0, config.S(2), 0, 0)
+    _ml_info_ico_wrap_lay.setSpacing(0)
+    _ml_info_ico = QLabel(_ml_info_ico_wrap)
+    _ml_info_ico.setPixmap(get_vector_pixmap("info", _ml_ico_sz, "#9aa0a6"))
+    _ml_info_ico.setFixedSize(_ml_ico_sz, _ml_ico_sz)
+    _ml_info_ico.setAlignment(Qt.AlignCenter)
     _ml_info_ico.setStyleSheet("background: transparent; border: none;")
-    _ml_info_lay.addWidget(_ml_info_ico, 0, Qt.AlignTop)
-    _ml_info_avail_w = max(config.S(160), config.S(325) - config.S(16) - config.S(14) - config.S(7) - 2)
+    _ml_info_ico_wrap_lay.addWidget(_ml_info_ico, 0, Qt.AlignTop | Qt.AlignHCenter)
+    _ml_info_lay.addWidget(_ml_info_ico_wrap, 0, Qt.AlignTop)
+
+    _ml_info_avail_w = max(config.S(160), _ml_col_w - 2 * _ml_card_pad_x - _ml_ico_sz - _ml_card_gap - 2)
     _ml_info_lbl = QLabel(
         win.txt("msg_multilingual_info"),
         _ml_info_frame,
     )
+    _ml_info_lbl.setFont(config.make_font(config.UI_FONT_NAME, 8.3))
     _ml_info_lbl.setWordWrap(True)
     _ml_info_lbl.setAlignment(Qt.AlignTop | Qt.AlignLeft)
-    _ml_info_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+    _ml_info_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
     _ml_info_lbl.setFixedWidth(_ml_info_avail_w)
     _ml_info_lbl.setStyleSheet(
-        f"color: #b8bdc2; font-size: {config.FS_PX(8.3)}px; background: transparent; border: none;"
+        f"color: #c2c7cc; font-family: '{config.UI_FONT_NAME}';"
+        f" font-size: {config.FS_PX(8.3)}px; background: transparent; border: none;"
+        f" padding: 0; margin: 0;"
     )
     win._ml_info_lbl = _ml_info_lbl
     _ml_info_lay.addWidget(_ml_info_lbl, 1, Qt.AlignTop)
@@ -2050,11 +2095,16 @@ def build_welcome_view(win) -> QWidget:
         _w = _ml_info_lbl.width()
         if _w <= 0:
             _w = _ml_info_avail_w
-        _hfw = _ml_info_lbl.heightForWidth(_w) if _ml_info_lbl.hasHeightForWidth() else _ml_info_lbl.sizeHint().height()
-        _needed_lbl_h = max(config.S(24), int(_hfw) + config.S(4))
-        _ml_info_lbl.setMinimumHeight(_needed_lbl_h)
-        _needed_frame_h = _needed_lbl_h + config.S(14) + 2
-        _ml_info_frame.setMinimumHeight(_needed_frame_h)
+        _doc = QTextDocument()
+        _doc.setDefaultFont(_ml_info_lbl.font())
+        _doc.setDocumentMargin(0.0)
+        _doc.setTextWidth(float(_w))
+        _doc.setPlainText(_ml_info_lbl.text())
+        _exact_h = max(config.S(18), int(math.ceil(_doc.size().height())))
+        _ml_info_lbl.setFixedHeight(_exact_h)
+        _needed_frame_h = _exact_h + 2 * _ml_card_pad_y + 2
+        _ml_info_frame.setFixedHeight(_needed_frame_h)
+        _ml_info_lay.activate()
         _ml_info_outer_lay.activate()
         return _needed_frame_h + config.S(8)
 
@@ -2080,9 +2130,37 @@ def build_welcome_view(win) -> QWidget:
             _w_info.setVisible(True)
         _card_h = _sync_ml_info_label_height()
         _ml_fb_lay.activate()
-        _sh = win._multilingual_fallback_container.sizeHint().height()
         _min_h = config.S(10 + 18 + 4 + 30) + _card_h
-        return max(_sh, _min_h)
+        _inner_h = max(_min_h, int(_ml_fb_lay.sizeHint().height()))
+        if _is_valid_qobj(getattr(win, "_ml_fb_inner", None)):
+            win._ml_fb_inner.setFixedSize(_ml_col_w, _inner_h)
+            win._ml_fb_inner.move(0, 0)
+        return _inner_h
+
+    def _activate_ml_ancestor_layouts():
+        if _is_valid_qobj(getattr(win, "settings_layout", None)):
+            win.settings_layout.invalidate()
+            win.settings_layout.activate()
+        if _is_valid_qobj(getattr(win, "settings_container", None)):
+            win.settings_container.updateGeometry()
+            win.settings_container.adjustSize()
+        for _sc_name in ("script_content_widget", "script_container"):
+            _sc_w = getattr(win, _sc_name, None)
+            if _is_valid_qobj(_sc_w):
+                if _sc_w.layout() is not None:
+                    _sc_w.layout().invalidate()
+                    _sc_w.layout().activate()
+                _sc_w.updateGeometry()
+                _sc_w.adjustSize()
+        if _is_valid_qobj(getattr(win, "slider_widget", None)):
+            if win.slider_widget.layout() is not None:
+                win.slider_widget.layout().invalidate()
+                win.slider_widget.layout().activate()
+            win.slider_widget.updateGeometry()
+            win.slider_widget.adjustSize()
+        if _is_valid_qobj(p_transcription) and p_transcription.layout() is not None:
+            p_transcription.layout().invalidate()
+            p_transcription.layout().activate()
 
     def _sync_multilingual_ui(animated: bool = False):
         if not _is_valid_qobj(getattr(win, "_multilingual_fallback_container", None)):
@@ -2123,57 +2201,105 @@ def build_welcome_view(win) -> QWidget:
             _is_ml = False
 
         old_anim = getattr(win, "_ml_fb_height_anim", None)
-        if old_anim is not None and _is_valid_qobj(old_anim) and old_anim.state() == QPropertyAnimation.Running:
+        if old_anim is not None and _is_valid_qobj(old_anim) and old_anim.state() == QVariantAnimation.Running:
             old_anim.stop()
 
-        container = win._multilingual_fallback_container
-        target_h = _calc_ml_container_target_h() if _is_ml else 0
+        wp = getattr(win, "welcome_page", None)
+        if wp is not None and _is_valid_qobj(wp):
+            wp_y_anim = getattr(wp, "_y_anim", None)
+            if wp_y_anim is not None and _is_valid_qobj(wp_y_anim) and wp_y_anim.state() == QVariantAnimation.Running:
+                wp_y_anim.stop()
 
-        if not animated or (container.parentWidget() is not None and not container.parentWidget().isVisible()):
+        container = win._multilingual_fallback_container
+        natural_h = _calc_ml_container_target_h()
+        target_h = natural_h if _is_ml else 0
+        start_h = container.height() if container.isVisible() else 0
+
+        if not animated or (container.parentWidget() is not None and not container.parentWidget().isVisible()) or start_h == target_h:
+            container.setFixedHeight(target_h)
             container.setVisible(_is_ml)
-            container.setMaximumHeight(16777215 if _is_ml else 0)
+            _activate_ml_ancestor_layouts()
             if hasattr(win, "_sync_script_edit_height"):
                 try:
                     win._sync_script_edit_height(animated=False, duration=0)
                 except Exception:
                     pass
+                _activate_ml_ancestor_layouts()
+            if wp is not None and _is_valid_qobj(wp):
+                wp.sync_layout_and_scroll(0, move_root=True)
             return
 
+        # Pre-compute exact start/end Y and optional lockstep script box height BEFORE starting animation
         if _is_ml:
-            start_h = container.height() if (container.isVisible() and container.maximumHeight() > 10000) else (container.maximumHeight() if container.isVisible() else 0)
+            container.setFixedHeight(start_h)
             container.setVisible(True)
-        else:
-            start_h = container.height() if container.isVisible() else min(container.maximumHeight(), target_h)
+            _activate_ml_ancestor_layouts()
 
-        anim = QPropertyAnimation(container, b"maximumHeight", container)
-        anim.setDuration(180)
-        anim.setStartValue(max(0, int(start_h)))
-        anim.setEndValue(max(0, int(target_h)))
+        start_y = wp.welcome_root.y() if (wp is not None and _is_valid_qobj(wp)) else 0
+        end_y = start_y
+        delta_h = target_h - start_h
+        if wp is not None and _is_valid_qobj(wp):
+            cur_ws_h = p_transcription.layout().sizeHint().height() if p_transcription.layout() is not None else 0
+            target_ws_h = max(0, cur_ws_h + delta_h)
+            if _is_ml and delta_h > 0:
+                wp.sync_layout_and_scroll(0, extra_content_h=delta_h, move_root=False)
+            end_y = wp._target_y(0, ws_height_override=target_ws_h)
+
+        script_edit = getattr(win, "welcome_script_edit", None)
+        script_box = getattr(win, "script_container", None)
+        script_anim_active = bool(
+            _is_valid_qobj(script_edit)
+            and _is_valid_qobj(script_box)
+            and script_box.isVisible()
+        )
+        start_script_h = script_edit.height() if script_anim_active else 0
+        end_script_h = max(config.S(120), start_script_h + delta_h) if script_anim_active else 0
+        if script_anim_active:
+            old_sc_anim = getattr(win, "_script_h_anim", None)
+            if old_sc_anim is not None and _is_valid_qobj(old_sc_anim) and old_sc_anim.state() == QVariantAnimation.Running:
+                old_sc_anim.stop()
+
+        anim = QVariantAnimation(container)
+        anim.setDuration(260)
+        anim.setStartValue(0.0)
+        anim.setEndValue(1.0)
         anim.setEasingCurve(QEasingCurve.InOutCubic)
+
+        def _step(v: float):
+            if not _is_valid_qobj(container):
+                return
+            vf = float(v)
+            cur_h = int(round(start_h + (target_h - start_h) * vf))
+            container.setFixedHeight(cur_h)
+            _activate_ml_ancestor_layouts()
+            if wp is not None and _is_valid_qobj(wp) and _is_valid_qobj(wp.welcome_root):
+                cur_y = int(round(start_y + (end_y - start_y) * vf))
+                wp.welcome_root.move(0, cur_y)
+            if script_anim_active and _is_valid_qobj(script_edit):
+                cur_sh = int(round(start_script_h + (end_script_h - start_script_h) * vf))
+                script_edit.setFixedHeight(cur_sh)
 
         def _on_ml_anim_done():
             if not _is_valid_qobj(container):
                 return
-            if not _is_ml:
-                container.setVisible(False)
-                container.setMaximumHeight(0)
-            else:
-                # Reset to QWIDGETSIZE_MAX so wrapped multi-line info card on long locales/high DPI never clips
-                container.setMaximumHeight(16777215)
+            container.setFixedHeight(target_h)
+            container.setVisible(_is_ml)
+            if script_anim_active and _is_valid_qobj(script_edit):
+                script_edit.setFixedHeight(end_script_h)
+            _activate_ml_ancestor_layouts()
             if hasattr(win, "_sync_script_edit_height"):
                 try:
                     win._sync_script_edit_height(animated=False, duration=0)
                 except Exception:
                     pass
+                _activate_ml_ancestor_layouts()
+            if wp is not None and _is_valid_qobj(wp):
+                wp.sync_layout_and_scroll(0, move_root=True)
 
+        anim.valueChanged.connect(_step)
         anim.finished.connect(_on_ml_anim_done)
         win._ml_fb_height_anim = anim
         anim.start()
-        if hasattr(win, "_sync_script_edit_height"):
-            try:
-                win._sync_script_edit_height(animated=True, duration=180)
-            except Exception:
-                pass
 
     win._sync_multilingual_ui = _sync_multilingual_ui
 
@@ -2630,7 +2756,7 @@ def build_welcome_view(win) -> QWidget:
     else:
         page.welcome_root.move(0, page._target_y(0, "resolve"))
 
-    page._sync_content_height()
+    page.sync_layout_and_scroll(0, move_root=True)
 
     if hasattr(win, '_sync_script_edit_height'):
         QTimer.singleShot(0, win._sync_script_edit_height)

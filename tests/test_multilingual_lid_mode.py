@@ -654,12 +654,16 @@ class TestMultilingualUIAndI18n(unittest.TestCase):
             win._combo_lang.setValue(win._multilingual_lang_label)
             self.assertFalse(win._multilingual_fallback_container.isHidden())
             self.assertFalse(win._w_multilingual_info_card.isHidden())
-            self.assertEqual(win._multilingual_fallback_container.maximumHeight(), 16777215)
+            self.assertEqual(
+                win._multilingual_fallback_container.maximumHeight(),
+                win._multilingual_fallback_container.minimumHeight(),
+            )
+            self.assertGreater(win._multilingual_fallback_container.height(), config.S(80))
             self.assertEqual(eng.load_preferences().get("lang"), "multilingual")
 
             # Verify honest trade-off text is rendered inside info card without clipping
             labels = win._w_multilingual_info_card.findChildren(QLabel)
-            self.assertTrue(any("8-22" in lbl.text() for lbl in labels))
+            self.assertTrue(any("frequent language switches" in lbl.text().lower() for lbl in labels))
 
             # P1 #1 regression: full wrapped height in BOTH EN and PL locales
             for loc in ("en", "pl"):
@@ -1208,7 +1212,7 @@ class TestBZerosIntraChunkSwitchSplit(unittest.TestCase):
             fw_model, chunk_audio, offset_s, keep_s, keep_e, is_last,
             fallback_lang, prev_confident_lang, prompt_for_lang_fn,
             hotwords_str="", filter_fn=None, vad_intervals=None,
-            pad_s=None, pad_e=None, sub_spans_out=None,
+            pad_s=None, pad_e=None, sub_spans_out=None, active_langs=None,
         ):
             sub_spans_out.extend([
                 {"start": 0.0, "end": 8.0, "lang": "pl", "confidence": 0.92, "source": "chunk"},

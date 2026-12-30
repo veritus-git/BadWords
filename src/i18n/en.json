@@ -868,8 +868,8 @@
     "msg_standalone_analysis_failed": "Retake analysis could not finish. Your existing markings were kept safe.",
     "opt_lang_multilingual": "Multilingual (Experimental)",
     "lbl_multilingual_fallback": "Fallback language",
-    "tt_multilingual_fallback": "Used when a short or unclear speech segment cannot be identified reliably by the language detector.",
-    "msg_multilingual_info": "For recordings that switch languages between sentences or sections (NVIDIA / Apple Silicon GPU, no extra download). Detects language per 8-22 s speech block - short remarks in another language inside a sentence may stay in the block's language, and unclear speech uses the fallback language.",
+    "tt_multilingual_fallback": "Used when a short or unclear phrase cannot be identified reliably. Tip: choose the language that appears less often in your recording, as it is harder for auto-detection to catch.",
+    "msg_multilingual_info": "Experimental mode for audio with frequent language switches. Transcription is noticeably slower, some switches may be missed, and rapid back-and-forth switching can fail. Set Fallback language to the less common language, as it is harder to detect. For single-language recordings, selecting that language directly is strongly recommended.",
     "tt_multilingual_unavailable_vulkan": "Multilingual (Experimental) is only available on NVIDIA (CUDA) and Apple Silicon (MLX) GPUs. Not supported on Vulkan.",
     "tt_multilingual_unavailable_cpu": "Multilingual (Experimental) requires an NVIDIA (CUDA) or Apple Silicon (MLX) GPU. Not available in CPU-only mode.",
     "msg_multilingual_unsupported_backend": "Multilingual (Experimental) mode is only supported on NVIDIA (CUDA) and Apple Silicon (MLX) GPUs. Please select a single recording language or enable GPU acceleration in Settings."

@@ -868,8 +868,8 @@
     "msg_standalone_analysis_failed": "Analiza powtórzeń nie mogła się zakończyć. Twoje oznaczenia zostały zachowane.",
     "opt_lang_multilingual": "Wielojęzyczny (Eksperymentalny)",
     "lbl_multilingual_fallback": "Język zapasowy",
-    "tt_multilingual_fallback": "Używany, gdy krótki lub niewyraźny fragment mowy nie może zostać pewnie rozpoznany przez detektor języka.",
-    "msg_multilingual_info": "Dla nagrań ze zmianą języka między zdaniami lub sekcjami (GPU NVIDIA / Apple Silicon, bez pobierania dodatkowego modelu). Wykrywa język w blokach 8-22 s - krótkie wtrącenia w innym języku w środku zdania mogą zostać zapisane w języku bloku, a niewyraźna mowa użyje języka zapasowego.",
+    "tt_multilingual_fallback": "Używany, gdy krótki lub niewyraźny fragment mowy nie pozwala na pewne rozpoznanie języka. Wskazówka: wybierz język pojawiający się rzadziej w nagraniu, ponieważ trudniej go automatycznie wykryć.",
+    "msg_multilingual_info": "Tryb eksperymentalny dla nagrań z częstymi zmianami języka. Wyraźnie wydłuża transkrypcję, może pominąć część przełączeń i nie radzić sobie przy bardzo szybkiej wymianie języków. Jako język zapasowy wybierz ten rzadszy, bo trudniej go wykryć. Przy nagraniu w jednym języku zdecydowanie lepiej wskazać go wprost z listy.",
     "tt_multilingual_unavailable_vulkan": "Tryb wielojęzyczny (Eksperymentalny) działa wyłącznie na kartach NVIDIA (CUDA) oraz Apple Silicon (MLX). Nie jest obsługiwany na Vulkan.",
     "tt_multilingual_unavailable_cpu": "Tryb wielojęzyczny (Eksperymentalny) wymaga karty NVIDIA (CUDA) lub Apple Silicon (MLX). Niedostępny w trybie samego CPU.",
     "msg_multilingual_unsupported_backend": "Tryb wielojęzyczny (Eksperymentalny) jest obsługiwany wyłącznie na kartach NVIDIA (CUDA) i Apple Silicon (MLX). Wybierz pojedynczy język nagrania lub włącz przyspieszenie GPU w Ustawieniach."

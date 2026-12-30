@@ -109,6 +109,7 @@ class WaveformBoundariesMixin:
             else:
                 target_w["manual_locked_end"] = True
             target_w["manual_time_edited"] = True
+        self._words_cache_gen += 1
         self._recalculate_cut_ranges()
         self._needs_pixmap_rebuild = True
         self.word_timing_changed.emit()
@@ -247,16 +248,29 @@ class WaveformBoundariesMixin:
                     if d <= snap_tol_s:
                         candidates.append((d * 0.80, ot, "orig"))
 
-        # 3. Cut segment edges (skip self when dragging a silence edge)
+        # 3. Cut segment edges (skip self when dragging a silence edge) using bisect
         self_sil = handle.get("silence_seg")
-        for seg in self._timeline_segments:
-            if seg is self_sil or not seg.get("is_cut"):
-                continue
-            for edge_t in (float(seg.get("start_s", -1.0)), float(seg.get("end_s", -1.0))):
-                if min_t <= edge_t <= max_t:
-                    d = abs(clamped_raw - edge_t)
-                    if d <= snap_tol_s:
-                        candidates.append((d, edge_t, "cut"))
+        segs_snap = self._timeline_segments
+        if segs_snap:
+            seg_ends_snap = getattr(self, "_seg_ends", None)
+            if seg_ends_snap is None or len(seg_ends_snap) != len(segs_snap):
+                seg_ends_snap = [float(s["end_s"]) for s in segs_snap]
+                self._seg_ends = seg_ends_snap
+            snap_lo = max(min_t, clamped_raw - snap_tol_s)
+            snap_hi = min(max_t, clamped_raw + snap_tol_s)
+            s_idx0 = bisect.bisect_right(seg_ends_snap, snap_lo - 1e-6)
+            for s_idx in range(s_idx0, len(segs_snap)):
+                seg = segs_snap[s_idx]
+                ss = float(seg.get("start_s", -1.0))
+                if ss > snap_hi + 1e-6:
+                    break
+                if seg is self_sil or not seg.get("is_cut"):
+                    continue
+                for edge_t in (ss, float(seg.get("end_s", -1.0))):
+                    if min_t <= edge_t <= max_t:
+                        d = abs(clamped_raw - edge_t)
+                        if d <= snap_tol_s:
+                            candidates.append((d, edge_t, "cut"))
 
         # 4. Quiet RMS valley snap (snaps cleanly to silent pause dips near cursor)
         peaks = self._peaks
@@ -468,20 +482,33 @@ class WaveformBoundariesMixin:
         if not self._words_data or self._duration <= 0 or vis_dur > 120.0:
             return []
 
-        sil_segs = [
-            seg for seg in self._timeline_segments
-            if seg.get("type") in ("silence_cut", "silence_mark")
-            and float(seg.get("end_s", 0.0)) > float(seg.get("start_s", 0.0))
-        ]
+        sil_segs = getattr(self, "_cached_sil_segs", None)
+        sil_ends = getattr(self, "_cached_sil_ends", None)
+        if not sil_segs or sil_ends is None or len(sil_ends) != len(sil_segs):
+            sil_segs = [
+                seg for seg in self._timeline_segments
+                if seg.get("type") in ("silence_cut", "silence_mark")
+                and float(seg.get("end_s", 0.0)) > float(seg.get("start_s", 0.0))
+            ]
+            sil_ends = [float(s["end_s"]) for s in sil_segs]
+            self._cached_sil_segs = sil_segs
+            self._cached_sil_ends = sil_ends
         if not sil_segs:
             return []
 
         handles: List[Dict[str, Any]] = []
         n_sil = len(sil_segs)
-        for idx, seg in enumerate(sil_segs):
+        pad_s = vis_dur * 0.1
+        win_lo = t_start - pad_s
+        win_hi = t_end + pad_s
+        start_idx = bisect.bisect_right(sil_ends, win_lo)
+        for idx in range(start_idx, n_sil):
+            seg = sil_segs[idx]
             ss = float(seg["start_s"])
+            if ss > win_hi:
+                break
             se = float(seg["end_s"])
-            if se < t_start - vis_dur * 0.1 or ss > t_end + vis_dur * 0.1:
+            if se < win_lo:
                 continue
 
             x_s = rx + ((ss - t_start) / vis_dur) * rw
@@ -643,11 +670,21 @@ class WaveformBoundariesMixin:
         if cut_edges_only:
             seg_lo = t_start - 0.5
             seg_hi = t_end + 0.5
-            for seg in self._timeline_segments:
+            segs_ce = self._timeline_segments
+            seg_ends_ce = getattr(self, "_seg_ends", None)
+            if segs_ce:
+                if seg_ends_ce is None or len(seg_ends_ce) != len(segs_ce):
+                    seg_ends_ce = [float(s["end_s"]) for s in segs_ce]
+                    self._seg_ends = seg_ends_ce
+                ce_idx0 = bisect.bisect_right(seg_ends_ce, seg_lo)
+            else:
+                ce_idx0 = 0
+            for ce_idx in range(ce_idx0, len(segs_ce)):
+                seg = segs_ce[ce_idx]
                 ss = float(seg.get("start_s", -1.0))
-                se = float(seg.get("end_s", -1.0))
                 if ss > seg_hi:
                     break
+                se = float(seg.get("end_s", -1.0))
                 if se < seg_lo:
                     continue
                 st = str(seg.get("type") or "normal").lower()
@@ -1035,6 +1072,7 @@ class WaveformBoundariesMixin:
 
         self._push_timing_undo(pre_snap)
         self._word_timings_version += 1
+        self._words_cache_gen += 1
         self._recalculate_cut_ranges()
         self._needs_pixmap_rebuild = True
         self.word_timing_changed.emit()
@@ -1123,6 +1161,7 @@ class WaveformBoundariesMixin:
 
         self._push_timing_undo(pre_snap)
         self._word_timings_version += 1
+        self._words_cache_gen += 1
         self._recalculate_cut_ranges()
         self._needs_pixmap_rebuild = True
         self.word_timing_changed.emit()

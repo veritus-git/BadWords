@@ -874,6 +874,7 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
         recovered_gaps_total = 0
         effective_lang = lang_arg
         prev_confident_lang: Optional[str] = None
+        seen_active_langs = {fallback_lang} if multilingual_mode else set()
         if multilingual_mode:
             import config as _bw_cfg
             from engine.asr_v2 import get_clean_verbatim_prompt
@@ -918,6 +919,7 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
                                     pad_s=pad_s,
                                     pad_e=pad_e,
                                     sub_spans_out=chunk_sub_spans,
+                                    active_langs=seen_active_langs,
                                 )
                             elif cur_backend in ("mlx", "mlx_cpu"):
                                 chunk_words, chunk_lang, chunk_conf, chunk_src = transcribe_chunk_mlx_shared_encoder(
@@ -950,6 +952,8 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
                                 if sp_l.lower() in ("auto", "none", "multilingual"):
                                     sp_l = fallback_lang
                                 sp["lang"] = sp_l
+                                if sp.get("source") == "lid" and float(sp.get("confidence", 0.0)) >= 0.70:
+                                    seen_active_langs.add(sp_l)
                             chunk_lang_meta.extend(chunk_sub_spans)
                             prev_confident_lang = chunk_sub_spans[-1]["lang"]
                             sp_desc = ", ".join(
@@ -964,6 +968,8 @@ def run_asr_v2_from_config(cfg: Dict[str, Any]) -> int:
                         else:
                             if chunk_src == "lid":
                                 prev_confident_lang = chunk_lang
+                                if float(chunk_conf) >= 0.70:
+                                    seen_active_langs.add(chunk_lang)
                             chunk_lang_meta.append({
                                 "start": round(keep_s, 3),
                                 "end": round(keep_e, 3),

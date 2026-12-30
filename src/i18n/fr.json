@@ -868,8 +868,8 @@
     "msg_standalone_analysis_failed": "L'analyse des répétitions n'a pas pu se terminer. Vos marquages ont été conservés.",
     "opt_lang_multilingual": "Multilingue (Expérimental)",
     "lbl_multilingual_fallback": "Langue de secours",
-    "tt_multilingual_fallback": "Utilisée lorsqu'un segment vocal court ou peu clair ne peut pas être identifié de façon fiable par le détecteur de langue.",
-    "msg_multilingual_info": "Pour les enregistrements qui changent de langue entre les phrases ou les sections (GPU NVIDIA / Apple Silicon, sans téléchargement supplémentaire). Détecte la langue par bloc de parole de 8-22 s - les brèves remarques dans une autre langue au milieu d'une phrase peuvent rester dans la langue du bloc, et les passages peu clairs utilisent la langue de secours.",
+    "tt_multilingual_fallback": "Utilisée lorsqu'un passage court ou peu clair ne peut pas être identifié avec certitude. Astuce: choisissez la langue la moins présente dans votre enregistrement, car elle est plus difficile à repérer automatiquement.",
+    "msg_multilingual_info": "Mode expérimental conçu pour les enregistrements comportant de nombreux changements de langue. La transcription est nettement plus lente, certaines transitions peuvent être manquées et des alternances très rapides peuvent échouer. Choisissez comme langue de secours la moins fréquente, car elle est plus difficile à détecter. Pour un audio dans une seule langue, il est vivement conseillé de la sélectionner directement.",
     "tt_multilingual_unavailable_vulkan": "Multilingue (Expérimental) est uniquement disponible sur les GPU NVIDIA (CUDA) et Apple Silicon (MLX). Non pris en charge sur Vulkan.",
     "tt_multilingual_unavailable_cpu": "Multilingue (Expérimental) nécessite un GPU NVIDIA (CUDA) ou Apple Silicon (MLX). Indisponible en mode CPU uniquement.",
     "msg_multilingual_unsupported_backend": "Le mode Multilingue (Expérimental) est uniquement pris en charge sur les GPU NVIDIA (CUDA) et Apple Silicon (MLX). Sélectionnez une seule langue d'enregistrement ou activez l'accélération GPU dans les Paramètres."

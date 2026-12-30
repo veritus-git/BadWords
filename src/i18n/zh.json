@@ -868,8 +868,8 @@
     "msg_standalone_analysis_failed": "重录分析未能完成，您现有的标记已安全保留。",
     "opt_lang_multilingual": "多语言 (实验性)",
     "lbl_multilingual_fallback": "回退语言",
-    "tt_multilingual_fallback": "当语言检测器无法可靠识别简短或模糊的语音片段时使用。",
-    "msg_multilingual_info": "适用于在句子或段落之间切换语言的录音 (NVIDIA / Apple Silicon GPU, 无需额外下载)。按 8-22 秒语音块检测语言 - 句中短暂夹杂的其他语言可能保留在当前语音块的语言中，不清晰的语音将使用备用语言。",
+    "tt_multilingual_fallback": "当简短或含糊的语句无法可靠识别时使用。提示: 请选择录音中出现频率较低的语言，因为它更难被自动检测捕获。",
+    "msg_multilingual_info": "实验性模式，适用于频繁切换语言的录音。转写速度会明显变慢，部分语言切换可能被漏掉，快速来回切换时也可能识别失败。建议将备用语言设为出现较少的语言，因为它更难被自动检测到。如果是单语录音，强烈建议直接从列表中选择该语言。",
     "tt_multilingual_unavailable_vulkan": "多语言 (实验性) 仅支持 NVIDIA (CUDA) 和 Apple Silicon (MLX) GPU，不支持 Vulkan。",
     "tt_multilingual_unavailable_cpu": "多语言 (实验性) 需要 NVIDIA (CUDA) 或 Apple Silicon (MLX) GPU，不支持纯 CPU 模式。",
     "msg_multilingual_unsupported_backend": "多语言 (实验性) 模式仅支持 NVIDIA (CUDA) 和 Apple Silicon (MLX) GPU。请在设置中启用 GPU 加速或选择单一录音语言。"

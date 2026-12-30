@@ -14,7 +14,7 @@ full standard / RTL / Side-by-Side layout calculation for TranscriptionCanvas.
 
 import bisect
 
-from PySide6.QtCore import QRect
+from PySide6.QtCore import QRect, QTimer
 from PySide6.QtGui import QFont, QFontMetrics
 
 import config
@@ -221,6 +221,12 @@ class CanvasLayoutMixin:
 
     def _get_font_and_metrics(self):
         """Returns cached QFont, QFontMetrics, and layout metrics without reading disk."""
+        cur_scale = getattr(config, 'SCALE_FACTOR', 1.0)
+        prev_sig = getattr(self, '_font_layout_sig', None)
+        if prev_sig is not None and prev_sig[2] != cur_scale:
+            self._cached_prefs = None
+            self._cached_editor_font = None
+            self._cached_metrics = None
         if (
             self._cached_editor_font is None
             or self._cached_metrics is None
@@ -239,6 +245,7 @@ class CanvasLayoutMixin:
             except Exception:
                 pref_lh = config.S(7)
 
+            self._font_layout_sig = (pref_family, pref_size_pt, cur_scale)
             self._cached_editor_font = config.make_font(pref_family, pref_size_pt)
             self._cached_bold_font = config.make_font(pref_family, pref_size_pt, bold=True)
             self._cached_metrics = QFontMetrics(self._cached_editor_font)
@@ -264,6 +271,7 @@ class CanvasLayoutMixin:
         self._cached_metrics = None
         self._cached_ts_font = None
         self._cached_ts_metrics = None
+        self._font_cache_dirty = True
         if hasattr(self, 'words_data') and self.words_data:
             for w in self.words_data:
                 w.pop('_calc_w', None)
@@ -542,9 +550,29 @@ class CanvasLayoutMixin:
         old_scroll_val = vbar.value() if vbar else 0
 
         self.words_data = words_data
-        if hasattr(self, 'words_data'):
-            for w in self.words_data:
-                w.pop('_stream_reveal_time', None)
+        prev_sig = getattr(self, '_font_layout_sig', None)
+        prev_load_sig = getattr(self, '_last_load_font_sig', None)
+        font_dirty = bool(getattr(self, '_font_cache_dirty', False))
+        self._get_font_and_metrics()
+        cur_sig = getattr(self, '_font_layout_sig', None)
+        clear_word_widths = (
+            font_dirty
+            or (prev_sig is not None and cur_sig != prev_sig)
+            or (prev_load_sig is not None and cur_sig != prev_load_sig)
+        )
+        self._font_cache_dirty = False
+        self._last_load_font_sig = cur_sig
+        if hasattr(self, 'words_data') and self.words_data:
+            if clear_word_widths:
+                for w in self.words_data:
+                    if isinstance(w, dict):
+                        w.pop('_stream_reveal_time', None)
+                        w.pop('_calc_w', None)
+                        w.pop('_display_text', None)
+                        w.pop('_ts_calc_w', None)
+            else:
+                for w in self.words_data:
+                    w.pop('_stream_reveal_time', None)
 
         self._calculate_layout()
 
@@ -595,7 +623,18 @@ class CanvasLayoutMixin:
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if not event.oldSize().isValid() or event.oldSize().width() != event.size().width():
-            self._calculate_layout()
+            vis_words = getattr(self, '_cached_visible_words', None) or ()
+            if self.isVisible() and len(vis_words) >= 2000:
+                timer = getattr(self, '_resize_relayout_timer', None)
+                if timer is None:
+                    timer = QTimer(self)
+                    timer.setSingleShot(True)
+                    timer.setInterval(20)
+                    timer.timeout.connect(self._calculate_layout)
+                    self._resize_relayout_timer = timer
+                timer.start()
+            else:
+                self._calculate_layout()
 
     def _get_hidden_marker_seam_next_ids(self, visible_words: list, prefs: dict) -> set:
         """Returns id(w) of visible words that immediately follow a hidden-word seam."""
@@ -697,6 +736,9 @@ class CanvasLayoutMixin:
             })
 
     def _calculate_layout(self, *, close_inline: bool = True):
+        timer = getattr(self, '_resize_relayout_timer', None)
+        if timer is not None and timer.isActive():
+            timer.stop()
         self._in_layout_calc = True
         try:
             if close_inline and not getattr(self, '_inline_relayout_active', False):
@@ -713,21 +755,6 @@ class CanvasLayoutMixin:
             self._reset_spatial_index()
             return
 
-        cleaned_ids = set()
-        for w in self.words_data:
-            cleaned_ids.add(id(w))
-            w.pop('_ts_rect', None)
-            w.pop('_ts_text', None)
-            w.pop('_ts_calc_w', None)
-            w.pop('_separator_y', None)
-        if getattr(self, '_cached_visible_words', None):
-            for w in self._cached_visible_words:
-                if id(w) not in cleaned_ids:
-                    w.pop('_ts_rect', None)
-                    w.pop('_ts_text', None)
-                    w.pop('_ts_calc_w', None)
-                    w.pop('_separator_y', None)
-
         prefs, active_font, metrics, _ts_font, ts_metrics, space_w, line_height = self._get_font_and_metrics()
         word_w_cache = {}
         view_mode = prefs.get('view_mode', 'segmented')
@@ -741,13 +768,22 @@ class CanvasLayoutMixin:
         max_w = self.width() - config.S(40)
         x = max_w if is_rtl else margin_x
         y = margin_x
+        rect_h = metrics.height() + line_vpad
+        inline_wid = getattr(self, '_inline_edit_word_id', None)
+        inline_reserve_w = int(getattr(self, '_inline_edit_reserve_w', 0) or 0) if inline_wid is not None else 0
+        _QRect = QRect
 
         is_sbs = getattr(self, 'is_sbs_mode', False)
 
         if is_sbs and hasattr(self, 'sbs_rows'):
             for w in self.words_data:
-                for key in ('_rect', '_ts_rect', '_display_text', '_ts_text', '_ts_calc_w', '_separator_y'):
-                    w.pop(key, None)
+                if '_ts_rect' in w or '_separator_y' in w or '_ts_text' in w or '_rect' in w:
+                    w.pop('_rect', None)
+                    w.pop('_ts_rect', None)
+                    w.pop('_display_text', None)
+                    w.pop('_ts_text', None)
+                    w.pop('_ts_calc_w', None)
+                    w.pop('_separator_y', None)
 
             visible_words = []
             right_start_x = self.width() // 2 + half_margin
@@ -967,17 +1003,29 @@ class CanvasLayoutMixin:
                 ed.hide()
 
         visible_words = self._get_visible_words()
+        prev_cached_vis = getattr(self, '_cached_visible_words', None)
+        if prev_cached_vis and prev_cached_vis is not visible_words:
+            vis_ids = {id(w) for w in visible_words}
+            for w in prev_cached_vis:
+                if id(w) not in vis_ids and ('_ts_rect' in w or '_separator_y' in w or '_ts_text' in w):
+                    w.pop('_ts_rect', None)
+                    w.pop('_ts_text', None)
+                    w.pop('_ts_calc_w', None)
+                    w.pop('_separator_y', None)
         self._cached_visible_words = visible_words
         marker_gap = config.S(6)
         seam_next_ids = self._get_hidden_marker_seam_next_ids(visible_words, prefs)
+        is_seg_mode = (view_mode == 'segmented')
+        has_seams = bool(seam_next_ids)
 
         for w in visible_words:
-            w.pop('_ts_rect', None)
-            w.pop('_ts_text', None)
-            w.pop('_ts_calc_w', None)
-            w.pop('_separator_y', None)
+            if '_ts_rect' in w or '_separator_y' in w or '_ts_text' in w:
+                w.pop('_ts_rect', None)
+                w.pop('_ts_text', None)
+                w.pop('_ts_calc_w', None)
+                w.pop('_separator_y', None)
 
-            if view_mode == 'segmented' and w.get('is_segment_start'):
+            if is_seg_mode and w.get('is_segment_start'):
                 has_advanced = (x < max_w) if is_rtl else (x > margin_x)
                 if has_advanced:
                     y += line_height
@@ -995,10 +1043,10 @@ class CanvasLayoutMixin:
 
                 if is_rtl:
                     x -= ts_w
-                    w['_ts_rect'] = QRect(x, y, ts_w, metrics.height() + line_vpad)
+                    w['_ts_rect'] = _QRect(x, y, ts_w, rect_h)
                     x -= (space_w + ts_extra_gap)
                 else:
-                    w['_ts_rect'] = QRect(x, y, ts_w, metrics.height() + line_vpad)
+                    w['_ts_rect'] = _QRect(x, y, ts_w, rect_h)
                     x += ts_w + space_w + ts_extra_gap
 
             is_inaudible = w.get('is_inaudible') or w.get('type') == 'inaudible'
@@ -1016,26 +1064,23 @@ class CanvasLayoutMixin:
                     word_w = metrics.horizontalAdvance(display_text)
                     word_w_cache[display_text] = word_w
                 w['_calc_w'] = word_w
-            inline_wid = getattr(self, '_inline_edit_word_id', None)
-            if inline_wid is not None and w.get('id') == inline_wid:
-                reserve_w = int(getattr(self, '_inline_edit_reserve_w', 0) or 0)
-                if reserve_w > word_w:
-                    word_w = reserve_w
-            lead_gap = marker_gap if id(w) in seam_next_ids else 0
+            if inline_wid is not None and w.get('id') == inline_wid and inline_reserve_w > word_w:
+                word_w = inline_reserve_w
+            lead_gap = marker_gap if (has_seams and id(w) in seam_next_ids) else 0
 
             if is_rtl:
                 if x - lead_gap - word_w < margin_x and x < max_w:
                     x = max_w
                     y += line_height
                 x -= (lead_gap + word_w)
-                w['_rect'] = QRect(x, y, word_w, metrics.height() + line_vpad)
+                w['_rect'] = _QRect(x, y, word_w, rect_h)
                 x -= space_w
             else:
                 if x + lead_gap + word_w > max_w and x > margin_x:
                     x = margin_x
                     y += line_height
                 x += lead_gap
-                w['_rect'] = QRect(x, y, word_w, metrics.height() + line_vpad)
+                w['_rect'] = _QRect(x, y, word_w, rect_h)
                 x += word_w + space_w
 
         self._compute_hidden_word_markers(visible_words, prefs, is_rtl, space_w, line_height, is_sbs=False)

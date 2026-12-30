@@ -119,6 +119,11 @@ class UndoManager:
             prev_words = copy.deepcopy(getattr(self.canvas, "words_data", []) or [])
             prev_manual = copy.deepcopy(getattr(self.canvas, "manual_edits", {}) or {})
             target_words = copy.deepcopy(action.get("words_data", []))
+            for _tw in target_words:
+                if isinstance(_tw, dict):
+                    _tw.pop("_calc_w", None)
+                    _tw.pop("_display_text", None)
+                    _tw.pop("_ts_calc_w", None)
             target_manual = copy.deepcopy(action.get("manual_edits", {}))
 
             self.canvas.words_data = target_words

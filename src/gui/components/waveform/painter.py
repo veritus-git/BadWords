@@ -263,11 +263,12 @@ class WaveformPainterMixin:
                 self._seg_bevel_pen_cache = pen_cache
 
             # Draw non-normal spans with column-bucketed deduplication when zoomed out
-            is_dense = (n_segs - vis_start_idx) > int(rw * 1.5)
+            dense_thresh = min(int(rw * 0.35), 250)
+            is_dense = (n_segs - vis_start_idx) > dense_thresh
             # First quick upper-bound check using bisect on right edge
             if is_dense:
                 vis_end_idx = bisect.bisect_right(seg_ends, t_end)
-                is_dense = (vis_end_idx - vis_start_idx) > int(rw * 1.5)
+                is_dense = (vis_end_idx - vis_start_idx) > dense_thresh
 
             if is_dense:
                 # Track drawn spans per (is_cut, rgb): collapse adjacent sub-pixel touches into at most ~rw rects
@@ -330,6 +331,7 @@ class WaveformPainterMixin:
                 run_x0 = 0.0
                 run_x1 = 0.0
                 run_col = None
+                cut_bevel_pen = QPen(cut_bevel_col, 1.0)
 
                 def _flush_solid_run():
                     if run_rgb is None:
@@ -337,7 +339,7 @@ class WaveformPainterMixin:
                     rw_span = max(1.0, run_x1 - run_x0)
                     painter.fillRect(QRectF(run_x0, ry, rw_span, rh), run_col)
                     if run_is_cut:
-                        painter.setPen(QPen(cut_bevel_col, 1.0))
+                        painter.setPen(cut_bevel_pen)
                         painter.drawLine(QPointF(run_x0, ry), QPointF(run_x1, ry))
                         painter.drawLine(QPointF(run_x0, ry + rh), QPointF(run_x1, ry + rh))
                     else:
@@ -529,8 +531,37 @@ class WaveformPainterMixin:
                     for sx in seam_xs:
                         painter.drawLine(QPointF(sx, ry), QPointF(sx, ry + rh))
             else:
-                hatch_pen = QPen(QColor(68, 72, 80, hatch_alpha), 1.0, Qt.SolidLine, Qt.FlatCap)
-                step = float(config.S(10.0))
+                step_px = max(4, int(round(config.S(10.0))))
+                dpr_key = round(float(dpr), 2)
+                hatch_key = (step_px, hatch_alpha, dpr_key)
+                hatch_cache = getattr(self, "_hatch_brush_cache", None)
+                if hatch_cache is None:
+                    hatch_cache = {}
+                    self._hatch_brush_cache = hatch_cache
+                hatch_brush = hatch_cache.get(hatch_key)
+                if hatch_brush is None:
+                    tile_px = max(1, int(round(step_px * dpr_key)))
+                    tile = QPixmap(tile_px, tile_px)
+                    tile.setDevicePixelRatio(dpr_key)
+                    tile.fill(Qt.transparent)
+                    tp = QPainter(tile)
+                    tp.setRenderHint(QPainter.Antialiasing, True)
+                    tp.setPen(QPen(QColor(68, 72, 80, hatch_alpha), 1.0, Qt.SolidLine, Qt.FlatCap))
+                    s_f = float(step_px)
+                    # Draw wrapped 45-degree diagonal lines so the tile repeats seamlessly
+                    tp.drawLine(QPointF(-s_f, s_f), QPointF(s_f, -s_f))
+                    tp.drawLine(QPointF(0.0, s_f), QPointF(s_f, 0.0))
+                    tp.drawLine(QPointF(0.0, 2.0 * s_f), QPointF(2.0 * s_f, 0.0))
+                    tp.end()
+                    hatch_brush = QBrush(tile)
+                    hatch_cache[hatch_key] = hatch_brush
+
+                # Merge touching cut spans & batch paint mute + seamless hatch tile + seam lines (zero per-segment save/clip/restore)
+                merged_spans = []
+                seam_lines = []
+                m_x0 = None
+                m_x1 = 0.0
+                scale_x_h = rw / vis_dur
                 for idx_s in range(vis_start_idx, n_segs):
                     seg = segments[idx_s]
                     seg_s = seg["start_s"]
@@ -543,31 +574,34 @@ class WaveformPainterMixin:
                         continue
                     s0 = t_start if seg_s < t_start else seg_s
                     s1 = t_end if seg_e > t_end else seg_e
-                    x0 = rx + ((s0 - t_start) / vis_dur) * rw
-                    x1 = rx + ((s1 - t_start) / vis_dur) * rw
-                    seg_w = max(1.0, x1 - x0)
-                    seg_rect = QRectF(x0, ry, seg_w, rh)
+                    x0 = rx + (s0 - t_start) * scale_x_h
+                    x1 = rx + (s1 - t_start) * scale_x_h
+                    seam_lines.append(QLineF(x0, ry, x0, ry + rh))
+                    seam_lines.append(QLineF(x1, ry, x1, ry + rh))
+                    if m_x0 is None:
+                        m_x0 = x0
+                        m_x1 = x1
+                    elif x0 <= m_x1 + 0.5:
+                        if x1 > m_x1:
+                            m_x1 = x1
+                    else:
+                        merged_spans.append(QRectF(m_x0, ry, max(1.0, m_x1 - m_x0), rh))
+                        m_x0 = x0
+                        m_x1 = x1
+                if m_x0 is not None:
+                    merged_spans.append(QRectF(m_x0, ry, max(1.0, m_x1 - m_x0), rh))
 
-                    painter.save()
-                    painter.setClipRect(seg_rect)
-
-                    # 1. Mute the white waveform over the cut segment into dark slate grey (#50545c)
-                    painter.fillRect(seg_rect, mute_col)
-
-                    # 2. Progressive Zoom-Based Anti-Moiré Hatching:
-                    painter.setPen(hatch_pen)
-                    start_diag = x0 - rh
-                    end_diag = x1 + rh
-                    cur_x = start_diag - (start_diag % step)
-                    while cur_x < end_diag:
-                        painter.drawLine(QPointF(cur_x, ry + rh), QPointF(cur_x + rh, ry))
-                        cur_x += step
-
-                    # 3. Clean divider seams at cut start/end in #36383e
+                if merged_spans:
+                    painter.setPen(Qt.NoPen)
+                    painter.setBrush(mute_col)
+                    for sp_rect in merged_spans:
+                        painter.drawRect(sp_rect)
+                    painter.setBrush(hatch_brush)
+                    for sp_rect in merged_spans:
+                        painter.drawRect(sp_rect)
+                if seam_lines:
                     painter.setPen(seam_pen)
-                    painter.drawLine(QPointF(x0, ry), QPointF(x0, ry + rh))
-                    painter.drawLine(QPointF(x1, ry), QPointF(x1, ry + rh))
-                    painter.restore()
+                    painter.drawLines(seam_lines)
 
             painter.restore()
         else:
