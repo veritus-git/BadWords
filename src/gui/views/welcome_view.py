@@ -2043,9 +2043,9 @@ def build_welcome_view(win) -> QWidget:
     _ml_info_frame.setObjectName("MultilingualInfoCard")
     _ml_info_frame.setStyleSheet(
         f"#MultilingualInfoCard {{"
-        f"  background-color: #1f2124;"
-        f"  border: 1px solid #34373c;"
-        f"  border-radius: {config.S(5)}px;"
+        f"  background-color: #202020;"
+        f"  border: 1px solid #353535;"
+        f"  border-radius: {config.S(4)}px;"
         f"}}"
     )
     _ml_info_lay = QHBoxLayout(_ml_info_frame)
@@ -2058,7 +2058,7 @@ def build_welcome_view(win) -> QWidget:
     _ml_info_ico_wrap_lay.setContentsMargins(0, config.S(2), 0, 0)
     _ml_info_ico_wrap_lay.setSpacing(0)
     _ml_info_ico = QLabel(_ml_info_ico_wrap)
-    _ml_info_ico.setPixmap(get_vector_pixmap("info", _ml_ico_sz, "#9aa0a6"))
+    _ml_info_ico.setPixmap(get_vector_pixmap("info", _ml_ico_sz, "#9e9e9e"))
     _ml_info_ico.setFixedSize(_ml_ico_sz, _ml_ico_sz)
     _ml_info_ico.setAlignment(Qt.AlignCenter)
     _ml_info_ico.setStyleSheet("background: transparent; border: none;")
@@ -2076,7 +2076,7 @@ def build_welcome_view(win) -> QWidget:
     _ml_info_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
     _ml_info_lbl.setFixedWidth(_ml_info_avail_w)
     _ml_info_lbl.setStyleSheet(
-        f"color: #c2c7cc; font-family: '{config.UI_FONT_NAME}';"
+        f"color: #b8b8b8; font-family: '{config.UI_FONT_NAME}';"
         f" font-size: {config.FS_PX(8.3)}px; background: transparent; border: none;"
         f" padding: 0; margin: 0;"
     )

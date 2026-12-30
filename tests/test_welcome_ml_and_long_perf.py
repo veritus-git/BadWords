@@ -198,10 +198,18 @@ class TestWelcomeMultilingualLayoutAndI18n(unittest.TestCase):
             self.assertLessEqual(lang_bot, ml_top, f"Language overlaps ML container in {loc}")
             self.assertLessEqual(ml_bot, acc_top, f"ML container overlaps More accurate row in {loc}")
 
-            # Symmetric top/bottom padding inside #MultilingualInfoCard
+            # Symmetric top/bottom padding and pure neutral charcoal palette inside #MultilingualInfoCard
             frame = win._w_multilingual_info_card.findChild(QFrame, "MultilingualInfoCard")
             self.assertIsNotNone(frame)
+            frame_qss = frame.styleSheet().lower()
+            self.assertIn("#202020", frame_qss)
+            self.assertIn("#353535", frame_qss)
+            self.assertNotIn("#1f2124", frame_qss)
+            self.assertNotIn("#34373c", frame_qss)
             lbl = win._ml_info_lbl
+            lbl_qss = lbl.styleSheet().lower()
+            self.assertIn("#b8b8b8", lbl_qss)
+            self.assertNotIn("#c2c7cc", lbl_qss)
             top_pad = lbl.geometry().top()
             bot_pad = frame.height() - lbl.geometry().bottom() - 1
             self.assertLessEqual(abs(top_pad - bot_pad), 2, f"Asymmetric padding in {loc}: top={top_pad}, bot={bot_pad}")
