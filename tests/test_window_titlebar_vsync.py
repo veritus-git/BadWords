@@ -29,6 +29,7 @@ from PySide6.QtWidgets import QApplication, QGraphicsDropShadowEffect
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ["BADWORDS_DEV"] = "1"
 app = QApplication.instance() or QApplication([])
+app.setStyle("Fusion")
 
 import config
 from gui.components.mixins import (
@@ -311,7 +312,14 @@ class TestPoint3WindowsTitlebarVSync(unittest.TestCase):
             # Ensure right edge of Widok Zaawansowany button fits cleanly inside its scroll viewport
             vp_w = dlg_pl.stack.widget(0).viewport().width()
             adv_right = dlg_pl.btn_view_advanced.mapTo(dlg_pl.stack.widget(0).viewport(), QPoint(dlg_pl.btn_view_advanced.width(), 0)).x()
-            self.assertLessEqual(adv_right, vp_w + 2, f"Right-edge clipping detected: {adv_right} > {vp_w}")
+            _host_w = sa.widget().width() if sa.widget() is not None else -1
+            _cont = getattr(sa.widget(), "_content", None)
+            _cont_min = _cont.minimumSizeHint().width() if _cont is not None else -1
+            self.assertLessEqual(
+                adv_right,
+                vp_w + 2,
+                f"Right-edge clipping detected: {adv_right} > {vp_w} (dlg_w={dlg_pl.width()}, host_w={_host_w}, cont_min={_cont_min}, style={app.style().objectName()})",
+            )
             self.assertTrue(dlg_pl.grab().save(os.path.join(art_dir, "point3_settings_pl_scaled85.png")))
         finally:
             self._cleanup_window(dlg_pl)
