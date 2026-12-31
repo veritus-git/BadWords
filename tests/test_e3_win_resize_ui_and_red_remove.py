@@ -170,10 +170,11 @@ class TestStageE3WinResizeDropdownRedRemove(unittest.TestCase):
                 super().__init__()
                 self.frameless_init(is_popup=False)
 
-        w = _WinHost()
-        w.resize(800, 600)
-        w.show()
-        _APP.processEvents()
+        with patch("platform.system", return_value="Linux"):
+            w = _WinHost()
+            w.resize(800, 600)
+            w.show()
+            _APP.processEvents()
 
         # 1a. _WindowBorderOverlay mask covers ONLY the 1px outer perimeter (center is unmasked!)
         overlay = w._border_overlay

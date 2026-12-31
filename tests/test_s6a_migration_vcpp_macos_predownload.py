@@ -234,7 +234,10 @@ class TestS6AMigrationVcppMacosPredownload(unittest.TestCase):
         import setup as setup_mod
         import osdoc
 
-        with patch("shutil.which", return_value="nvidia-smi"), patch("subprocess.run") as m_run:
+        with patch.object(sys, "platform", "linux"), \
+             patch.object(setup_mod, "PLAT", "linux"), \
+             patch("shutil.which", return_value="nvidia-smi"), \
+             patch("subprocess.run") as m_run:
             m_run.return_value = MagicMock(returncode=0, stdout="470.239.06\n")
             self.assertEqual(setup_mod._nvidia_driver_major_cli(), 470)
             self.assertEqual(self_heal.nvidia_driver_major(), 470)

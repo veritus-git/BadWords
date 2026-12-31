@@ -78,30 +78,31 @@ class TestV411Fixes(unittest.TestCase):
         main_win = QMainWindow()
         main_win._always_on_top_active = False
 
-        dlg = SettingsDialog(engine, main_win)
-        dlg.show()
-        _app.processEvents()
+        with patch("platform.system", return_value="Linux"):
+            dlg = SettingsDialog(engine, main_win)
+            dlg.show()
+            _app.processEvents()
 
-        # Simulate user closing while maximized
-        with patch.object(dlg, "_is_effectively_maximized", return_value=True):
-            dlg._finish_close(0)
-        _app.processEvents()
+            # Simulate user closing while maximized
+            with patch.object(dlg, "_is_effectively_maximized", return_value=True):
+                dlg._finish_close(0)
+            _app.processEvents()
 
-        self.assertTrue(dlg._reopen_maximized)
-        self.assertFalse(dlg.isVisible())
-        self.assertFalse(bool(dlg.windowState() & Qt.WindowMaximized))
+            self.assertTrue(dlg._reopen_maximized)
+            self.assertFalse(dlg.isVisible())
+            self.assertFalse(bool(dlg.windowState() & Qt.WindowMaximized))
 
-        # Reopen via present() or show(): must consume flag and enter WindowMaximized
-        dlg.show()
-        _app.processEvents()
-        self.assertFalse(dlg._reopen_maximized)
-        self.assertTrue(bool(dlg.windowState() & Qt.WindowMaximized))
+            # Reopen via present() or show(): must consume flag and enter WindowMaximized
+            dlg.show()
+            _app.processEvents()
+            self.assertFalse(dlg._reopen_maximized)
+            self.assertTrue(bool(dlg.windowState() & Qt.WindowMaximized))
 
-        # Closing while windowed resets _reopen_maximized to False
-        with patch.object(dlg, "_is_effectively_maximized", return_value=False):
-            dlg._finish_close(0)
-        self.assertFalse(dlg._reopen_maximized)
-        dlg.close()
+            # Closing while windowed resets _reopen_maximized to False
+            with patch.object(dlg, "_is_effectively_maximized", return_value=False):
+                dlg._finish_close(0)
+            self.assertFalse(dlg._reopen_maximized)
+            dlg.close()
 
     def test_settings_always_on_top_sync_hidden_and_visible(self):
         engine = _make_mock_engine()

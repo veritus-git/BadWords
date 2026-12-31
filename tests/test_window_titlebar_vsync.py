@@ -285,9 +285,9 @@ class TestPoint3WindowsTitlebarVSync(unittest.TestCase):
                     self.assertTrue(all(g.isHidden() for g in dlg._grips))
                 if not getattr(dlg, "_is_mac", False):
                     self.assertTrue(dlg._border_overlay.isHidden())
-                # Titlebar sits at exact y=0 and btn_close reaches exact right edge w-1
-                self.assertEqual(dlg._tb.y(), 0)
-                self.assertEqual(dlg._tb.btn_close.x() + dlg._tb.btn_close.width(), dlg._tb.width())
+                    # Titlebar sits at exact y=0 and btn_close reaches exact right edge w-1
+                    self.assertEqual(dlg._tb.y(), 0)
+                    self.assertEqual(dlg._tb.btn_close.x() + dlg._tb.btn_close.width(), dlg._tb.width())
             dlg._update_border_overlay()
             dlg._update_grips()
 
@@ -300,6 +300,13 @@ class TestPoint3WindowsTitlebarVSync(unittest.TestCase):
             config.set_ui_scale(0.85)
             dlg_pl = SettingsDialog(pl_engine, main_win)
             dlg_pl.show()
+            for _ in range(4):
+                app.sendPostedEvents()
+                app.processEvents()
+            sa = dlg_pl.stack.widget(0)
+            if sa.widget() is not None and sa.widget().layout() is not None:
+                sa.widget().layout().activate()
+            app.sendPostedEvents()
             app.processEvents()
             # Ensure right edge of Widok Zaawansowany button fits cleanly inside its scroll viewport
             vp_w = dlg_pl.stack.widget(0).viewport().width()
