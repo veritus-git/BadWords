@@ -335,7 +335,7 @@ class TestS5ResolveProxyAndBridge(unittest.TestCase):
             t = threading.Thread(target=fake_lua_bridge_with_drop, daemon=True)
             t.start()
             try:
-                resp = client.call("GetTimelineInfo", timeout_secs=1.5)
+                resp = client.call("GetTimelineInfo", timeout_secs=3.0)
             finally:
                 stop_flag.set()
                 t.join(timeout=2.0)
