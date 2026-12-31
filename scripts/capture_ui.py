@@ -127,6 +127,14 @@ ELEMENT_ALIASES: Dict[str, str] = {
     "nle_notice": "ExportDialog NLE .ogg/.opus warning banner",
     "settings_sidebar": "SettingsDialog left category sidebar",
     "notes_card": "UpdateNotifyDialog release notes card",
+    "hub_cards_row": "Welcome Hub 3 action cards row",
+    "hub_card_resolve": "Welcome Hub DaVinci Resolve card",
+    "hub_card_file": "Welcome Hub Local file card",
+    "hub_card_continue": "Welcome Hub Continue last project card",
+    "hub_import_bar": "Welcome Hub Import .bws/.json bar",
+    "hub_recent_section": "Welcome Hub Recent projects section",
+    "hub_recent_table": "Welcome Hub Recent projects table",
+    "hub_search_input": "Welcome Hub search filter input",
 }
 
 _ACTIVITY_ELEMENT_MAP: Dict[str, str] = {
@@ -323,6 +331,95 @@ def generate_studio_fallback_frame(width: int = 1280, height: int = 720):
 
     p.end()
     return img
+
+
+def _build_demo_hub_projects() -> List[Dict[str, Any]]:
+    """Realistic in-memory demo projects for Welcome Hub screenshots."""
+    import time as _time
+    now = _time.time()
+    return [
+        {
+            "project_id": "proj_demo_interview_pinned",
+            "display_name": "Wywiad z reżyserem - Odcinek 12",
+            "source_type": "resolve",
+            "resolve_project": "Podcast Studio S2",
+            "timeline_name": "Ep12_Main_Cut_v3",
+            "source_files": [],
+            "duration_s": 2534.0,
+            "word_count": 6420,
+            "saved_at": now - 7200,
+            "saved_at_str": "2026-12-31 15:48:00",
+            "size_bytes": 18400000,
+            "pinned": True,
+        },
+        {
+            "project_id": "proj_demo_podcast_recent",
+            "display_name": "Podcast Episode 14 - Rough Cut",
+            "source_type": "resolve",
+            "resolve_project": "Podcast Episode 14",
+            "timeline_name": "Main Edit Timeline",
+            "source_files": [],
+            "duration_s": 1842.0,
+            "word_count": 4815,
+            "saved_at": now - 900,
+            "saved_at_str": "2026-12-31 17:38:00",
+            "size_bytes": 12900000,
+            "pinned": False,
+        },
+        {
+            "project_id": "proj_demo_local_4k",
+            "display_name": "Recenzja_Kamery_4K.mp4",
+            "source_type": "file",
+            "resolve_project": "",
+            "timeline_name": "",
+            "source_files": ["Recenzja_Kamery_4K.mp4"],
+            "duration_s": 612.0,
+            "word_count": 1490,
+            "saved_at": now - 86400,
+            "saved_at_str": "2026-12-30 16:12:00",
+            "size_bytes": 7650000,
+            "pinned": False,
+        },
+        {
+            "project_id": "proj_demo_local_multiclip",
+            "display_name": "Kurs Montażu - Moduł 3 (3 klipy)",
+            "source_type": "file",
+            "resolve_project": "",
+            "timeline_name": "",
+            "source_files": ["intro_camA.mov", "lesson_part1.mov", "outro_camA.mov"],
+            "duration_s": 3918.0,
+            "word_count": 9240,
+            "saved_at": now - 259200,
+            "saved_at_str": "2026-12-28 11:25:00",
+            "size_bytes": 31200000,
+            "pinned": False,
+        },
+    ]
+
+
+class _DemoProjectLibrary:
+    """In-memory ProjectLibrary stub for Welcome Hub screenshot captures."""
+
+    def __init__(self, items: List[Dict[str, Any]]):
+        self._items = [dict(x) for x in (items or [])]
+
+    def list_projects(self, *, pinned_first: bool = False) -> List[Dict[str, Any]]:
+        out = [dict(x) for x in self._items]
+        if pinned_first:
+            out.sort(key=lambda e: (-int(bool(e.get("pinned", False))), -float(e.get("saved_at") or 0.0)))
+        else:
+            out.sort(key=lambda e: -float(e.get("saved_at") or 0.0))
+        return out
+
+    def get_most_recent_project(self) -> Optional[Dict[str, Any]]:
+        out = self.list_projects(pinned_first=False)
+        return out[0] if out else None
+
+    def get_project(self, project_id: str) -> Optional[Dict[str, Any]]:
+        for x in self._items:
+            if x.get("project_id") == project_id:
+                return dict(x)
+        return None
 
 
 def _build_mock_words() -> List[Dict[str, Any]]:
@@ -1046,6 +1143,14 @@ def _find_element_widget(root, element_name: str):
         "nle_notice": lambda r: getattr(r, "nle_notice_banner", None),
         "settings_sidebar": lambda r: r.findChild(QWidget, "SettingsLeftPanel"),
         "notes_card": lambda r: r.findChild(QWidget, "notes_card"),
+        "hub_cards_row": lambda r: r.findChild(QWidget, "hub_cards_row"),
+        "hub_card_resolve": lambda r: r.findChild(QWidget, "hub_card_resolve"),
+        "hub_card_file": lambda r: r.findChild(QWidget, "hub_card_file"),
+        "hub_card_continue": lambda r: r.findChild(QWidget, "hub_card_continue"),
+        "hub_import_bar": lambda r: r.findChild(QWidget, "hub_import_bar"),
+        "hub_recent_section": lambda r: r.findChild(QWidget, "hub_recent_section"),
+        "hub_recent_table": lambda r: r.findChild(QWidget, "hub_recent_table"),
+        "hub_search_input": lambda r: r.findChild(QWidget, "hub_search_input"),
     }
 
     if norm in direct_map:
@@ -1432,16 +1537,44 @@ def _capture_view(
             app.processEvents()
 
             if view == "welcome":
+                wp = getattr(win, "welcome_page", None)
+                explicit_stage = getattr(args, "welcome_stage", None)
+                if explicit_stage:
+                    stage = explicit_stage.lower()
+                elif (
+                    getattr(args, "fast_silence", False)
+                    or getattr(args, "more_accurate", False)
+                    or getattr(args, "source_mode", None) is not None
+                ):
+                    stage = "config"
+                else:
+                    stage = "hub"
+
                 mode = (getattr(args, "source_mode", None) or "file").lower()
-                if hasattr(win, "welcome_page") and hasattr(win.welcome_page, "_apply_source_mode"):
-                    win.welcome_page._apply_source_mode(mode, animated=False)
-                if getattr(args, "fast_silence", False) and hasattr(win, "welcome_page") and hasattr(win.welcome_page, "switch_workspace_instant"):
-                    win.welcome_page.switch_workspace_instant(1)
+                if wp is not None and hasattr(wp, "_apply_source_mode"):
+                    wp._apply_source_mode(mode, animated=False)
+                if getattr(args, "fast_silence", False) and wp is not None and hasattr(wp, "switch_workspace_instant"):
+                    wp.switch_workspace_instant(1)
                 if getattr(args, "more_accurate", False) and hasattr(win, "tgl_more_accurate"):
                     win.tgl_more_accurate.setChecked(True)
                     if hasattr(win, "script_container"):
                         win.script_container.setVisible(True)
+
+                if stage == "hub" and wp is not None and hasattr(wp, "welcome_hub"):
+                    demo_projects = []
+                    if not getattr(args, "welcome_empty", False):
+                        demo_projects = _build_demo_hub_projects()
+                    win.project_library = _DemoProjectLibrary(demo_projects)
+                    wp.show_hub(animated=False)
+                elif wp is not None and hasattr(wp, "show_config"):
+                    wp.show_config(
+                        source_mode=mode,
+                        workspace_idx=(1 if getattr(args, "fast_silence", False) else 0),
+                        animated=False,
+                    )
                 win.go_to_page(0)
+                if stage == "hub" and wp is not None and hasattr(wp, "show_hub"):
+                    wp.show_hub(animated=False)
                 app.processEvents()
             elif view == "processing":
                 win.go_to_page(1)
@@ -1797,6 +1930,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     parser.add_argument("--source-mode", choices=["file", "resolve"], default=None, help="Welcome screen source mode.")
+    parser.add_argument("--welcome-stage", choices=["hub", "config"], default=None, help="Welcome screen stage: hub (default) or config.")
+    parser.add_argument("--welcome-empty", action="store_true", help="Force empty Recent Projects list in Welcome Hub.")
     parser.add_argument("--resolve-connected", action="store_true", help="Simulate connected DaVinci Resolve.")
     parser.add_argument("--fast-silence", action="store_true", help="Show Fast Silence tab on Welcome screen.")
     parser.add_argument("--more-accurate", action="store_true", help="Expand script box on welcome screen.")

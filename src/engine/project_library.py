@@ -519,7 +519,7 @@ class ProjectLibrary:
                     os.remove(bws_path)
                     existed = True
                 except OSError:
-                    pass
+                    return False
             if pid in projects:
                 del projects[pid]
                 self._save_index_unlocked(projects)
@@ -573,10 +573,13 @@ class ProjectLibrary:
         protected_ids: Optional[set[str]] = None,
     ) -> list[str]:
         # INVARIANT (Note #031 Stage 1): NEVER evict pinned projects or protected_ids.
-        try:
-            limit = int(max_projects)
-        except (TypeError, ValueError):
+        if isinstance(max_projects, bool):
             limit = 20
+        else:
+            try:
+                limit = int(max_projects)
+            except (TypeError, ValueError):
+                limit = 20
         if limit <= 0:
             return []
 
@@ -686,6 +689,7 @@ class ProjectLibrary:
             except OSError:
                 filenames = []
 
+            lib_real = os.path.realpath(self.library_dir)
             for fname in filenames:
                 if not fname.lower().endswith(".bws"):
                     continue
@@ -695,6 +699,14 @@ class ProjectLibrary:
                 if stem in projects:
                     continue
                 bws_path = os.path.join(self.library_dir, fname)
+                if os.path.islink(bws_path):
+                    continue
+                try:
+                    cand_real = os.path.realpath(bws_path)
+                    if cand_real == lib_real or os.path.commonpath([lib_real, cand_real]) != lib_real:
+                        continue
+                except (TypeError, ValueError, OSError):
+                    continue
                 if not os.path.isfile(bws_path):
                     continue
                 meta = _inspect_orphan_bws(bws_path)

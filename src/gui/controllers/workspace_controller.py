@@ -777,6 +777,10 @@ class WorkspaceController:
                     win._mac_menu_transcript.menuAction().setVisible(False)
                     win._mac_menu_source.menuAction().setVisible(False)
                     win._mac_menu_edits.menuAction().setVisible(False)
+            if index == 0:
+                wp = getattr(win, 'welcome_page', None)
+                if wp is not None and _is_qt_valid(wp) and hasattr(wp, 'refresh_hub'):
+                    wp.refresh_hub()
         else:
             if hasattr(win, '_sidebar_left') and win._sidebar_left:
                 win._sidebar_left.show()

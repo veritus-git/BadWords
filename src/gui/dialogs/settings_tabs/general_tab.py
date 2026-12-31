@@ -1099,6 +1099,17 @@ class GeneralTabMixin:
         unpinned_count = int(stats.get("unpinned_count") or 0)
         total_bytes = int(stats.get("total_bytes") or 0)
 
+        clearable_unpinned = unpinned_count
+        active_ids = self._get_active_project_ids()
+        if active_ids and lib is not None and clearable_unpinned > 0 and hasattr(lib, "get_project"):
+            for pid in active_ids:
+                try:
+                    entry = lib.get_project(pid)
+                except Exception:
+                    entry = None
+                if isinstance(entry, dict) and not bool(entry.get("pinned", False)):
+                    clearable_unpinned = max(0, clearable_unpinned - 1)
+
         usage_txt = self.txt(
             "lbl_project_library_usage_fmt",
             "{count} projects ({size})",
@@ -1113,7 +1124,7 @@ class GeneralTabMixin:
         if _is_valid_qobj(lbl):
             lbl.setText(usage_txt)
         if _is_valid_qobj(btn):
-            btn.setEnabled(unpinned_count > 0)
+            btn.setEnabled(clearable_unpinned > 0)
 
     def _on_clear_unpinned_projects(self):
         lib = self._get_project_library()

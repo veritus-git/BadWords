@@ -849,6 +849,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             # 1. Capture state before tearing down old widgets
             page_idx = self._stack.currentIndex() if hasattr(self, '_stack') and self._stack else 0
             welcome_idx = self.welcome_page._current_idx if hasattr(self, 'welcome_page') else 0
+            welcome_stage = getattr(self.welcome_page, '_view_stage', 'hub') if hasattr(self, 'welcome_page') else 'hub'
             source_type = getattr(self, 'current_source_type', 'resolve')
 
             combo_state = {}
@@ -1011,6 +1012,10 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
                 if hasattr(self.welcome_page, '_apply_source_mode'):
                     self.welcome_page._apply_source_mode(source_type, animated=False)
                 self.welcome_page.switch_workspace_instant(welcome_idx)
+                if welcome_stage == 'config' and hasattr(self.welcome_page, 'show_config'):
+                    self.welcome_page.show_config(animated=False)
+                elif hasattr(self.welcome_page, 'show_hub'):
+                    self.welcome_page.show_hub(animated=False)
             for cname, st in combo_state.items():
                 c = getattr(self, cname, None)
                 if c is not None and st.get('options'):

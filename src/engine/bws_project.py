@@ -46,6 +46,7 @@ ROUNDED_WORD_FLOAT_KEYS = (
 
 _WINDOWS_ILLEGAL_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
 _WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+_PROJECT_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{4,64}$")
 
 
 class ProjectDirtyTracker:
@@ -903,8 +904,10 @@ def inspect_recovery_candidate(
         ):
             save_path = os.path.realpath(cand_abs)
             raw_pid = meta.get("project_id")
-            if isinstance(raw_pid, str) and raw_pid.strip():
-                project_id = raw_pid.strip()
+            if isinstance(raw_pid, str):
+                cand_pid = raw_pid.strip()
+                if _PROJECT_ID_RE.fullmatch(cand_pid):
+                    project_id = cand_pid
 
     if save_path is None:
         legacy_path = os.path.join(autosave_dir, "recovery.bws")

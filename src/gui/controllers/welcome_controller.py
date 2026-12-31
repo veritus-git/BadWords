@@ -251,6 +251,9 @@ class WelcomeController:
             hdr = getattr(win, attr, None)
             if hdr is not None and _is_valid_qobj(hdr):
                 hdr.update_status()
+        wp = getattr(win, "welcome_page", None)
+        if wp is not None and _is_valid_qobj(wp) and hasattr(wp, "refresh_hub_resolve_status"):
+            wp.refresh_hub_resolve_status()
 
     def _ensure_resolve_source_area_mode(self):
         win = self.win

@@ -22,13 +22,21 @@ import sys
 from PySide6.QtCore import Qt, QSize, QEasingCurve, QVariantAnimation, QPropertyAnimation, QRectF, QTimer, QCoreApplication, QEvent, QThread, Signal
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QStackedWidget,
-    QLineEdit, QTextEdit, QSizePolicy, QGraphicsOpacityEffect, QFrame, QScrollArea
+    QLineEdit, QTextEdit, QSizePolicy, QGraphicsOpacityEffect, QFrame, QScrollArea,
+    QFileDialog, QDialog,
 )
 from PySide6.QtGui import QPixmap, QPainter, QColor, QPen, QLinearGradient, QFontMetrics, QTextDocument
 from PySide6.QtSvg import QSvgRenderer
 
 import config
 from gui.utils import get_play_icon, get_layout_icon_path
+from gui.views.welcome_hub import (
+    HUB_BG,
+    ProjectRenameDialog,
+    WelcomeHubWidget,
+    _SVG_ARROW_LEFT,
+    _svg_icon,
+)
 from gui.widgets.buttons import CustomDropdown, SearchableDropdown, MultiSelectDropdown, ToggleSwitch, ReloadButton
 from gui.widgets.file_drop_zone import FileDropZone
 
@@ -1033,6 +1041,7 @@ class WelcomePageView(QWidget):
         self.setStyleSheet(f"QWidget#page_welcome {{ background-color: {config.BG_COLOR}; }}")
         self.setCursor(Qt.ArrowCursor)
         self._current_idx = 0
+        self._view_stage = "hub"
         self._is_animating = False
         self._y_anim = None
 
@@ -1046,20 +1055,18 @@ class WelcomePageView(QWidget):
         self._scroll.setWidgetResizable(False)
         self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self._scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        sb_w = max(6, config.S(8))
-        sb_rad = max(3, sb_w // 2)
-        self._scroll.setStyleSheet(
-            f"QScrollArea {{ background-color: {config.BG_COLOR}; border: none; }}"
-            f"QScrollBar:vertical {{ background: transparent; width: {sb_w}px; margin: 4px 2px; border: none; }}"
-            f"QScrollBar::handle:vertical {{ background: #4a4a4a; border-radius: {sb_rad}px; min-height: {config.S(32)}px; }}"
-            f"QScrollBar::handle:vertical:hover {{ background: #686868; }}"
-            f"QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0px; }}"
-            f"QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}"
-        )
+        self._sb_w = max(6, config.S(8))
+        self._sb_rad = max(3, self._sb_w // 2)
 
         self._scroll_canvas = QWidget()
-        self._scroll_canvas.setStyleSheet(f"background-color: {config.BG_COLOR};")
         self._scroll.setWidget(self._scroll_canvas)
+
+        # ── 0. Minimalist Welcome Hub (Stage 1 default landing view) ──────────
+        self.welcome_hub = WelcomeHubWidget(
+            win,
+            self._scroll_canvas,
+            branding_widget=WelcomeBrandingWidget(),
+        )
 
         self.welcome_root = QWidget(self._scroll_canvas)
         self.welcome_root.setObjectName("welcome_root")
@@ -1118,7 +1125,33 @@ class WelcomePageView(QWidget):
 
         self.root_layout.addWidget(self.workspace_container)
 
-        # ── 4. Floating Settings Button in bottom-left corner ─────────────────
+        # ── 4. Floating Back Button (Config stage only, top-left) ─────────────
+        self.btn_welcome_back = QPushButton(
+            self._txt_safe("btn_back_to_projects", "Back"),
+            self,
+        )
+        self.btn_welcome_back.setObjectName("btn_welcome_back")
+        self.btn_welcome_back.setIcon(_svg_icon(_SVG_ARROW_LEFT, size=config.S(13), color="#c8c8c8"))
+        self.btn_welcome_back.setIconSize(QSize(config.S(13), config.S(13)))
+        self.btn_welcome_back.setCursor(Qt.PointingHandCursor)
+        self.btn_welcome_back.setFocusPolicy(Qt.NoFocus)
+        self.btn_welcome_back.setFixedHeight(config.S(30))
+        self.btn_welcome_back.setStyleSheet(
+            f"QPushButton#btn_welcome_back {{"
+            f"  background-color: #1b1b1b; color: #d0d0d0;"
+            f"  border: 1px solid #303030; border-radius: {config.S(6)}px;"
+            f"  padding: 0px {config.S(12)}px 0px {config.S(10)}px;"
+            f"  font-family: '{config.UI_FONT_NAME}'; font-size: {config.FS_PX(8.9)}px; font-weight: bold;"
+            f"}}"
+            f"QPushButton#btn_welcome_back:hover {{"
+            f"  background-color: #242b26; border-color: #2f6b47; color: #ffffff;"
+            f"}}"
+            f"QPushButton#btn_welcome_back:pressed {{ background-color: #1e2420; }}"
+        )
+        self.btn_welcome_back.clicked.connect(lambda: self.show_hub(animated=False))
+        self.btn_welcome_back.hide()
+
+        # ── 5. Floating Settings Button in bottom-left corner ─────────────────
         from gui.widgets.buttons import SidebarButton
         self.btn_welcome_settings = SidebarButton(
             "",
@@ -1169,6 +1202,127 @@ class WelcomePageView(QWidget):
             if self._current_idx != idx and not self._is_animating:
                 self.switch_workspace_instant(idx)
         win.welcome_stack.setCurrentIndex = _on_stack_set_index
+        self._apply_stage_backdrop()
+
+    def _apply_stage_backdrop(self):
+        bg = HUB_BG if self._view_stage == "hub" else config.BG_COLOR
+        self.setStyleSheet(f"QWidget#page_welcome {{ background-color: {bg}; }}")
+        if hasattr(self, '_scroll') and _is_valid_qobj(self._scroll):
+            self._scroll.setStyleSheet(
+                f"QScrollArea {{ background-color: {bg}; border: none; }}"
+                f"QScrollBar:vertical {{ background: transparent; width: {self._sb_w}px; margin: 4px 2px; border: none; }}"
+                f"QScrollBar::handle:vertical {{ background: #4a4a4a; border-radius: {self._sb_rad}px; min-height: {config.S(32)}px; }}"
+                f"QScrollBar::handle:vertical:hover {{ background: #686868; }}"
+                f"QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0px; }}"
+                f"QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}"
+            )
+        if hasattr(self, '_scroll_canvas') and _is_valid_qobj(self._scroll_canvas):
+            self._scroll_canvas.setStyleSheet(f"background-color: {bg};")
+
+    def _sync_hub_layout(self):
+        if not hasattr(self, 'welcome_hub') or not _is_valid_qobj(self.welcome_hub):
+            return
+        w = max(1, self.width())
+        h = max(1, self.height())
+        max_hub_w = config.S(940 + 48)
+        hub_w = min(w, max_hub_w)
+        if w > config.S(560):
+            hub_w = max(config.S(520), hub_w)
+        self.welcome_hub.setFixedWidth(hub_w)
+        if self.welcome_hub.layout() is not None:
+            self.welcome_hub.layout().invalidate()
+            self.welcome_hub.layout().activate()
+        hub_h = (
+            self.welcome_hub.compute_hub_height()
+            if hasattr(self.welcome_hub, 'compute_hub_height')
+            else max(self.welcome_hub.sizeHint().height(), config.S(460))
+        )
+        self.welcome_hub.setFixedHeight(hub_h)
+        force_sync_geometry(self.welcome_hub)
+        if hasattr(self.welcome_hub, 'refresh_elisions'):
+            self.welcome_hub.refresh_elisions()
+        bottom_clear = config.S(78)
+        top_y = max(config.S(28), (h - bottom_clear - hub_h) // 2)
+        hub_x = max(0, (w - hub_w) // 2)
+        self.welcome_hub.move(hub_x, top_y)
+        if self._view_stage == "hub" and hasattr(self, '_scroll_canvas') and _is_valid_qobj(self._scroll_canvas):
+            canvas_h = max(h, top_y + hub_h + bottom_clear)
+            self._scroll_canvas.setFixedSize(w, canvas_h)
+
+    def _apply_stage_visibility(self):
+        is_hub = (self._view_stage == "hub")
+        self._apply_stage_backdrop()
+        if hasattr(self, 'welcome_hub') and _is_valid_qobj(self.welcome_hub):
+            self.welcome_hub.setVisible(is_hub)
+        if hasattr(self, 'welcome_root') and _is_valid_qobj(self.welcome_root):
+            self.welcome_root.setVisible(not is_hub)
+        if hasattr(self, 'btn_welcome_back') and _is_valid_qobj(self.btn_welcome_back):
+            self.btn_welcome_back.setVisible(not is_hub)
+            if not is_hub:
+                self.btn_welcome_back.move(config.S(20), config.S(16))
+                self.btn_welcome_back.raise_()
+        if is_hub:
+            self._sync_hub_layout()
+        else:
+            self.sync_layout_and_scroll(self._current_idx, move_root=not self._is_animating)
+        self._layout_footer_widgets()
+
+    def refresh_hub_resolve_status(self):
+        if hasattr(self, 'welcome_hub') and _is_valid_qobj(self.welcome_hub):
+            self.welcome_hub.refresh_resolve_status()
+
+    def refresh_hub(self):
+        if not hasattr(self, 'welcome_hub') or not _is_valid_qobj(self.welcome_hub):
+            return
+        lib = getattr(self.win, "project_library", None)
+        projects = []
+        most_recent = None
+        if lib is not None:
+            try:
+                projects = lib.list_projects(pinned_first=True) or []
+            except Exception:
+                projects = []
+            if hasattr(lib, "get_most_recent_project"):
+                try:
+                    most_recent = lib.get_most_recent_project()
+                except Exception:
+                    most_recent = None
+        self.welcome_hub.refresh(projects=projects, most_recent=most_recent)
+        self.welcome_hub.refresh_resolve_status()
+        if self._view_stage == "hub":
+            self._sync_hub_layout()
+
+    def show_hub(self, animated: bool = False):
+        self._view_stage = "hub"
+        self.refresh_hub()
+        self._apply_stage_visibility()
+        if hasattr(self, '_scroll') and _is_valid_qobj(self._scroll):
+            self._scroll.verticalScrollBar().setValue(0)
+
+    def show_config(self, source_mode: str = None, workspace_idx: int = None, animated: bool = False):
+        self._view_stage = "config"
+        if source_mode in ("resolve", "file"):
+            self._apply_source_mode(source_mode, animated=False)
+        if workspace_idx is not None:
+            self.switch_workspace_instant(int(workspace_idx))
+        self._apply_stage_visibility()
+        if hasattr(self, '_scroll') and _is_valid_qobj(self._scroll):
+            self._scroll.verticalScrollBar().setValue(0)
+        if source_mode == "resolve":
+            rh = getattr(getattr(self.win, "engine", None), "resolve_handler", None)
+            if rh is not None:
+                try:
+                    is_conn = bool(rh.is_connected())
+                except Exception:
+                    is_conn = False
+                c_tl = getattr(self.win, "combo_tl_0", None)
+                opts = list(getattr(c_tl, "options_list", []) or []) if c_tl is not None else []
+                no_tl = self.win.txt("msg_no_timelines_detected") if hasattr(self.win, "txt") else ""
+                if is_conn and (not opts or opts == [no_tl]) and hasattr(self.win, "_populate_timeline_track_combos"):
+                    try:
+                        self.win._populate_timeline_track_combos(should_refresh=False)
+                    except TypeError:
+                        self.win._populate_timeline_track_combos()
 
     def _sync_content_height(self, min_ws_h: int = 0):
         """Ensure H_MAX_CONTENT fits the tallest stacked workspace page across all DPI scales."""
@@ -1241,6 +1395,8 @@ class WelcomePageView(QWidget):
         if move_root and not self._is_animating and _is_valid_qobj(self.welcome_root):
             self.welcome_root.move(0, cur_y)
         self.root_layout.activate()
+        if self._view_stage == "hub":
+            self._sync_hub_layout()
         return cur_y
 
     def preload(self, target_w: int = 0, target_h: int = 0):
@@ -1335,6 +1491,9 @@ class WelcomePageView(QWidget):
         self.workspace_container.setFixedWidth(w)
         self.sync_layout_and_scroll(self._current_idx, move_root=not self._is_animating)
         self.fade_canvas.setGeometry(0, 0, w, self.H_MAX_CONTENT)
+        if hasattr(self, 'btn_welcome_back') and _is_valid_qobj(self.btn_welcome_back) and self.btn_welcome_back.isVisible():
+            self.btn_welcome_back.move(config.S(20), config.S(16))
+            self.btn_welcome_back.raise_()
         self._layout_footer_widgets()
 
     def showEvent(self, event):
@@ -1726,6 +1885,9 @@ def build_welcome_view(win) -> QWidget:
         # INVARIANT (Point 11): Do not re-ping the bridge we just stopped.
         if hasattr(win, '_populate_timeline_track_combos'):
             win._populate_timeline_track_combos(should_refresh=False)
+        wp = getattr(win, 'welcome_page', None)
+        if wp is not None and hasattr(wp, 'refresh_hub_resolve_status'):
+            wp.refresh_hub_resolve_status()
 
     # Zero-overhead event-driven bridge watcher (OS-level ReadDirectoryChangesW / inotify)
     # Consumes 0% CPU, spawns zero subprocesses (no terminal popups), and zero GIL contention.
@@ -2751,6 +2913,147 @@ def build_welcome_view(win) -> QWidget:
         page.welcome_root.move(0, page._target_y(0, "resolve"))
 
     page.sync_layout_and_scroll(0, move_root=True)
+
+    # ── 6. Wire Welcome Hub Signals (Note #031 Stage 2) ───────────────────────
+    def _get_msgbox_cls():
+        from gui.dialogs.msgbox import CustomMsgBox
+        return CustomMsgBox
+
+    def _on_hub_media_dropped(files: list):
+        page.show_config(source_mode="file", animated=False)
+        dz0 = getattr(win, "drop_zone_0", None)
+        if dz0 is not None and _is_valid_qobj(dz0) and files:
+            dz0.set_files(list(files))
+
+    def _on_hub_import_project(override_path: str = None):
+        fn = getattr(win, "_on_import_project", None)
+        if not callable(fn):
+            return
+        if override_path:
+            try:
+                fn(override_path=override_path)
+            except TypeError:
+                fn()
+        else:
+            fn()
+
+    def _on_hub_open_project(project_id: str):
+        fn = getattr(win, "open_library_project", None)
+        if callable(fn):
+            fn(project_id)
+
+    def _on_hub_pin_project(project_id: str, pinned: bool):
+        lib = getattr(win, "project_library", None)
+        if lib is not None and hasattr(lib, "set_pinned"):
+            lib.set_pinned(project_id, bool(pinned))
+        page.refresh_hub()
+
+    def _on_hub_rename_project(project_id: str):
+        lib = getattr(win, "project_library", None)
+        if lib is None or not hasattr(lib, "get_project"):
+            return
+        entry = lib.get_project(project_id)
+        if not entry:
+            return
+        dlg = ProjectRenameDialog(win, entry.get("display_name", ""), lang=getattr(win, "lang", "en"))
+        if dlg.exec() == QDialog.Accepted:
+            new_name = dlg.get_new_name()
+            if new_name:
+                lib.rename_project(project_id, new_name)
+                page.refresh_hub()
+
+    def _on_hub_export_copy(project_id: str):
+        import shutil
+        from engine.bws_project import sanitize_project_filename_stem
+        lib = getattr(win, "project_library", None)
+        if lib is None or not hasattr(lib, "get_project"):
+            return
+        entry = lib.get_project(project_id)
+        if not entry or not entry.get("bws_path") or not os.path.isfile(entry["bws_path"]):
+            return
+        stem = sanitize_project_filename_stem(entry.get("display_name", "Project"), default="Project")
+        default_dir = os.path.expanduser("~")
+        default_path = os.path.join(default_dir, f"BadWords_{stem}.bws")
+        dest_path, _ = QFileDialog.getSaveFileName(
+            win,
+            page._txt_safe("menu_proj_export_copy", "Export .bws copy..."),
+            default_path,
+            "BadWords Save (*.bws)",
+        )
+        if not dest_path:
+            return
+        if not dest_path.lower().endswith(".bws"):
+            dest_path += ".bws"
+        MsgBox = _get_msgbox_cls()
+        try:
+            shutil.copy2(entry["bws_path"], dest_path)
+            MsgBox(
+                win,
+                page._txt_safe("msg_success", "Success"),
+                page._txt_safe("msg_export_copy_success", "Saved a copy to:\n{path}", path=dest_path),
+                page._txt_safe("btn_ok", "OK"),
+            ).exec()
+        except Exception:
+            MsgBox(
+                win,
+                page._txt_safe("lbl_error", "Error"),
+                page._txt_safe("msg_export_copy_failed", "Could not export a copy of this project."),
+                page._txt_safe("btn_ok", "OK"),
+            ).exec()
+
+    def _on_hub_delete_project(project_id: str):
+        lib = getattr(win, "project_library", None)
+        if lib is None or not hasattr(lib, "get_project"):
+            return
+        entry = lib.get_project(project_id)
+        if not entry:
+            return
+        MsgBox = _get_msgbox_cls()
+        confirm = MsgBox(
+            win,
+            page._txt_safe("msg_delete_project_title", "Delete Project"),
+            page._txt_safe(
+                "msg_delete_project_desc",
+                'Delete "{name}" from the project library? This cannot be undone.',
+                name=entry.get("display_name", "Project"),
+            ),
+            page._txt_safe("btn_yes", "Yes"),
+            page._txt_safe("btn_no", "No"),
+        )
+        if confirm.exec() != QDialog.Accepted:
+            return
+        ok = bool(lib.delete_project(project_id))
+        if not ok:
+            MsgBox(
+                win,
+                page._txt_safe("lbl_error", "Error"),
+                page._txt_safe("msg_delete_project_failed", "Could not delete this project from disk."),
+                page._txt_safe("btn_ok", "OK"),
+            ).exec()
+            return
+        asm_mgr = getattr(win, "autosave_manager", None)
+        if asm_mgr is not None and hasattr(asm_mgr, "get_active_project_id"):
+            try:
+                if asm_mgr.get_active_project_id() == project_id and hasattr(asm_mgr, "clear_active_project"):
+                    asm_mgr.clear_active_project()
+            except Exception:
+                pass
+        page.refresh_hub()
+
+    hub = page.welcome_hub
+    hub.openResolveConfigRequested.connect(lambda: page.show_config(source_mode="resolve", animated=False))
+    hub.openFileConfigRequested.connect(lambda: page.show_config(source_mode="file", animated=False))
+    hub.mediaFilesDropped.connect(_on_hub_media_dropped)
+    hub.continueProjectRequested.connect(_on_hub_open_project)
+    hub.importProjectRequested.connect(lambda: _on_hub_import_project())
+    hub.importProjectFileDropped.connect(_on_hub_import_project)
+    hub.projectOpenRequested.connect(_on_hub_open_project)
+    hub.projectPinRequested.connect(_on_hub_pin_project)
+    hub.projectRenameRequested.connect(_on_hub_rename_project)
+    hub.projectExportCopyRequested.connect(_on_hub_export_copy)
+    hub.projectDeleteRequested.connect(_on_hub_delete_project)
+
+    page.show_hub(animated=False)
 
     if hasattr(win, '_sync_script_edit_height'):
         QTimer.singleShot(0, win._sync_script_edit_height)

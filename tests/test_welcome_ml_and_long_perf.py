@@ -168,6 +168,7 @@ class TestWelcomeMultilingualLayoutAndI18n(unittest.TestCase):
             page = build_welcome_view(win)
             win._stack.addWidget(page)
             win._stack.setCurrentWidget(page)
+            page.show_config(source_mode="file", animated=False)
             win.resize(config.S(1100), config.S(760))
             win.show()
             QCoreApplication.processEvents()
