@@ -84,7 +84,7 @@ def get_subprocess_kwargs() -> dict:
         si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 0x00000001)
         si.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
         cf = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
-        return {"startupinfo": si, "creationflags": cf, "stdin": subprocess.DEVNULL}
+        return {"startupinfo": si, "creationflags": cf}
     return {}
 
 

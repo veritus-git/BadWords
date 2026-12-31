@@ -148,6 +148,35 @@ class TestS8CrashFixesSyncAndPerf(unittest.TestCase):
                 )
                 self.assertFalse(ok2)
 
+    def test_subprocess_kwargs_no_stdin_key_on_windows(self):
+        import subprocess
+        import types
+        import osdoc
+
+        class _FakeSI:
+            def __init__(self):
+                self.dwFlags = 0
+                self.wShowWindow = 0
+
+        fake_sp = types.SimpleNamespace(
+            STARTUPINFO=_FakeSI,
+            STARTF_USESHOWWINDOW=1,
+            SW_HIDE=0,
+            CREATE_NO_WINDOW=0x08000000,
+            DEVNULL=subprocess.DEVNULL,
+        )
+        with patch.object(osdoc, "sys", types.SimpleNamespace(platform="win32")), \
+             patch.object(osdoc, "subprocess", fake_sp):
+            kw = osdoc.get_subprocess_kwargs()
+        self.assertNotIn("stdin", kw)
+        self.assertIn("startupinfo", kw)
+        self.assertIn("creationflags", kw)
+        # Must compose cleanly with callers that explicitly pass stdin=subprocess.DEVNULL
+        def _capture_run(*args, **kwargs):
+            return kwargs
+        merged = _capture_run(["cmd"], stdin=subprocess.DEVNULL, **kw)
+        self.assertEqual(merged["stdin"], subprocess.DEVNULL)
+
     # ------------------------------------------------------------------ #
     # Audio playback clock sync (player.position() anchor, priming, seek, buffering)
     # ------------------------------------------------------------------ #

@@ -398,7 +398,7 @@ class TestPoint12ALiveCanvasSearchUndo(unittest.TestCase):
         ]
         for label, lang, tokens in cases:
             with self.subTest(direction=label):
-                mw = _StubMainWindow(prefs={"lang": lang, "view_mode": "continuous", "editor_font_size": 8})
+                mw = _StubMainWindow(prefs={"lang": lang, "view_mode": "continuous", "editor_font_size": 6})
                 canvas = mw.text_canvas
                 canvas.resize(800, 200)
                 words = [

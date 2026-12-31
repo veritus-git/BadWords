@@ -1760,6 +1760,8 @@ def is_pid_alive(pid: int) -> bool:
                 ["ps", "-o", "stat=", "-p", str(pid)],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=2.0,
             )
             st = (res.stdout or "").strip()

@@ -1224,13 +1224,14 @@ class SettingsDialog(
 
         if not has_toggle:
             if min_widget_w is None and max_widget_w is None:
-                fixed_ctrl_w = config.S(220)
-                widget.setFixedWidth(fixed_ctrl_w)
-                widget.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+                _w_min = config.S(120)
+                _w_max = config.S(220)
             else:
-                widget.setMinimumWidth(min_widget_w if min_widget_w is not None else config.S(160))
-                widget.setMaximumWidth(max_widget_w if max_widget_w is not None else config.S(220))
-                widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+                _w_min = min_widget_w if min_widget_w is not None else config.S(120)
+                _w_max = max_widget_w if max_widget_w is not None else config.S(220)
+            widget.setMinimumWidth(_w_min)
+            widget.setMaximumWidth(_w_max)
+            widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         else:
             widget.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         ctrl_lay.addWidget(widget)
@@ -1244,7 +1245,17 @@ class SettingsDialog(
             ctrl_lay.addWidget(btn_rev)
             self.revert_funcs.append(lambda d=default_val, s=setter_func: s(d))
 
-        hl.addWidget(container, 0)
+        if not has_toggle:
+            # Keep every non-toggle control aligned to the same right column width at normal scales
+            # while allowing graceful shrink down to _w_min on narrow/scaled viewports (zero overflow).
+            _spacing = config.S(6)
+            _extra_w = (info_btn.width() + _spacing if info_btn is not None else 0) + (btn_rev.width() + _spacing if btn_rev is not None else 0)
+            container.setMinimumWidth(_w_min + _extra_w)
+            container.setMaximumWidth(_w_max + _extra_w)
+            container.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            hl.addWidget(container, 10)
+        else:
+            hl.addWidget(container, 0)
         card._lay.addWidget(row_frame)
 
         curr_page_idx = getattr(self, '_current_building_page_idx', 0)

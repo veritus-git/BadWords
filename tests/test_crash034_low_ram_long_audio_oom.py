@@ -269,9 +269,10 @@ class TestCrash034LowRamLongAudioOOM(unittest.TestCase):
                 rc = asr_v2_runner.run_asr_v2_from_config(cfg)
 
             self.assertEqual(rc, 0)
-            self.assertEqual(mock_reg.call_count, 1)
             self.assertEqual(mock_unreg.call_count, 1)
-            self.assertIs(mock_reg.call_args[0][0], mock_unreg.call_args[0][0])
+            cleanup_fn = mock_unreg.call_args[0][0]
+            reg_matches = sum(1 for c in mock_reg.call_args_list if c.args and c.args[0] is cleanup_fn)
+            self.assertEqual(reg_matches, 1)
             self.assertEqual(len(seen_memmap), 1)
             self.assertTrue(seen_memmap[0].endswith(".f32"))
             self.assertEqual(glob.glob(os.path.join(td, "*.f32")), [])

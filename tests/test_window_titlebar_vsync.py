@@ -222,6 +222,32 @@ class TestPoint3WindowsTitlebarVSync(unittest.TestCase):
             self.assertEqual(win.size(), QSize(1344, 756))
         win.close()
 
+    def _cleanup_window(self, w, *, call_close: bool = True):
+        if w is None:
+            return
+        from PySide6.QtCore import QThread
+        try:
+            for thr in w.findChildren(QThread):
+                try:
+                    if thr.isRunning():
+                        thr.requestInterruption()
+                        thr.wait(500)
+                except RuntimeError:
+                    pass
+        except RuntimeError:
+            pass
+        if call_close:
+            try:
+                w.close()
+            except RuntimeError:
+                pass
+        else:
+            try:
+                w.hide()
+            except RuntimeError:
+                pass
+        app.processEvents()
+
     def test_maximized_grips_and_border_overlay_hidden_and_1to1_settings(self):
         engine = self._create_mock_engine()
         from PySide6.QtWidgets import QMainWindow
@@ -229,47 +255,48 @@ class TestPoint3WindowsTitlebarVSync(unittest.TestCase):
         main_win._always_on_top_active = False
 
         dlg = SettingsDialog(engine, main_win)
-        # 1:1 parity with BadWordsGUI: SettingsDialog is now a true QMainWindow (zero QDialog X11 shadow!)
-        self.assertIsInstance(dlg, QMainWindow)
-        self.assertIs(dlg._title_bar, dlg._tb)
-        self.assertIs(dlg._root_frame, dlg.inner_frame)
-        dlg.show()
-        app.processEvents()
+        dlg_pl = None
+        old_scale = config.SCALE_FACTOR
+        try:
+            # 1:1 parity with BadWordsGUI: SettingsDialog is now a true QMainWindow (zero QDialog X11 shadow!)
+            self.assertIsInstance(dlg, QMainWindow)
+            self.assertIs(dlg._title_bar, dlg._tb)
+            self.assertIs(dlg._root_frame, dlg.inner_frame)
+            dlg.show()
+            app.processEvents()
 
-        # Windowed -> grips visible (on non-Windows Qt resize grips) + 1px mouse-transparent border overlay visible
-        dlg._update_border_overlay()
-        dlg._update_grips()
-        if hasattr(dlg, "_grips"):
-            self.assertTrue(all(not g.isHidden() for g in dlg._grips))
-        if getattr(dlg, "_is_mac", False):
-            self.assertIsNone(dlg._border_overlay)
-        else:
-            self.assertIsNotNone(dlg._border_overlay)
-            self.assertFalse(dlg._border_overlay.isHidden())
-            self.assertTrue(dlg._border_overlay.testAttribute(Qt.WA_TransparentForMouseEvents))
-
-        # Maximized -> ALL 8 resize grips hidden (when present) AND border overlay hidden (0px obstruction at corner X & y=0!)
-        with patch.object(dlg, "isMaximized", return_value=True):
+            # Windowed -> grips visible (on non-Windows Qt resize grips) + 1px mouse-transparent border overlay visible
             dlg._update_border_overlay()
             dlg._update_grips()
             if hasattr(dlg, "_grips"):
-                self.assertTrue(all(g.isHidden() for g in dlg._grips))
-            if not getattr(dlg, "_is_mac", False):
-                self.assertTrue(dlg._border_overlay.isHidden())
-            # Titlebar sits at exact y=0 and btn_close reaches exact right edge w-1
-            self.assertEqual(dlg._tb.y(), 0)
-            self.assertEqual(dlg._tb.btn_close.x() + dlg._tb.btn_close.width(), dlg._tb.width())
-        dlg._update_border_overlay()
-        dlg._update_grips()
+                self.assertTrue(all(not g.isHidden() for g in dlg._grips))
+            if getattr(dlg, "_is_mac", False):
+                self.assertIsNone(dlg._border_overlay)
+            else:
+                self.assertIsNotNone(dlg._border_overlay)
+                self.assertFalse(dlg._border_overlay.isHidden())
+                self.assertTrue(dlg._border_overlay.testAttribute(Qt.WA_TransparentForMouseEvents))
 
-        # Render Polish 0.85-scaled SettingsDialog (1280x800 laptop/VM scenario) to verify zero right-edge clipping
-        art_dir = os.path.join(os.path.dirname(__file__), "artifacts")
-        os.makedirs(art_dir, exist_ok=True)
-        pl_engine = self._create_mock_engine()
-        pl_engine.load_preferences.return_value["gui_lang"] = "pl"
-        pl_engine.current_lang = "pl"
-        old_scale = config.SCALE_FACTOR
-        try:
+            # Maximized -> ALL 8 resize grips hidden (when present) AND border overlay hidden (0px obstruction at corner X & y=0!)
+            with patch.object(dlg, "isMaximized", return_value=True):
+                dlg._update_border_overlay()
+                dlg._update_grips()
+                if hasattr(dlg, "_grips"):
+                    self.assertTrue(all(g.isHidden() for g in dlg._grips))
+                if not getattr(dlg, "_is_mac", False):
+                    self.assertTrue(dlg._border_overlay.isHidden())
+                # Titlebar sits at exact y=0 and btn_close reaches exact right edge w-1
+                self.assertEqual(dlg._tb.y(), 0)
+                self.assertEqual(dlg._tb.btn_close.x() + dlg._tb.btn_close.width(), dlg._tb.width())
+            dlg._update_border_overlay()
+            dlg._update_grips()
+
+            # Render Polish 0.85-scaled SettingsDialog (1280x800 laptop/VM scenario) to verify zero right-edge clipping
+            art_dir = os.path.join(os.path.dirname(__file__), "artifacts")
+            os.makedirs(art_dir, exist_ok=True)
+            pl_engine = self._create_mock_engine()
+            pl_engine.load_preferences.return_value["gui_lang"] = "pl"
+            pl_engine.current_lang = "pl"
             config.set_ui_scale(0.85)
             dlg_pl = SettingsDialog(pl_engine, main_win)
             dlg_pl.show()
@@ -279,12 +306,11 @@ class TestPoint3WindowsTitlebarVSync(unittest.TestCase):
             adv_right = dlg_pl.btn_view_advanced.mapTo(dlg_pl.stack.widget(0).viewport(), QPoint(dlg_pl.btn_view_advanced.width(), 0)).x()
             self.assertLessEqual(adv_right, vp_w + 2, f"Right-edge clipping detected: {adv_right} > {vp_w}")
             self.assertTrue(dlg_pl.grab().save(os.path.join(art_dir, "point3_settings_pl_scaled85.png")))
-            dlg_pl.close()
         finally:
+            self._cleanup_window(dlg_pl)
             config.set_ui_scale(old_scale)
-
-        dlg.close()
-        main_win.close()
+            self._cleanup_window(dlg)
+            self._cleanup_window(main_win)
 
     def test_main_window_close_guards_unsaved_settings(self):
         import osdoc, api, engine, gui
@@ -296,29 +322,36 @@ class TestPoint3WindowsTitlebarVSync(unittest.TestCase):
         eng = engine.AudioEngine(od, rh)
         mw = gui.BadWordsGUI(eng, rh)
         dlg = mw._get_settings_dialog()
-        dlg.show()
-        app.processEvents()
+        try:
+            dlg.show()
+            app.processEvents()
 
-        # Simulate dirty/unsaved settings where user cancels the UnsavedChangesDialog -> dlg stays visible
-        from PySide6.QtGui import QCloseEvent
-        with patch.object(dlg, "has_unsaved_changes", return_value=True), \
-             patch.object(dlg, "close", return_value=False) as mock_dlg_close:
-            ev = QCloseEvent()
-            mw.closeEvent(ev)
-            mock_dlg_close.assert_called_once()
-            self.assertFalse(ev.isAccepted(), "Main window must NOT close if Settings stayed open with unsaved changes!")
-            self.assertTrue(dlg.isVisible())
+            # Simulate dirty/unsaved settings where user cancels the UnsavedChangesDialog -> dlg stays visible
+            from PySide6.QtGui import QCloseEvent
+            with patch.object(dlg, "has_unsaved_changes", return_value=True), \
+                 patch.object(dlg, "close", return_value=False) as mock_dlg_close:
+                ev = QCloseEvent()
+                mw.closeEvent(ev)
+                mock_dlg_close.assert_called_once()
+                self.assertFalse(ev.isAccepted(), "Main window must NOT close if Settings stayed open with unsaved changes!")
+                self.assertTrue(dlg.isVisible())
 
-        # Simulate Settings closing cleanly when user confirms Quit -> both close
-        with patch.object(dlg, "has_unsaved_changes", return_value=False), \
-             patch("gui.main_window.CustomMsgBox") as mock_msg:
-            mock_msg.return_value.exec.return_value = 1  # QDialog.Accepted
-            ev2 = QCloseEvent()
-            mw.closeEvent(ev2)
-            self.assertTrue(ev2.isAccepted())
-            self.assertIsNone(mw._settings_dialog)
-
-        mw.deleteLater()
+            # Simulate Settings closing cleanly when user confirms Quit -> both close
+            with patch.object(dlg, "has_unsaved_changes", return_value=False), \
+                 patch("gui.main_window.CustomMsgBox") as mock_msg:
+                mock_msg.return_value.exec.return_value = 1  # QDialog.Accepted
+                ev2 = QCloseEvent()
+                mw.closeEvent(ev2)
+                self.assertTrue(ev2.isAccepted())
+                self.assertIsNone(mw._settings_dialog)
+        finally:
+            self._cleanup_window(getattr(mw, "_settings_dialog", None))
+            self._cleanup_window(mw, call_close=False)
+            try:
+                mw.deleteLater()
+            except RuntimeError:
+                pass
+            app.processEvents()
 
     def test_titlebar_neutral_hover_icon_size_and_no_overlap(self):
         from PySide6.QtWidgets import QMainWindow
@@ -376,6 +409,7 @@ class TestPoint3WindowsTitlebarVSync(unittest.TestCase):
         od = osdoc.OSDoctor()
         rh = api.ResolveHandler(od)
         eng = engine.AudioEngine(od, rh)
+        mw = None
         spy = _Spy()
         app.installEventFilter(spy)
         try:
@@ -384,10 +418,16 @@ class TestPoint3WindowsTitlebarVSync(unittest.TestCase):
             mw._preload_settings()
             app.processEvents()
             self.assertEqual(flashes, [], f"Unexpected top-level flashes during boot/preload: {flashes}")
-            mw.hide()
-            mw.deleteLater()
         finally:
             app.removeEventFilter(spy)
+            if mw is not None:
+                self._cleanup_window(getattr(mw, "_settings_dialog", None))
+                self._cleanup_window(mw, call_close=False)
+                try:
+                    mw.deleteLater()
+                except RuntimeError:
+                    pass
+                app.processEvents()
 
     def test_settings_dialog_independent_window_responsive_and_renders(self):
         engine = self._create_mock_engine()
@@ -397,64 +437,66 @@ class TestPoint3WindowsTitlebarVSync(unittest.TestCase):
         main_win._always_on_top_active = False
 
         dlg = SettingsDialog(engine, main_win)
-        # Independent top-level window (None Qt parent) with main window reference preserved
-        self.assertIsNone(dlg.parent())
-        self.assertIs(dlg._get_main_window(), main_win)
-        wtype = dlg.windowFlags() & Qt.WindowType_Mask
-        self.assertEqual(wtype, Qt.Window)
-        self.assertNotEqual(wtype, Qt.Tool)
-        self.assertNotEqual(wtype, Qt.Dialog)
-        self.assertFalse(dlg._tb.btn_min.isHidden())
-        self.assertFalse(dlg._tb.btn_max.isHidden())
-        self.assertFalse(dlg._tb.btn_close.isHidden())
+        dlg_wl = None
+        try:
+            # Independent top-level window (None Qt parent) with main window reference preserved
+            self.assertIsNone(dlg.parent())
+            self.assertIs(dlg._get_main_window(), main_win)
+            wtype = dlg.windowFlags() & Qt.WindowType_Mask
+            self.assertEqual(wtype, Qt.Window)
+            self.assertNotEqual(wtype, Qt.Tool)
+            self.assertNotEqual(wtype, Qt.Dialog)
+            self.assertFalse(dlg._tb.btn_min.isHidden())
+            self.assertFalse(dlg._tb.btn_max.isHidden())
+            self.assertFalse(dlg._tb.btn_close.isHidden())
 
-        # App Icon requires restart (prevents Win32 WM_SETICON from painting Windows 7 Basic caption chrome)
-        self.assertIn("app_icon", config.RESTART_REQUIRED_KEYS)
-        self.assertNotIn("always_on_top", config.RESTART_REQUIRED_KEYS)
+            # App Icon requires restart (prevents Win32 WM_SETICON from painting Windows 7 Basic caption chrome)
+            self.assertIn("app_icon", config.RESTART_REQUIRED_KEYS)
+            self.assertNotIn("always_on_top", config.RESTART_REQUIRED_KEYS)
 
-        # Render default Settings window
-        dlg.show()
-        app.processEvents()
-        art_dir = os.path.join(os.path.dirname(__file__), "artifacts")
-        os.makedirs(art_dir, exist_ok=True)
-        self.assertTrue(dlg.grab().save(os.path.join(art_dir, "point3_settings_default.png")))
-
-        default_sidebar_w = dlg.left_panel.width()
-
-        # Render maximized/wide Settings window -> wider sidebar + centered AI-chat-style content column
-        dlg.resize(1360, 820)
-        dlg._ensure_page_built(1)
-        dlg.category_list.setCurrentRow(1)
-        app.processEvents()
-        self.assertGreaterEqual(dlg.left_panel.width(), default_sidebar_w)
-        scroll = dlg.stack.widget(1)
-        host = scroll.widget()
-        self.assertLessEqual(host._content.width(), config.S(660))
-        self.assertTrue(dlg.grab().save(os.path.join(art_dir, "point3_settings_maximized.png")))
-
-        # Settings mirrors the main window 1:1: QMainWindow, no CSD drop-shadow, flush frame + 1px overlay border
-        self.assertFalse(dlg._use_linux_csd_shadow)
-        self.assertIsNone(dlg.inner_frame.graphicsEffect())
-        if getattr(dlg, "_is_mac", False):
-            self.assertIsNone(dlg._border_overlay)
-        else:
-            self.assertIsNotNone(dlg._border_overlay)
-            self.assertFalse(dlg._border_overlay.isHidden())
-
-        # Verify Wayland Always on Top hint renders when Wayland is active
-        with patch.dict(os.environ, {"XDG_SESSION_TYPE": "wayland"}):
-            dlg_wl = SettingsDialog(engine, main_win)
-            dlg_wl._ensure_page_built(1)
-            dlg_wl.category_list.setCurrentRow(1)
-            dlg_wl.show()
+            # Render default Settings window
+            dlg.show()
             app.processEvents()
-            self.assertTrue(hasattr(dlg_wl, "lbl_always_on_top_wayland_hint"))
-            self.assertTrue(dlg_wl.chk_ontop.isEnabled())
-            self.assertTrue(dlg_wl.grab().save(os.path.join(art_dir, "point3_settings_appearance_wayland.png")))
-            dlg_wl.close()
+            art_dir = os.path.join(os.path.dirname(__file__), "artifacts")
+            os.makedirs(art_dir, exist_ok=True)
+            self.assertTrue(dlg.grab().save(os.path.join(art_dir, "point3_settings_default.png")))
 
-        dlg.close()
-        main_win.close()
+            default_sidebar_w = dlg.left_panel.width()
+
+            # Render maximized/wide Settings window -> wider sidebar + centered AI-chat-style content column
+            dlg.resize(1360, 820)
+            dlg._ensure_page_built(1)
+            dlg.category_list.setCurrentRow(1)
+            app.processEvents()
+            self.assertGreaterEqual(dlg.left_panel.width(), default_sidebar_w)
+            scroll = dlg.stack.widget(1)
+            host = scroll.widget()
+            self.assertLessEqual(host._content.width(), config.S(660))
+            self.assertTrue(dlg.grab().save(os.path.join(art_dir, "point3_settings_maximized.png")))
+
+            # Settings mirrors the main window 1:1: QMainWindow, no CSD drop-shadow, flush frame + 1px overlay border
+            self.assertFalse(dlg._use_linux_csd_shadow)
+            self.assertIsNone(dlg.inner_frame.graphicsEffect())
+            if getattr(dlg, "_is_mac", False):
+                self.assertIsNone(dlg._border_overlay)
+            else:
+                self.assertIsNotNone(dlg._border_overlay)
+                self.assertFalse(dlg._border_overlay.isHidden())
+
+            # Verify Wayland Always on Top hint renders when Wayland is active
+            with patch.dict(os.environ, {"XDG_SESSION_TYPE": "wayland"}):
+                dlg_wl = SettingsDialog(engine, main_win)
+                dlg_wl._ensure_page_built(1)
+                dlg_wl.category_list.setCurrentRow(1)
+                dlg_wl.show()
+                app.processEvents()
+                self.assertTrue(hasattr(dlg_wl, "lbl_always_on_top_wayland_hint"))
+                self.assertTrue(dlg_wl.chk_ontop.isEnabled())
+                self.assertTrue(dlg_wl.grab().save(os.path.join(art_dir, "point3_settings_appearance_wayland.png")))
+        finally:
+            self._cleanup_window(dlg_wl)
+            self._cleanup_window(dlg)
+            self._cleanup_window(main_win)
 
     def test_live_icon_refresh_everywhere(self):
         from PySide6.QtWidgets import QMainWindow
@@ -588,24 +630,26 @@ class TestPoint3WindowsTitlebarVSync(unittest.TestCase):
         dlg = SettingsDialog(engine, main_win)
         expected_w = min(config.SETTINGS_WINDOW_W, sg.width())
         expected_h = min(config.SETTINGS_WINDOW_H, sg.height())
-        with patch.object(dlg, "_is_mac", False), \
-             patch.object(dlg, "screen", return_value=fake_screen), \
-             patch("gui.components.mixins.QGuiApplication.screenAt", return_value=fake_screen):
-            # Simulate user manually resizing Settings larger, then maximizing
-            dlg._last_normal_geo = QRect(100, 80, 1200, 850)
-            dlg._snapshot_pre_maximize_geometry()
-            dlg.resize(1920, 1080)
-            # Exiting via btn_max -> MUST return to original small default size (not 1200x850, not 70%)
-            dlg._restore_after_unmaximize(via_button=True)
-            self.assertEqual(dlg.size(), QSize(expected_w, expected_h))
+        try:
+            with patch.object(dlg, "_is_mac", False), \
+                 patch.object(dlg, "screen", return_value=fake_screen), \
+                 patch("gui.components.mixins.QGuiApplication.screenAt", return_value=fake_screen):
+                # Simulate user manually resizing Settings larger, then maximizing
+                dlg._last_normal_geo = QRect(100, 80, 1200, 850)
+                dlg._snapshot_pre_maximize_geometry()
+                dlg.resize(1920, 1080)
+                # Exiting via btn_max -> MUST return to original small default size (not 1200x850, not 70%)
+                dlg._restore_after_unmaximize(via_button=True)
+                self.assertEqual(dlg.size(), QSize(expected_w, expected_h))
 
-            # Exiting via rip -> MUST also use small default size
-            dlg._restoring_from_max = False
-            dlg.resize(1920, 1080)
-            dlg._restore_after_unmaximize(via_button=False)
-            self.assertEqual(dlg.size(), QSize(expected_w, expected_h))
-        dlg.close()
-        main_win.close()
+                # Exiting via rip -> MUST also use small default size
+                dlg._restoring_from_max = False
+                dlg.resize(1920, 1080)
+                dlg._restore_after_unmaximize(via_button=False)
+                self.assertEqual(dlg.size(), QSize(expected_w, expected_h))
+        finally:
+            self._cleanup_window(dlg)
+            self._cleanup_window(main_win)
 
     def test_zero_custom_shadows_opaque_solid_borders_and_win11_native_event_safety(self):
         # 1. Verify nativeEvent never calls self.winId() (prevents Win11 CreateWindowEx stack overflow)

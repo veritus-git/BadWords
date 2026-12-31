@@ -2210,6 +2210,9 @@ def build_welcome_view(win) -> QWidget:
             container.setFixedHeight(target_h)
             container.setVisible(_is_ml)
             _activate_ml_ancestor_layouts()
+            if wp is not None and _is_valid_qobj(wp):
+                wp.sync_layout_and_scroll(0, move_root=True)
+            _activate_ml_ancestor_layouts()
             if hasattr(win, "_sync_script_edit_height"):
                 try:
                     win._sync_script_edit_height(animated=False, duration=0)

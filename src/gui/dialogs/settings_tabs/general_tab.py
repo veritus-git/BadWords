@@ -91,26 +91,32 @@ class GeneralTabMixin:
 
         self.btn_view_basic = QPushButton(self.txt("btn_view_basic"))
         self.btn_view_basic.setFixedHeight(config.S(30))
+        self.btn_view_basic.setMinimumWidth(0)
+        self.btn_view_basic.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.btn_view_basic.setCursor(Qt.PointingHandCursor)
         self.active_btn_style = (
             f"background-color: #1b8745; color: white; border: 1px solid #125c2f; "
-            f"border-radius: {config.S(5)}px; font-weight: bold; font-size: {config.FS_PX(10)}px;"
+            f"border-radius: {config.S(5)}px; font-weight: bold; font-size: {config.FS_PX(10)}px; "
+            f"padding: 0px {config.S(6)}px;"
         )
         self.inactive_btn_style = (
             f"background-color: {SETTINGS_CARD_BG}; color: #8c8c8c; border: 1px solid {SETTINGS_CARD_BORDER}; "
-            f"border-radius: {config.S(5)}px; font-weight: normal; font-size: {config.FS_PX(10)}px;"
+            f"border-radius: {config.S(5)}px; font-weight: normal; font-size: {config.FS_PX(10)}px; "
+            f"padding: 0px {config.S(6)}px;"
         )
         self.btn_view_basic.setStyleSheet(self.active_btn_style if self._is_basic_mode else self.inactive_btn_style)
         self.btn_view_basic.clicked.connect(lambda: self._set_view_mode('basic'))
 
         self.btn_view_advanced = QPushButton(self.txt("btn_view_advanced"))
         self.btn_view_advanced.setFixedHeight(config.S(30))
+        self.btn_view_advanced.setMinimumWidth(0)
+        self.btn_view_advanced.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.btn_view_advanced.setCursor(Qt.PointingHandCursor)
         self.btn_view_advanced.setStyleSheet(self.active_btn_style if not self._is_basic_mode else self.inactive_btn_style)
         self.btn_view_advanced.clicked.connect(lambda: self._set_view_mode('advanced'))
 
-        view_btn_row.addWidget(self.btn_view_basic)
-        view_btn_row.addWidget(self.btn_view_advanced)
+        view_btn_row.addWidget(self.btn_view_basic, 1)
+        view_btn_row.addWidget(self.btn_view_advanced, 1)
         l_gen.addLayout(view_btn_row)
 
         self._register_search_entry(
@@ -140,6 +146,9 @@ class GeneralTabMixin:
         self._lbl_ver_icon.hide()
 
         self._lbl_ver_status = QLabel("...", ver_top)
+        self._lbl_ver_status.setWordWrap(True)
+        self._lbl_ver_status.setMinimumWidth(0)
+        self._lbl_ver_status.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self._lbl_ver_status.setStyleSheet(f"color: #777777; font-size: {config.FS_PX(9)}px; background: transparent;")
         self._btn_ver_check = QPushButton(self.txt("btn_check_updates_now"), ver_top)
         self._btn_ver_check.setObjectName("btn_ghost_sm")
@@ -157,8 +166,7 @@ class GeneralTabMixin:
         ver_row.addWidget(lbl_ver_val)
         ver_row.addSpacing(config.S(10))
         ver_row.addWidget(self._lbl_ver_icon)
-        ver_row.addWidget(self._lbl_ver_status)
-        ver_row.addStretch()
+        ver_row.addWidget(self._lbl_ver_status, 1)
         ver_row.addWidget(self._btn_ver_check)
         ver_row.addWidget(self._btn_ver_update)
         ver_card._lay.addWidget(ver_top)
@@ -665,7 +673,7 @@ class GeneralTabMixin:
 
         self._add_card_row(
             gen_card, "lbl_app_icon", icon_container, 'default', _reset_icon,
-            tab_key="tab_general", min_widget_w=config.S(220), max_widget_w=config.S(220),
+            tab_key="tab_general", min_widget_w=config.S(140), max_widget_w=config.S(220),
             keywords_en="app icon logo monochrome white",
         )
 
