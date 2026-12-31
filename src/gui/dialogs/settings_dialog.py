@@ -109,6 +109,11 @@ class _CenteredPageHost(QWidget):
         if cur.left() != side_pad or cur.right() != side_pad:
             self._lay.setContentsMargins(side_pad, 0, side_pad, 0)
 
+    def minimumSizeHint(self) -> QSize:
+        # Horizontal scrollbars are disabled on settings tabs, so never force width > viewport.
+        sh = super().minimumSizeHint()
+        return QSize(0, sh.height())
+
     def showEvent(self, event):
         super().showEvent(event)
         self._sync_margins()

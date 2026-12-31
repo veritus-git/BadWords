@@ -269,6 +269,9 @@ class TestRelease420Fixes(unittest.TestCase):
                 self.assertEqual(bytes(ap.audio_output.device().id()), b"dev_usb_headset")
 
             # Verify Settings General tab lists Audio Output Device & saves selection
+            from gui.dialogs.update_dialog import UpdateCheckThread
+            UpdateCheckThread._checked = True
+            UpdateCheckThread._cached_result = ("4.0.1", "https://github.com", "https://gitlab.com", "")
             dlg = SettingsDialog(engine)
             dlg.resize(960, 680)
             dlg.category_list.setCurrentRow(dlg.TAB_GENERAL)
