@@ -886,5 +886,16 @@
     "lbl_untitled_project": "Проект без названия",
     "update_notify_staged_ready": "Обновление загружено и готово! Установка завершится автоматически при перезапуске BadWords.",
     "update_notify_btn_restart_now": "Перезапустить и установить",
-    "update_notify_already_running": "Обновление уже выполняется в фоновом режиме."
+    "update_notify_already_running": "Обновление уже выполняется в фоновом режиме.",
+    "sec_project_library": "Библиотека проектов",
+    "lbl_project_library_max_projects": "Максимум автосохраняемых проектов",
+    "tt_project_library_max_projects": "Хранить на диске не больше указанного числа незакрепленных автосохраненных проектов. Закрепленные проекты и текущий открытый проект никогда не удаляются автоматически. Выберите Без лимита, чтобы отключить автоочистку.",
+    "opt_project_library_unlimited": "Без лимита",
+    "lbl_project_library_storage": "Занято места",
+    "lbl_project_library_usage_fmt": "Проекты: {count} ({size})",
+    "lbl_project_library_pinned_fmt": ", закреплено: {pinned}",
+    "btn_clear_unpinned_projects": "Очистить незакрепленные",
+    "msg_clear_unpinned_title": "Очистить незакрепленные проекты",
+    "msg_clear_unpinned_desc": "Удалить все незакрепленные автосохраненные проекты из библиотеки? Закрепленные проекты и текущий открытый проект будут сохранены.",
+    "msg_clear_unpinned_done": "Удалено проектов: {count}, освобождено: {size}."
 }

@@ -886,5 +886,16 @@
     "lbl_untitled_project": "Naamloos project",
     "update_notify_staged_ready": "Update gedownload en klaar! De installatie wordt automatisch voltooid wanneer je BadWords opnieuw opstart.",
     "update_notify_btn_restart_now": "Opnieuw opstarten en installeren",
-    "update_notify_already_running": "Er is al een update bezig op de achtergrond."
+    "update_notify_already_running": "Er is al een update bezig op de achtergrond.",
+    "sec_project_library": "Projectbibliotheek",
+    "lbl_project_library_max_projects": "Maximum automatisch opgeslagen projecten",
+    "tt_project_library_max_projects": "Bewaar maximaal dit aantal niet-vastgezette projecten automatisch op schijf. Vastgezette projecten en het momenteel geopende project worden nooit automatisch verwijderd. Kies Onbeperkt om automatisch opschonen uit te schakelen.",
+    "opt_project_library_unlimited": "Onbeperkt",
+    "lbl_project_library_storage": "Gebruikte opslag",
+    "lbl_project_library_usage_fmt": "{count} projecten ({size})",
+    "lbl_project_library_pinned_fmt": ", {pinned} vastgezet",
+    "btn_clear_unpinned_projects": "Niet-vastgezette wissen",
+    "msg_clear_unpinned_title": "Niet-vastgezette projecten wissen",
+    "msg_clear_unpinned_desc": "Alle niet-vastgezette automatisch opgeslagen projecten uit de bibliotheek verwijderen? Vastgezette projecten en het geopende project blijven behouden.",
+    "msg_clear_unpinned_done": "{count} projecten verwijderd en {size} vrijgemaakt."
 }

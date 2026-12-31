@@ -886,5 +886,16 @@
     "lbl_untitled_project": "Progetto senza titolo",
     "update_notify_staged_ready": "Aggiornamento scaricato e pronto! L'installazione verrà completata automaticamente al riavvio di BadWords.",
     "update_notify_btn_restart_now": "Riavvia e installa",
-    "update_notify_already_running": "Un aggiornamento è già in corso in background."
+    "update_notify_already_running": "Un aggiornamento è già in corso in background.",
+    "sec_project_library": "Libreria progetti",
+    "lbl_project_library_max_projects": "Numero massimo di progetti salvati automaticamente",
+    "tt_project_library_max_projects": "Conserva fino a questo numero di progetti non fissati salvati automaticamente su disco. I progetti fissati e il progetto attualmente aperto non vengono mai rimossi automaticamente. Scegli Illimitato per disattivare la pulizia automatica.",
+    "opt_project_library_unlimited": "Illimitato",
+    "lbl_project_library_storage": "Spazio utilizzato",
+    "lbl_project_library_usage_fmt": "{count} progetti ({size})",
+    "lbl_project_library_pinned_fmt": ", {pinned} fissati",
+    "btn_clear_unpinned_projects": "Cancella non fissati",
+    "msg_clear_unpinned_title": "Cancella progetti non fissati",
+    "msg_clear_unpinned_desc": "Eliminare tutti i progetti non fissati salvati automaticamente dalla libreria? I progetti fissati e il progetto aperto verranno mantenuti.",
+    "msg_clear_unpinned_done": "Rimossi {count} progetti e liberati {size}."
 }

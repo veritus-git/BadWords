@@ -848,6 +848,18 @@ def _is_valid_recovery_archive_fast(save_path: str) -> bool:
         return False
 
 
+def _is_path_within_dir(target_path: str, allowed_root: str) -> bool:
+    """Return True iff target_path resolves strictly inside allowed_root."""
+    try:
+        root_real = os.path.realpath(os.path.abspath(allowed_root))
+        cand_real = os.path.realpath(os.path.abspath(target_path))
+        if cand_real == root_real:
+            return False
+        return os.path.commonpath([root_real, cand_real]) == root_real
+    except (TypeError, ValueError, OSError):
+        return False
+
+
 def inspect_recovery_candidate(
     autosave_dir: str,
     *,
@@ -855,8 +867,10 @@ def inspect_recovery_candidate(
 ) -> Optional[dict]:
     """
     Inspect autosave_dir for a recoverable unclean-exit session.
+    Supports both legacy autosave/recovery.bws and library-backed bws_path in
+    recovery_meta.json (contained strictly within the parent saves directory).
     Uses a central-directory-only check when recovery_meta.json is complete;
-    falls back lazily to reading recovery.bws only if metadata is missing/corrupt.
+    falls back lazily to reading the archive only if metadata is missing/corrupt.
     """
     if not autosave_dir or not os.path.isdir(autosave_dir):
         return None
@@ -864,11 +878,7 @@ def inspect_recovery_candidate(
     if os.path.exists(flag_path):
         return None
 
-    save_path = os.path.join(autosave_dir, "recovery.bws")
     meta_path = os.path.join(autosave_dir, "recovery_meta.json")
-    if not _is_valid_recovery_archive_fast(save_path):
-        return None
-
     meta: dict = {}
     if os.path.isfile(meta_path):
         try:
@@ -878,6 +888,29 @@ def inspect_recovery_candidate(
                 meta = loaded
         except Exception:
             meta = {}
+
+    saves_parent = os.path.dirname(os.path.abspath(autosave_dir))
+    save_path: Optional[str] = None
+    project_id: Optional[str] = None
+
+    raw_bws_path = meta.get("bws_path")
+    if isinstance(raw_bws_path, str) and raw_bws_path.strip():
+        cand_abs = os.path.abspath(raw_bws_path.strip())
+        if (
+            cand_abs.lower().endswith(".bws")
+            and _is_path_within_dir(cand_abs, saves_parent)
+            and _is_valid_recovery_archive_fast(cand_abs)
+        ):
+            save_path = os.path.realpath(cand_abs)
+            raw_pid = meta.get("project_id")
+            if isinstance(raw_pid, str) and raw_pid.strip():
+                project_id = raw_pid.strip()
+
+    if save_path is None:
+        legacy_path = os.path.join(autosave_dir, "recovery.bws")
+        if not _is_valid_recovery_archive_fast(legacy_path):
+            return None
+        save_path = legacy_path
 
     # INVARIANT (Point 19): Avoid decompressing project.json on the GUI thread when
     # recovery_meta.json already provides project_name and timestamp/saved_at.
@@ -904,13 +937,16 @@ def inspect_recovery_candidate(
         ts_src = saved_at_f if saved_at_f > 0 else time.time()
         raw_ts = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts_src))
 
-    return {
+    result = {
         "save_path": save_path,
         "meta_path": meta_path,
         "project_name": proj_name,
         "timestamp": raw_ts,
         "saved_at": saved_at_f,
     }
+    if project_id is not None:
+        result["project_id"] = project_id
+    return result
 
 
 def format_unsaved_setting_value(

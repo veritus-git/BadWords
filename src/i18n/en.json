@@ -886,5 +886,16 @@
     "lbl_untitled_project": "Untitled Project",
     "update_notify_staged_ready": "Update downloaded and ready! It will finish installing automatically when you restart BadWords.",
     "update_notify_btn_restart_now": "Restart & Install",
-    "update_notify_already_running": "An update is already in progress in the background."
+    "update_notify_already_running": "An update is already in progress in the background.",
+    "sec_project_library": "Project Library",
+    "lbl_project_library_max_projects": "Maximum auto-saved projects",
+    "tt_project_library_max_projects": "Keep up to this many unpinned projects automatically saved on disk. Pinned projects and the currently open project are never removed automatically. Choose Unlimited to disable automatic cleanup.",
+    "opt_project_library_unlimited": "Unlimited",
+    "lbl_project_library_storage": "Storage used",
+    "lbl_project_library_usage_fmt": "{count} projects ({size})",
+    "lbl_project_library_pinned_fmt": ", {pinned} pinned",
+    "btn_clear_unpinned_projects": "Clear unpinned",
+    "msg_clear_unpinned_title": "Clear Unpinned Projects",
+    "msg_clear_unpinned_desc": "Delete all unpinned auto-saved projects from the library? Pinned projects and the currently open project will be kept.",
+    "msg_clear_unpinned_done": "Removed {count} projects and freed {size}."
 }

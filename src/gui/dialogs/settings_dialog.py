@@ -969,6 +969,8 @@ class SettingsDialog(
                 pass
         if hasattr(self, "_refresh_usage_stats_ui"):
             self._refresh_usage_stats_ui()
+        if hasattr(self, "_refresh_project_library_usage"):
+            self._refresh_project_library_usage()
         if getattr(self, '_ver_check_pending_on_show', False):
             self._ver_check_pending_on_show = False
             if hasattr(self, '_sync_ver_card_state') and hasattr(self, 'tgl_auto_check_updates'):

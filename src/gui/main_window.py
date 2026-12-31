@@ -96,6 +96,7 @@ from engine.bws_project import (
     derive_project_display_name,
     sanitize_project_filename_stem,
 )
+from engine.project_library import ProjectLibrary
 from handlers.analysis_worker import (
     AnalysisWorker,
     BackgroundProxyWorker,
@@ -332,7 +333,14 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         self._retiring_workers   = []
         self.engine              = engine
         self.resolve_handler     = resolve_handler
-        self.autosave_manager    = AutoSaveManager(self.engine, self.engine.os_doc.get_autosave_dir())
+        self.project_library     = ProjectLibrary(os.path.join(self.engine.os_doc.saves_dir, "projects"))
+        self._pending_library_project_id = None
+        self.autosave_manager    = AutoSaveManager(
+            self.engine,
+            self.engine.os_doc.get_autosave_dir(),
+            project_library=self.project_library,
+            get_max_projects_fn=self._get_project_library_max_projects,
+        )
         self.project_dirty_tracker = ProjectDirtyTracker()
         
         # This callback is injected by AppController in main.py
@@ -1828,11 +1836,39 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         canvas = getattr(self, "text_canvas", None)
         return bool(canvas is not None and getattr(canvas, "words_data", None))
 
-    def _schedule_project_autosave(self, reason: str = "") -> None:
+    def _get_project_library_max_projects(self) -> int:
+        try:
+            prefs = self.engine.load_preferences() or {}
+            raw = prefs.get("project_library_max_projects", 20)
+            if isinstance(raw, bool):
+                return 20
+            return max(0, int(raw))
+        except Exception:
+            return 20
+
+    def open_library_project(self, project_id: str) -> bool:
+        """Open a saved project from self.project_library, binding autosave to its existing slot."""
+        lib = getattr(self, "project_library", None)
+        if lib is None:
+            return False
+        entry = lib.get_project(project_id)
+        if not entry:
+            return False
+        bws_path = entry.get("bws_path")
+        if not bws_path or not os.path.isfile(bws_path):
+            return False
+        self._pending_library_project_id = entry["project_id"]
+        self._on_import_project(override_path=bws_path)
+        return True
+
+    def _schedule_project_autosave(self, reason: str = "", *, immediate: bool = False) -> None:
         self.mark_project_dirty(reason)
         mgr = getattr(self, "autosave_manager", None)
         if mgr is not None and hasattr(mgr, "schedule"):
-            mgr.schedule(self._build_autosave_payload)
+            try:
+                mgr.schedule(self._build_autosave_payload, immediate=immediate)
+            except TypeError:
+                mgr.schedule(self._build_autosave_payload)
 
     def _resolve_active_audio_path(self, words=None):
         if words and isinstance(words[0], dict) and words[0].get("meta_audio_path"):
@@ -2835,7 +2871,14 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             if hasattr(self, '_current_clips_layout') and self._current_clips_layout:
                 self.waveform_timeline.set_clips_layout(self._current_clips_layout)
             self.waveform_timeline.set_words_data(words_data)
-        self._schedule_project_autosave("analysis_finished")
+        mgr = getattr(self, "autosave_manager", None)
+        if not getattr(self, "_skip_next_begin_new_project", False):
+            if mgr is not None and hasattr(mgr, "begin_new_project"):
+                mgr.begin_new_project()
+        self._skip_next_begin_new_project = False
+        autosave_reason = getattr(self, "_analysis_autosave_reason", None) or "analysis_finished"
+        self._analysis_autosave_reason = None
+        self._schedule_project_autosave(autosave_reason, immediate=True)
 
     def _on_more_accurate_toggled(self, checked: bool):
         ctrl = getattr(self, 'welcome_ctrl', None) or WelcomeController(self)

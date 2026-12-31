@@ -966,11 +966,18 @@ class WelcomeController:
         if hasattr(win, "_update_silence_container_state"):
             win._update_silence_container_state(animate=False)
 
+        mgr = getattr(win, "autosave_manager", None)
+        if mgr is not None and hasattr(mgr, "begin_new_project"):
+            mgr.begin_new_project()
+            win._skip_next_begin_new_project = True
+        win._analysis_autosave_reason = "fast_silence_finished"
         win._next_analysis_is_fast_silence = True
         try:
             win._on_analysis_finished(words_data, segments_data)
         finally:
             win._next_analysis_is_fast_silence = False
+            win._skip_next_begin_new_project = False
+            win._analysis_autosave_reason = None
 
         for widget in win.findChildren(SidebarButton):
             if getattr(widget, "activity_id", None) == "silence":

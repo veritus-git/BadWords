@@ -886,5 +886,16 @@
     "lbl_untitled_project": "未命名项目",
     "update_notify_staged_ready": "更新已下载并准备就绪！重启 BadWords 后将自动完成安装。",
     "update_notify_btn_restart_now": "重启并安装",
-    "update_notify_already_running": "后台已有更新正在进行中。"
+    "update_notify_already_running": "后台已有更新正在进行中。",
+    "sec_project_library": "项目库",
+    "lbl_project_library_max_projects": "自动保存项目的最大数量",
+    "tt_project_library_max_projects": "在磁盘上最多自动保留此数量的未置顶项目。已置顶项目和当前打开的项目不会被自动删除。选择“无限制”可关闭自动清理。",
+    "opt_project_library_unlimited": "无限制",
+    "lbl_project_library_storage": "已用空间",
+    "lbl_project_library_usage_fmt": "{count} 个项目 ({size})",
+    "lbl_project_library_pinned_fmt": "，{pinned} 个已置顶",
+    "btn_clear_unpinned_projects": "清理未置顶项目",
+    "msg_clear_unpinned_title": "清理未置顶项目",
+    "msg_clear_unpinned_desc": "确定删除项目库中所有未置顶的自动保存项目吗？已置顶项目和当前打开的项目将被保留。",
+    "msg_clear_unpinned_done": "已删除 {count} 个项目，释放 {size} 空间。"
 }

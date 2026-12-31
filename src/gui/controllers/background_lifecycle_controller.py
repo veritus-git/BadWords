@@ -2052,6 +2052,7 @@ class BackgroundLifecycleController:
                 )
             if not path:
                 win._importing_from_recovery = False
+                win._pending_library_project_id = None
                 return
 
             win._pre_import_stack_idx = win._stack.currentIndex() if hasattr(win, "_stack") else 0
@@ -2095,6 +2096,7 @@ class BackgroundLifecycleController:
                 if getattr(win, "_is_closing", False) or not _is_valid_qobj(win):
                     return
                 win._importing_from_recovery = False
+                win._pending_library_project_id = None
                 self.release_completed_worker("_import_worker", expected_worker=w)
                 if hasattr(win, "bar_processing") and _is_valid_qobj(win.bar_processing):
                     win.bar_processing.set_value(0)
@@ -2176,6 +2178,7 @@ class BackgroundLifecycleController:
 
             def _restore_prev_on_cancel():
                 win._importing_from_recovery = False
+                win._pending_library_project_id = None
                 win._transcription_source = prev_source
                 win.current_source_type = prev_source_type
                 win._assembly_recipe = prev_recipe
@@ -2451,8 +2454,28 @@ class BackgroundLifecycleController:
                     is_recovery=is_rec,
                 )
 
+            pending_pid = getattr(win, "_pending_library_project_id", None)
+            win._pending_library_project_id = None
+            asm_mgr = getattr(win, "autosave_manager", None)
+            if asm_mgr is not None:
+                if pending_pid and hasattr(asm_mgr, "set_active_project_id"):
+                    try:
+                        asm_mgr.set_active_project_id(pending_pid)
+                    except ValueError:
+                        if hasattr(asm_mgr, "begin_new_project"):
+                            asm_mgr.begin_new_project()
+                elif hasattr(asm_mgr, "begin_new_project"):
+                    new_pid = asm_mgr.begin_new_project()
+                    # Register external .bws/.json imports in the library without marking project dirty (Point 19).
+                    if new_pid and hasattr(asm_mgr, "schedule") and callable(getattr(win, "_build_autosave_payload", None)):
+                        try:
+                            asm_mgr.schedule(win._build_autosave_payload, immediate=True)
+                        except TypeError:
+                            asm_mgr.schedule(win._build_autosave_payload)
+
         except Exception as e:
             win._importing_from_recovery = False
+            win._pending_library_project_id = None
             from osdoc import log_error
             log_error(f"Failed to load project: {e}\n{traceback.format_exc()}")
             msgbox_cls(win, win.txt("lbl_error"), f"{win.txt('msg_load_project_failed')}:\n{e}", win.txt("btn_ok")).exec()
@@ -2779,6 +2802,7 @@ class BackgroundLifecycleController:
                     )
                     if msg_box.exec() == QDialog.Accepted:
                         win._importing_from_recovery = True
+                        win._pending_library_project_id = cand.get("project_id") or None
                         self._call_hook("_on_import_project", self.on_import_project, override_path=cand["save_path"])
                     else:
                         asm_mgr = getattr(win, "autosave_manager", None)
@@ -2786,6 +2810,7 @@ class BackgroundLifecycleController:
                             asm_mgr.discard_autosave()
             except Exception as e:
                 win._importing_from_recovery = False
+                win._pending_library_project_id = None
                 from osdoc import log_error
                 log_error(f"Failed to check crash recovery: {e}")
 
@@ -3240,7 +3265,17 @@ class BackgroundLifecycleController:
         asm_mgr = getattr(win, "autosave_manager", None)
         if asm_mgr is not None and hasattr(asm_mgr, "stop"):
             try:
-                asm_mgr.stop()
+                has_words = bool(getattr(getattr(win, "text_canvas", None), "words_data", None))
+                has_pending = bool(
+                    hasattr(asm_mgr, "has_pending_save") and asm_mgr.has_pending_save() is True
+                )
+                if has_words and has_pending:
+                    try:
+                        asm_mgr.stop(wait_timeout_s=1.5, flush_pending=True)
+                    except TypeError:
+                        asm_mgr.stop()
+                else:
+                    asm_mgr.stop()
             except Exception:
                 pass
 

@@ -886,5 +886,16 @@
     "lbl_untitled_project": "Projekt bez nazwy",
     "update_notify_staged_ready": "Aktualizacja została pobrana i jest gotowa! Dokończy się automatycznie po ponownym uruchomieniu BadWords.",
     "update_notify_btn_restart_now": "Uruchom ponownie i zainstaluj",
-    "update_notify_already_running": "Aktualizacja jest już uruchomiona w tle."
+    "update_notify_already_running": "Aktualizacja jest już uruchomiona w tle.",
+    "sec_project_library": "Biblioteka projektów",
+    "lbl_project_library_max_projects": "Maksymalna liczba autozapisanych projektów",
+    "tt_project_library_max_projects": "Przechowuj maksymalnie tyle nieprzypiętych projektów automatycznie zapisanych na dysku. Przypięte projekty oraz aktualnie otwarty projekt nigdy nie są usuwane automatycznie. Wybierz Bez limitu, aby wyłączyć automatyczne czyszczenie.",
+    "opt_project_library_unlimited": "Bez limitu",
+    "lbl_project_library_storage": "Zajęte miejsce",
+    "lbl_project_library_usage_fmt": "Projekty: {count} ({size})",
+    "lbl_project_library_pinned_fmt": ", przypięte: {pinned}",
+    "btn_clear_unpinned_projects": "Wyczyść nieprzypięte",
+    "msg_clear_unpinned_title": "Wyczyść nieprzypięte projekty",
+    "msg_clear_unpinned_desc": "Usunąć wszystkie nieprzypięte autozapisane projekty z biblioteki? Przypięte projekty oraz aktualnie otwarty projekt zostaną zachowane.",
+    "msg_clear_unpinned_done": "Usunięte projekty: {count}. Zwolnione miejsce: {size}."
 }

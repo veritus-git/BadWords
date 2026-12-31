@@ -171,6 +171,10 @@ DEFAULT_SETTINGS = {
     "file_mode_proxy_enabled": False,
     "file_mode_proxy_threshold": "above_1080p",
     "file_mode_proxy_resolution": "360p",
+    # ── Project Library (Note #031 Stage 1) ──────────────────────────────────
+    # Maximum number of unpinned auto-saved projects kept in saves/projects/.
+    # Pinned projects and the active project are never evicted. 0 = Unlimited.
+    "project_library_max_projects": 20,
     # ── Transcript timestamps ───────────────────────────────────────────────
     # False (default): timestamps rounded to nearest second, e.g. [01:08]
     # True: full millisecond precision, e.g. [01:07.986]

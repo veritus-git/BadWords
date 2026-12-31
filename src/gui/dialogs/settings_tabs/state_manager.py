@@ -202,6 +202,10 @@ class SettingsStateMixin:
                 self._safe_get('dropdown_file_proxy_res', '', 'currentText'),
                 old_prefs.get('file_mode_proxy_resolution', config.DEFAULT_SETTINGS['file_mode_proxy_resolution']),
             ),
+            'project_library_max_projects': getattr(self, '_proj_lib_limit_label_to_val', {}).get(
+                self._safe_get('dropdown_project_library_max_projects', '', 'currentText'),
+                old_prefs.get('project_library_max_projects', config.DEFAULT_SETTINGS.get('project_library_max_projects', 20)),
+            ),
             'timestamp_precise':    self._safe_get('tgl_timestamp_precise', old_prefs.get('timestamp_precise', config.DEFAULT_SETTINGS['timestamp_precise']), 'isChecked'),
             'show_panel_headers':   self._safe_get('tgl_show_panel_headers', old_prefs.get('show_panel_headers', True), 'isChecked'),
             'auto_check_updates':      self._safe_get('tgl_auto_check_updates', old_prefs.get('auto_check_updates', True), 'isChecked'),
@@ -424,6 +428,17 @@ class SettingsStateMixin:
             self.dropdown_file_proxy_res.setText(self._file_proxy_res_key_to_label.get(fres_k, self._file_proxy_res_key_to_label['360p']))
         if hasattr(self, '_update_file_proxy_options_availability'):
             self._update_file_proxy_options_availability(file_proxy_on, animated=False)
+        if hasattr(self, 'dropdown_project_library_max_projects') and hasattr(self, '_proj_lib_limit_val_to_label'):
+            raw_pl_lim = _g('project_library_max_projects', config.DEFAULT_SETTINGS.get('project_library_max_projects', 20))
+            try:
+                pl_lim = 20 if isinstance(raw_pl_lim, bool) else int(raw_pl_lim)
+            except (TypeError, ValueError):
+                pl_lim = 20
+            self.dropdown_project_library_max_projects.setText(
+                self._proj_lib_limit_val_to_label.get(pl_lim, self._proj_lib_limit_val_to_label.get(20, '20'))
+            )
+        if hasattr(self, '_refresh_project_library_usage'):
+            self._refresh_project_library_usage()
         self._safe_set('tgl_timestamp_precise', _g('timestamp_precise', config.DEFAULT_SETTINGS['timestamp_precise']), 'setChecked')
         self._safe_set('tgl_show_panel_headers', _g('show_panel_headers', True), 'setChecked')
         auto_chk = bool(_g('auto_check_updates', True))
@@ -541,6 +556,19 @@ class SettingsStateMixin:
         self._initial_state = self._get_current_state_dict()
 
         main_win = self._get_main_window()
+
+        if 'project_library_max_projects' in new_prefs:
+            lib = getattr(self, '_get_project_library', lambda: None)()
+            if lib is not None and hasattr(lib, 'prune_to_limit'):
+                try:
+                    raw_lim = new_prefs.get('project_library_max_projects', 20)
+                    new_lim = 20 if isinstance(raw_lim, bool) else int(raw_lim)
+                    protected_ids = getattr(self, '_get_active_project_ids', lambda: set())()
+                    lib.prune_to_limit(new_lim, protected_ids=protected_ids)
+                except Exception:
+                    pass
+            if hasattr(self, '_refresh_project_library_usage'):
+                self._refresh_project_library_usage()
 
         if main_win and hasattr(main_win, '_sync_multilingual_ui'):
             try:
@@ -744,6 +772,7 @@ class SettingsStateMixin:
                 'file_mode_proxy_enabled': f"{self.txt('tab_general')}: {self.txt('lbl_file_mode_proxy_enabled')}",
                 'file_mode_proxy_threshold': f"{self.txt('tab_general')}: {self.txt('lbl_file_mode_proxy_threshold')}",
                 'file_mode_proxy_resolution': f"{self.txt('tab_general')}: {self.txt('lbl_file_mode_proxy_resolution')}",
+                'project_library_max_projects': f"{self.txt('tab_general')}: {self.txt('lbl_project_library_max_projects', 'Maximum auto-saved projects')}",
                 'audio_output_device': f"{self.txt('tab_general')}: {self.txt('lbl_audio_output_device')}",
                 'algo_standalone_sensitivity': f"{self.txt('tab_editor')}: {self.txt('lbl_standalone_sensitivity')}",
                 'algo_fuzzy_threshold': f"{self.txt('tab_editor')}: {self.txt('lbl_fuzzy_threshold', 'Fuzzy match threshold')}",
@@ -792,7 +821,15 @@ class SettingsStateMixin:
                             sub_name = sub_k.replace('_', ' ').title()
                     key_name_map[diff_k] = f"{self.txt('tab_shortcuts')}: {sub_name}"
 
-            dlg = _dialog_facade('UnsavedChangesDialog', _DefaultUnsavedChangesDialog)(self, diff, key_name_map)
+            display_diff = dict(diff)
+            if 'project_library_max_projects' in display_diff:
+                unlim_txt = self.txt('opt_project_library_unlimited', 'Unlimited')
+                old_pl, new_pl = display_diff['project_library_max_projects']
+                old_fmt = unlim_txt if str(old_pl) == '0' else old_pl
+                new_fmt = unlim_txt if str(new_pl) == '0' else new_pl
+                display_diff['project_library_max_projects'] = (old_fmt, new_fmt)
+
+            dlg = _dialog_facade('UnsavedChangesDialog', _DefaultUnsavedChangesDialog)(self, display_diff, key_name_map)
             if dlg.exec() == QDialog.Accepted:
                 save_needed = False
                 for k, action in dlg.decisions.items():

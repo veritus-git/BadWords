@@ -542,6 +542,28 @@ class GeneralTabMixin:
                     self.dropdown_audio_device.setText(auto_txt)
                     self.dropdown_audio_device.blockSignals(False)
 
+            if hasattr(self, 'dropdown_project_library_max_projects') and self.dropdown_project_library_max_projects is not None:
+                cur_lim = self._proj_lib_limit_label_to_val.get(
+                    self.dropdown_project_library_max_projects.currentText(),
+                    int(cur_prefs.get('project_library_max_projects', 20)),
+                )
+                unlim_lbl = target.get("opt_project_library_unlimited", "Unlimited")
+                self._proj_lib_limit_options = [
+                    (10, "10"),
+                    (20, "20"),
+                    (50, "50"),
+                    (100, "100"),
+                    (0, unlim_lbl),
+                ]
+                self._proj_lib_limit_label_to_val = {lbl: val for val, lbl in self._proj_lib_limit_options}
+                self._proj_lib_limit_val_to_label = {val: lbl for val, lbl in self._proj_lib_limit_options}
+                self.dropdown_project_library_max_projects.options_list = [lbl for _, lbl in self._proj_lib_limit_options]
+                self.dropdown_project_library_max_projects.blockSignals(True)
+                self.dropdown_project_library_max_projects.setText(
+                    self._proj_lib_limit_val_to_label.get(cur_lim, "20")
+                )
+                self.dropdown_project_library_max_projects.blockSignals(False)
+
             if hasattr(self, 'textedit_prompt') and self.textedit_prompt:
                 new_auto = config.get_whisper_prompt_for_lang(cur_prefs.get('lang', 'Auto'), gui_lang=code)
                 self.textedit_prompt.setPlaceholderText(new_auto)
@@ -769,6 +791,90 @@ class GeneralTabMixin:
 
         l_gen.addWidget(local_proxy_card)
 
+        # ── Project Library Card (Note #031 Stage 1, PO Decision 2A) ──────
+        l_gen.addWidget(SettingsSectionLabel(self.txt("sec_project_library", "Project Library"), page_gen))
+        project_lib_card = SettingsCard(parent=page_gen)
+
+        self._proj_lib_limit_options = [
+            (10, "10"),
+            (20, "20"),
+            (50, "50"),
+            (100, "100"),
+            (0, self.txt("opt_project_library_unlimited", "Unlimited")),
+        ]
+        self._proj_lib_limit_label_to_val = {lbl: val for val, lbl in self._proj_lib_limit_options}
+        self._proj_lib_limit_val_to_label = {val: lbl for val, lbl in self._proj_lib_limit_options}
+        raw_proj_lim = prefs.get(
+            "project_library_max_projects",
+            config.DEFAULT_SETTINGS.get("project_library_max_projects", 20),
+        )
+        try:
+            cur_proj_lim = 20 if isinstance(raw_proj_lim, bool) else int(raw_proj_lim)
+        except (TypeError, ValueError):
+            cur_proj_lim = 20
+        if cur_proj_lim not in self._proj_lib_limit_val_to_label:
+            cur_proj_lim = 20
+
+        self.dropdown_project_library_max_projects = CustomDropdown(
+            [lbl for _, lbl in self._proj_lib_limit_options]
+        )
+        self.dropdown_project_library_max_projects.setText(self._proj_lib_limit_val_to_label[cur_proj_lim])
+        self._row_project_library_max_projects = self._add_card_row(
+            project_lib_card,
+            "lbl_project_library_max_projects",
+            self.dropdown_project_library_max_projects,
+            self._proj_lib_limit_val_to_label[20],
+            lambda v: self.dropdown_project_library_max_projects.setText(v),
+            info_key="tt_project_library_max_projects",
+            add_divider_above=False,
+            section_key="sec_project_library",
+            tab_key="tab_general",
+            options_static=[lbl for _, lbl in self._proj_lib_limit_options],
+            keywords_en="project library autosave recent history retention limit max projects",
+        )
+        self.lbl_project_library_max_projects = self._row_project_library_max_projects._label_widget
+
+        project_lib_card.add_divider()
+        proj_usage_row = SettingsRowWidget(project_lib_card)
+        pu_lay = QHBoxLayout(proj_usage_row)
+        pu_lay.setContentsMargins(config.S(16), config.S(11), config.S(14), config.S(11))
+        pu_lay.setSpacing(config.S(12))
+
+        self.lbl_project_library_usage = QLabel("", proj_usage_row)
+        self.lbl_project_library_usage.setWordWrap(True)
+        self.lbl_project_library_usage.setStyleSheet(
+            f"color: #d4d4d4; font-size: {config.FS_PX(9.5)}px; background: transparent; border: none;"
+        )
+        proj_usage_row._title_lbl = self.lbl_project_library_usage
+        pu_lay.addWidget(self.lbl_project_library_usage, 1)
+
+        self.btn_clear_unpinned_projects = QPushButton(
+            self.txt("btn_clear_unpinned_projects", "Clear unpinned"),
+            proj_usage_row,
+        )
+        self.btn_clear_unpinned_projects.setObjectName("btn_ghost_sm")
+        self.btn_clear_unpinned_projects.setFixedHeight(config.S(28))
+        self.btn_clear_unpinned_projects.setCursor(Qt.PointingHandCursor)
+        self.btn_clear_unpinned_projects.clicked.connect(self._on_clear_unpinned_projects)
+        pu_lay.addWidget(self.btn_clear_unpinned_projects, 0, Qt.AlignVCenter)
+
+        project_lib_card._lay.addWidget(proj_usage_row)
+        self._register_search_entry(
+            self.TAB_GENERAL,
+            proj_usage_row,
+            title_key="lbl_project_library_storage",
+            desc_override=(
+                self.txt("btn_clear_unpinned_projects", "Clear unpinned"),
+                "Clear unpinned auto-saved projects and free disk space",
+            ),
+            section_key="sec_project_library",
+            tab_key="tab_general",
+            keywords_en="clear clean delete project library storage disk space unpinned",
+        )
+        self._refresh_project_library_usage()
+
+        l_gen.addWidget(project_lib_card)
+
         # ── Application Folder & Direct Log File Opener [Advanced Only] ───
         w_paths_sec = QWidget(page_gen)
         scope_transparent(w_paths_sec, border_none=False)
@@ -943,3 +1049,97 @@ class GeneralTabMixin:
                 self._file_proxy_opts_anim.stop()
             self._curr_file_proxy_opts_op = target_op
             self._apply_file_proxy_options_opacity(target_op)
+
+    def _get_project_library(self):
+        main_win = self._get_main_window()
+        lib = getattr(main_win, "project_library", None) if main_win is not None else None
+        if lib is not None:
+            return lib
+        os_doc = getattr(getattr(self, "engine", None), "os_doc", None)
+        saves_dir = getattr(os_doc, "saves_dir", None) if os_doc is not None else None
+        if isinstance(saves_dir, (str, os.PathLike)) and saves_dir:
+            try:
+                from engine.project_library import ProjectLibrary
+                return ProjectLibrary(os.path.join(os.fspath(saves_dir), "projects"))
+            except Exception:
+                return None
+        return None
+
+    def _get_active_project_ids(self) -> set[str]:
+        main_win = self._get_main_window()
+        if main_win is None:
+            return set()
+        asm_mgr = getattr(main_win, "autosave_manager", None)
+        if asm_mgr is not None and hasattr(asm_mgr, "get_active_project_id"):
+            try:
+                pid = asm_mgr.get_active_project_id()
+                if isinstance(pid, str) and pid.strip():
+                    return {pid.strip()}
+            except Exception:
+                pass
+        return set()
+
+    def _refresh_project_library_usage(self):
+        lbl = getattr(self, "lbl_project_library_usage", None)
+        btn = getattr(self, "btn_clear_unpinned_projects", None)
+        if not _is_valid_qobj(lbl) and not _is_valid_qobj(btn):
+            return
+        from engine.project_library import format_bytes
+        lib = self._get_project_library()
+        if lib is not None and hasattr(lib, "get_storage_stats"):
+            try:
+                stats = lib.get_storage_stats()
+            except Exception:
+                stats = {"total_projects": 0, "pinned_count": 0, "unpinned_count": 0, "total_bytes": 0}
+        else:
+            stats = {"total_projects": 0, "pinned_count": 0, "unpinned_count": 0, "total_bytes": 0}
+
+        total_projects = int(stats.get("total_projects") or 0)
+        pinned_count = int(stats.get("pinned_count") or 0)
+        unpinned_count = int(stats.get("unpinned_count") or 0)
+        total_bytes = int(stats.get("total_bytes") or 0)
+
+        usage_txt = self.txt(
+            "lbl_project_library_usage_fmt",
+            "{count} projects ({size})",
+        ).format(count=total_projects, size=format_bytes(total_bytes))
+        if pinned_count > 0:
+            pin_txt = self.txt(
+                "lbl_project_library_pinned_fmt",
+                ", {pinned} pinned",
+            ).format(pinned=pinned_count)
+            usage_txt = f"{usage_txt}{pin_txt}"
+
+        if _is_valid_qobj(lbl):
+            lbl.setText(usage_txt)
+        if _is_valid_qobj(btn):
+            btn.setEnabled(unpinned_count > 0)
+
+    def _on_clear_unpinned_projects(self):
+        lib = self._get_project_library()
+        if lib is None:
+            return
+        confirm_dlg = _dialog_facade("CustomMsgBox", _DefaultCustomMsgBox)(
+            self,
+            self.txt("msg_clear_unpinned_title", "Clear Unpinned Projects"),
+            self.txt(
+                "msg_clear_unpinned_desc",
+                "Delete all unpinned auto-saved projects from the library? Pinned projects and the currently open project will be kept.",
+            ),
+            self.txt("btn_yes", "Yes"),
+            self.txt("btn_no", "No"),
+        )
+        if confirm_dlg.exec() == QDialog.Accepted:
+            protected = self._get_active_project_ids()
+            deleted_count, freed_bytes = lib.clear_unpinned_projects(protected_ids=protected)
+            self._refresh_project_library_usage()
+            from engine.project_library import format_bytes
+            _dialog_facade("CustomMsgBox", _DefaultCustomMsgBox)(
+                self,
+                self.txt("msg_clear_unpinned_title", "Clear Unpinned Projects"),
+                self.txt(
+                    "msg_clear_unpinned_done",
+                    "Removed {count} projects and freed {size}.",
+                ).format(count=deleted_count, size=format_bytes(freed_bytes)),
+                self.txt("btn_ok", "OK"),
+            ).exec()

@@ -886,5 +886,16 @@
     "lbl_untitled_project": "Unbenanntes Projekt",
     "update_notify_staged_ready": "Update heruntergeladen und bereit! Die Installation wird beim Neustart von BadWords automatisch abgeschlossen.",
     "update_notify_btn_restart_now": "Neu starten & installieren",
-    "update_notify_already_running": "Im Hintergrund läuft bereits ein Update."
+    "update_notify_already_running": "Im Hintergrund läuft bereits ein Update.",
+    "sec_project_library": "Projektbibliothek",
+    "lbl_project_library_max_projects": "Maximale Anzahl automatisch gespeicherter Projekte",
+    "tt_project_library_max_projects": "Behält bis zu dieser Anzahl nicht angehefteter Projekte automatisch auf der Festplatte. Angeheftete Projekte und das aktuell geöffnete Projekt werden nie automatisch gelöscht. Wähle Unbegrenzt, um die automatische Bereinigung zu deaktivieren.",
+    "opt_project_library_unlimited": "Unbegrenzt",
+    "lbl_project_library_storage": "Belegter Speicher",
+    "lbl_project_library_usage_fmt": "{count} Projekte ({size})",
+    "lbl_project_library_pinned_fmt": ", {pinned} angeheftet",
+    "btn_clear_unpinned_projects": "Nicht angeheftete löschen",
+    "msg_clear_unpinned_title": "Nicht angeheftete Projekte löschen",
+    "msg_clear_unpinned_desc": "Alle nicht angehefteten automatisch gespeicherten Projekte aus der Bibliothek löschen? Angeheftete Projekte und das aktuell geöffnete Projekt bleiben erhalten.",
+    "msg_clear_unpinned_done": "{count} Projekte entfernt und {size} freigegeben."
 }
