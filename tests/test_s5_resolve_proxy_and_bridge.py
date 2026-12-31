@@ -404,10 +404,19 @@ class TestS5ResolveProxyAndBridge(unittest.TestCase):
         win.combo_tr_1 = MagicMock()
         win.txt = lambda k: k
 
+        from PySide6.QtCore import QThread
+
         emitted = []
-        win._populate_timeline_track_combos()
+        orig_start = QThread.start
+
+        def _start_and_connect(th, *a, **kw):
+            if hasattr(th, "data_ready"):
+                th.data_ready.connect(lambda tls, cur, tmap: emitted.append((tls, cur, tmap)))
+            return orig_start(th, *a, **kw)
+
+        with patch.object(QThread, "start", _start_and_connect):
+            win._populate_timeline_track_combos()
         worker = win._timeline_worker
-        worker.data_ready.connect(lambda tls, cur, tmap: emitted.append((tls, cur, tmap)))
         worker.wait(5000)
         deadline = time.monotonic() + 0.2
         while not emitted and time.monotonic() < deadline:

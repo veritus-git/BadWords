@@ -1215,7 +1215,7 @@ class SettingsDialog(
             or widget.findChild(AssemblyModeSelector) is not None
         )
         ctrl_lay.setSpacing(config.S(8) if has_toggle else config.S(6))
-        ctrl_lay.setAlignment(Qt.AlignVCenter | Qt.AlignRight)
+        ctrl_lay.setAlignment((Qt.AlignVCenter | Qt.AlignRight) if has_toggle else Qt.AlignVCenter)
 
         info_btn = None
         if info_key:
@@ -1231,10 +1231,10 @@ class SettingsDialog(
                 _w_max = max_widget_w if max_widget_w is not None else config.S(220)
             widget.setMinimumWidth(_w_min)
             widget.setMaximumWidth(_w_max)
-            widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            widget.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         else:
             widget.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-        ctrl_lay.addWidget(widget)
+        ctrl_lay.addWidget(widget, 0 if has_toggle else 1)
 
         btn_rev = None
         if show_revert:
@@ -1252,7 +1252,7 @@ class SettingsDialog(
             _extra_w = (info_btn.width() + _spacing if info_btn is not None else 0) + (btn_rev.width() + _spacing if btn_rev is not None else 0)
             container.setMinimumWidth(_w_min + _extra_w)
             container.setMaximumWidth(_w_max + _extra_w)
-            container.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            container.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
             hl.addWidget(container, 10)
         else:
             hl.addWidget(container, 0)
