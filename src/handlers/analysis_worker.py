@@ -500,6 +500,23 @@ class ProjectImportWorker(QThread):
             if self._is_cancelled_now():
                 return
 
+            missing_media = []
+            changed_media = []
+            relocated_media = {}
+            if bws_extras and bws_extras.get("media_inventory"):
+                self.status_updated.emit("Checking media...")
+                search_dirs = [os.path.dirname(os.path.abspath(self.file_path))]
+                reloc_fn = getattr(self.engine, "verify_and_relocate_media_inventory", None)
+                if callable(reloc_fn):
+                    missing_media, changed_media, relocated_media = reloc_fn(
+                        bws_extras["media_inventory"], search_dirs=search_dirs
+                    )
+                else:
+                    missing_media, changed_media = self.engine.verify_media_inventory(bws_extras["media_inventory"])
+                if relocated_media:
+                    from engine.bws_project import relocate_media_paths_in_state
+                    relocate_media_paths_in_state(state, relocated_media)
+
             # Heal legacy/damaged clips_info (e.g. duration=0.0 or missing) off the GUI thread
             try:
                 imp_words = state.get('words_data', []) or []
@@ -526,19 +543,17 @@ class ProjectImportWorker(QThread):
             if self._is_cancelled_now():
                 return
 
-            missing_media = []
-            if bws_extras and bws_extras.get("media_inventory"):
-                self.status_updated.emit("Checking media...")
-                missing_media, _ = self.engine.verify_media_inventory(bws_extras["media_inventory"])
-
-            if self._is_cancelled_now():
-                return
-
             if bws_extras and bws_extras.get("assembly_recipe") and bws_extras.get("audio_path"):
                 self.status_updated.emit("Preparing audio...")
                 temp_dir = self.engine.os_doc.get_temp_folder()
-                out_path = os.path.join(temp_dir, f"bws_assembled_{int(time.time())}.flac")
-                self.engine.execute_assembly_recipe(bws_extras["assembly_recipe"], bws_extras["audio_path"], out_path)
+                out_path = os.path.join(temp_dir, f"bws_assembled_{os.getpid()}_{int(time.time() * 1000)}.flac")
+                if self.engine.execute_assembly_recipe(bws_extras["assembly_recipe"], bws_extras["audio_path"], out_path):
+                    bws_extras["assembled_audio_path"] = out_path
+                    if hasattr(self.engine.os_doc, "register_active_temp_path"):
+                        try:
+                            self.engine.os_doc.register_active_temp_path(out_path)
+                        except Exception:
+                            pass
 
             if self._is_cancelled_now():
                 return
@@ -567,6 +582,9 @@ class ProjectImportWorker(QThread):
             meta = {
                 "bws_extras": bws_extras,
                 "missing_media": missing_media,
+                "changed_media": changed_media,
+                "relocated_media": relocated_media,
+                "imported_path": self.file_path,
                 "target_name": target_name,
                 "found_tl": found_tl,
                 "is_exact": is_exact,

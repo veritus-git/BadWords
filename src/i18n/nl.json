@@ -877,5 +877,11 @@
     "fmt_direct_audio": "Directe audiosnede (.wav)",
     "hint_fmt_direct_media": "Rendert direct een geknipt video- (.mp4) of audiobestand (.wav) via FFmpeg. Framenauwkeurig bij gemengde framerates en resoluties.",
     "msg_export_invalid_dir": "De geselecteerde uitvoermap kon niet worden aangemaakt of geopend. Kies een geldige map.",
-    "msg_export_cancelled": "Export geannuleerd."
+    "msg_export_cancelled": "Export geannuleerd.",
+    "msg_quit_unsaved_title": "Niet-opgeslagen projectwijzigingen",
+    "msg_quit_unsaved_desc": "Je hebt niet-opgeslagen wijzigingen in je project. Wil je een .bws-back-up opslaan voordat je afsluit?",
+    "btn_save_and_quit": "Opslaan en afsluiten",
+    "btn_quit_without_saving": "Afsluiten zonder opslaan",
+    "msg_save_project_failed": "Kan project niet opslaan",
+    "lbl_untitled_project": "Naamloos project"
 }

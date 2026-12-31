@@ -877,5 +877,11 @@
     "fmt_direct_audio": "Corte directo de audio (.wav)",
     "hint_fmt_direct_media": "Renderiza un vídeo (.mp4) o audio (.wav) cortado listo para compartir directamente con FFmpeg. Precisión por fotograma incluso con distintas tasas y resoluciones.",
     "msg_export_invalid_dir": "No se pudo crear ni acceder a la carpeta de salida seleccionada. Elige una carpeta válida.",
-    "msg_export_cancelled": "Exportación cancelada."
+    "msg_export_cancelled": "Exportación cancelada.",
+    "msg_quit_unsaved_title": "Cambios sin guardar en el proyecto",
+    "msg_quit_unsaved_desc": "Tienes cambios sin guardar en tu proyecto. ¿Quieres exportar una copia .bws antes de salir?",
+    "btn_save_and_quit": "Guardar y salir",
+    "btn_quit_without_saving": "Salir sin guardar",
+    "msg_save_project_failed": "No se pudo guardar el proyecto",
+    "lbl_untitled_project": "Proyecto sin título"
 }

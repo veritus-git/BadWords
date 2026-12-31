@@ -158,9 +158,44 @@ class AutoSaveManager:
             return
         th.start()
 
+    def discard_autosave(self) -> bool:
+        """Cancel pending autosave and remove recovery.bws + recovery_meta.json safely."""
+        import os
+        self._pending_packet_fn = None
+        self._resave_pending = False
+        self._first_dirty_mono = None
+        tmr = getattr(self, "_timer", None)
+        if tmr is not None:
+            try:
+                from shiboken6 import isValid as _is_valid
+                tmr_valid = bool(_is_valid(tmr))
+            except Exception:
+                tmr_valid = True
+            if tmr_valid:
+                try:
+                    if tmr.isActive():
+                        tmr.stop()
+                except Exception:
+                    pass
+        with self._save_lock:
+            for p in (self._save_path, self._meta_path):
+                try:
+                    if p and os.path.exists(p):
+                        os.remove(p)
+                except Exception:
+                    pass
+        return True
+
+    def has_valid_recovery(self) -> bool:
+        """Return True iff autosave dir currently holds a valid recoverable crash session."""
+        import os
+        from engine.bws_project import inspect_recovery_candidate
+        return bool(inspect_recovery_candidate(os.path.dirname(self._save_path)))
+
     def _save_worker(self, packet, bws_extras=None):
-        import json, time, os
+        import time
         import config
+        from engine.bws_project import atomic_write_json, derive_project_display_name
         with self._save_lock:
             try:
                 if getattr(self, "_stopped", False):
@@ -170,7 +205,7 @@ class AutoSaveManager:
                 audio_path = bws_extras.get("audio_path")
                 if not audio_path:
                     words = packet.get("words_data", [])
-                    if words and words[0].get("meta_audio_path"):
+                    if words and isinstance(words[0], dict) and words[0].get("meta_audio_path"):
                         audio_path = words[0].get("meta_audio_path")
 
                 self._engine.save_bws(
@@ -178,25 +213,23 @@ class AutoSaveManager:
                     packet,
                     audio_path=audio_path,
                     drt_path=bws_extras.get("drt_path"),
+                    xml_path=bws_extras.get("xml_path"),
                     assembly_recipe=bws_extras.get("assembly_recipe"),
                     timeline_fingerprint=bws_extras.get("timeline_fingerprint"),
                     media_inventory=bws_extras.get("media_inventory")
                 )
                 # Write metadata atomically alongside for crash recovery
                 t_name = (packet.get("transcription_source") or {}).get("timeline_name", "")
+                project_name = derive_project_display_name(packet, default="Untitled Project")
                 meta = {
                     "timeline_name": t_name,
-                    "project_name": t_name,
+                    "project_name": project_name,
                     "resolve_project": self._engine._get_resolve_project_name(),
                     "saved_at": time.time(),
-                    "timestamp": time.strftime("%H:%M:%S"),
+                    "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
                     "badwords_version": config.VERSION
                 }
-                tmp_meta = f"{self._meta_path}.{os.getpid()}.tmp"
-                with open(tmp_meta, 'w', encoding='utf-8') as f:
-                    json.dump(meta, f)
-                    f.flush()
-                os.replace(tmp_meta, self._meta_path)
+                atomic_write_json(self._meta_path, meta, compact=False)
             except Exception as e:
                 from osdoc import log_error
                 log_error(f"AutoSave failed: {e}")

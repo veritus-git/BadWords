@@ -2029,12 +2029,13 @@ class BackgroundLifecycleController:
     # 5. Background .bws Import & Silence Recompute
     # ------------------------------------------------------------------
 
-    def on_import_project(self, override_path=None):
+    def on_import_project(self, override_path=None, *, is_recovery: bool = False):
         """Open/load a .bws or legacy .json project off the GUI thread via ProjectImportWorker."""
         win = self.win
         if getattr(win, "_is_closing", False):
             return
         try:
+            win._importing_from_recovery = bool(is_recovery or getattr(win, "_importing_from_recovery", False))
             path = override_path
             if not path:
                 saves_dir = getattr(
@@ -2050,9 +2051,16 @@ class BackgroundLifecycleController:
                     "BadWords Save (*.bws);;JSON Files (*.json)",
                 )
             if not path:
+                win._importing_from_recovery = False
                 return
 
             win._pre_import_stack_idx = win._stack.currentIndex() if hasattr(win, "_stack") else 0
+            # INVARIANT (Point 19): Capture panel visibility BEFORE go_to_page(1) hides sidebars
+            # so cancelled or failed imports restore the exact prior workspace layout.
+            win._pre_import_panels_state = (
+                bool(getattr(win, "_panel_left", None) is not None and _is_valid_qobj(win._panel_left) and win._panel_left.isVisible()),
+                bool(getattr(win, "_panel_right", None) is not None and _is_valid_qobj(win._panel_right) and win._panel_right.isVisible()),
+            )
 
             import_txt = win.txt("status_importing_project") if hasattr(win, "txt") else "Loading project..."
             if hasattr(win, "lbl_processing_status") and _is_valid_qobj(win.lbl_processing_status):
@@ -2086,11 +2094,17 @@ class BackgroundLifecycleController:
             def _on_import_err(err, w=imp_worker):
                 if getattr(win, "_is_closing", False) or not _is_valid_qobj(win):
                     return
+                win._importing_from_recovery = False
                 self.release_completed_worker("_import_worker", expected_worker=w)
                 if hasattr(win, "bar_processing") and _is_valid_qobj(win.bar_processing):
                     win.bar_processing.set_value(0)
                 if hasattr(win, "go_to_page"):
                     win.go_to_page(getattr(win, "_pre_import_stack_idx", 0))
+                left_was_vis, right_was_vis = getattr(win, "_pre_import_panels_state", (False, False))
+                if getattr(win, "_panel_left", None) is not None and _is_valid_qobj(win._panel_left):
+                    win._panel_left.setVisible(bool(left_was_vis))
+                if getattr(win, "_panel_right", None) is not None and _is_valid_qobj(win._panel_right):
+                    win._panel_right.setVisible(bool(right_was_vis))
                 self._call_hook("_show_temporary_status", self.show_temporary_status, f"Import error: {err}")
                 msgbox_cls = _resolve_main_window_symbol(
                     "CustomMsgBox",
@@ -2157,8 +2171,11 @@ class BackgroundLifecycleController:
             prev_inventory = getattr(win, "_media_inventory", None)
             prev_drt = getattr(win, "_extracted_drt_path", None)
             prev_xml = getattr(win, "_extracted_xml_path", None)
+            prev_left_vis = bool(hasattr(win, "_panel_left") and win._panel_left is not None and win._panel_left.isVisible())
+            prev_right_vis = bool(hasattr(win, "_panel_right") and win._panel_right is not None and win._panel_right.isVisible())
 
             def _restore_prev_on_cancel():
+                win._importing_from_recovery = False
                 win._transcription_source = prev_source
                 win.current_source_type = prev_source_type
                 win._assembly_recipe = prev_recipe
@@ -2166,10 +2183,13 @@ class BackgroundLifecycleController:
                 win._extracted_drt_path = prev_drt
                 win._extracted_xml_path = prev_xml
                 win.go_to_page(getattr(win, "_pre_import_stack_idx", 0))
-                if hasattr(win, "_panel_left"):
-                    win._panel_left.hide()
-                if hasattr(win, "_panel_right"):
-                    win._panel_right.hide()
+                left_was_vis, right_was_vis = getattr(
+                    win, "_pre_import_panels_state", (prev_left_vis, prev_right_vis)
+                )
+                if getattr(win, "_panel_left", None) is not None and _is_valid_qobj(win._panel_left):
+                    win._panel_left.setVisible(bool(left_was_vis))
+                if getattr(win, "_panel_right", None) is not None and _is_valid_qobj(win._panel_right):
+                    win._panel_right.setVisible(bool(right_was_vis))
 
             imported_snapshot = state.get("transcription_source")
             if not imported_snapshot and "settings" in state:
@@ -2343,6 +2363,12 @@ class BackgroundLifecycleController:
             saved_current_idx = state.get("current_chapter_idx", -1)
             if saved_chapters:
                 win._chapters = saved_chapters
+                if not (
+                    isinstance(saved_current_idx, int)
+                    and not isinstance(saved_current_idx, bool)
+                    and 0 <= saved_current_idx < len(saved_chapters)
+                ):
+                    saved_current_idx = 0
                 win._current_chapter_idx = saved_current_idx
             else:
                 win._chapters = [{
@@ -2416,7 +2442,17 @@ class BackgroundLifecycleController:
                 if hasattr(win, "btn_nav_main") and not getattr(win.btn_nav_main, "is_active", False):
                     win._toggle_activity("main_panel")
 
+            is_rec = bool(getattr(win, "_importing_from_recovery", False))
+            win._importing_from_recovery = False
+            tracker = getattr(win, "project_dirty_tracker", None)
+            if tracker is not None and hasattr(tracker, "mark_loaded"):
+                tracker.mark_loaded(
+                    saved_path=None if is_rec else meta.get("imported_path"),
+                    is_recovery=is_rec,
+                )
+
         except Exception as e:
+            win._importing_from_recovery = False
             from osdoc import log_error
             log_error(f"Failed to load project: {e}\n{traceback.format_exc()}")
             msgbox_cls(win, win.txt("lbl_error"), f"{win.txt('msg_load_project_failed')}:\n{e}", win.txt("btn_ok")).exec()
@@ -2510,6 +2546,8 @@ class BackgroundLifecycleController:
                     canvas.words_data[0]["meta_silence_auto_mode"] = bool(auto_thresh)
                     if auto_thresh and hasattr(win, "_update_silence_auto_thresh_ui"):
                         win._update_silence_auto_thresh_ui(True, computed_db=sil_meta.get("auto_threshold_db"))
+                if callable(getattr(win, "mark_project_dirty", None)):
+                    win.mark_project_dirty("silence_recompute")
             win._refresh_cut_preview()
             self.release_completed_worker("_silence_detect_worker", expected_worker=worker)
 
@@ -2688,11 +2726,14 @@ class BackgroundLifecycleController:
         if getattr(win, "_is_closing", False) or not _is_valid_qobj(win):
             return
 
-        flag_path = os.path.join(win.engine.os_doc.get_autosave_dir(), ".clean_exit")
-        meta_path = os.path.join(win.engine.os_doc.get_autosave_dir(), "recovery_meta.json")
-        save_path = os.path.join(win.engine.os_doc.get_autosave_dir(), "recovery.bws")
+        from engine.bws_project import inspect_recovery_candidate
 
-        crashed = (not os.path.exists(flag_path)) and os.path.exists(meta_path) and os.path.exists(save_path)
+        autosave_dir = win.engine.os_doc.get_autosave_dir()
+        flag_path = os.path.join(autosave_dir, ".clean_exit")
+        cand = inspect_recovery_candidate(
+            autosave_dir,
+            default_project_name=win.txt("lbl_untitled_project", "Untitled Project"),
+        )
 
         st = getattr(win, "_stack", None)
         on_busy_page = False
@@ -2702,13 +2743,10 @@ class BackgroundLifecycleController:
             except Exception:
                 on_busy_page = False
 
-        if crashed and not on_busy_page:
+        if cand is not None and not on_busy_page:
             try:
-                with open(meta_path, "r", encoding="utf-8") as f:
-                    meta = json.load(f)
-
-                proj_name = meta.get("project_name", "Unknown")
-                timestamp = meta.get("timestamp", "Unknown time")
+                proj_name = cand["project_name"]
+                timestamp = cand["timestamp"]
                 msg_text = win.txt("msg_crash_desc").format(project=proj_name, time=timestamp)
 
                 overlay_cls = _resolve_main_window_symbol("WorkspaceWarningOverlay", lambda: None)
@@ -2721,8 +2759,14 @@ class BackgroundLifecycleController:
                         btn_cancel_text=win.txt("btn_discard"),
                     )
                     if msg_box.exec() == QDialog.Accepted:
-                        self._call_hook("_on_import_project", self.on_import_project, override_path=save_path)
+                        win._importing_from_recovery = True
+                        self._call_hook("_on_import_project", self.on_import_project, override_path=cand["save_path"])
+                    else:
+                        asm_mgr = getattr(win, "autosave_manager", None)
+                        if asm_mgr is not None and hasattr(asm_mgr, "discard_autosave"):
+                            asm_mgr.discard_autosave()
             except Exception as e:
+                win._importing_from_recovery = False
                 from osdoc import log_error
                 log_error(f"Failed to check crash recovery: {e}")
 
@@ -3113,10 +3157,36 @@ class BackgroundLifecycleController:
             "CustomMsgBox",
             lambda: __import__("gui.dialogs.msgbox", fromlist=["CustomMsgBox"]).CustomMsgBox,
         )
-        msg_box = msgbox_cls(win, win.txt("msg_quit_title"), win.txt("msg_quit_desc"), win.txt("btn_yes"), win.txt("btn_no"))
-        if msg_box.exec() != QDialog.Accepted:
-            event.ignore()
-            return
+        has_unsaved_fn = getattr(win, "has_unsaved_project_changes", None)
+        has_unsaved = bool(callable(has_unsaved_fn) and has_unsaved_fn() is True)
+        if has_unsaved:
+            msg_box = msgbox_cls(
+                win,
+                win.txt("msg_quit_unsaved_title", "Unsaved Project Changes"),
+                win.txt(
+                    "msg_quit_unsaved_desc",
+                    "You have unsaved changes in your project. Would you like to export a .bws backup before quitting?",
+                ),
+                win.txt("btn_save_and_quit", "Save & Quit"),
+                win.txt("btn_quit_without_saving", "Quit Without Saving"),
+                btn_cancel_text=win.txt("btn_cancel", "Cancel"),
+            )
+            res = msg_box.exec()
+            if res == QDialog.Accepted:
+                saved_ok = bool(win._on_export_project())
+                if not saved_ok:
+                    event.ignore()
+                    return
+            elif res == QDialog.Rejected:
+                pass
+            else:
+                event.ignore()
+                return
+        else:
+            msg_box = msgbox_cls(win, win.txt("msg_quit_title"), win.txt("msg_quit_desc"), win.txt("btn_yes"), win.txt("btn_no"))
+            if msg_box.exec() != QDialog.Accepted:
+                event.ignore()
+                return
 
         win._is_closing = True
         win._analysis_launch_gen = int(getattr(win, "_analysis_launch_gen", 0) or 0) + 1
@@ -3471,13 +3541,27 @@ class BackgroundLifecycleController:
         if cur_p:
             self._call_hook("_delete_proxy_file_now", self.delete_proxy_file_now, cur_p)
 
-        # Write clean exit flag
+        # Write clean exit flag atomically
+        tmp_flag = None
         try:
-            flag_path = os.path.join(win.engine.os_doc.get_autosave_dir(), ".clean_exit")
-            with open(flag_path, "w", encoding="utf-8") as f:
+            autosave_dir = win.engine.os_doc.get_autosave_dir()
+            os.makedirs(autosave_dir, exist_ok=True)
+            flag_path = os.path.join(autosave_dir, ".clean_exit")
+            tmp_flag = f"{flag_path}.{os.getpid()}.{threading.get_ident()}.tmp"
+            with open(tmp_flag, "w", encoding="utf-8") as f:
                 f.write("ok")
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_flag, flag_path)
+            tmp_flag = None
         except Exception:
             pass
+        finally:
+            if tmp_flag and os.path.exists(tmp_flag):
+                try:
+                    os.remove(tmp_flag)
+                except Exception:
+                    pass
 
         if hasattr(win, "_dwm_cloak"):
             try:

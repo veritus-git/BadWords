@@ -93,6 +93,8 @@ class WaveformBoundariesMixin:
 
     def _schedule_autosave(self) -> None:
         mw = self.main_window
+        if mw and callable(getattr(mw, "mark_project_dirty", None)):
+            mw.mark_project_dirty("waveform_boundary")
         if mw and getattr(mw, "autosave_manager", None) and hasattr(mw, "_build_autosave_payload"):
             mw.autosave_manager.schedule(mw._build_autosave_payload)
 

@@ -283,6 +283,8 @@ class TestPoint10BWorkspaceWindow(unittest.TestCase):
         win = getattr(cls, "win", None)
         if win is not None:
             if not getattr(win, "_is_closing", False):
+                if hasattr(win, "mark_project_clean"):
+                    win.mark_project_clean()
                 with patch("gui.main_window.CustomMsgBox") as mock_msg:
                     mock_msg.return_value.exec.return_value = QDialog.Accepted
                     win.close()

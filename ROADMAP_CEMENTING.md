@@ -12,7 +12,7 @@
 
 ## Postęp prac (Checklista punktów 1-22)
 
-> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1, 2 i 3 (Punkty 1-15) oraz Punkty 16-18 są zamknięte; kolejny otwarty krok to [**Punkt 19**](#punkt-19).*
+> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1, 2, 3 i 4 (Punkty 1-19) są zamknięte; kolejny otwarty krok to [**Punkt 20**](#punkt-20).*
 
 - [x] [**Punkt 1**](#punkt-1) - Start aplikacji, dobór środowiska Pythona i „samoleczenie” przy uruchomieniu *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 6)*
 - [x] [**Punkt 2**](#punkt-2) - Rozdzielenie trybu roboczego (DEV) od wersji dla użytkownika oraz porządek w plikach danych *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 8)*
@@ -35,7 +35,7 @@
 - [x] [**Punkt 16**](#punkt-16) - Łączność z DaVinci Resolve, mostek Lua dla Free 21.1+ i praca całkowicie bez Resolve *(✅ ZAKOŃCZONO 2026-12-30 -> `docs/CEMENTED.md` Sekcja 27)*
 - [x] [**Punkt 17**](#punkt-17) - Dokładność klatkowa i montaż osi czasu w DaVinci Resolve (XML 2.0 Stereo vs natywny DRT, `0.0s` ASR v2 i nadpisania ciszy) *(✅ ZAKOŃCZONO 2026-12-30 -> `docs/CEMENTED.md` Sekcja 28)*
 - [x] [**Punkt 18**](#punkt-18) - Eksport dla innych programów montażowych w trybie niezależnym (XML, FCPXML 1.8, OTIO, EDL, auto-konwersja audio i cięcie pliku FFmpeg) *(✅ ZAKOŃCZONO 2026-12-30 -> `docs/CEMENTED.md` Sekcja 29)*
-- [ ] [**Punkt 19**](#punkt-19) - `[WYMAGA ADAPTACJI]` Zapis projektu (`.bws` z polami ASR v2 i kłódkami), autozapis, odzyskiwanie po awarii i okno niezapisanych zmian
+- [x] [**Punkt 19**](#punkt-19) - Zapis projektu (`.bws` z polami ASR v2 i kłódkami), autozapis, odzyskiwanie po awarii i okno niezapisanych zmian *(✅ ZAKOŃCZONO 2026-12-31 -> `docs/CEMENTED.md` Sekcja 30)*
 - [ ] [**Punkt 20**](#punkt-20) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Nowoczesny instalator (ASR v2, pre-download, VC++ >= 14.40, macOS), launchery i porządek ze starym `setup.py`
 - [ ] [**Punkt 21**](#punkt-21) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Jedna, spójna ścieżka aktualizacji aplikacji (w tym domknięcie po Beta/Pre-release z S6B) i usunięcie powielonych skryptów
 - [ ] [**Punkt 22**](#punkt-22) - `[BEZ ZMIAN]` Telemetria, zgłaszanie błędów z logami oraz automatyczne testy i kontrola wydań CI (z dopięciem testów ASR v2)
@@ -47,7 +47,7 @@
 1. [**Etap 1 (v4.1): Fundamenty, start aplikacji i spójność systemowa**](#etap-1) - punkty 1-4 *(ukończono: 4/4 ✅)*
 2. [**Etap 2 (v4.2): Dźwięk, transkrypcja AI i analiza tekstu**](#etap-2) - punkty 5-9 *(ukończono: 5/5 ✅)*
 3. [**Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień**](#etap-3) - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 9/9 ✅)*
-4. [**Etap 4 (v4.4): DaVinci Resolve, montaż osi czasu, eksport i zapis projektów**](#etap-4) - punkty 16-19 *(ukończono: 3/4)*
+4. [**Etap 4 (v4.4): DaVinci Resolve, montaż osi czasu, eksport i zapis projektów**](#etap-4) - punkty 16-19 *(ukończono: 4/4 ✅)*
 5. [**Etap 5 (v4.5): Instalator, aktualizacje, zgłaszanie błędów i sprzątanie**](#etap-5) - punkty 20-22 *(ukończono: 0/3)*
 
 ---
@@ -946,14 +946,19 @@ TRYB PRACY (domyślny workflow autonomous-delivery):
 
 <a id="punkt-19"></a>
 
-### 19. `[WYMAGA ADAPTACJI]` Zapis projektu (`.bws`), autozapis, odzyskiwanie po awarii i okno niezapisanych zmian
+### 19. ✅ [ZAKOŃCZONO 2026-12-31] Zapis projektu (`.bws`), autozapis, odzyskiwanie po awarii i okno niezapisanych zmian
 
-- **Status po 4.2.0:** `[WYMAGA ADAPTACJI]` - Format `.bws` przenosi teraz nowe pola ASR v2 i osi NLE (`meta_asr_version`, `meta_audio_duration`, `meta_silence_overrides`, `manual_locked_*`, `manual_edited_*`, `manual_text_edited`, `orig_start`/`orig_end`). Sesje `S2`/`S3`/`S5` załatały cache FLAC w autozapisie, przecieki sesji przy otwieraniu `.bws`, zachowanie `clips_info`/`_is_hallucination` i `export_source_drt` w Bridge; Punkt 19 ujednolica format `.bws`, czyste odzyskiwanie i przenoszenie projektów między komputerami.
-- **Co obejmuje:** Zapisywanie i otwieranie plików projektu BadWords (`.bws` zawierających transkrypcję, kolory, kłódki, ręczne bloki ciszy, ustawienia i opcjonalnie zapakowane audio lub kopię osi), działanie automatycznego zapisu w tle, odtwarzanie sesji po niespodziewanym zamknięciu programu oraz pytanie o niezapisane zmiany.
-- **Dlaczego to ważne:** Użytkownik po godzinie pracy nad montażem absolutnie nie może stracić oznaczonych cięć ani kłódek, a stare `.bws` z `4.1.x` muszą otwierać się bez rozjazdu czasowego.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Zebranie schematu `.bws` i reguł „czy projekt ma niezapisane zmiany” w jedno miejsce ułatwi dodawanie kolejnych metadanych w przyszłości.
+> **Status:** ✅ **ZAKOŃCZONO I ZACEMENTOWANO (2026-12-31)**
+> **Co zostało naprawione dla użytkownika:**
+> - Zebrano cały format zapisu projektu `.bws` v2, śledzenie niezapisanych zmian, odzyskiwanie po awarii oraz przenoszenie mediów między komputerami w jeden czysty, niezależny moduł (`src/engine/bws_project.py`), usuwając ciche błędy mutacji rozdziałów i zapewniając pełną zgodność wsteczną ze starymi plikami z wersji `4.1.x` (bez psujących synchronizację przesunięć i bez niespodziewanego włączania czerwonego cięcia).
+> - Wprowadzono bezpieczny atomowy zapis z wymuszonym zrzutem na dysk (`fsync` + `os.replace`, obsługa dużych archiwów `> 2 GB` ZIP64) dla plików `.bws`, `.json`, metadanych autozapisu oraz znacznika czystego wyjścia, dzięki czemu nagły brak prądu nigdy nie uszkodzi istniejącego zapisu; naprawiono też otwieranie projektów z wieloma rozdziałami (dźwięk działa teraz po przełączeniu każdego rozdziału), bezpieczne odrzucanie uszkodzonych plików bez zaśmiecania dysku oraz automatyczne odnajdywanie plików wideo skopiowanych obok `.bws` na innym komputerze (Windows/macOS/Linux).
+> - Wzmocniono autozapis i odzyskiwanie po awarii: autozapis uruchamia się teraz od razu po zakończeniu transkrypcji i obejmuje zapasową oś `source.xml` dla darmowego DaVinci Resolve 21.1+, nazwa projektu z trybu lokalnego wyświetla się poprawnie wraz z pełną datą i godziną, kliknięcie **Odrzuć** usuwa stary zapis awaryjny na stałe, uszkodzony plik metadanych nie marnuje poprawnego `recovery.bws`, a sprawdzanie przy starcie nie rozpakowuje ciężkiego projektu w głównym oknie.
+> - Dodano pilnowanie niezapisanych zmian projektu przy zamykaniu BadWords (3-przyciskowe okno **Zapisz i wyjdź** / **Wyjdź bez zapisu** / **Anuluj**, które przerywa zamknięcie, jeśli użytkownik anuluje zapis lub zapis się nie powiedzie), automatyczne dopisywanie rozszerzenia `.bws`/`.json` przy eksporcie, przywracanie widoczności paneli bocznych po anulowaniu/błędzie importu projektu oraz dopracowano wygląd okna **Niezapisane Zmiany** w Ustawieniach (czytelne nazwy własnych markerów zamiast surowego zapisu, skracanie długich promptów z podpowiedzią i brak ucinania przycisków przy 150% skali) oraz karty odzyskiwania po awarii (obsługa klawisza `Esc`, 11 języków, 885 kluczy).
+> **Gdzie opisano szczegóły i testy:** `docs/CEMENTED.md` (Sekcja 30), `docs/DEV_STATE.md`, testy regresyjne i na żywo z FFmpeg/Qt w `tests/test_point19_bws_autosave_recovery_unsaved.py` (`11/11 PASS` w `1.59s`, R1 pełny zestaw 74 modułów + R2 zestaw 8-modułowy `91/91 PASS` + weryfikacja `Gemini Neon High` `9.3/10 PASS`).
 
-**Prompt do wklejenia:**
+<details>
+<summary>Archiwalny prompt zrealizowanego punktu 19 (punkt zamknięty - nie uruchamiaj ponownie)</summary>
+
 ```text
 Zrealizuj autonomicznie (workflow autonomous-delivery) punkt 19 planu cementowania (przekalibrowany po ASR v2 i stabilizacji S2/S3/S5): Zapis i otwieranie projektów (.bws z nowymi polami ASR v2/kłódek/ciszy oraz pełną kompatybilnością wsteczną 4.1.x), autozapis w tle (z cache FLAC), odzyskiwanie po awarii oraz wykrywanie niezapisanych zmian.
 
@@ -973,6 +978,8 @@ TRYB PRACY (domyślny workflow autonomous-delivery):
 - napisz testy zapisu/odczytu/odzyskiwania (tests/ + run_tests.py), przetestuj na żywo pełny zapis, rozpakowanie i symulację nagłego przerwania na realnym pliku `.bws`, wygeneruj i obejrzyj zrzuty ekranu okna niezapisanych zmian oraz odzyskiwania sesji, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 19 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 - Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
+
+</details>
 
 ---
 

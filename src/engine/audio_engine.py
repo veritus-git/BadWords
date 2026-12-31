@@ -3200,136 +3200,125 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
     def execute_assembly_recipe(self, recipe, source_audio_path, output_path):
         """
         Execute an assembly recipe against a source audio file (using exact wave slicing).
-        Produces the assembled/cut audio at output_path.
+        Produces the assembled/cut audio at output_path atomically.
         Returns True on success.
         """
         if not recipe or recipe.get("type") not in ("ffmpeg_concat", "wave_concat"):
             return False
 
         ops = recipe.get("ops", [])
-        fps = recipe.get("fps", 24.0)
-        if not ops or not source_audio_path or not os.path.exists(source_audio_path):
+        fps = float(recipe.get("fps", 24.0) or 24.0)
+        if fps <= 0 or not ops or not source_audio_path or not os.path.exists(source_audio_path):
             return False
 
+        import subprocess
+        import uuid
+        import wave
+
+        temp_dir = self.os_doc.get_temp_folder() if getattr(self, "os_doc", None) else os.path.dirname(os.path.abspath(output_path))
+        os.makedirs(temp_dir, exist_ok=True)
+        uid = f"{os.getpid()}_{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}"
+        temp_wav_src = os.path.join(temp_dir, f"bws_asm_src_{uid}.wav")
+        temp_wav_cut = os.path.join(temp_dir, f"bws_asm_cut_{uid}.wav")
+        temp_out = f"{output_path}.{uid}.tmp"
+        sub_kwargs = self.os_doc.get_subprocess_kwargs() if getattr(self, "os_doc", None) else {}
+        timeout_s = max(120, int(len(ops) * 0.5) + 120)
+
         try:
-            import tempfile
-            import wave
-            import subprocess
-
-            temp_wav_src = tempfile.mktemp(suffix=".wav")
-            temp_wav_cut = tempfile.mktemp(suffix=".wav")
-
             # 1. Decode source (FLAC or other) to WAV
             decode_cmd = [
-                self.ffmpeg_cmd, "-y", "-i", source_audio_path,
+                self.ffmpeg_cmd, "-nostdin", "-y", "-i", source_audio_path,
                 "-acodec", "pcm_s16le", temp_wav_src
             ]
-            subprocess.run(decode_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **self.os_doc.get_subprocess_kwargs())
-
-            if not os.path.exists(temp_wav_src):
+            dec_res = subprocess.run(
+                decode_cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=timeout_s,
+                **sub_kwargs,
+            )
+            if dec_res.returncode != 0 or not os.path.exists(temp_wav_src):
+                log_error(f"execute_assembly_recipe: decode failed (rc={dec_res.returncode})")
                 return False
 
-            # 2. Slice EXACTLY using wave
+            # 2. Slice EXACTLY using wave, clamping fractional FPS rounding safely
             with wave.open(temp_wav_src, 'rb') as w_in:
                 params = w_in.getparams()
+                nframes = int(params.nframes)
+                sr = params.framerate
                 with wave.open(temp_wav_cut, 'wb') as w_out:
                     w_out.setparams(params)
-                    sr = params.framerate
-
                     for op in ops:
-                        start_s = op['s'] / fps
-                        end_s = op['e'] / fps
-                        
-                        start_frame = int(start_s * sr)
-                        end_frame = int(end_s * sr)
-                        frames_to_read = max(0, end_frame - start_frame)
-                        
+                        start_s = float(op['s']) / fps
+                        end_s = float(op['e']) / fps
+                        start_frame = max(0, min(nframes, int(round(start_s * sr))))
+                        end_frame = max(start_frame, min(nframes, int(round(end_s * sr))))
+                        frames_to_read = end_frame - start_frame
                         if frames_to_read > 0:
                             w_in.setpos(start_frame)
                             data = w_in.readframes(frames_to_read)
                             w_out.writeframes(data)
 
-            # 3. Encode cut WAV to FLAC (output format required by .bws structure)
+            # 3. Encode cut WAV to FLAC atomically
+            out_parent = os.path.dirname(os.path.abspath(output_path))
+            if out_parent:
+                os.makedirs(out_parent, exist_ok=True)
             encode_cmd = [
-                self.ffmpeg_cmd, "-y", "-i", temp_wav_cut,
-                "-acodec", "flac", "-compression_level", "5", output_path
+                self.ffmpeg_cmd, "-nostdin", "-y", "-i", temp_wav_cut,
+                "-acodec", "flac", "-compression_level", "5",
+                "-f", "flac", temp_out
             ]
-            subprocess.run(encode_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **self.os_doc.get_subprocess_kwargs())
+            enc_res = subprocess.run(
+                encode_cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=timeout_s,
+                **sub_kwargs,
+            )
+            if enc_res.returncode != 0 or not os.path.exists(temp_out) or os.path.getsize(temp_out) <= 0:
+                log_error(f"execute_assembly_recipe: encode failed (rc={enc_res.returncode})")
+                return False
 
-            # Cleanup
-            try: os.remove(temp_wav_src)
-            except: pass
-            try: os.remove(temp_wav_cut)
-            except: pass
+            os.replace(temp_out, output_path)
+            temp_out = None
+            log_info(f"execute_assembly_recipe: wrote {output_path}")
+            return True
 
-            if os.path.exists(output_path):
-                log_info(f"execute_assembly_recipe: wrote {output_path}")
-                return True
-            return False
-            
         except Exception as e:
             log_error(f"execute_assembly_recipe error: {e}")
             return False
+        finally:
+            for p in (temp_wav_src, temp_wav_cut, temp_out):
+                if p and os.path.exists(p):
+                    try:
+                        os.remove(p)
+                    except Exception:
+                        pass
 
     def build_media_inventory(self, source_files):
         """
         Build a media inventory list from source file paths.
-        Each entry stores basename, size, and a partial 4KB checksum for fast verification.
+        Each entry stores cross-OS basename, size, and a partial 4KB checksum.
         """
-        import hashlib
-        inventory = []
-        for fp in (source_files or []):
-            if not fp:
-                continue
-            entry = {
-                "path": fp,
-                "basename": os.path.basename(fp),
-                "size_bytes": 0,
-                "checksum_sha256_4k": "",
-                "last_modified": 0.0,
-            }
-            try:
-                if os.path.exists(fp):
-                    stat = os.stat(fp)
-                    entry["size_bytes"] = stat.st_size
-                    entry["last_modified"] = stat.st_mtime
-                    # Hash first 4 KB for fast integrity check
-                    with open(fp, 'rb') as f:
-                        head = f.read(4096)
-                    entry["checksum_sha256_4k"] = hashlib.sha256(head).hexdigest()
-            except Exception as e:
-                log_error(f"build_media_inventory: error reading {fp}: {e}")
-            inventory.append(entry)
-        return inventory
+        from engine.bws_project import build_media_inventory as _build_inv
+        return _build_inv(source_files)
 
-    def verify_media_inventory(self, inventory):
+    def verify_and_relocate_media_inventory(self, inventory, search_dirs=None):
+        """
+        Verify media inventory files and relocate side-by-side files from search_dirs.
+        Returns (missing: list, changed: list, relocated: dict).
+        """
+        from engine.bws_project import verify_and_relocate_media_inventory as _verify_reloc
+        return _verify_reloc(inventory, search_dirs=search_dirs)
+
+    def verify_media_inventory(self, inventory, search_dirs=None):
         """
         Verify that all media files from an inventory exist and match.
         Returns (missing: list, changed: list) of inventory entries.
         """
-        missing = []
-        changed = []
-        import hashlib
-        for entry in (inventory or []):
-            path = entry.get("path", "")
-            if not path or not os.path.exists(path):
-                missing.append(entry)
-                continue
-            try:
-                actual_size = os.path.getsize(path)
-                if actual_size != entry.get("size_bytes", 0):
-                    changed.append(entry)
-                    continue
-                # Verify partial checksum
-                expected_hash = entry.get("checksum_sha256_4k", "")
-                if expected_hash:
-                    with open(path, 'rb') as f:
-                        head = f.read(4096)
-                    actual_hash = hashlib.sha256(head).hexdigest()
-                    if actual_hash != expected_hash:
-                        changed.append(entry)
-            except Exception:
-                changed.append(entry)
+        missing, changed, _ = self.verify_and_relocate_media_inventory(inventory, search_dirs=search_dirs)
         return missing, changed
 
     def export_source_drt(self, timeline_name):
@@ -3347,11 +3336,12 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             if hasattr(self.resolve_handler, 'is_connected') and not self.resolve_handler.is_connected():
                 return None
 
+            from engine.frame_math import sanitize_exchange_basename
             from osdoc import get_resolve_exchange_temp_dir
             temp_dir = get_resolve_exchange_temp_dir(self.os_doc, self.resolve_handler)
             os.makedirs(temp_dir, exist_ok=True)
-            safe_name = "".join(c for c in timeline_name if c.isalnum() or c in '_- ')
-            drt_path = os.path.join(temp_dir, f"bws_source_{safe_name.replace(' ', '_')}.drt")
+            safe_name = sanitize_exchange_basename(timeline_name)
+            drt_path = os.path.join(temp_dir, f"bws_source_{safe_name}.drt")
 
             if os.path.exists(drt_path):
                 try:
@@ -3359,10 +3349,18 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
                 except Exception as e:
                     log_error(f"export_source_drt: could not remove existing file: {e}")
 
+            def _register_drt(p):
+                if getattr(self, "os_doc", None) and hasattr(self.os_doc, "register_active_temp_path"):
+                    try:
+                        self.os_doc.register_active_temp_path(p)
+                    except Exception:
+                        pass
+
             if getattr(self.resolve_handler, 'backend', None) == 'bridge':
                 if hasattr(self.resolve_handler, 'export_timeline_drt'):
                     ok, _ = self.resolve_handler.export_timeline_drt(timeline_name, drt_path)
                     if ok and os.path.exists(drt_path):
+                        _register_drt(drt_path)
                         log_info(f"export_source_drt (bridge): exported '{timeline_name}' -> {drt_path} "
                                  f"({os.path.getsize(drt_path)} bytes)")
                         return drt_path
@@ -3391,6 +3389,7 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
 
             export_ok = target_tl.Export(drt_path, export_type)
             if export_ok and os.path.exists(drt_path):
+                _register_drt(drt_path)
                 log_info(f"export_source_drt: exported '{timeline_name}' -> {drt_path} "
                          f"({os.path.getsize(drt_path)} bytes)")
                 return drt_path
@@ -3403,26 +3402,36 @@ class AudioEngine(PreferencesMixin, AudioExtractionMixin, TranscriptionMixin):
             return None
 
     def _get_resolve_project_name(self):
-        """Get the current DaVinci Resolve project name, or empty string."""
+        """Get the current DaVinci Resolve project name (Native or Bridge), or empty string."""
+        rh = getattr(self, "resolve_handler", None)
+        if not rh:
+            return ""
         try:
-            if self.resolve_handler and self.resolve_handler.project:
-                return self.resolve_handler.project.GetName() or ""
+            proj = getattr(rh, "project", None)
+            if proj is not None:
+                name = proj.GetName()
+                if name:
+                    return str(name)
+        except Exception:
+            pass
+        try:
+            bridge_name = getattr(rh, "bridge_project_name", "")
+            if bridge_name:
+                return str(bridge_name)
+            get_name_fn = getattr(rh, "get_current_project_name", None)
+            is_conn_fn = getattr(rh, "is_connected", None)
+            if callable(get_name_fn) and (not callable(is_conn_fn) or is_conn_fn()):
+                name = get_name_fn()
+                if name:
+                    return str(name)
         except Exception:
             pass
         return ""
 
     def _optimize_words_floats(self, words):
         """Round float fields in words list for compact JSON and strip transient UI keys off the GUI thread."""
-        optimized = []
-        for w in words:
-            w_clean = {k: v for k, v in w.items() if not k.startswith('_') or k == '_is_hallucination'}
-            if 'start' in w_clean: w_clean['start'] = round(w_clean['start'], 4)
-            if 'end' in w_clean: w_clean['end'] = round(w_clean['end'], 4)
-            if 'anchor_start' in w_clean: w_clean['anchor_start'] = round(w_clean['anchor_start'], 4)
-            if 'seg_start' in w_clean: w_clean['seg_start'] = round(w_clean['seg_start'], 4)
-            if 'seg_end' in w_clean: w_clean['seg_end'] = round(w_clean['seg_end'], 4)
-            optimized.append(w_clean)
-        return optimized
+        from engine.bws_project import optimize_words_for_save
+        return optimize_words_for_save(words, strip_audio_path=False)
 
     # ==========================================
     # 6. WRAPPERS (Logic Orchestration)

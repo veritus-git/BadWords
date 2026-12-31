@@ -531,6 +531,8 @@ class EditorStatsController:
         elif hasattr(win, '_refresh_cut_preview'):
             win._refresh_cut_preview()
 
+        if callable(getattr(win, 'mark_project_dirty', None)):
+            win.mark_project_dirty("editor_stats_edit")
         if getattr(win, 'autosave_manager', None) and hasattr(win, '_build_autosave_payload'):
             win.autosave_manager.schedule(win._build_autosave_payload)
 
@@ -689,6 +691,10 @@ class EditorStatsController:
                     auto_cut = [c for c in auto_cut if str(c).lower() not in aliases]
         prefs['auto_cut_colors'] = auto_cut
         win.engine.save_preferences(prefs)
+        canvas = getattr(win, 'text_canvas', None)
+        if canvas is not None and getattr(canvas, 'words_data', None):
+            if callable(getattr(win, 'mark_project_dirty', None)):
+                win.mark_project_dirty("auto_cut_colors")
         if hasattr(win, '_refresh_cut_preview'):
             win._refresh_cut_preview()
         else:

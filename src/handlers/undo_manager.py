@@ -33,6 +33,8 @@ class UndoManager:
         self.undo_stack.append(action)
         self.redo_stack.clear()
 
+        if callable(getattr(self.main_window, 'mark_project_dirty', None)):
+            self.main_window.mark_project_dirty("undo_push")
         if hasattr(self.main_window, 'autosave_manager'):
             self.main_window.autosave_manager.schedule(self.main_window._build_autosave_payload)
 
@@ -89,6 +91,8 @@ class UndoManager:
 
         self.canvas.update()
 
+        if callable(getattr(self.main_window, 'mark_project_dirty', None)):
+            self.main_window.mark_project_dirty("undo_redo")
         if hasattr(self.main_window, 'autosave_manager'):
             self.main_window.autosave_manager.schedule(self.main_window._build_autosave_payload)
 

@@ -458,6 +458,8 @@ class CanvasInlineEditMixin:
         self._sync_mw_transcript_menu()
 
         mw = self.main_window
+        if mw and callable(getattr(mw, 'mark_project_dirty', None)):
+            mw.mark_project_dirty("hide_word")
         if mw and getattr(mw, 'autosave_manager', None) and hasattr(mw, '_build_autosave_payload'):
             mw.autosave_manager.schedule(mw._build_autosave_payload)
         if mw is not None and hasattr(mw, '_show_temporary_status'):
@@ -728,6 +730,8 @@ class CanvasInlineEditMixin:
         self._sync_mw_transcript_menu()
 
         mw = self.main_window
+        if mw and callable(getattr(mw, 'mark_project_dirty', None)):
+            mw.mark_project_dirty("restore_hidden_word")
         if mw and getattr(mw, 'autosave_manager', None) and hasattr(mw, '_build_autosave_payload'):
             mw.autosave_manager.schedule(mw._build_autosave_payload)
         if status_msg and mw is not None and hasattr(mw, '_show_temporary_status'):
@@ -1187,6 +1191,8 @@ class CanvasInlineEditMixin:
 
         self._sync_after_topology_change()
 
+        if um is None and _mw and callable(getattr(_mw, 'mark_project_dirty', None)):
+            _mw.mark_project_dirty("inline_word_edit")
         if um is None and _mw and getattr(_mw, 'autosave_manager', None) and hasattr(_mw, '_build_autosave_payload'):
             _mw.autosave_manager.schedule(_mw._build_autosave_payload)
         return True

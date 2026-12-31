@@ -9,7 +9,7 @@ description: Architecture zones, environment isolation, cemented index, coding r
 - **Language & Scenarios**: Reply in plain **Polish** using `-` only; code/docs/commits in **English** (`src/i18n/*.json` for UI). User is **Product Owner**, not a coder: explain via **real user scenarios** (clicks, screen symptoms), no code or tracebacks unless asked.
 - **Default Autonomous Delivery**: Audit read-only first, then run `autonomous-delivery` (Main -> Impl -> fresh Verifier, max 3 rounds, Discord + checklist) unless PO overrides. Never silently delete workarounds; ask numbered decisions ONLY at escalation gates. Multi-session plans: `implementation-planning` (`docs/PLAN_*.md` -> `docs/archive/IMPLEMENTATIONS.md`).
 - **Self-Learning**: Capture PO expectations in `lessons_and_standards.md` + `docs/PO_STANDARDS.md`.
-- **Context Map**: Always read `docs/DEV_STATE.md` first. Read `docs/CEMENTED.md` only for the module you touch, `docs/PO_STANDARDS.md` for UI/verification detail, `docs/archive/` (`IMPLEMENTATIONS.md`, history) only on demand.
+- **Context Map**: Read `docs/DEV_STATE.md` first; `docs/CEMENTED.md` only for touched modules; `docs/PO_STANDARDS.md` & `docs/archive/` on demand.
 - **Skills**: `autonomous-delivery` (DEFAULT for all code/bug/UI tasks), `implementation-planning` (multi-session plans), `crash-reports` (every code change), `ui-visual-qa` (GUI/QSS), `vm-verification` (Win/installer/Linux VM), `release-and-website`, `session-closeout` (ALWAYS before finishing), `cementing`, `reddit-devlog`, `davinci-resolve-current`.
 
 ## 1. 3-Zone Architecture
@@ -50,6 +50,7 @@ description: Architecture zones, environment isolation, cemented index, coding r
 26. Resolve connectivity & Bridge
 27. Frame math & XML/DRT
 28. Standalone export & FFmpeg cut
+29. .bws saves, autosave & recovery
 
 ## 4. Coding & Verification Rules
 1. **No Monoliths**: Keep subpackages focused; do not bloat `main_window.py`.

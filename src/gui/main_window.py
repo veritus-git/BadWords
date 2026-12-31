@@ -91,6 +91,11 @@ from .controllers.background_lifecycle_controller import (
     BackgroundLifecycleController,
     parse_proxy_height,
 )
+from engine.bws_project import (
+    ProjectDirtyTracker,
+    derive_project_display_name,
+    sanitize_project_filename_stem,
+)
 from handlers.analysis_worker import (
     AnalysisWorker,
     BackgroundProxyWorker,
@@ -123,65 +128,83 @@ class WorkspaceWarningOverlay(QFrame):
         from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QPushButton, QFrame
         self._loop = QEventLoop()
         self._result = QDialog.Rejected
-        
+        self._has_cancel = bool(btn_cancel_text)
+        self.setFocusPolicy(Qt.StrongFocus)
+
         import config
-        self.setStyleSheet(f"background-color: {config.BG_COLOR};")
-        
+        self.setObjectName("WorkspaceWarningOverlay")
+        self.setStyleSheet(f"QFrame#WorkspaceWarningOverlay {{ background-color: {config.BG_COLOR}; border: none; }}")
+
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(config.S(24), config.S(24), config.S(24), config.S(24))
         layout.setAlignment(Qt.AlignCenter)
-        
-        container = QFrame()
-        container.setFixedWidth(config.S(600))
+
+        container = QFrame(self)
+        container.setObjectName("WarningCard")
+        container.setMinimumWidth(config.S(360))
+        container.setMaximumWidth(config.S(560))
+        container.setStyleSheet(
+            f"QFrame#WarningCard {{"
+            f" background-color: #202020;"
+            f" border: 1px solid #333333;"
+            f" border-radius: {config.S(10)}px;"
+            f"}}"
+        )
+        self.container = container
         c_layout = QVBoxLayout(container)
-        c_layout.setSpacing(config.S(20))
-        
-        lbl_title = QLabel(title)
-        lbl_title.setStyleSheet(f"font-size: {config.FS_PX(18)}px; font-weight: bold; color: white; background: transparent; font-family: '{config.UI_FONT_NAME}';")
+        c_layout.setContentsMargins(config.S(26), config.S(26), config.S(26), config.S(26))
+        c_layout.setSpacing(config.S(16))
+
+        lbl_title = QLabel(title, container)
+        lbl_title.setStyleSheet(f"font-size: {config.FS_PX(16)}px; font-weight: bold; color: #ffffff; background: transparent; border: none; font-family: '{config.UI_FONT_NAME}';")
+        lbl_title.setWordWrap(True)
         lbl_title.setAlignment(Qt.AlignCenter)
         c_layout.addWidget(lbl_title)
-        
-        lbl_desc = QLabel(description)
-        lbl_desc.setStyleSheet(f"font-size: {config.FS_PX(10.5)}px; color: #cccccc; background: transparent; line-height: 1.5; font-family: '{config.UI_FONT_NAME}';")
+
+        lbl_desc = QLabel(description, container)
+        lbl_desc.setStyleSheet(f"font-size: {config.FS_PX(10)}px; color: #c8c8c8; background: transparent; border: none; font-family: '{config.UI_FONT_NAME}';")
         lbl_desc.setWordWrap(True)
         lbl_desc.setAlignment(Qt.AlignCenter)
         c_layout.addWidget(lbl_desc)
-        
-        c_layout.addSpacing(config.S(10))
-        
+
+        c_layout.addSpacing(config.S(6))
+
         btn_layout = QHBoxLayout()
-        btn_layout.setSpacing(config.S(15))
+        btn_layout.setSpacing(config.S(12))
         btn_layout.setAlignment(Qt.AlignCenter)
-        
+
+        self.btn_reject = None
         if btn_reject_text:
-            btn_reject = QPushButton(btn_reject_text)
+            btn_reject = QPushButton(btn_reject_text, container)
             btn_reject.setCursor(Qt.PointingHandCursor)
             btn_reject.setStyleSheet(f"""
                 QPushButton {{
-                    background-color: #404040;
-                    color: white;
-                    border: 1px solid #555555;
-                    border-radius: {config.S(4)}px;
+                    background-color: #363636;
+                    color: #ffffff;
+                    border: 1px solid #4d4d4d;
+                    border-radius: {config.S(5)}px;
                     padding: {config.S(8)}px {config.S(16)}px;
-                    font-size: {config.FS_PX(10)}px;
+                    font-size: {config.FS_PX(9.8)}px;
                     font-family: "{config.UI_FONT_NAME}";
                     font-weight: bold;
                 }}
-                QPushButton:hover {{ background-color: #505050; border-color: #666666; }}
-                QPushButton:pressed {{ background-color: #303030; }}
+                QPushButton:hover {{ background-color: #464646; border-color: #666666; }}
+                QPushButton:pressed {{ background-color: #2c2c2c; }}
             """)
             btn_reject.clicked.connect(self._on_reject)
             btn_layout.addWidget(btn_reject)
-            
-        btn_accept = QPushButton(btn_accept_text)
+            self.btn_reject = btn_reject
+
+        btn_accept = QPushButton(btn_accept_text, container)
         btn_accept.setCursor(Qt.PointingHandCursor)
         btn_accept.setStyleSheet(f"""
             QPushButton {{
                 background-color: #23a559;
-                color: white;
+                color: #ffffff;
                 border: none;
-                border-radius: {config.S(4)}px;
-                padding: {config.S(8)}px {config.S(16)}px;
-                font-size: {config.FS_PX(10)}px;
+                border-radius: {config.S(5)}px;
+                padding: {config.S(8)}px {config.S(18)}px;
+                font-size: {config.FS_PX(9.8)}px;
                 font-family: "{config.UI_FONT_NAME}";
                 font-weight: bold;
             }}
@@ -190,29 +213,43 @@ class WorkspaceWarningOverlay(QFrame):
         """)
         btn_accept.clicked.connect(self._on_accept)
         btn_layout.addWidget(btn_accept)
-        
+        self.btn_accept = btn_accept
+
         c_layout.addLayout(btn_layout)
-        
+
+        self.btn_cancel = None
         if btn_cancel_text:
-            btn_cancel = QPushButton(btn_cancel_text)
+            btn_cancel = QPushButton(btn_cancel_text, container)
             btn_cancel.setCursor(Qt.PointingHandCursor)
             btn_cancel.setStyleSheet(f"""
                 QPushButton {{
                     background-color: transparent;
-                    color: #a0a0a0;
+                    color: #9e9e9e;
                     border: none;
                     text-decoration: underline;
-                    padding: {config.S(8)}px {config.S(16)}px;
-                    font-size: {config.FS_PX(10)}px;
+                    padding: {config.S(4)}px {config.S(12)}px;
+                    font-size: {config.FS_PX(9.5)}px;
                     font-family: "{config.UI_FONT_NAME}";
                 }}
-                QPushButton:hover {{ color: white; }}
-                QPushButton:pressed {{ color: #808080; }}
+                QPushButton:hover {{ color: #ffffff; }}
+                QPushButton:pressed {{ color: #7e7e7e; }}
             """)
             btn_cancel.clicked.connect(self._on_cancel)
             c_layout.addWidget(btn_cancel, alignment=Qt.AlignCenter)
-            
+            self.btn_cancel = btn_cancel
+
         layout.addWidget(container)
+
+    def keyPressEvent(self, event):
+        from PySide6.QtCore import Qt
+        if event.key() == Qt.Key_Escape:
+            if self._has_cancel:
+                self._on_cancel()
+            else:
+                self._on_reject()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def _on_accept(self):
         from PySide6.QtWidgets import QDialog
@@ -229,13 +266,29 @@ class WorkspaceWarningOverlay(QFrame):
         self._loop.quit()
 
     def exec(self):
-        prev_idx = self._stack.currentIndex()
-        idx = self._stack.addWidget(self)
-        self._stack.setCurrentIndex(idx)
-        self._loop.exec()
-        self._stack.setCurrentIndex(prev_idx)
-        self._stack.removeWidget(self)
-        self.deleteLater()
+        stack = self._stack
+        if stack is None:
+            return self._result
+        try:
+            prev_idx = stack.currentIndex()
+            idx = stack.addWidget(self)
+            stack.setCurrentIndex(idx)
+            self.setFocus()
+            self._loop.exec()
+        finally:
+            try:
+                if 0 <= prev_idx < stack.count():
+                    stack.setCurrentIndex(prev_idx)
+            except Exception:
+                pass
+            try:
+                stack.removeWidget(self)
+            except Exception:
+                pass
+            try:
+                self.deleteLater()
+            except Exception:
+                pass
         return self._result
 
 
@@ -280,6 +333,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         self.engine              = engine
         self.resolve_handler     = resolve_handler
         self.autosave_manager    = AutoSaveManager(self.engine, self.engine.os_doc.get_autosave_dir())
+        self.project_dirty_tracker = ProjectDirtyTracker()
         
         # This callback is injected by AppController in main.py
         self.closeEvent_callback = None
@@ -1757,119 +1811,178 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             "analysis_time": analysis_time,
         }
 
+    def mark_project_dirty(self, reason: str = "") -> None:
+        tracker = getattr(self, "project_dirty_tracker", None)
+        if tracker is not None:
+            tracker.mark_dirty(reason)
+
+    def mark_project_clean(self, saved_path=None) -> None:
+        tracker = getattr(self, "project_dirty_tracker", None)
+        if tracker is not None:
+            tracker.mark_clean(saved_path)
+
+    def has_unsaved_project_changes(self) -> bool:
+        tracker = getattr(self, "project_dirty_tracker", None)
+        if not tracker or not tracker.is_dirty:
+            return False
+        canvas = getattr(self, "text_canvas", None)
+        return bool(canvas is not None and getattr(canvas, "words_data", None))
+
+    def _schedule_project_autosave(self, reason: str = "") -> None:
+        self.mark_project_dirty(reason)
+        mgr = getattr(self, "autosave_manager", None)
+        if mgr is not None and hasattr(mgr, "schedule"):
+            mgr.schedule(self._build_autosave_payload)
+
+    def _resolve_active_audio_path(self, words=None):
+        if words and isinstance(words[0], dict) and words[0].get("meta_audio_path"):
+            return words[0].get("meta_audio_path")
+        audio_path = getattr(self, '_current_audio_file', None)
+        if not audio_path:
+            ap = getattr(self, 'audio_preview', None)
+            if ap is not None:
+                audio_path = getattr(ap, 'original_audio_path', None)
+        if not audio_path:
+            eng = getattr(self, 'engine', None)
+            if eng is not None:
+                audio_path = getattr(eng, 'current_analysis_audio_path', None)
+        return audio_path
+
     def _build_autosave_payload(self):
         packet = self._build_data_packet(fast_shallow=True)
         bws_extras = {
             "drt_path": getattr(self, '_extracted_drt_path', None),
+            "xml_path": getattr(self, '_extracted_xml_path', None),
             "media_inventory": getattr(self, '_media_inventory', []),
             "assembly_recipe": getattr(self, '_assembly_recipe', None),
             # In autosave we skip exactly re-computing the fingerprint to avoid DaVinci lag, it will rely on timeline name during recovery
         }
-        
-        # Audio path is already embedded or resolved by save_worker, but we can also set it if known:
-        audio_path = None
-        if hasattr(self, '_current_audio_file'):
-            audio_path = self._current_audio_file
-        bws_extras["audio_path"] = audio_path
-            
+
+        bws_extras["audio_path"] = self._resolve_active_audio_path(
+            packet.get("words_data", []) if isinstance(packet, dict) else None
+        )
+
         return packet, bws_extras
 
-    def _on_export_project(self):
+    def _on_export_project(self) -> bool:
         packet = self._build_data_packet()
-        if not packet: return
+        if not packet:
+            return False
         from PySide6.QtWidgets import QFileDialog
         import os
-        
+
         saves_dir = getattr(self.engine.os_doc, 'saves_dir', os.path.join(self.engine.os_doc.install_dir, "saves"))
         os.makedirs(saves_dir, exist_ok=True)
-        
-        # SMART TIMELINE NAMING
-        timeline_name = "Project"
+
+        # SMART TIMELINE / FILE NAMING
         snap = packet.get("transcription_source") or {}
-        if snap.get("timeline_name"):
-            timeline_name = snap["timeline_name"]
-            
-        safe_name = "".join([c for c in timeline_name if c.isalpha() or c.isdigit() or c in ' -_']).rstrip()
-        default_filename = f"BadWords_{safe_name}.bws"
-        
-        path, _ = QFileDialog.getSaveFileName(self, self.txt("btn_export_project"), os.path.join(saves_dir, default_filename), "BadWords Save (*.bws);;JSON Files (*.json)")
-        if not path: return
+        timeline_name = derive_project_display_name(packet, default="Project")
+        safe_stem = sanitize_project_filename_stem(timeline_name, default="Project")
+        default_filename = f"BadWords_{safe_stem}.bws"
 
-        if path.endswith('.json'):
-            self.engine.save_project_state(path, packet)
-        else:
-            # Gather .bws specific data
-            audio_path = None
-            words = packet.get("words_data", [])
-            if words and words[0].get("meta_audio_path"):
-                audio_path = words[0].get("meta_audio_path")
-                
-            is_file_mode = (
-                (snap.get("source_type") == "file")
-                or (getattr(self, 'current_source_type', 'resolve') == 'file')
-            )
+        path, selected_filter = QFileDialog.getSaveFileName(
+            self,
+            self.txt("btn_export_project"),
+            os.path.join(saves_dir, default_filename),
+            "BadWords Save (*.bws);;JSON Files (*.json)",
+        )
+        if not path:
+            return False
 
-            drt_path = getattr(self, '_extracted_drt_path', None)
-            if not is_file_mode and not drt_path and hasattr(self, 'engine') and hasattr(self, 'resolve_handler') and self.resolve_handler:
-                # Try to export DRT from DaVinci Resolve right now if we don't have one
-                drt_path = self.engine.export_source_drt(timeline_name)
-                self._extracted_drt_path = drt_path
+        low_path = path.lower()
+        if not low_path.endswith(".bws") and not low_path.endswith(".json"):
+            if selected_filter and "json" in selected_filter.lower():
+                path = f"{path}.json"
+            else:
+                path = f"{path}.bws"
 
-            # Re-compute fingerprint in case it changed since import/transcription
-            timeline_fingerprint = None
-            if not is_file_mode and hasattr(self, 'resolve_handler') and self.resolve_handler:
-                timeline_fingerprint = self.resolve_handler.compute_timeline_fingerprint(timeline_name)
+        try:
+            if path.lower().endswith('.json'):
+                self.engine.save_project_state(path, packet)
+            else:
+                # Gather .bws specific data
+                words = packet.get("words_data", [])
+                audio_path = self._resolve_active_audio_path(words)
 
-            # If we don't have media inventory, build it now
-            media_inventory = getattr(self, '_media_inventory', [])
-            if not media_inventory:
-                source_files = snap.get("source_files")
-                if not source_files and not is_file_mode and hasattr(self, 'resolve_handler') and self.resolve_handler:
-                    try:
-                        t_name = snap.get("timeline_name", "")
-                        t_indices = snap.get("track_indices", [])
-                        source_files = self.resolve_handler.get_timeline_source_files(t_name, t_indices)
-                        if source_files:
-                            snap["source_files"] = source_files
-                    except Exception as e:
-                        from osdoc import log_error as _le
-                        _le(f"_on_export_project: get_timeline_source_files failed: {e}")
-                if source_files:
-                    media_inventory = self.engine.build_media_inventory(source_files)
-                    self._media_inventory = media_inventory
+                is_file_mode = (
+                    (snap.get("source_type") == "file")
+                    or (getattr(self, 'current_source_type', 'resolve') == 'file')
+                )
 
-            recipe = getattr(self, '_assembly_recipe', None)
-            xml_path = getattr(self, '_extracted_xml_path', None)
-            created_temp_xml = False
-            if not is_file_mode and getattr(self, 'resolve_handler', None) and self.resolve_handler.is_connected() and getattr(self, '_transcription_source', None):
-                tl_name = self._transcription_source.get("timeline_name")
-                if tl_name and (not xml_path or not os.path.exists(xml_path)):
-                    try:
-                        from osdoc import get_resolve_exchange_temp_dir
-                        temp_dir = get_resolve_exchange_temp_dir(self.engine.os_doc, self.resolve_handler)
-                        safe_name = "".join(c for c in tl_name if c.isalnum() or c in '_- ')
-                        cand_xml = os.path.join(temp_dir, f"bws_source_{safe_name.replace(' ', '_')}.xml")
-                        if self.resolve_handler.export_timeline_xml(tl_name, cand_xml):
-                            xml_path = cand_xml
-                            created_temp_xml = True
-                    except Exception as xe:
-                        from osdoc import log_error as _le
-                        _le(f"_on_export_project: xml fallback export failed: {xe}")
+                drt_path = getattr(self, '_extracted_drt_path', None)
+                if not is_file_mode and not drt_path and hasattr(self, 'engine') and hasattr(self, 'resolve_handler') and self.resolve_handler:
+                    drt_path = self.engine.export_source_drt(timeline_name)
+                    self._extracted_drt_path = drt_path
 
-            self.engine.save_bws(
-                path, packet, 
-                audio_path=audio_path, 
-                drt_path=drt_path, 
-                assembly_recipe=recipe, 
-                timeline_fingerprint=timeline_fingerprint,
-                media_inventory=media_inventory,
-                xml_path=xml_path
-            )
-            if created_temp_xml and xml_path and os.path.exists(xml_path):
-                try: os.remove(xml_path)
-                except Exception: pass
-            
-        self._show_temporary_status(self.txt("msg_transcript_exported"))
+                # Re-compute fingerprint in case it changed since import/transcription
+                timeline_fingerprint = None
+                if not is_file_mode and hasattr(self, 'resolve_handler') and self.resolve_handler:
+                    timeline_fingerprint = self.resolve_handler.compute_timeline_fingerprint(timeline_name)
+
+                # If we don't have media inventory, build it now
+                media_inventory = getattr(self, '_media_inventory', [])
+                if not media_inventory:
+                    source_files = snap.get("source_files")
+                    if not source_files and not is_file_mode and hasattr(self, 'resolve_handler') and self.resolve_handler:
+                        try:
+                            t_name = snap.get("timeline_name", "")
+                            t_indices = snap.get("track_indices", [])
+                            source_files = self.resolve_handler.get_timeline_source_files(t_name, t_indices)
+                            if source_files:
+                                snap["source_files"] = source_files
+                        except Exception as e:
+                            from osdoc import log_error as _le
+                            _le(f"_on_export_project: get_timeline_source_files failed: {e}")
+                    if source_files:
+                        media_inventory = self.engine.build_media_inventory(source_files)
+                        self._media_inventory = media_inventory
+
+                recipe = getattr(self, '_assembly_recipe', None)
+                xml_path = getattr(self, '_extracted_xml_path', None)
+                if not is_file_mode and getattr(self, 'resolve_handler', None) and self.resolve_handler.is_connected() and getattr(self, '_transcription_source', None):
+                    tl_name = self._transcription_source.get("timeline_name")
+                    if tl_name and (not xml_path or not os.path.exists(xml_path)):
+                        try:
+                            from engine.frame_math import sanitize_exchange_basename
+                            from osdoc import get_resolve_exchange_temp_dir
+                            temp_dir = get_resolve_exchange_temp_dir(self.engine.os_doc, self.resolve_handler)
+                            safe_xml_stem = sanitize_exchange_basename(tl_name)
+                            cand_xml = os.path.join(temp_dir, f"bws_source_{safe_xml_stem}.xml")
+                            if self.resolve_handler.export_timeline_xml(tl_name, cand_xml):
+                                xml_path = cand_xml
+                                self._extracted_xml_path = xml_path
+                                if hasattr(self.engine.os_doc, "register_active_temp_path"):
+                                    try:
+                                        self.engine.os_doc.register_active_temp_path(xml_path)
+                                    except Exception:
+                                        pass
+                        except Exception as xe:
+                            from osdoc import log_error as _le
+                            _le(f"_on_export_project: xml fallback export failed: {xe}")
+
+                self.engine.save_bws(
+                    path, packet,
+                    audio_path=audio_path,
+                    drt_path=drt_path,
+                    assembly_recipe=recipe,
+                    timeline_fingerprint=timeline_fingerprint,
+                    media_inventory=media_inventory,
+                    xml_path=xml_path
+                )
+
+            self.mark_project_clean(path)
+            self._show_temporary_status(self.txt("msg_transcript_exported"))
+            return True
+        except Exception as e:
+            from osdoc import log_error as _le
+            _le(f"_on_export_project error: {e}")
+            CustomMsgBox(
+                self,
+                self.txt("lbl_error"),
+                f"{self.txt('msg_save_project_failed', 'Failed to save project')}:\n{e}",
+                self.txt("btn_ok"),
+            ).exec()
+            return False
 
     def _build_transcript_plaintext(self):
         return (getattr(self, 'stats_ctrl', None) or EditorStatsController(self)).build_transcript_plaintext()
@@ -2570,6 +2683,8 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
         }
         self._chapters.append(new_chapter)
         self._current_chapter_idx = len(self._chapters) - 1
+        if new_words:
+            self.mark_project_dirty("chapter_added")
         
         # Update dropdown
         self._title_bar.chapter_dropdown.options_list = [ch['name'] for ch in self._chapters]
@@ -2720,6 +2835,7 @@ class BadWordsGUI(FramelessWindowMixin, _BaseMainWindow):
             if hasattr(self, '_current_clips_layout') and self._current_clips_layout:
                 self.waveform_timeline.set_clips_layout(self._current_clips_layout)
             self.waveform_timeline.set_words_data(words_data)
+        self._schedule_project_autosave("analysis_finished")
 
     def _on_more_accurate_toggled(self, checked: bool):
         ctrl = getattr(self, 'welcome_ctrl', None) or WelcomeController(self)

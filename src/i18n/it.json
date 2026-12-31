@@ -877,5 +877,11 @@
     "fmt_direct_audio": "Taglio audio diretto (.wav)",
     "hint_fmt_direct_media": "Esporta direttamente un video (.mp4) o audio (.wav) tagliato con FFmpeg. Precisione al fotogramma anche con framerate e risoluzioni miste.",
     "msg_export_invalid_dir": "Impossibile creare o accedere alla cartella di destinazione selezionata. Scegli una cartella valida.",
-    "msg_export_cancelled": "Esportazione annullata."
+    "msg_export_cancelled": "Esportazione annullata.",
+    "msg_quit_unsaved_title": "Modifiche non salvate al progetto",
+    "msg_quit_unsaved_desc": "Ci sono modifiche non salvate nel progetto. Vuoi esportare un backup .bws prima di uscire?",
+    "btn_save_and_quit": "Salva ed esci",
+    "btn_quit_without_saving": "Esci senza salvare",
+    "msg_save_project_failed": "Impossibile salvare il progetto",
+    "lbl_untitled_project": "Progetto senza titolo"
 }

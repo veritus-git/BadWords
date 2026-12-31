@@ -877,5 +877,11 @@
     "fmt_direct_audio": "Direkter Audioschnitt (.wav)",
     "hint_fmt_direct_media": "Rendert ein fertiges geschnittenes Video (.mp4) oder Audio (.wav) direkt mit FFmpeg. Bildgenau auch bei gemischten Bildraten und Auflösungen.",
     "msg_export_invalid_dir": "Der ausgewählte Ausgabeordner konnte nicht erstellt oder geöffnet werden. Bitte wählen Sie einen gültigen Ordner.",
-    "msg_export_cancelled": "Export abgebrochen."
+    "msg_export_cancelled": "Export abgebrochen.",
+    "msg_quit_unsaved_title": "Ungespeicherte Projektänderungen",
+    "msg_quit_unsaved_desc": "Dein Projekt enthält ungespeicherte Änderungen. Möchtest du vor dem Beenden eine .bws-Sicherung speichern?",
+    "btn_save_and_quit": "Speichern & Beenden",
+    "btn_quit_without_saving": "Ohne Speichern beenden",
+    "msg_save_project_failed": "Projekt konnte nicht gespeichert werden",
+    "lbl_untitled_project": "Unbenanntes Projekt"
 }

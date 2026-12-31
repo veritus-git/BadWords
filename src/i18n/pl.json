@@ -877,5 +877,11 @@
     "fmt_direct_audio": "Bezpośrednie cięcie audio (.wav)",
     "hint_fmt_direct_media": "Renderuje gotowy plik wideo (.mp4) lub audio (.wav) bezpośrednio przez FFmpeg. Dokładność co do klatki również przy różnych FPS i rozdzielczościach.",
     "msg_export_invalid_dir": "Nie udało się utworzyć ani otworzyć wybranego folderu zapisu. Wybierz poprawny folder.",
-    "msg_export_cancelled": "Eksport anulowany."
+    "msg_export_cancelled": "Eksport anulowany.",
+    "msg_quit_unsaved_title": "Niezapisane zmiany w projekcie",
+    "msg_quit_unsaved_desc": "Masz niezapisane zmiany w projekcie. Czy chcesz zapisać kopię .bws przed wyjściem z programu?",
+    "btn_save_and_quit": "Zapisz i wyjdź",
+    "btn_quit_without_saving": "Wyjdź bez zapisu",
+    "msg_save_project_failed": "Nie udało się zapisać projektu",
+    "lbl_untitled_project": "Projekt bez nazwy"
 }

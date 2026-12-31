@@ -13,13 +13,15 @@ Confirmation dialog for review and save/discard of modified settings.
 
 import html
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QObject, Qt
+from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
     QScrollArea, QWidget, QSizePolicy
 )
 
 import config
+from engine.bws_project import format_unsaved_setting_value
 from gui.components.mixins import FramelessWindowMixin, _BaseDialog, _HAS_QFRAMELESS
 from gui.components.titlebar import CustomTitleBar
 from gui.dialogs.settings_widgets import (
@@ -27,6 +29,30 @@ from gui.dialogs.settings_widgets import (
     SETTINGS_DIVIDER_COL, scope_transparent,
 )
 from gui.utils import _center_on_screen, _txt
+from gui.widgets.tooltip import resolve_tooltip_widget
+
+
+class _IDETooltipHoverFilter(QObject):
+    """Routes hover tooltips to BadWords IDETooltip without ever invoking native QToolTip."""
+
+    def __init__(self, widget: QWidget, text: str, parent=None):
+        super().__init__(parent or widget)
+        self._widget = widget
+        self._text = text
+
+    def eventFilter(self, obj, event):
+        if obj is self._widget:
+            etype = event.type()
+            if etype in (QEvent.Enter, QEvent.ToolTip):
+                tip = resolve_tooltip_widget(self._widget)
+                if tip is not None:
+                    tip.show_global(self._text, QCursor.pos())
+                return etype == QEvent.ToolTip
+            elif etype in (QEvent.Leave, QEvent.Hide, QEvent.MouseButtonPress):
+                tip = resolve_tooltip_widget(self._widget, create=False)
+                if tip is not None:
+                    tip.hide()
+        return False
 
 
 class UnsavedChangesDialog(FramelessWindowMixin, _BaseDialog):
@@ -147,7 +173,7 @@ class UnsavedChangesDialog(FramelessWindowMixin, _BaseDialog):
         )
         header_col.addWidget(lbl_title)
 
-        lbl_desc = QLabel(_tr('msg_unsaved_desc', 'You have unsaved changes. What would you like to do?'), self.inner_frame)
+        lbl_desc = QLabel(_tr('msg_unsaved_desc', 'You have unsaved changes. What would you like to do?').strip(), self.inner_frame)
         lbl_desc.setWordWrap(True)
         lbl_desc.setStyleSheet(
             f"font-size: {config.FS_PX(9.5)}px; color: #969696; background: transparent; border: none;"
@@ -196,19 +222,7 @@ class UnsavedChangesDialog(FramelessWindowMixin, _BaseDialog):
 
             fname = key_name_map.get(k, k.replace('_', ' ').title())
 
-            if isinstance(new_v, bool):
-                display_val = _tr('btn_yes', 'Yes') if new_v else _tr('btn_no', 'No')
-            elif isinstance(new_v, list):
-                t_list = []
-                for item in new_v:
-                    t = _tr(str(item), str(item))
-                    t_list.append(t if t != str(item) else str(item).replace('_', ' ').title())
-                display_val = ", ".join(t_list) if t_list else "-"
-            elif isinstance(new_v, str):
-                t = _tr(new_v, new_v)
-                display_val = t if t != new_v else new_v
-            else:
-                display_val = str(new_v)
+            display_val, full_tooltip = format_unsaved_setting_value(new_v, _tr, max_len=28)
 
             left_box = QWidget(row)
             scope_transparent(left_box)
@@ -234,21 +248,29 @@ class UnsavedChangesDialog(FramelessWindowMixin, _BaseDialog):
             lb_lay.addWidget(lbl_name)
 
             lbl_val = QLabel(display_val, row)
+            lbl_val.setMaximumWidth(config.S(190))
             lbl_val.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
             lbl_val.setStyleSheet(
                 f"color: #62e39a; background-color: #172e21; border: 1px solid #264f38; "
                 f"border-radius: {config.S(4)}px; padding: {config.S(2)}px {config.S(8)}px; "
                 f"font-size: {config.FS_PX(9)}px; font-weight: 600;"
             )
+            if full_tooltip:
+                hf = _IDETooltipHoverFilter(lbl_val, full_tooltip, lbl_val)
+                lbl_val.installEventFilter(hf)
 
             btn_discard = QPushButton(_tr('btn_discard', 'Discard'), row)
             btn_discard.setObjectName("btn_ghost_sm")
+            btn_discard.setMinimumWidth(config.S(68))
+            btn_discard.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
             btn_discard.setFixedHeight(config.S(26))
             btn_discard.setCursor(Qt.PointingHandCursor)
             btn_discard.clicked.connect(lambda checked=False, key=k: self._make_decision(key, 'discard'))
 
             btn_save = QPushButton(_tr('btn_save', 'Save'), row)
             btn_save.setObjectName("btn_apply")
+            btn_save.setMinimumWidth(config.S(68))
+            btn_save.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
             btn_save.setFixedHeight(config.S(26))
             btn_save.setCursor(Qt.PointingHandCursor)
             btn_save.clicked.connect(lambda checked=False, key=k: self._make_decision(key, 'save'))

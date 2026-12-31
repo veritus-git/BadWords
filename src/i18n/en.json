@@ -877,5 +877,11 @@
     "fmt_direct_audio": "Direct Audio Cut (.wav)",
     "hint_fmt_direct_media": "Renders a ready-to-share cut video (.mp4) or audio (.wav) file directly via FFmpeg. Frame-accurate across mixed clip rates and resolutions.",
     "msg_export_invalid_dir": "The selected output folder could not be created or accessed. Please choose a valid folder.",
-    "msg_export_cancelled": "Export cancelled."
+    "msg_export_cancelled": "Export cancelled.",
+    "msg_quit_unsaved_title": "Unsaved Project Changes",
+    "msg_quit_unsaved_desc": "You have unsaved changes in your project. Would you like to export a .bws backup before quitting?",
+    "btn_save_and_quit": "Save & Quit",
+    "btn_quit_without_saving": "Quit Without Saving",
+    "msg_save_project_failed": "Failed to save project",
+    "lbl_untitled_project": "Untitled Project"
 }

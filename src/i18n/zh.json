@@ -877,5 +877,11 @@
     "fmt_direct_audio": "直接音频剪辑 (.wav)",
     "hint_fmt_direct_media": "通过 FFmpeg 直接渲染可直接分享的剪辑视频 (.mp4) 或音频 (.wav) 文件。即使在混合帧率和分辨率下也能保持帧级精确。",
     "msg_export_invalid_dir": "无法创建或访问所选的输出文件夹。请选择有效的文件夹。",
-    "msg_export_cancelled": "导出已取消。"
+    "msg_export_cancelled": "导出已取消。",
+    "msg_quit_unsaved_title": "项目有未保存的更改",
+    "msg_quit_unsaved_desc": "你的项目包含未保存的更改。退出前是否导出 .bws 备份文件？",
+    "btn_save_and_quit": "保存并退出",
+    "btn_quit_without_saving": "不保存退出",
+    "msg_save_project_failed": "保存项目失败",
+    "lbl_untitled_project": "未命名项目"
 }

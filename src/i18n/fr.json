@@ -877,5 +877,11 @@
     "fmt_direct_audio": "Coupe audio directe (.wav)",
     "hint_fmt_direct_media": "Génère directement un fichier vidéo (.mp4) ou audio (.wav) coupé via FFmpeg. Précision à l'image près même avec des cadences et résolutions mixtes.",
     "msg_export_invalid_dir": "Le dossier de sortie sélectionné n'a pas pu être créé ou ouvert. Veuillez choisir un dossier valide.",
-    "msg_export_cancelled": "Exportation annulée."
+    "msg_export_cancelled": "Exportation annulée.",
+    "msg_quit_unsaved_title": "Modifications non enregistrées",
+    "msg_quit_unsaved_desc": "Votre projet contient des modifications non enregistrées. Souhaitez-vous exporter une sauvegarde .bws avant de quitter ?",
+    "btn_save_and_quit": "Enregistrer et quitter",
+    "btn_quit_without_saving": "Quitter sans enregistrer",
+    "msg_save_project_failed": "Échec de l'enregistrement du projet",
+    "lbl_untitled_project": "Projet sans titre"
 }
