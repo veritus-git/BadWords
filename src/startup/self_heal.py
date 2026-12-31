@@ -43,7 +43,7 @@ from startup.runtime_mode import is_in_resolve_process
 
 
 def _hidden_sp_kwargs():
-    if sys.platform == "win32" or os.name == "nt":
+    if sys.platform == "win32":
         si = subprocess.STARTUPINFO()
         si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 1)
         si.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
@@ -73,7 +73,7 @@ def _maybe_nvidia_hardware():
         pass
     if sys.platform == "darwin":
         return False
-    if sys.platform == "win32" or os.name == "nt":
+    if sys.platform == "win32":
         sys32 = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
         return os.path.isfile(os.path.join(sys32, "nvcuda.dll")) or os.path.isfile(
             r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe"
@@ -96,7 +96,7 @@ def nvidia_driver_major():
     except Exception:
         pass
     nvsmi = shutil.which("nvidia-smi")
-    if not nvsmi and (sys.platform == "win32" or os.name == "nt"):
+    if not nvsmi and sys.platform == "win32":
         for cand in (
             os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "nvidia-smi.exe"),
             r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe",
@@ -122,7 +122,7 @@ def nvidia_driver_major():
                     return int(m.group(1))
         except Exception:
             pass
-    if os.name != "nt" and os.path.isfile("/proc/driver/nvidia/version"):
+    if sys.platform != "win32" and os.path.isfile("/proc/driver/nvidia/version"):
         try:
             with open("/proc/driver/nvidia/version", "r", encoding="utf-8", errors="ignore") as vf:
                 m = re.search(r"Kernel Module\s+(\d+)\.", vf.read())
@@ -138,7 +138,7 @@ def prefer_console_python(venv_py):
     if not venv_py:
         return venv_py
     base = os.path.basename(str(venv_py)).lower()
-    if (sys.platform == "win32" or os.name == "nt") or base in ("pythonw.exe", "badwords.exe"):
+    if sys.platform == "win32" or base in ("pythonw.exe", "badwords.exe"):
         parent = os.path.dirname(str(venv_py))
         cand_same = os.path.join(parent, "python.exe")
         if os.path.isfile(cand_same):
@@ -274,7 +274,7 @@ def check_windows_vcpp_status(system32_dir=None, version_reader=None):
 
 def check_ffmpeg_health(src_dir, which_fn=None, runner=None):
     """Check whether bundled bin/ffmpeg(.exe) fails -version with no working system/Homebrew fallback."""
-    is_win = (sys.platform == "win32" or os.name == "nt")
+    is_win = (sys.platform == "win32")
     exe_name = "ffmpeg.exe" if is_win else "ffmpeg"
 
     abs_src = os.path.abspath(src_dir)
@@ -609,7 +609,7 @@ def _relaunch_in_venv(venv_py, src_dir):
     main_py = os.path.join(os.path.abspath(src_dir), "main.py")
     args = [main_py] + list(sys.argv[1:])
 
-    if sys.platform == "win32" or os.name == "nt":
+    if sys.platform == "win32":
         pyw = os.path.join(os.path.dirname(venv_py), "pythonw.exe")
         target_py = pyw if os.path.isfile(pyw) else venv_py
         subprocess.Popen([target_py] + args, env=new_env, **_hidden_sp_kwargs())
@@ -619,7 +619,7 @@ def _relaunch_in_venv(venv_py, src_dir):
 
 
 def _find_whisper_server(src_dir):
-    exe_name = "whisper-server.exe" if (sys.platform == "win32" or os.name == "nt") else "whisper-server"
+    exe_name = "whisper-server.exe" if sys.platform == "win32" else "whisper-server"
     abs_src = os.path.abspath(src_dir)
     for root in (
         os.path.join(abs_src, "bin", "whisper_cpp"),
@@ -700,7 +700,7 @@ def ensure_whisper_server_binary(src_dir):
     base_dir = os.path.dirname(abs_src) if os.path.isdir(os.path.join(os.path.dirname(abs_src), "bin")) else abs_src
     wcpp_dir = os.path.join(base_dir, "bin", "whisper_cpp")
     use_vulkan = _has_vulkan_adapter()
-    if sys.platform == "win32" or os.name == "nt":
+    if sys.platform == "win32":
         suffix = "windows-vulkan-x64.zip" if use_vulkan else "windows-cpu-x64.zip"
         fallback = f"https://github.com/lemonade-sdk/whisper.cpp-rocm/releases/download/v1.8.4/whisper-v1.8.4-{suffix}"
         is_zip = True
@@ -825,7 +825,7 @@ def ensure_components(src_dir):
     hard_missing = missing_packages(HARD_REQUIRED)
     soft_missing = missing_packages(SOFT_REQUIRED)
     if (
-        (sys.platform == "win32" or os.name == "nt")
+        sys.platform == "win32"
         and "PySide6" not in hard_missing
         and not _is_dev_mode(abs_src)
         and os.environ.get("_BW_SKIP_QT_PROBE") != "1"

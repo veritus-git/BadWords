@@ -40,7 +40,7 @@ jobs:
             os_name: Windows x86_64
             binary_name: badwords-installer.exe
             target_env: windows
-          - os: macos-15
+          - os: macos-latest
             os_name: macOS Universal
             binary_name: badwords-installer
             target_env: macos
@@ -218,6 +218,8 @@ jobs:
 
   test-python-cli-matrix:
     name: Test Python CLI on ${{ matrix.os_name }}
+    needs: [test-installer-matrix]
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
@@ -226,7 +228,7 @@ jobs:
             os_name: Linux x86_64
           - os: windows-latest
             os_name: Windows x86_64
-          - os: macos-15
+          - os: macos-latest
             os_name: macOS Universal
 
     runs-on: ${{ matrix.os }}

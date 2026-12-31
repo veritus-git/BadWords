@@ -207,7 +207,7 @@ class TestPre424PoFixes(unittest.TestCase):
             {"id": 2, "text": "friend", "start": 0.55, "end": 0.9, "status": "normal"},
         ]
         canvas.load_data(words)
-        canvas.resize(700, 260)
+        canvas.resize(1100, 260)
         canvas._calculate_layout()
 
         menu = canvas.build_word_context_menu(canvas.words_data[0])

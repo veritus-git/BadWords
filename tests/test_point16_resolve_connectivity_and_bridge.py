@@ -589,13 +589,13 @@ class TestPoint16LinuxDiscoveryAndDevGuard(unittest.TestCase):
         doc.get_subprocess_kwargs = lambda: {}
 
         def fake_isfile(p):
-            return p == "/home/resolve/bin/resolve"
+            return p.replace("\\", "/") == "/home/resolve/bin/resolve"
 
         def fake_isdir(p):
-            return p in ("/home/resolve", "/home/resolve/Developer/Scripting")
+            return p.replace("\\", "/") in ("/home/resolve", "/home/resolve/Developer/Scripting")
 
         def fake_exists(p):
-            return p in (
+            return p.replace("\\", "/") in (
                 "/home/resolve/Developer/Scripting/Modules",
                 "/home/resolve/libs/Fusion/fusionscript.so",
             )
@@ -611,14 +611,14 @@ class TestPoint16LinuxDiscoveryAndDevGuard(unittest.TestCase):
             info = doc.get_resolve_installation_info()
             self.assertTrue(info["installed"])
             api_p = doc.get_resolve_api_path()
-            self.assertEqual(api_p, "/home/resolve/Developer/Scripting/Modules")
-            util_dirs = doc.get_resolve_script_utility_dirs()
+            self.assertEqual(api_p.replace("\\", "/"), "/home/resolve/Developer/Scripting/Modules")
+            util_dirs = [d.replace("\\", "/") for d in doc.get_resolve_script_utility_dirs()]
             self.assertIn("/home/resolve/libs/Fusion/Scripts/Utility", util_dirs)
             self.assertIn("/home/resolve/Fusion/Scripts/Utility", util_dirs)
 
         # When /home/resolve does not exist, utility dirs must NOT include /home/resolve/*
         with patch("os.path.isdir", return_value=False):
-            util_dirs_default = doc.get_resolve_script_utility_dirs()
+            util_dirs_default = [d.replace("\\", "/") for d in doc.get_resolve_script_utility_dirs()]
             self.assertFalse(any(d.startswith("/home/resolve") for d in util_dirs_default))
 
     def test_dev_mode_sync_resolve_scripts_never_writes(self):

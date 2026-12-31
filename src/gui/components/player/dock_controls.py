@@ -335,6 +335,12 @@ def balance_controls_sides(
     center_min = config.S(150)
     sym_w = max(l_nat, r_nat)
 
+    if avail < 2 * sym_w + center_min and lbl_c is not None and l_nat > r_nat:
+        lbl_c.setVisible(False)
+        l_lay.activate()
+        l_nat = int(l_lay.minimumSize().width())
+        sym_w = max(l_nat, r_nat)
+
     if avail >= 2 * sym_w + center_min:
         l_w.setMinimumWidth(sym_w)
         r_w.setMinimumWidth(sym_w)
@@ -342,8 +348,9 @@ def balance_controls_sides(
     else:
         l_w.setMinimumWidth(0)
         r_w.setMinimumWidth(0)
-        if lbl_c is not None and avail < l_nat + r_nat + center_min:
+        if lbl_c is not None and lbl_c.isVisible() and avail < l_nat + r_nat + center_min:
             lbl_c.setVisible(False)
+            l_lay.activate()
             l_nat = int(l_lay.minimumSize().width())
         c_w.setMaximumWidth(min(config.S(640), max(center_min, avail - l_nat - r_nat)))
 

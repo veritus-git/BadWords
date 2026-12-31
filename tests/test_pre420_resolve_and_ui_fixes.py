@@ -772,7 +772,7 @@ class TestPre420ResolveAndUIFixes(unittest.TestCase):
             doc.sync_resolve_scripts(force=False)
             healed = lua_dest.read_text(encoding="utf-8")
             self.assertNotIn("__BADWORDS_INSTALL_DIR__", healed)
-            self.assertIn(doc.install_dir, healed)
+            self.assertIn(doc.install_dir.replace("\\", "/"), healed.replace("\\", "/"))
 
             # 10C. ResolveBridgeClient discovers Fusion/Scripts/Utility/bridge on Linux/Windows too
             util_bridge = util_dir / "bridge"

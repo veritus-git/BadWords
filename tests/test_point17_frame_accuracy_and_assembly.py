@@ -269,16 +269,18 @@ class TestFrameMath(unittest.TestCase):
 class TestMediaTimecodeInfo(unittest.TestCase):
     def test_bwf_rollover_ndf_df_and_ffmpeg_fallback(self):
         assembler._MEDIA_TC_CACHE.clear()
-        with tempfile.NamedTemporaryFile(suffix=".wav") as tmp:
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+            tmp_path = tmp.name
+        try:
             # 1) BWF time_reference very close to next second -> must NOT produce :24
             bwf_json = json.dumps({
                 "format": {"tags": {"time_reference": str(int(48000 * 0.995))}},
                 "streams": [{"codec_type": "audio", "sample_rate": "48000"}],
             })
             fake_proc = MagicMock(returncode=0, stdout=bwf_json, stderr="")
-            with patch("assembler.get_ffprobe_cmd", return_value="ffprobe"), \
-                 patch("assembler.subprocess.run", return_value=fake_proc):
-                frames, tc_str, _sec = assembler.get_media_start_timecode_info(tmp.name, 23.976)
+            with patch("engine.standalone_export._resolve_ffprobe_cmd", return_value="ffprobe"), \
+                 patch("engine.standalone_export.subprocess.run", return_value=fake_proc):
+                frames, tc_str, _sec = assembler.get_media_start_timecode_info(tmp_path, 23.976)
             self.assertEqual(frames, 24)
             self.assertEqual(tc_str, "00:00:01:00")
             self.assertNotIn(":24", tc_str)
@@ -287,9 +289,9 @@ class TestMediaTimecodeInfo(unittest.TestCase):
             assembler._MEDIA_TC_CACHE.clear()
             ndf_json = json.dumps({"format": {"tags": {"timecode": "01:00:00:00"}}, "streams": []})
             fake_proc.stdout = ndf_json
-            with patch("assembler.get_ffprobe_cmd", return_value="ffprobe"), \
-                 patch("assembler.subprocess.run", return_value=fake_proc):
-                frames, tc_str, _sec = assembler.get_media_start_timecode_info(tmp.name, 23.976)
+            with patch("engine.standalone_export._resolve_ffprobe_cmd", return_value="ffprobe"), \
+                 patch("engine.standalone_export.subprocess.run", return_value=fake_proc):
+                frames, tc_str, _sec = assembler.get_media_start_timecode_info(tmp_path, 23.976)
             self.assertEqual(frames, 86400)
             self.assertEqual(tc_str, "01:00:00:00")
 
@@ -297,21 +299,26 @@ class TestMediaTimecodeInfo(unittest.TestCase):
             assembler._MEDIA_TC_CACHE.clear()
             df_json = json.dumps({"format": {"tags": {"timecode": "01:00:00;00"}}, "streams": []})
             fake_proc.stdout = df_json
-            with patch("assembler.get_ffprobe_cmd", return_value="ffprobe"), \
-                 patch("assembler.subprocess.run", return_value=fake_proc):
-                frames, tc_str, _sec = assembler.get_media_start_timecode_info(tmp.name, 29.97)
+            with patch("engine.standalone_export._resolve_ffprobe_cmd", return_value="ffprobe"), \
+                 patch("engine.standalone_export.subprocess.run", return_value=fake_proc):
+                frames, tc_str, _sec = assembler.get_media_start_timecode_info(tmp_path, 29.97)
             self.assertEqual(frames, 107892)
             self.assertEqual(tc_str, "01:00:00;00")
 
             # 4) ffmpeg fallback with DF tag
             assembler._MEDIA_TC_CACHE.clear()
             ff_proc = MagicMock(returncode=0, stdout="", stderr="Duration: 00:01:00.00, start: 0.0\n  timecode: 01:00:00;00\n")
-            with patch("assembler.get_ffprobe_cmd", return_value=None), \
-                 patch("assembler.get_ffmpeg_cmd", return_value="ffmpeg"), \
-                 patch("assembler.subprocess.run", return_value=ff_proc):
-                frames, tc_str, _sec = assembler.get_media_start_timecode_info(tmp.name, 29.97)
+            with patch("engine.standalone_export._resolve_ffprobe_cmd", return_value=None), \
+                 patch("engine.standalone_export._resolve_ffmpeg_cmd", return_value="ffmpeg"), \
+                 patch("engine.standalone_export.subprocess.run", return_value=ff_proc):
+                frames, tc_str, _sec = assembler.get_media_start_timecode_info(tmp_path, 29.97)
             self.assertEqual(frames, 107892)
             self.assertEqual(tc_str, "01:00:00;00")
+        finally:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
 
 
 class TestAudioEnginePoint17(unittest.TestCase):

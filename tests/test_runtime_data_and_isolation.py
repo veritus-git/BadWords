@@ -186,8 +186,11 @@ class TestRuntimeDataAndIsolation(unittest.TestCase):
         ro_dir = os.path.join(self.sandbox, "ReadOnlyProgramFiles")
         os.makedirs(ro_dir, exist_ok=True)
         os.chmod(ro_dir, stat.S_IRUSR | stat.S_IXUSR)
-        if os.geteuid() != 0:
+        if hasattr(os, "geteuid") and os.geteuid() != 0:
             self.assertFalse(is_dir_writable(ro_dir))
+        else:
+            with patch("builtins.open", side_effect=PermissionError("read-only")):
+                self.assertFalse(is_dir_writable(ro_dir))
 
     # ── 4. Single-Write Logging (Zero Duplication) & 5 MB Startup Trimming ───
 

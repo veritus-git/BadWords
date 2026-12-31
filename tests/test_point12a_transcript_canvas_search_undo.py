@@ -393,12 +393,12 @@ class TestPoint12ALiveCanvasSearchUndo(unittest.TestCase):
         strike_rgbs = {QColor("#8a8a8a").rgb(), QColor("#5a5a5a").rgb()}
 
         cases = [
-            ("LTR", "Auto", ["Wait", "a", "second"]),
-            ("RTL", "Arabic", ["\u0635\u062f\u064a\u0642\u064a", "\u0648", "\u0623\u0647\u0644\u0627"]),
+            ("LTR", "Auto", ["Wait", "i", "second"]),
+            ("RTL", "Arabic", ["\u0635\u062f\u064a\u0642\u064a", "\u0627", "\u0623\u0647\u0644\u0627"]),
         ]
         for label, lang, tokens in cases:
             with self.subTest(direction=label):
-                mw = _StubMainWindow(prefs={"lang": lang, "view_mode": "continuous"})
+                mw = _StubMainWindow(prefs={"lang": lang, "view_mode": "continuous", "editor_font_size": 8})
                 canvas = mw.text_canvas
                 canvas.resize(800, 200)
                 words = [

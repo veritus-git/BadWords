@@ -191,8 +191,8 @@ class TestS1BPerfFallbackAndExtremes(unittest.TestCase):
 
         # Intel HD 530 -> cached probe returns available=False -> resolve_transcription_backend prefers cpu_fw
         with tempfile.TemporaryDirectory() as bdir:
-            srv_bin = os.path.join(bdir, "whisper-server.exe" if os.name == "nt" else "whisper-server")
-            vk_lib = os.path.join(bdir, "ggml-vulkan.dll" if os.name == "nt" else "libggml-vulkan.so")
+            srv_bin = os.path.join(bdir, "whisper-server")
+            vk_lib = os.path.join(bdir, "libggml-vulkan.so")
             open(srv_bin, "wb").close()
             open(vk_lib, "wb").close()
 
@@ -317,6 +317,7 @@ class TestS1BPerfFallbackAndExtremes(unittest.TestCase):
                 return True
 
             with patch.object(self.engine, "resolve_transcription_backend", return_value=("wcpp_vulkan", "GPU")), \
+                 patch.object(self.engine, "_resolve_working_ffmpeg", return_value=True), \
                  patch.object(self.engine, "_get_optimal_compute_type", side_effect=AssertionError("Must NOT call nvidia-smi for wcpp_vulkan")), \
                  patch.object(self.engine, "_get_system_ram_gb", return_value=16.0), \
                  patch.object(self.engine, "_get_available_ram_gb", return_value=8.0), \
@@ -368,6 +369,7 @@ class TestS1BPerfFallbackAndExtremes(unittest.TestCase):
                 return True
 
             with patch.object(self.engine, "resolve_transcription_backend", return_value=("cpu_fw", "CPU")), \
+                 patch.object(self.engine, "_resolve_working_ffmpeg", return_value=True), \
                  patch.object(self.engine, "_get_system_ram_gb", return_value=16.0), \
                  patch.object(self.engine, "_get_available_ram_gb", return_value=6.0), \
                  patch.object(self.engine, "probe_media_files", return_value=[{"path": wav_path, "fps": 24.0}]), \

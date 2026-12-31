@@ -213,6 +213,7 @@ class TestNote030SilencePanelDimming(unittest.TestCase):
         })
         panel = build_silence_panel(fw)
         panel.show()
+        panel.resize(max(panel.width(), 360), max(panel.sizeHint().height(), 640))
         self.app.processEvents()
 
         self.assertFalse(fw._rst_thresh.isEnabled())
@@ -349,6 +350,7 @@ class TestNote030SilencePanelDimming(unittest.TestCase):
         })
         panel = build_silence_panel(fw)
         panel.show()
+        panel.resize(max(panel.width(), 360), max(panel.sizeHint().height(), 640))
         self.app.processEvents()
 
         # State assertions: parent container dims once (0.35), inner row compensated to 1.0
@@ -371,6 +373,8 @@ class TestNote030SilencePanelDimming(unittest.TestCase):
         # 1. Slider dot center RGB parity (both at 50% midpoint -> dot at width//2, height//2)
         p_t = fw.slider_thresh.mapTo(panel, QPoint(fw.slider_thresh.width() // 2, fw.slider_thresh.height() // 2))
         p_p = fw.slider_silence_cut_pct.mapTo(panel, QPoint(fw.slider_silence_cut_pct.width() // 2, fw.slider_silence_cut_pct.height() // 2))
+        self.assertTrue(panel_img.rect().contains(p_t), f"Threshold slider point {p_t} outside {panel_img.rect()}")
+        self.assertTrue(panel_img.rect().contains(p_p), f"Pauses slider point {p_p} outside {panel_img.rect()}")
         c_t = QColor(panel_img.pixel(p_t.x(), p_t.y()))
         c_p = QColor(panel_img.pixel(p_p.x(), p_p.y()))
         self.assertGreater(c_t.red(), 90, f"Threshold slider dot is double-dimmed: {c_t}")

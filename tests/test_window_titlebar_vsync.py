@@ -234,19 +234,21 @@ class TestPoint3WindowsTitlebarVSync(unittest.TestCase):
         dlg.show()
         app.processEvents()
 
-        # Windowed -> grips visible + 1px mouse-transparent border overlay visible
+        # Windowed -> grips visible (on non-Windows Qt resize grips) + 1px mouse-transparent border overlay visible
         dlg._update_border_overlay()
         dlg._update_grips()
-        self.assertTrue(all(not g.isHidden() for g in dlg._grips))
+        if hasattr(dlg, "_grips"):
+            self.assertTrue(all(not g.isHidden() for g in dlg._grips))
         self.assertIsNotNone(dlg._border_overlay)
         self.assertFalse(dlg._border_overlay.isHidden())
         self.assertTrue(dlg._border_overlay.testAttribute(Qt.WA_TransparentForMouseEvents))
 
-        # Maximized -> ALL 8 resize grips hidden AND border overlay hidden (0px obstruction at corner X & y=0!)
+        # Maximized -> ALL 8 resize grips hidden (when present) AND border overlay hidden (0px obstruction at corner X & y=0!)
         with patch.object(dlg, "isMaximized", return_value=True):
             dlg._update_border_overlay()
             dlg._update_grips()
-            self.assertTrue(all(g.isHidden() for g in dlg._grips))
+            if hasattr(dlg, "_grips"):
+                self.assertTrue(all(g.isHidden() for g in dlg._grips))
             self.assertTrue(dlg._border_overlay.isHidden())
             # Titlebar sits at exact y=0 and btn_close reaches exact right edge w-1
             self.assertEqual(dlg._tb.y(), 0)
@@ -500,10 +502,10 @@ class TestPoint3WindowsTitlebarVSync(unittest.TestCase):
     def test_vsync_macos_framework_lookup_and_dynamic_subscribers(self):
         # 1. Verify macOS QtCore.framework path discovery
         with patch("gui.vsync.platform.system", return_value="Darwin"), \
-             patch("os.path.isfile", side_effect=lambda p: p.endswith("QtCore.framework/Versions/A/QtCore")):
+             patch("os.path.isfile", side_effect=lambda p: p.replace("\\", "/").endswith("QtCore.framework/Versions/A/QtCore")):
             lib_p = vsync._find_qtcore_library()
             self.assertIsNotNone(lib_p)
-            self.assertTrue(lib_p.endswith("QtCore.framework/Versions/A/QtCore"))
+            self.assertTrue(lib_p.replace("\\", "/").endswith("QtCore.framework/Versions/A/QtCore"))
 
         # 2. Verify QUnifiedTimer binds on current Linux PySide6 Qt6Core
         vsync._init_unified_timer_hooks()

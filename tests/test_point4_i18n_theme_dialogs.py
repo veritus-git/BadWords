@@ -443,8 +443,9 @@ class TestPoint4I18nThemeDialogs(unittest.TestCase):
                 mock_mb.return_value.exec.return_value = True
                 dlg._on_export_settings()
                 mock_mb.assert_called_once()
-                self.assertIn(exp_path, str(mock_mb.call_args))
-                self.assertNotIn("{path}", str(mock_mb.call_args))
+                msg_text = " ".join(str(a) for a in mock_mb.call_args.args)
+                self.assertIn(exp_path, msg_text)
+                self.assertNotIn("{path}", msg_text)
             self.assertTrue(os.path.isfile(exp_path))
             exported = json.load(open(exp_path, encoding="utf-8"))
             self.assertEqual(exported["editor_font_size"], 16)

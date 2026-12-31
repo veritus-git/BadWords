@@ -295,14 +295,29 @@ class TestS6BCiWebsiteProtectionAndBootstraps(unittest.TestCase):
         self.assertIn("/$ref/setupfiles/setup.py", win_txt)
         self.assertIn("--version", win_txt)
 
+        bash_bin = "bash"
+        if sys.platform == "win32":
+            import shutil
+            cands = [
+                shutil.which("bash"),
+                r"C:\Program Files\Git\bin\bash.exe",
+                r"C:\Program Files\Git\usr\bin\bash.exe",
+            ]
+            bash_bin = next(
+                (c for c in cands if c and os.path.isfile(c) and "system32\\bash.exe" not in c.lower()),
+                None,
+            )
+
         for sh_rel in ("setupfiles/linux-setup.sh", "setupfiles/mac-setup.sh"):
             sh_path = ROOT / sh_rel
             sh_txt = sh_path.read_text(encoding="utf-8")
             self.assertIn("prerelease", sh_txt, f"Missing prerelease filter in {sh_rel}")
             self.assertIn("/setupfiles/setup.py", sh_txt)
             self.assertIn("--version", sh_txt)
-            res = subprocess.run(["bash", "-n", str(sh_path)], capture_output=True, text=True)
-            self.assertEqual(res.returncode, 0, f"bash -n failed for {sh_rel}: {res.stderr}")
+            if bash_bin:
+                target_arg = sh_rel if sys.platform == "win32" else str(sh_path)
+                res = subprocess.run([bash_bin, "-n", target_arg], cwd=str(ROOT), capture_output=True, text=True)
+                self.assertEqual(res.returncode, 0, f"bash -n failed for {sh_rel}: {res.stderr}")
 
 
 class TestS6BIntelMacAndDeadRemnantsCleanup(unittest.TestCase):

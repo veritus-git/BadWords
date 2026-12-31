@@ -797,7 +797,10 @@ class TestRunnerAndCIGate(unittest.TestCase):
         self.assertIn("docs/guide/**", app_ci)
         self.assertIn("ubuntu-22.04", app_ci)
         self.assertIn("windows-latest", app_ci)
-        self.assertIn("macos-15", app_ci)
+        self.assertIn("macos-latest", app_ci)
+        self.assertIn("ffmpeg-essentials", app_ci)
+        self.assertIn("huggingface_hub", app_ci)
+        self.assertIn("faster-whisper", app_ci)
 
 
 if __name__ == "__main__":

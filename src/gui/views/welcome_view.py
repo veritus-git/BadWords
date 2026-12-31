@@ -2129,6 +2129,8 @@ def build_welcome_view(win) -> QWidget:
         if _is_valid_qobj(getattr(win, "settings_container", None)):
             win.settings_container.updateGeometry()
             win.settings_container.adjustSize()
+            if _is_valid_qobj(getattr(win, "settings_layout", None)):
+                win.settings_layout.activate()
         for _sc_name in ("script_content_widget", "script_container"):
             _sc_w = getattr(win, _sc_name, None)
             if _is_valid_qobj(_sc_w):
@@ -2137,12 +2139,16 @@ def build_welcome_view(win) -> QWidget:
                     _sc_w.layout().activate()
                 _sc_w.updateGeometry()
                 _sc_w.adjustSize()
+                if _sc_w.layout() is not None:
+                    _sc_w.layout().activate()
         if _is_valid_qobj(getattr(win, "slider_widget", None)):
             if win.slider_widget.layout() is not None:
                 win.slider_widget.layout().invalidate()
                 win.slider_widget.layout().activate()
             win.slider_widget.updateGeometry()
             win.slider_widget.adjustSize()
+            if win.slider_widget.layout() is not None:
+                win.slider_widget.layout().activate()
         if _is_valid_qobj(p_transcription) and p_transcription.layout() is not None:
             p_transcription.layout().invalidate()
             p_transcription.layout().activate()

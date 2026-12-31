@@ -165,6 +165,7 @@ class TestPoint5FFmpegAndSilence(unittest.TestCase):
         os.chmod(fake_brew_ff, 0o755)
 
         with patch.object(osdoc, "_get_extra_unix_bin_dirs", return_value=[fake_brew_dir]), \
+             patch.object(doc, "_test_executable", side_effect=lambda p: p == fake_brew_ff), \
              patch("osdoc.shutil.which", return_value=None):
             found = doc.get_ffmpeg_cmd()
         self.assertEqual(found, fake_brew_ff)

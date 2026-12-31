@@ -42,7 +42,7 @@ jobs:
             os_name: Linux x64
           - os: windows-latest
             os_name: Windows x64
-          - os: macos-15
+          - os: macos-latest
             os_name: macOS arm64
 
     runs-on: ${{ matrix.os }}
@@ -75,6 +75,19 @@ jobs:
           for i in 1 2 3 4 5; do sudo apt-get update && break || sleep 4; done
           sudo apt-get install -y --fix-missing ffmpeg libegl1 libgl1 libopengl0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xfixes0 libxcb-xinerama0 libfontconfig1
 
+      - name: Install System Dependencies (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install ffmpeg-essentials -y --no-progress
+          $chocoBin = "C:\ProgramData\chocolatey\bin"
+          if (Test-Path $chocoBin) {
+            Add-Content -Path $env:GITHUB_PATH -Value $chocoBin
+            $env:Path = "$chocoBin;$env:Path"
+          }
+          ffmpeg -version
+          ffprobe -version
+
       - name: Install System Dependencies (macOS)
         if: runner.os == 'macOS'
         run: |
@@ -83,7 +96,7 @@ jobs:
       - name: Install Lightweight Test Dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install --no-cache-dir PySide6 numpy onnxruntime anyascii num2words pypdf certifi python-docx Pillow pyyaml markdown beautifulsoup4 rich psutil
+          python -m pip install --no-cache-dir PySide6 numpy onnxruntime anyascii num2words pypdf certifi python-docx Pillow pyyaml markdown beautifulsoup4 rich psutil huggingface_hub faster-whisper "av<19"
 
       - name: 1. Bytecode Compile Check
         run: python -m compileall -q src setupfiles

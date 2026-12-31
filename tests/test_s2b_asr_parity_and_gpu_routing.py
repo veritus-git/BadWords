@@ -320,10 +320,15 @@ class TestS2BAsrParityAndGpuRouting(unittest.TestCase):
 
         # Real executable probe test: binary supporting ONLY -nfa (not -sow)
         with tempfile.TemporaryDirectory() as tmpdir:
-            fake_bin_nfa_only = os.path.join(tmpdir, "fake_wcpp_nfa_only")
-            with open(fake_bin_nfa_only, "w", encoding="utf-8") as f:
-                f.write("#!/bin/sh\necho '  -nfa, --no-flash-attn  disable flash attention'\n")
-            os.chmod(fake_bin_nfa_only, 0o755)
+            if os.name == "nt":
+                fake_bin_nfa_only = os.path.join(tmpdir, "fake_wcpp_nfa_only.cmd")
+                with open(fake_bin_nfa_only, "w", encoding="utf-8", newline="\r\n") as f:
+                    f.write("@echo off\necho   -nfa, --no-flash-attn  disable flash attention\n")
+            else:
+                fake_bin_nfa_only = os.path.join(tmpdir, "fake_wcpp_nfa_only")
+                with open(fake_bin_nfa_only, "w", encoding="utf-8") as f:
+                    f.write("#!/bin/sh\necho '  -nfa, --no-flash-attn  disable flash attention'\n")
+                os.chmod(fake_bin_nfa_only, 0o755)
 
             flags = wcpp_backend.probe_whisper_server_flags(fake_bin_nfa_only)
             self.assertIn("-nfa", flags)

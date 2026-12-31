@@ -331,10 +331,15 @@ class TestE2TimelineGapsAndCrashes(unittest.TestCase):
     def test_05_osdoc_ffmpeg_error_logging_and_non_crash_pipeline(self):
         doc = osdoc.OSDoctor()
         with tempfile.TemporaryDirectory() as tmp:
-            bad_bin = os.path.join(tmp, "ffmpeg")
-            with open(bad_bin, "w", encoding="utf-8") as f:
-                f.write("#!/bin/sh\necho 'libx264.so.164: cannot open shared object file' >&2\nexit 127\n")
-            os.chmod(bad_bin, 0o755)
+            if os.name == "nt":
+                bad_bin = os.path.join(tmp, "ffmpeg.cmd")
+                with open(bad_bin, "w", encoding="utf-8", newline="\r\n") as f:
+                    f.write("@echo off\n1>&2 echo libx264.so.164: cannot open shared object file\nexit /b 127\n")
+            else:
+                bad_bin = os.path.join(tmp, "ffmpeg")
+                with open(bad_bin, "w", encoding="utf-8") as f:
+                    f.write("#!/bin/sh\necho 'libx264.so.164: cannot open shared object file' >&2\nexit 127\n")
+                os.chmod(bad_bin, 0o755)
 
             with patch.object(osdoc, "log_error") as mock_log:
                 ok = doc._test_executable(bad_bin)
