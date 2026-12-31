@@ -1752,6 +1752,23 @@ def is_pid_alive(pid: int) -> bool:
                     return False
         except Exception:
             pass
+    elif sys.platform == "darwin" or not os.path.isdir("/proc"):
+        # On macOS/BSD (no /proc), an exited child not yet reaped is a zombie ('Z')
+        # and os.kill(pid, 0) still returns 0.
+        try:
+            res = subprocess.run(
+                ["ps", "-o", "stat=", "-p", str(pid)],
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+            )
+            st = (res.stdout or "").strip()
+            if res.returncode == 0 and (not st or st.startswith("Z")):
+                return False
+            if res.returncode == 1 and not st and not (res.stderr or "").strip():
+                return False
+        except Exception:
+            pass
     return True
 
 

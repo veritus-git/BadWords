@@ -1407,6 +1407,10 @@ class SettingsDialog(
         """Closes the underlying Cocoa NSWindow natively so Fullscreen/Stage Manager never leaves a ghost or black Space."""
         if not getattr(self, '_is_mac', False):
             return
+        if os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen":
+            return
+        if QGuiApplication.instance() is not None and QGuiApplication.platformName().lower() != "cocoa":
+            return
         if not self.testAttribute(Qt.WA_WState_Created):
             return
         try:

@@ -2131,7 +2131,7 @@ def build_welcome_view(win) -> QWidget:
             win.settings_container.adjustSize()
             if _is_valid_qobj(getattr(win, "settings_layout", None)):
                 win.settings_layout.activate()
-        for _sc_name in ("script_content_widget", "script_container"):
+        for _sc_name in ("w_row_acc", "script_content_widget", "script_container"):
             _sc_w = getattr(win, _sc_name, None)
             if _is_valid_qobj(_sc_w):
                 if _sc_w.layout() is not None:

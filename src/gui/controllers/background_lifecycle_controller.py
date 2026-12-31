@@ -1422,7 +1422,7 @@ class BackgroundLifecycleController:
             win._title_bar.set_source_info(selected_tl_name, tracks_str)
 
         if platform_system_is_darwin():
-            base_title = config.TRANS[win.lang].get("title", config.APP_NAME)
+            base_title = config.TRANS.get(getattr(win, "lang", "en"), config.TRANS["en"]).get("title", config.APP_NAME)
             if hasattr(win, "setWindowTitle"):
                 win.setWindowTitle(f"{base_title} - {selected_tl_name}" if selected_tl_name else base_title)
             if hasattr(win, "_mac_action_timeline"):

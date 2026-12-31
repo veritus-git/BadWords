@@ -409,6 +409,11 @@ class TestS5ResolveProxyAndBridge(unittest.TestCase):
         worker = win._timeline_worker
         worker.data_ready.connect(lambda tls, cur, tmap: emitted.append((tls, cur, tmap)))
         worker.wait(5000)
+        deadline = time.monotonic() + 0.2
+        while not emitted and time.monotonic() < deadline:
+            _APP.processEvents()
+            if not emitted:
+                time.sleep(0.005)
         _APP.processEvents()
 
         rh.refresh_context.assert_called_once()

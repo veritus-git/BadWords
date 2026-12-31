@@ -798,7 +798,7 @@ class TestRunnerAndCIGate(unittest.TestCase):
         self.assertIn("ubuntu-22.04", app_ci)
         self.assertIn("windows-latest", app_ci)
         self.assertIn("macos-latest", app_ci)
-        self.assertIn("ffmpeg-essentials", app_ci)
+        self.assertIn("ffmpeg-7.1.1-essentials_build.zip", app_ci)
         self.assertIn("huggingface_hub", app_ci)
         self.assertIn("faster-whisper", app_ci)
 

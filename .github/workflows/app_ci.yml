@@ -79,12 +79,31 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          choco install ffmpeg-essentials -y --no-progress
-          $chocoBin = "C:\ProgramData\chocolatey\bin"
-          if (Test-Path $chocoBin) {
-            Add-Content -Path $env:GITHUB_PATH -Value $chocoBin
-            $env:Path = "$chocoBin;$env:Path"
+          $ErrorActionPreference = "Stop"
+          $ffDir = "C:\ffmpeg"
+          $ffZip = "$env:RUNNER_TEMP\ffmpeg-essentials.zip"
+          $urls = @(
+            "https://github.com/GyanD/codexffmpeg/releases/download/7.1.1/ffmpeg-7.1.1-essentials_build.zip",
+            "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"
+          )
+          $downloaded = $false
+          foreach ($u in $urls) {
+            Remove-Item -Path $ffZip -Force -ErrorAction SilentlyContinue
+            try {
+              curl.exe -fsSL -o $ffZip $u
+              if ($LASTEXITCODE -eq 0 -and (Test-Path $ffZip) -and ((Get-Item $ffZip).Length -gt 1000000)) {
+                $downloaded = $true
+                break
+              }
+            } catch {}
+            Remove-Item -Path $ffZip -Force -ErrorAction SilentlyContinue
           }
+          if (-not $downloaded) { throw "Failed to download Windows FFmpeg zip" }
+          Expand-Archive -Path $ffZip -DestinationPath $ffDir -Force
+          $binDir = (Get-ChildItem -Path $ffDir -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1).Directory.FullName
+          if (-not $binDir) { throw "ffmpeg.exe not found in extracted archive" }
+          Add-Content -Path $env:GITHUB_PATH -Value $binDir
+          $env:Path = "$binDir;$env:Path"
           ffmpeg -version
           ffprobe -version
 

@@ -535,6 +535,7 @@ class TestNote029WidgetsAndHooks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             os_doc = _TempOSDoc(tmp)
             stub = SimpleNamespace(
+                lang="en",
                 _is_closing=False,
                 _next_analysis_is_fast_silence=True,
                 engine=self._make_engine(os_doc),

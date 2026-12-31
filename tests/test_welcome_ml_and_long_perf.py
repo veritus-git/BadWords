@@ -120,7 +120,10 @@ class _StubWelcomeWin(QWidget):
 
     def _sync_script_edit_height(self, animated=False, duration=0):
         parent_ref = getattr(self, "slider_widget", None)
-        ref_w = getattr(self, "tgl_more_accurate", None) or getattr(self, "w_row_acc", None)
+        w_row_acc = getattr(self, "w_row_acc", None)
+        if w_row_acc is not None and w_row_acc.layout() is not None:
+            w_row_acc.layout().activate()
+        ref_w = getattr(self, "tgl_more_accurate", None) or w_row_acc
         ed = getattr(self, "welcome_script_edit", None)
         if not (parent_ref and ref_w and ed):
             return
@@ -804,7 +807,8 @@ class TestScaleSegfaultStandaloneAndHardwareFixes(unittest.TestCase):
         self.assertTrue(info_forced["cuda_12_ok"])
 
         # Cached path (force=False, runner=None, is_mac=None) MUST NOT raise UnboundLocalError
-        with patch.object(hardware, "is_subprocess_mocked", return_value=False), \
+        with patch.object(hardware.sys, "platform", "linux"), \
+             patch.object(hardware, "is_subprocess_mocked", return_value=False), \
              patch.object(hardware, "find_nvidia_smi", return_value="/usr/bin/nvidia-smi"), \
              patch.object(hardware.subprocess, "run", return_value=fake_res):
             hardware.reset_hardware_caches()

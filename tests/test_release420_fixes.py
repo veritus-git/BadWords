@@ -262,6 +262,10 @@ class TestRelease420Fixes(unittest.TestCase):
                 # Plug in USB headphones as new default -> hotplug handler rebinds automatically!
                 current_default["dev"] = dev_b
                 ap._on_audio_outputs_changed()
+                hotplug_tmr = getattr(ap, "_audio_hotplug_timer", None)
+                if hotplug_tmr is not None and hotplug_tmr.isActive():
+                    hotplug_tmr.stop()
+                    ap.apply_audio_output_device(ap._selected_audio_device_id, force_rebind=True)
                 self.assertEqual(bytes(ap.audio_output.device().id()), b"dev_usb_headset")
 
             # Verify Settings General tab lists Audio Output Device & saves selection

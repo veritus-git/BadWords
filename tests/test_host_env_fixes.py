@@ -51,19 +51,21 @@ class TestHostEnvFixes(unittest.TestCase):
         mock_res_old.stdout = "456.71\n"
         mock_res_old.returncode = 0
 
-        with patch("subprocess.run", return_value=mock_res_old):
-            supported = self.doc.has_nvidia_support()
-            self.assertFalse(supported, "Driver 456.71 must be rejected (< 525 required for CUDA 12).")
+        with patch.object(self.doc, "is_mac", False), patch("platform.system", return_value="Linux"):
+            with patch("subprocess.run", return_value=mock_res_old):
+                supported = self.doc.has_nvidia_support()
+                self.assertFalse(supported, "Driver 456.71 must be rejected (< 525 required for CUDA 12).")
 
         # Mock nvidia-smi query output for a modern driver (535.104)
         mock_res_new = MagicMock()
         mock_res_new.stdout = "535.104.05\n"
         mock_res_new.returncode = 0
 
-        with patch("subprocess.run", return_value=mock_res_new):
-            with patch.object(self.doc, "is_win", True):
-                supported = self.doc.has_nvidia_support()
-                self.assertTrue(supported, "Driver >= 525 on Windows must be accepted.")
+        with patch.object(self.doc, "is_mac", False), patch("platform.system", return_value="Windows"):
+            with patch("subprocess.run", return_value=mock_res_new):
+                with patch.object(self.doc, "is_win", True):
+                    supported = self.doc.has_nvidia_support()
+                    self.assertTrue(supported, "Driver >= 525 on Windows must be accepted.")
 
     def test_compute_cap_query_failure_handling(self):
         """
@@ -108,10 +110,11 @@ class TestHostEnvFixes(unittest.TestCase):
         mock_res.stdout = "NO_CUDA_DEVICES\n"
         mock_res.returncode = 2
 
-        with patch("subprocess.run", return_value=mock_res):
-            usable, reason = self.engine.is_cuda_functional()
-            self.assertFalse(usable)
-            self.assertIn("NO_CUDA_DEVICES", reason)
+        with patch.object(self.doc, "is_mac", False), patch.object(self.doc, "is_linux", True), patch("platform.system", return_value="Linux"):
+            with patch("subprocess.run", return_value=mock_res):
+                usable, reason = self.engine.is_cuda_functional()
+                self.assertFalse(usable)
+                self.assertIn("NO_CUDA_DEVICES", reason)
 
 
     def test_davinci_wrapper_has_no_ctypes_cdll(self):
@@ -149,55 +152,57 @@ class TestHostEnvFixes(unittest.TestCase):
         """
         Verify run_whisper automatically falls back to CPU mode when is_cuda_functional returns False.
         """
-        with patch.object(self.engine, "is_cuda_functional", return_value=(False, "Driver too old")):
-            with patch.object(self.engine, "run_whisper", wraps=self.engine.run_whisper) as mock_run:
-                # Intercept recursive CPU call
-                call_args_list = []
-                orig_run = self.engine.run_whisper
-                def fake_run(*args, **kwargs):
-                    call_args_list.append((args, kwargs))
-                    if len(call_args_list) > 1:
-                        # Second call (CPU fallback)
-                        return "/path/to/result.json"
-                    return orig_run(*args, **kwargs)
+        with patch.object(self.doc, "is_mac", False), patch.object(self.doc, "is_linux", True), patch("platform.system", return_value="Linux"):
+            with patch.object(self.engine, "is_cuda_functional", return_value=(False, "Driver too old")):
+                with patch.object(self.engine, "run_whisper", wraps=self.engine.run_whisper) as mock_run:
+                    # Intercept recursive CPU call
+                    call_args_list = []
+                    orig_run = self.engine.run_whisper
+                    def fake_run(*args, **kwargs):
+                        call_args_list.append((args, kwargs))
+                        if len(call_args_list) > 1:
+                            # Second call (CPU fallback)
+                            return "/path/to/result.json"
+                        return orig_run(*args, **kwargs)
 
-                with patch.object(self.engine, "run_whisper", side_effect=fake_run):
-                    res = self.engine.run_whisper(
-                        "/path/to/test.wav", "tiny", "pl", False, "GPU", "int8", islands=[(0.0, 1.0)]
-                    )
-                    self.assertEqual(res, "/path/to/result.json")
-                    self.assertGreaterEqual(len(call_args_list), 2)
-                    # Verify second call switched to CPU and int8
-                    fallback_args = call_args_list[1][0]
-                    self.assertEqual(fallback_args[4], "CPU")
-                    self.assertEqual(fallback_args[5], "int8")
+                    with patch.object(self.engine, "run_whisper", side_effect=fake_run):
+                        res = self.engine.run_whisper(
+                            "/path/to/test.wav", "tiny", "pl", False, "GPU", "int8", islands=[(0.0, 1.0)]
+                        )
+                        self.assertEqual(res, "/path/to/result.json")
+                        self.assertGreaterEqual(len(call_args_list), 2)
+                        # Verify second call switched to CPU and int8
+                        fallback_args = call_args_list[1][0]
+                        self.assertEqual(fallback_args[4], "CPU")
+                        self.assertEqual(fallback_args[5], "int8")
 
     def test_run_whisper_cuda_fallback_on_subprocess_crash(self):
         """
         Verify that if the GPU runner subprocess crashes (e.g. exit code 1 or 3221225477),
         run_whisper automatically retries in CPU mode.
         """
-        with patch.object(self.engine, "is_cuda_functional", return_value=(True, "")):
-            mock_proc = MagicMock()
-            mock_proc.returncode = 1  # Simulated crash
-            mock_proc.stdout.readline.return_value = ""
-            mock_proc.wait.return_value = None
+        with patch.object(self.doc, "is_mac", False), patch.object(self.doc, "is_linux", True), patch("platform.system", return_value="Linux"):
+            with patch.object(self.engine, "is_cuda_functional", return_value=(True, "")):
+                mock_proc = MagicMock()
+                mock_proc.returncode = 1  # Simulated crash
+                mock_proc.stdout.readline.return_value = ""
+                mock_proc.wait.return_value = None
 
-            cpu_called = []
-            orig_run = self.engine.run_whisper
-            def fake_run(*args, **kwargs):
-                if args and len(args) > 4 and args[4] == "CPU":
-                    cpu_called.append(True)
-                    return "/fallback/cpu/result.json"
-                return orig_run(*args, **kwargs)
+                cpu_called = []
+                orig_run = self.engine.run_whisper
+                def fake_run(*args, **kwargs):
+                    if args and len(args) > 4 and args[4] == "CPU":
+                        cpu_called.append(True)
+                        return "/fallback/cpu/result.json"
+                    return orig_run(*args, **kwargs)
 
-            with patch("subprocess.Popen", return_value=mock_proc):
-                with patch.object(self.engine, "run_whisper", side_effect=fake_run):
-                    res = self.engine.run_whisper(
-                        "/path/to/audio.wav", "tiny", "pl", False, "GPU", "int8", islands=[(0.0, 1.0)]
-                    )
-                    self.assertTrue(cpu_called, "run_whisper must fall back to CPU when GPU runner crashes.")
-                    self.assertEqual(res, "/fallback/cpu/result.json")
+                with patch("subprocess.Popen", return_value=mock_proc):
+                    with patch.object(self.engine, "run_whisper", side_effect=fake_run):
+                        res = self.engine.run_whisper(
+                            "/path/to/audio.wav", "tiny", "pl", False, "GPU", "int8", islands=[(0.0, 1.0)]
+                        )
+                        self.assertTrue(cpu_called, "run_whisper must fall back to CPU when GPU runner crashes.")
+                        self.assertEqual(res, "/fallback/cpu/result.json")
 
     def test_is_cuda_functional_detects_missing_cublas_issue19(self):
         """
@@ -209,10 +214,11 @@ class TestHostEnvFixes(unittest.TestCase):
         mock_res.stdout = "CUBLAS_MISSING: Library cublas64_12.dll or cublas64_11.dll is not found or cannot be loaded\n"
         mock_res.returncode = 4
 
-        with patch("subprocess.run", return_value=mock_res):
-            usable, reason = self.engine.is_cuda_functional()
-            self.assertFalse(usable, "CUDA must be reported unfunctional when cuBLAS DLL is missing.")
-            self.assertIn("CUBLAS_MISSING", reason)
+        with patch.object(self.doc, "is_mac", False), patch.object(self.doc, "is_linux", True), patch("platform.system", return_value="Linux"):
+            with patch("subprocess.run", return_value=mock_res):
+                usable, reason = self.engine.is_cuda_functional()
+                self.assertFalse(usable, "CUDA must be reported unfunctional when cuBLAS DLL is missing.")
+                self.assertIn("CUBLAS_MISSING", reason)
 
     def test_sync_resolve_scripts_skipped_when_resolve_not_installed(self):
         """

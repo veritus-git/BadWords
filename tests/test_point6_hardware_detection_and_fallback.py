@@ -148,7 +148,9 @@ class TestPoint6HardwareDetectionAndFallback(unittest.TestCase):
         mock_cudnn_fail.returncode = 5
         mock_cudnn_fail.stdout = "CUDNN_MISSING: Library cudnn_ops64_9.dll is not found\n"
         mock_cudnn_fail.stderr = ""
-        with patch("subprocess.run", return_value=mock_cudnn_fail):
+        with patch.object(self.doc, "is_mac", False), \
+             patch("platform.system", return_value="Linux"), \
+             patch("subprocess.run", return_value=mock_cudnn_fail):
             usable, reason = self.engine.is_cuda_functional()
             self.assertFalse(usable)
             self.assertIn("CUDNN_MISSING", reason)

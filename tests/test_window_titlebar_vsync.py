@@ -169,7 +169,8 @@ class TestPoint3WindowsTitlebarVSync(unittest.TestCase):
         win = _DummyWin()
         win.init_normal_geometry(screen=fake_screen, ratio=0.70, apply_geometry=True)
 
-        with patch.object(win, "screen", return_value=fake_screen), \
+        with patch.object(win, "_is_mac", False), \
+             patch.object(win, "screen", return_value=fake_screen), \
              patch("gui.components.mixins.QGuiApplication.screenAt", return_value=fake_screen):
             # 1. Button restore with NO prior pre-maximize geometry -> 70% x 70% centered
             win.resize(1920, 1080)
@@ -205,7 +206,8 @@ class TestPoint3WindowsTitlebarVSync(unittest.TestCase):
         fake_screen.availableGeometry.return_value = screen_geo
         win = _DummyWin()
         win.init_normal_geometry(screen=fake_screen, ratio=0.70, apply_geometry=True)
-        with patch.object(win, "screen", return_value=fake_screen), \
+        with patch.object(win, "_is_mac", False), \
+             patch.object(win, "screen", return_value=fake_screen), \
              patch("gui.components.mixins.QGuiApplication.screenAt", return_value=fake_screen):
             win._last_normal_geo = QRect(137, 91, 1001, 703)
             win._snapshot_pre_maximize_geometry()
@@ -239,9 +241,12 @@ class TestPoint3WindowsTitlebarVSync(unittest.TestCase):
         dlg._update_grips()
         if hasattr(dlg, "_grips"):
             self.assertTrue(all(not g.isHidden() for g in dlg._grips))
-        self.assertIsNotNone(dlg._border_overlay)
-        self.assertFalse(dlg._border_overlay.isHidden())
-        self.assertTrue(dlg._border_overlay.testAttribute(Qt.WA_TransparentForMouseEvents))
+        if getattr(dlg, "_is_mac", False):
+            self.assertIsNone(dlg._border_overlay)
+        else:
+            self.assertIsNotNone(dlg._border_overlay)
+            self.assertFalse(dlg._border_overlay.isHidden())
+            self.assertTrue(dlg._border_overlay.testAttribute(Qt.WA_TransparentForMouseEvents))
 
         # Maximized -> ALL 8 resize grips hidden (when present) AND border overlay hidden (0px obstruction at corner X & y=0!)
         with patch.object(dlg, "isMaximized", return_value=True):
@@ -249,7 +254,8 @@ class TestPoint3WindowsTitlebarVSync(unittest.TestCase):
             dlg._update_grips()
             if hasattr(dlg, "_grips"):
                 self.assertTrue(all(g.isHidden() for g in dlg._grips))
-            self.assertTrue(dlg._border_overlay.isHidden())
+            if not getattr(dlg, "_is_mac", False):
+                self.assertTrue(dlg._border_overlay.isHidden())
             # Titlebar sits at exact y=0 and btn_close reaches exact right edge w-1
             self.assertEqual(dlg._tb.y(), 0)
             self.assertEqual(dlg._tb.btn_close.x() + dlg._tb.btn_close.width(), dlg._tb.width())
@@ -429,8 +435,11 @@ class TestPoint3WindowsTitlebarVSync(unittest.TestCase):
         # Settings mirrors the main window 1:1: QMainWindow, no CSD drop-shadow, flush frame + 1px overlay border
         self.assertFalse(dlg._use_linux_csd_shadow)
         self.assertIsNone(dlg.inner_frame.graphicsEffect())
-        self.assertIsNotNone(dlg._border_overlay)
-        self.assertFalse(dlg._border_overlay.isHidden())
+        if getattr(dlg, "_is_mac", False):
+            self.assertIsNone(dlg._border_overlay)
+        else:
+            self.assertIsNotNone(dlg._border_overlay)
+            self.assertFalse(dlg._border_overlay.isHidden())
 
         # Verify Wayland Always on Top hint renders when Wayland is active
         with patch.dict(os.environ, {"XDG_SESSION_TYPE": "wayland"}):
@@ -579,7 +588,8 @@ class TestPoint3WindowsTitlebarVSync(unittest.TestCase):
         dlg = SettingsDialog(engine, main_win)
         expected_w = min(config.SETTINGS_WINDOW_W, sg.width())
         expected_h = min(config.SETTINGS_WINDOW_H, sg.height())
-        with patch.object(dlg, "screen", return_value=fake_screen), \
+        with patch.object(dlg, "_is_mac", False), \
+             patch.object(dlg, "screen", return_value=fake_screen), \
              patch("gui.components.mixins.QGuiApplication.screenAt", return_value=fake_screen):
             # Simulate user manually resizing Settings larger, then maximizing
             dlg._last_normal_geo = QRect(100, 80, 1200, 850)

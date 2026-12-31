@@ -1148,7 +1148,8 @@ class OSDoctor:
         """Returns the standard path for DaVinci Resolve Scripting API modules and exports env vars."""
         paths = []
         if self.is_mac:
-            home_apps = os.path.join(self.home_dir, "Applications")
+            _home_dir = getattr(self, "home_dir", None) or os.path.expanduser("~")
+            home_apps = os.path.join(_home_dir, "Applications")
             paths.extend([
                 "/Library/Application Support/Blackmagic Design/DaVinci Resolve/Developer/Scripting/Modules",
                 "/Applications/DaVinci Resolve/DaVinci Resolve.app/Contents/Libraries/Fusion/Modules",
@@ -1160,7 +1161,7 @@ class OSDoctor:
                 os.path.join(home_apps, "DaVinci Resolve.app", "Contents", "Libraries", "Fusion", "Modules"),
                 os.path.join(home_apps, "DaVinci Resolve.app", "Contents", "Resources", "Developer", "Scripting", "Modules"),
             ])
-            for mas_resolve_dir in get_macos_app_store_resolve_dirs(self.home_dir):
+            for mas_resolve_dir in get_macos_app_store_resolve_dirs(_home_dir):
                 paths.append(os.path.join(mas_resolve_dir, "Developer", "Scripting", "Modules"))
             if "RESOLVE_SCRIPT_LIB" not in os.environ:
                 candidates = [
@@ -1180,7 +1181,7 @@ class OSDoctor:
                     "/Library/Application Support/Blackmagic Design/DaVinci Resolve/Developer/Scripting",
                 ] + [
                     os.path.join(m, "Developer", "Scripting")
-                    for m in get_macos_app_store_resolve_dirs(self.home_dir)
+                    for m in get_macos_app_store_resolve_dirs(_home_dir)
                 ]
                 for api_dir in api_candidates:
                     if os.path.isdir(api_dir):
@@ -1350,7 +1351,8 @@ class OSDoctor:
             # Studio 21.x also installs as "DaVinci Resolve/DaVinci Resolve.app" with an identical
             # Info.plist (no "Studio" in name or bundle id), so that path alone can't tell the
             # edition apart. Keep it "Unknown" so the native (Studio) connection is still tried.
-            home_apps = os.path.join(self.home_dir, "Applications")
+            _home_dir = getattr(self, "home_dir", None) or os.path.expanduser("~")
+            home_apps = os.path.join(_home_dir, "Applications")
             candidate_apps = [
                 ("/Applications/DaVinci Resolve Studio/DaVinci Resolve Studio.app", "Studio"),
                 ("/Applications/DaVinci Resolve Studio.app", "Studio"),
@@ -1367,9 +1369,9 @@ class OSDoctor:
                     chosen_app = app_path
                     break
 
-            mas_app = is_macos_mas_resolve_installed(self.home_dir)
-            std_app_or_support = has_macos_standard_resolve(self.home_dir)
-            mas_dirs = get_macos_app_store_resolve_dirs(self.home_dir) if (mas_app or not std_app_or_support) else []
+            mas_app = is_macos_mas_resolve_installed(_home_dir)
+            std_app_or_support = has_macos_standard_resolve(_home_dir)
+            mas_dirs = get_macos_app_store_resolve_dirs(_home_dir) if (mas_app or not std_app_or_support) else []
             if not info["installed"] and mas_dirs:
                 info["installed"] = True
             info["is_mas"] = bool(mas_app or (bool(mas_dirs) and not std_app_or_support))
@@ -1543,13 +1545,14 @@ class OSDoctor:
                     dirs.append(os.path.join(base, "Blackmagic Design", "DaVinci Resolve", "Support", "Fusion", "Scripts", "Utility"))
                     dirs.append(os.path.join(base, "Blackmagic Design", "DaVinci Resolve", "Fusion", "Scripts", "Utility"))
         elif self.is_mac:
-            std_resolve_dir = os.path.join(self.home_dir, "Library", "Application Support", "Blackmagic Design", "DaVinci Resolve")
+            _home_dir = getattr(self, "home_dir", None) or os.path.expanduser("~")
+            std_resolve_dir = os.path.join(_home_dir, "Library", "Application Support", "Blackmagic Design", "DaVinci Resolve")
             std_util_dir = os.path.join(std_resolve_dir, "Fusion", "Scripts", "Utility")
-            mas_dirs = get_macos_app_store_resolve_dirs(self.home_dir)
+            mas_dirs = get_macos_app_store_resolve_dirs(_home_dir)
 
             # Use ONE standard per-user dir (never also /Library/... which duplicates every entry in Resolve's menu)
             # and at most ONE active MAS container dir when MAS Resolve is present.
-            if os.path.isdir(std_resolve_dir) or has_macos_standard_resolve(self.home_dir) or not mas_dirs:
+            if os.path.isdir(std_resolve_dir) or has_macos_standard_resolve(_home_dir) or not mas_dirs:
                 dirs.append(std_util_dir)
             if mas_dirs:
                 dirs.append(os.path.join(mas_dirs[0], "Fusion", "Scripts", "Utility"))
@@ -2004,6 +2007,14 @@ class OSDoctor:
                 return False
 
         elif self.is_mac:
+            if os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen":
+                return False
+            try:
+                from PySide6.QtGui import QGuiApplication
+                if QGuiApplication.instance() is not None and QGuiApplication.platformName().lower() != "cocoa":
+                    return False
+            except Exception:
+                pass
             try:
                 import ctypes, ctypes.util
                 objc_path = ctypes.util.find_library('objc')
@@ -2159,7 +2170,8 @@ class OSDoctor:
             try:
                 info = self.get_resolve_installation_info()
                 if isinstance(info, dict) and info.get("is_mas"):
-                    mas_dirs = get_macos_app_store_resolve_dirs(self.home_dir)
+                    _home_dir = getattr(self, "home_dir", None) or os.path.expanduser("~")
+                    mas_dirs = get_macos_app_store_resolve_dirs(_home_dir)
                     if mas_dirs:
                         mas_temp = get_mas_exchange_temp_dir(mas_dirs[0])
             except Exception:
@@ -2230,7 +2242,8 @@ class OSDoctor:
             dirs.append(os.path.abspath(cached))
         if self.is_mac:
             try:
-                for mas_dir in get_macos_app_store_resolve_dirs(self.home_dir):
+                _home_dir = getattr(self, "home_dir", None) or os.path.expanduser("~")
+                for mas_dir in get_macos_app_store_resolve_dirs(_home_dir):
                     mt = get_mas_exchange_temp_dir(mas_dir)
                     if mt and os.path.isdir(mt):
                         mt_abs = os.path.abspath(mt)

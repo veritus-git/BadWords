@@ -110,22 +110,24 @@ class TestStartupGuard(unittest.TestCase):
             os.environ.pop("_BW_AUTO_HEAL_ATTEMPTED", None)
 
             # 1. Hard missing + Close -> exits with 3, never calls subprocess.run
-            with patch.object(self_heal, "nvidia_driver_major", return_value=None):
-                with patch.object(self_heal, "missing_packages", side_effect=[["PySide6"], []]):
-                    with patch.object(self_heal, "ask_choice", return_value=1):
-                        with patch("subprocess.run") as mock_run:
-                            with self.assertRaises(SystemExit) as cm:
-                                self_heal.ensure_components(SRC_DIR)
-                            self.assertEqual(cm.exception.code, EXIT_FATAL_REPORTED)
-                            mock_run.assert_not_called()
+            with patch.object(self_heal, "_is_apple_silicon", return_value=False):
+                with patch.object(self_heal, "nvidia_driver_major", return_value=None):
+                    with patch.object(self_heal, "missing_packages", side_effect=[["PySide6"], []]):
+                        with patch.object(self_heal, "ask_choice", return_value=1):
+                            with patch("subprocess.run") as mock_run:
+                                with self.assertRaises(SystemExit) as cm:
+                                    self_heal.ensure_components(SRC_DIR)
+                                self.assertEqual(cm.exception.code, EXIT_FATAL_REPORTED)
+                                mock_run.assert_not_called()
 
             # 2. Soft only + Continue -> returns without pip
-            with patch.object(self_heal, "nvidia_driver_major", return_value=None):
-                with patch.object(self_heal, "missing_packages", side_effect=[[], ["faster_whisper"]]):
-                    with patch.object(self_heal, "ask_choice", return_value=1):
-                        with patch("subprocess.run") as mock_run:
-                            self_heal.ensure_components(SRC_DIR)
-                            mock_run.assert_not_called()
+            with patch.object(self_heal, "_is_apple_silicon", return_value=False):
+                with patch.object(self_heal, "nvidia_driver_major", return_value=None):
+                    with patch.object(self_heal, "missing_packages", side_effect=[[], ["faster_whisper"]]):
+                        with patch.object(self_heal, "ask_choice", return_value=1):
+                            with patch("subprocess.run") as mock_run:
+                                self_heal.ensure_components(SRC_DIR)
+                                mock_run.assert_not_called()
 
             # 3. In-Resolve repair success -> exits 3 WITHOUT os.execve
             with patch.object(self_heal, "nvidia_driver_major", return_value=None):
@@ -428,7 +430,7 @@ class TestStartupGuard(unittest.TestCase):
             # Non-dev Free 21.1+: BadWords.py IS deployed in primary dir and cleaned from secondary
             with open(os.path.join(d2, "BadWords.py"), "w", encoding="utf-8") as f:
                 f.write("old")
-            with patch.object(doc, "is_dev", False):
+            with patch.object(doc, "is_dev", False), patch.object(doc, "is_mac", False), patch.object(doc, "is_linux", True):
                 with patch.object(
                     doc,
                     "get_resolve_installation_info",
