@@ -150,6 +150,30 @@ int main(int argc, char *argv[]) {
     char log_path[MAX_PATH_LEN];
     snprintf(log_path, sizeof(log_path), "%s/badwords_debug.log", install_dir);
     FILE *log_fp = fopen(log_path, "a");
+    if (!log_fp) {
+        const char *xdg_data = getenv("XDG_DATA_HOME");
+        char fallback_dir[MAX_PATH_LEN] = {0};
+        if (xdg_data && xdg_data[0] != '\0') {
+            snprintf(fallback_dir, sizeof(fallback_dir), "%s/BadWords", xdg_data);
+        } else if (home && home[0] != '\0') {
+            snprintf(fallback_dir, sizeof(fallback_dir), "%s/.local/share/BadWords", home);
+        }
+        if (fallback_dir[0] != '\0') {
+            // Best-effort create parent directories for user-profile fallback log
+            char mk_buf[MAX_PATH_LEN];
+            snprintf(mk_buf, sizeof(mk_buf), "%s", fallback_dir);
+            for (char *p = mk_buf + 1; *p; p++) {
+                if (*p == '/') {
+                    *p = '\0';
+                    mkdir(mk_buf, 0755);
+                    *p = '/';
+                }
+            }
+            mkdir(mk_buf, 0755);
+            snprintf(log_path, sizeof(log_path), "%s/badwords_debug.log", fallback_dir);
+            log_fp = fopen(log_path, "a");
+        }
+    }
     if (log_fp) {
         int log_fd = fileno(log_fp);
         dup2(log_fd, STDOUT_FILENO);
@@ -244,13 +268,14 @@ int main(int argc, char *argv[]) {
             const char *search_dirs[] = {
                 venv_home_lib[0] ? venv_home_lib : NULL,
                 "/usr/lib/x86_64-linux-gnu",
+                "/usr/lib/aarch64-linux-gnu",
                 "/usr/lib64",
                 "/usr/lib",
                 "/usr/local/lib",
                 NULL
             };
 
-            for (int d = 0; d < 5 && python_lib[0] == '\0'; d++) {
+            for (int d = 0; d < 6 && python_lib[0] == '\0'; d++) {
                 if (!search_dirs[d]) continue;
                 char cand_so[MAX_PATH_LEN];
                 snprintf(cand_so, sizeof(cand_so), "%s/libpython%s.so.1.0", search_dirs[d], ver_short);

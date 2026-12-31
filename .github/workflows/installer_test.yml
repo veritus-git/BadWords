@@ -80,6 +80,9 @@ jobs:
         with:
           toolchain: 1.99.1
 
+      - name: Run Rust Unit Tests
+        run: cargo test --manifest-path installer/Cargo.toml
+
       - name: Compile BadWords Installer
         run: cargo build --release --manifest-path installer/Cargo.toml
 

@@ -61,7 +61,11 @@ class TestStageE5InstallerPipLogsAndRelease421(unittest.TestCase):
         self.assertNotIn("venv_pip", updater_py)
         self.assertIn('[venv_py, "-m", "pip"', updater_py)
 
-        engine_rs = self._read_text("installer/src/engine.rs")
+        engine_rs_parts = [self._read_text("installer/src/engine.rs")]
+        for sub_path in sorted(glob.glob(os.path.join(REPO_ROOT, "installer", "src", "engine", "*.rs"))):
+            rel = os.path.relpath(sub_path, REPO_ROOT)
+            engine_rs_parts.append(self._read_text(rel))
+        engine_rs = "\n".join(engine_rs_parts)
         self.assertIn("is_transient_pip_lock_error", engine_rs)
         self.assertIn("create_short_pip_tmp_dir", engine_rs)
         self.assertIn("1500", engine_rs)

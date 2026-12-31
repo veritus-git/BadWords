@@ -12,7 +12,7 @@
 
 ## Postęp prac (Checklista punktów 1-22)
 
-> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1, 2, 3 i 4 (Punkty 1-19) są zamknięte; kolejny otwarty krok to [**Punkt 20**](#punkt-20).*
+> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1-4 (Punkty 1-19) oraz Punkt 20 są zamknięte; kolejny otwarty krok to [**Punkt 21**](#punkt-21).*
 
 - [x] [**Punkt 1**](#punkt-1) - Start aplikacji, dobór środowiska Pythona i „samoleczenie” przy uruchomieniu *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 6)*
 - [x] [**Punkt 2**](#punkt-2) - Rozdzielenie trybu roboczego (DEV) od wersji dla użytkownika oraz porządek w plikach danych *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 8)*
@@ -36,7 +36,7 @@
 - [x] [**Punkt 17**](#punkt-17) - Dokładność klatkowa i montaż osi czasu w DaVinci Resolve (XML 2.0 Stereo vs natywny DRT, `0.0s` ASR v2 i nadpisania ciszy) *(✅ ZAKOŃCZONO 2026-12-30 -> `docs/CEMENTED.md` Sekcja 28)*
 - [x] [**Punkt 18**](#punkt-18) - Eksport dla innych programów montażowych w trybie niezależnym (XML, FCPXML 1.8, OTIO, EDL, auto-konwersja audio i cięcie pliku FFmpeg) *(✅ ZAKOŃCZONO 2026-12-30 -> `docs/CEMENTED.md` Sekcja 29)*
 - [x] [**Punkt 19**](#punkt-19) - Zapis projektu (`.bws` z polami ASR v2 i kłódkami), autozapis, odzyskiwanie po awarii i okno niezapisanych zmian *(✅ ZAKOŃCZONO 2026-12-31 -> `docs/CEMENTED.md` Sekcja 30)*
-- [ ] [**Punkt 20**](#punkt-20) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Nowoczesny instalator (ASR v2, pre-download, VC++ >= 14.40, macOS), launchery i porządek ze starym `setup.py`
+- [x] [**Punkt 20**](#punkt-20) - Nowoczesny instalator (ASR v2, pre-download, VC++ >= 14.40, macOS Universal2), uruchamiacze i rola awaryjnego `setup.py` *(✅ ZAKOŃCZONO 2026-12-31 -> `docs/CEMENTED.md` Sekcja 31)*
 - [ ] [**Punkt 21**](#punkt-21) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Jedna, spójna ścieżka aktualizacji aplikacji (w tym domknięcie po Beta/Pre-release z S6B) i usunięcie powielonych skryptów
 - [ ] [**Punkt 22**](#punkt-22) - `[BEZ ZMIAN]` Telemetria, zgłaszanie błędów z logami oraz automatyczne testy i kontrola wydań CI (z dopięciem testów ASR v2)
 
@@ -48,7 +48,7 @@
 2. [**Etap 2 (v4.2): Dźwięk, transkrypcja AI i analiza tekstu**](#etap-2) - punkty 5-9 *(ukończono: 5/5 ✅)*
 3. [**Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień**](#etap-3) - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 9/9 ✅)*
 4. [**Etap 4 (v4.4): DaVinci Resolve, montaż osi czasu, eksport i zapis projektów**](#etap-4) - punkty 16-19 *(ukończono: 4/4 ✅)*
-5. [**Etap 5 (v4.5): Instalator, aktualizacje, zgłaszanie błędów i sprzątanie**](#etap-5) - punkty 20-22 *(ukończono: 0/3)*
+5. [**Etap 5 (v4.5): Instalator, aktualizacje, zgłaszanie błędów i sprzątanie**](#etap-5) - punkty 20-22 *(ukończono: 1/3)*
 
 ---
 
@@ -993,14 +993,20 @@ TRYB PRACY (domyślny workflow autonomous-delivery):
 
 <a id="punkt-20"></a>
 
-### 20. `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Nowoczesny instalator, uruchamiacze (launchery) i porządek ze starym instalatorem
+### 20. ✅ [ZAKOŃCZONO 2026-12-31] Nowoczesny instalator, uruchamiacze (launchery) i porządek ze starym instalatorem
 
-- **Status po 4.2.0:** `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` - W Sesjach `S6A`/`S6B` wdrożono spójną migrację ASR v2 (`HardwareTier::VulkanGpu`, `whisper-server`), weryfikację VC++ `>= 14.40`, pin `PySide6` na macOS `< 14.4`, wsparcie Intel Mac `x86_64`, czyszczenie starych pakietów/modeli, białą listę w `setup.py`, pre-download modeli oraz etykiety Beta/Latest. Punkt 20 domyka strategiczną decyzję o wycofaniu/archiwizacji starego `setup.py`, rozbicie ogromnego `installer/src/engine.rs`, buildy Universal macOS i Gatekeeper/SmartScreen.
-- **Co obejmuje:** Cała ścieżka instalacji, naprawy, przenoszenia, resetowania i odinstalowywania BadWords na Windows, Linux i macOS: skrypty rozruchowe, graficzny/terminalowy instalator w Rust, pobieranie FFmpeg i Pythona, budowanie skrótów systemowych i własnych uruchamiaczy (`#18`) oraz przyszłość starego `setup.py`.
-- **Dlaczego to ważne:** Utrzymywanie dwóch ponad 4-tysięcznych instalatorów (Rust + `setup.py`) mnoży koszty i ryzyko rozjazdów przy kolejnych zmianach zależności.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Podział `installer/src/engine.rs` na mniejsze moduły oraz jasna rola (lub wycofanie) starego instalatora Python.
+> **Status:** ✅ **ZAKOŃCZONO I ZACEMENTOWANO (2026-12-31)**
+> **Co zostało naprawione dla użytkownika:**
+> - Rozbito gigantyczny 6 540-linijkowy silnik instalatora Rust (`installer/src/engine.rs`) na 6 czystych modułów tematycznych (`safety`, `hardware`, `deploy`, `media_tools`, `python_env`, `resolve`) bez usuwania żadnej dotychczasowej funkcji oraz usunięto martwy skrypt `setupfiles/pe_patcher.py`.
+> - Dodano twarde blokady bezpieczeństwa przed utratą danych przy przenoszeniu, resecie i odinstalowywaniu: instalator Rust i awaryjny `setup.py` odmawiają przeniesienia folderu w samego siebie lub do własnego podfolderu (`BadWords -> BadWords/BadWords`) oraz blokują przypadkowe skasowanie repozytorium `.git` i chronionych folderów systemowych.
+> - Wyrównano obsługę Windows, macOS i Linux: na Windowsie instalator Rust wykrywa Smart App Control (tworząc skróty przez podpisane `pythonw.exe`), czyści skróty również z Pulpitu przeniesionego na OneDrive i Menu Start oraz wykrywa DaVinci Resolve zainstalowane na innych dyskach (np. `D:`) bez powolnego PowerShella; na macOS instalator nie wywołuje już natrętnego okna Xcode Command Line Tools na czystym systemie, zdejmuje kwarantannę Gatekeepera i naprawiono czyszczenie `BadWords.app` w `setup.py`; na Linuksie dodano obsługę architektury ARM64 (`aarch64`) dla FFmpeg, bibliotek Pythona i skryptu `linux-setup.sh` oraz wsparcie spolszczonego Pulpitu (`Pulpit` itp.).
+> - Uszczelniono wszystkie 3 natywne uruchamiacze (`launcher.c`): na Windowsie tryb awaryjny uruchamia się teraz wyłącznie po błędzie startu (pierwsze 15 s), a nie po normalnym zamknięciu długiej sesji, zabezpieczono bufory argumentów i dodano awaryjny folder logów w profilu użytkownika na wszystkich 3 systemach (gdy folder programu jest tylko do odczytu); na macOS naprawiono wykrywanie Pythona przy nietypowych nazwach katalogów użytkownika.
+> - Uporządkowano rolę `setupfiles/setup.py` jako oficjalnego awaryjnego instalatora terminalowego (niezbędnego pod Windows 11 Smart App Control i rygorystycznym Gatekeeperem) współdzielącego silnik `asr_sync.py` oraz naprawiono proces budowania w GitHub Actions: paczka `badwords-setup-macos` buduje się teraz jako prawdziwy binarny plik **macOS Universal2** (`arm64` + `x86_64` scalony przez `lipo` i weryfikowany automatycznie), a testy CI uruchamiają także wszystkie 48 testów jednostkowych Rust (`cargo test`).
+> **Gdzie opisano szczegóły i testy:** `docs/CEMENTED.md` (Sekcja 31), `docs/DEV_STATE.md`, testy w `installer/src/engine.rs` (`48/48 PASS` w `0.31s`, `0` ostrzeżeń) oraz `tests/test_point20_installer_launchers_and_setup_cleanup.py` (`9/9 PASS` w `0.27s`, R3 zestaw celowany `65/65 PASS` + weryfikacja `Gemini Neon High` `9.4/10 PASS`).
 
-**Prompt do wklejenia:**
+<details>
+<summary>Archiwalny prompt zrealizowanego punktu 20 (punkt zamknięty - nie uruchamiaj ponownie)</summary>
+
 ```text
 Zrealizuj autonomicznie (workflow autonomous-delivery) punkt 20 planu cementowania (przekalibrowany po stabilizacji S6A/S6B): Proces instalacji, naprawy, przenoszenia i odinstalowania BadWords (ASR v2, pre-download, VC++ >= 14.40, macOS < 14.4 i Intel Mac), uruchamiacze aplikacji oraz kwestia współistnienia nowego instalatora w Rust i starego `setupfiles/setup.py`.
 
@@ -1021,6 +1027,8 @@ TRYB PRACY (domyślny workflow autonomous-delivery):
 - sprawdź budowanie i testy instalatora (`cargo check && cargo test` w installer/ + `run_tests.py`), przetestuj na żywo działanie binarnego instalatora/uruchamiaczy na bezpiecznym folderze testowym (i sprawdź wizualnie okno instalatora na zrzucie ekranu jeśli zmienisz GUI), wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 20 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 - Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
+
+</details>
 
 ---
 

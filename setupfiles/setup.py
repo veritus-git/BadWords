@@ -3,7 +3,13 @@
 #Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
 # ============================================================
-#  BadWords Installer  —  Cross-Platform GUI (Rich Terminal)
+#  BadWords Official Safe-Mode / Fallback Terminal Installer
+#  ----------------------------------------------------------
+#  Role: Automatically invoked by bootstrap scripts under
+#  Windows 11 Smart App Control, strict macOS Gatekeeper, or
+#  ARM64/headless Linux. The Rust installer (installer/) is
+#  the primary GUI/CLI installer, and setupfiles/asr_sync.py
+#  is the shared ASR v2 sync/pre-download module.
 # ============================================================
 import argparse, hashlib, os, re, shutil, subprocess, sys, tempfile, threading, time
 
@@ -429,6 +435,88 @@ def is_dev_git_repo(install_dir: str) -> bool:
     abs_dir = os.path.abspath(install_dir)
     parent_dir = os.path.dirname(abs_dir)
     return os.path.exists(os.path.join(abs_dir, ".git")) or os.path.exists(os.path.join(parent_dir, ".git"))
+
+
+def _is_unsafe_dir_to_delete(path: str) -> bool:
+    """Returns True for empty, root, system, or top-level user directories."""
+    if not path or not str(path).strip():
+        return True
+    raw = str(path).strip()
+    if raw in (".", ".."):
+        return True
+    abs_p = os.path.normpath(os.path.abspath(raw))
+    # Filesystem root (e.g. "/" or "C:\\")
+    if os.path.dirname(abs_p) == abs_p:
+        return True
+    low = abs_p.replace("\\", "/").rstrip("/").lower()
+    protected_exact = {
+        "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib64", "/mnt", "/opt",
+        "/proc", "/root", "/run", "/sbin", "/srv", "/sys", "/tmp", "/usr", "/var",
+        "/applications", "/library", "/system", "/users", "/volumes",
+        "/library/application support",
+        "c:/windows", "c:/program files", "c:/program files (x86)", "c:/programdata", "c:/users",
+    }
+    if low in protected_exact:
+        return True
+    try:
+        home = os.path.normpath(os.path.abspath(os.path.expanduser("~")))
+        home_low = home.replace("\\", "/").rstrip("/").lower()
+        if low == home_low:
+            return True
+        for sub in ("desktop", "documents", "downloads", "pictures", "videos", "music",
+                    ".config", ".local", ".local/share", "appdata", "appdata/local", "appdata/roaming"):
+            if low == f"{home_low}/{sub}":
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _find_linux_desktop_dirs(home: str = None):
+    """Discovers existing desktop directories across XDG configs and localized Linux folder names."""
+    if home is None:
+        home = os.path.expanduser("~")
+    found = []
+
+    def _add(p):
+        if p and os.path.isdir(p) and p not in found:
+            found.append(p)
+
+    # 1. xdg-user-dir DESKTOP
+    if shutil.which("xdg-user-dir"):
+        try:
+            res = subprocess.run(["xdg-user-dir", "DESKTOP"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3)
+            if res.returncode == 0:
+                val = (res.stdout or "").strip()
+                if val:
+                    _add(val)
+        except Exception:
+            pass
+
+    # 2. ~/.config/user-dirs.dirs
+    user_dirs = os.path.join(home, ".config", "user-dirs.dirs")
+    if os.path.isfile(user_dirs):
+        try:
+            with open(user_dirs, "r", encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    line = line.strip()
+                    if line.startswith("XDG_DESKTOP_DIR="):
+                        val = line.split("=", 1)[1].strip().strip('"')
+                        if val.startswith("$HOME/"):
+                            val = os.path.join(home, val[len("$HOME/"):])
+                        _add(val)
+        except Exception:
+            pass
+
+    # 3. Localized standard desktop folder names
+    for name in (
+        "Desktop", "Pulpit", "Schreibtisch", "Bureau", "Escritorio",
+        "Scrivania", "Рабочий стол", "Bureaublad", "Skrivbord",
+        "Skrivebord", "Työpöytä", "Área de Trabalho",
+    ):
+        _add(os.path.join(home, name))
+
+    return found
 
 
 def is_verified_badwords_install_dir(install_dir: str) -> bool:
@@ -2533,9 +2621,8 @@ Keywords=davinci;resolve;subtitles;ai;whisper;
             pass
 
         if create_desktop:
-            dt_dir = os.path.join(home, "Desktop")
-            if os.path.exists(dt_dir):
-                dt_file = os.path.join(dt_dir, "badwords.desktop")
+            for dt_dir in _find_linux_desktop_dirs(home):
+                dt_file = os.path.join(dt_dir, "BadWords.desktop")
                 try:
                     with open(dt_file, "w", encoding="utf-8") as f:
                         f.write(desktop_content)
@@ -2620,22 +2707,27 @@ Keywords=davinci;resolve;subtitles;ai;whisper;
                 f.write(f"PYTHON_BIN={python_bin}\n")
                 if python_lib:
                     f.write(f"PYTHON_LIB={python_lib}\n")
-                f.write(f"MAIN_PY={os.path.join(install_dir, 'src', 'main.py')}\n")
+                f.write(f"MAIN_PY={main_py}\n")
         except Exception:
             pass
 
-        # Build / Compile native Mach-O launcher
+        # Build / Compile native Mach-O launcher (check xcode-select -p to avoid CLT popup)
         launcher_path = os.path.join(macos, "BadWords")
         launcher_c = os.path.join(install_dir, "setupfiles", "macos", "launcher.c")
         if not os.path.isfile(launcher_c) and 'repo_root' in locals() and repo_root:
             launcher_c = os.path.join(repo_root, "setupfiles", "macos", "launcher.c")
 
         compiled = False
+        has_clt = False
+        try:
+            xs = subprocess.run(["xcode-select", "-p"], capture_output=True)
+            has_clt = (xs.returncode == 0)
+        except Exception:
+            has_clt = False
         cc = shutil.which("clang") or shutil.which("cc") or shutil.which("gcc")
-        if cc and os.path.isfile(launcher_c):
+        if has_clt and cc and os.path.isfile(launcher_c):
             try:
-                cmd = [cc, "-O2", "-fobjc-arc", "-framework", "Foundation", "-framework", "AppKit",
-                       "-o", launcher_path, launcher_c]
+                cmd = [cc, "-O2", "-o", launcher_path, launcher_c]
                 res = subprocess.run(cmd, capture_output=True)
                 if res.returncode == 0 and os.path.isfile(launcher_path):
                     compiled = True
@@ -2684,23 +2776,37 @@ exec "$PY" "$MAIN_PY" "$@"
                     os.symlink(app_dir, dt_link)
                 except Exception: pass
 
+        subprocess.run(["xattr", "-dr", "com.apple.quarantine", app_dir], capture_output=True)
         subprocess.run(["codesign", "--force", "--deep", "--sign", "-", app_dir], capture_output=True)
         subprocess.run(["touch", app_dir], capture_output=True)
 
 def _remove_os_shortcuts(install_dir=None):
+    home = os.path.expanduser("~")
     if os.name == "nt":
         try:
-            home = os.path.expanduser("~")
+            # OneDrive-safe Desktop and Start Menu Programs lookup via SHGetFolderPathW
+            # (CSIDL_DESKTOPDIRECTORY = 0x0010, CSIDL_PROGRAMS = 0x0002)
+            try:
+                import ctypes
+                for csidl in (0x0010, 0x0002):
+                    buf = ctypes.create_unicode_buffer(260)
+                    if ctypes.windll.shell32.SHGetFolderPathW(0, csidl, 0, 0, buf) == 0 and buf.value:
+                        csidl_lnk = os.path.join(buf.value, "BadWords.lnk")
+                        if os.path.exists(csidl_lnk):
+                            try: os.remove(csidl_lnk)
+                            except Exception: pass
+            except Exception:
+                pass
             dt_lnk = os.path.join(home, "Desktop", "BadWords.lnk")
             if os.path.exists(dt_lnk):
                 try: os.remove(dt_lnk)
-                except: pass
+                except Exception: pass
             appdata = os.environ.get("APPDATA")
             if appdata:
                 prog_lnk = os.path.join(appdata, "Microsoft", "Windows", "Start Menu", "Programs", "BadWords.lnk")
                 if os.path.exists(prog_lnk):
                     try: os.remove(prog_lnk)
-                    except: pass
+                    except Exception: pass
             import winreg
             key_path = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
             try:
@@ -2711,11 +2817,39 @@ def _remove_os_shortcuts(install_dir=None):
                 pass
         except Exception:
             pass
+    elif sys.platform == "darwin":
+        for app_path in (
+            os.path.join(home, "Applications", "BadWords.app"),
+            "/Applications/BadWords.app",
+            os.path.join(home, "Desktop", "BadWords.app"),
+            os.path.join(home, "Desktop", "BadWords"),
+        ):
+            if os.path.islink(app_path):
+                try: os.unlink(app_path)
+                except Exception: pass
+            elif os.path.isdir(app_path):
+                try: shutil.rmtree(app_path)
+                except Exception: pass
+            elif os.path.exists(app_path):
+                try: os.remove(app_path)
+                except Exception: pass
     elif sys.platform.startswith("linux"):
-        home = os.path.expanduser("~")
-        for p in [os.path.join(home, ".local", "share", "applications", "badwords.desktop"),
-                  os.path.join(home, "Desktop", "badwords.desktop")]:
-            if os.path.exists(p):
+        targets = [
+            os.path.join(home, ".local", "share", "applications", "badwords.desktop"),
+            os.path.join(home, ".local", "share", "applications", "badwords-uninstall.desktop"),
+            os.path.join(home, ".local", "bin", "badwords"),
+        ]
+        for dt_dir in _find_linux_desktop_dirs(home):
+            targets.append(os.path.join(dt_dir, "BadWords.desktop"))
+            targets.append(os.path.join(dt_dir, "badwords.desktop"))
+        # Always include ~/Desktop even if not returned by XDG
+        targets.append(os.path.join(home, "Desktop", "BadWords.desktop"))
+        targets.append(os.path.join(home, "Desktop", "badwords.desktop"))
+        for p in targets:
+            if os.path.islink(p):
+                try: os.unlink(p)
+                except Exception: pass
+            elif os.path.exists(p):
                 try: os.remove(p)
                 except Exception: pass
 
@@ -4619,7 +4753,10 @@ def _do_uninstall(resolve_dirs, all_install_dirs):
             continue
         for root, dirs, files in os.walk(scripts_dir):
             for fname in files:
-                if fname.startswith("BadWords") and fname.endswith(".py"):
+                if (
+                    (fname.startswith("BadWords") and fname.endswith(".py"))
+                    or fname in ("BadWords Bridge.lua", "BadWords.lua", "Badwords.py")
+                ):
                     wp = os.path.join(root, fname)
                     try:
                         os.remove(wp)
@@ -4651,6 +4788,16 @@ def _do_uninstall(resolve_dirs, all_install_dirs):
 
     # Step 3: Remove all found installation directories
     for install_dir in all_install_dirs:
+        if _is_unsafe_dir_to_delete(install_dir):
+            msg = f"Safety block: Refusing to delete protected system or user directory: {install_dir}"
+            debug_log(msg)
+            errors.append(msg)
+            continue
+        if is_dev_git_repo(install_dir):
+            msg = f"Safety block: Refusing to delete git repository directory: {install_dir}"
+            debug_log(msg)
+            errors.append(msg)
+            continue
         log_step(f"Deleting: {install_dir}")
         sp = Spinner(f"Removing {os.path.basename(install_dir)}").start()
         try:

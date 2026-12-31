@@ -896,6 +896,53 @@ pub fn build_badwords_exe_candidate_urls(version: Option<&str>) -> Vec<String> {
     urls
 }
 
+/// Checks whether Windows 11 Smart App Control (SAC) is enforced (PolicyState == 1).
+#[allow(dead_code)]
+pub fn is_smart_app_control_enabled() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+        if let Ok(key) = hklm.open_subkey(r"SYSTEM\CurrentControlSet\Control\CI\Policy") {
+            if let Ok(val) = key.get_value::<u32, _>("VerifiedAndReputablePolicyState") {
+                return val == 1;
+            }
+        }
+        false
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
+}
+
+/// Pure cross-platform decision helper determining whether native unsigned `BadWords.exe`
+/// may be deployed/targeted by Windows shortcuts.
+pub fn should_use_native_windows_launcher_from_flags(
+    sac_enabled: bool,
+    no_native_env: Option<&str>,
+) -> bool {
+    if sac_enabled {
+        return false;
+    }
+    if let Some(raw) = no_native_env {
+        let low = raw.trim().to_ascii_lowercase();
+        if matches!(low.as_str(), "1" | "true" | "yes") {
+            return false;
+        }
+    }
+    true
+}
+
+/// Returns false when Smart App Control is enforced or `BADWORDS_NO_NATIVE_LAUNCHER` is set.
+#[allow(dead_code)]
+pub fn should_use_native_windows_launcher() -> bool {
+    let env_val = std::env::var("BADWORDS_NO_NATIVE_LAUNCHER").ok();
+    should_use_native_windows_launcher_from_flags(
+        is_smart_app_control_enabled(),
+        env_val.as_deref(),
+    )
+}
+
 #[allow(dead_code)]
 /// Creates Desktop and Start Menu shortcuts on Windows cleanly via pure Win32 COM (<2ms, zero PowerShell).
 pub fn create_windows_shortcuts(
@@ -915,67 +962,74 @@ pub fn create_windows_shortcuts(
             }
         };
         let launcher_exe = install_dir.join("BadWords.exe");
-        let setup_cand = install_dir.join("setupfiles").join("windows").join("BadWords.exe");
-        let bootstrap_cand = std::env::var("LOCALAPPDATA")
-            .map(|l| PathBuf::from(l).join("BadWords-bootstrap").join("BadWords.exe"))
-            .unwrap_or_default();
-        let exe_dir_cand = std::env::current_exe()
-            .ok()
-            .and_then(|cur| cur.parent().map(|p| p.join("BadWords.exe")))
-            .unwrap_or_default();
+        // INVARIANT (Point 20 / Issue #22): Under Windows 11 Smart App Control or
+        // BADWORDS_NO_NATIVE_LAUNCHER, never copy or download unsigned BadWords.exe;
+        // point shortcuts directly to signed venv\Scripts\pythonw.exe + main.py.
+        let use_native_launcher = should_use_native_windows_launcher();
 
-        let local_cand = [setup_cand, bootstrap_cand, exe_dir_cand]
-            .into_iter()
-            .find(|c| c.is_file());
+        if use_native_launcher {
+            let setup_cand = install_dir.join("setupfiles").join("windows").join("BadWords.exe");
+            let bootstrap_cand = std::env::var("LOCALAPPDATA")
+                .map(|l| PathBuf::from(l).join("BadWords-bootstrap").join("BadWords.exe"))
+                .unwrap_or_default();
+            let exe_dir_cand = std::env::current_exe()
+                .ok()
+                .and_then(|cur| cur.parent().map(|p| p.join("BadWords.exe")))
+                .unwrap_or_default();
 
-        let mut copied_local = false;
-        if let Some(cand) = local_cand {
-            unblock_file(&cand);
-            let mut should_copy = !launcher_exe.is_file();
-            if !should_copy {
-                if let (Ok(cm), Ok(tm)) = (cand.metadata(), launcher_exe.metadata()) {
-                    if cm.len() != tm.len() {
-                        should_copy = true;
-                    } else if let (Ok(ct), Ok(tt)) = (cm.modified(), tm.modified()) {
-                        if ct > tt {
+            let local_cand = [setup_cand, bootstrap_cand, exe_dir_cand]
+                .into_iter()
+                .find(|c| c.is_file());
+
+            let mut copied_local = false;
+            if let Some(cand) = local_cand {
+                unblock_file(&cand);
+                let mut should_copy = !launcher_exe.is_file();
+                if !should_copy {
+                    if let (Ok(cm), Ok(tm)) = (cand.metadata(), launcher_exe.metadata()) {
+                        if cm.len() != tm.len() {
                             should_copy = true;
+                        } else if let (Ok(ct), Ok(tt)) = (cm.modified(), tm.modified()) {
+                            if ct > tt {
+                                should_copy = true;
+                            }
                         }
                     }
                 }
+                if should_copy && std::fs::copy(&cand, &launcher_exe).is_ok() {
+                    copied_local = true;
+                }
             }
-            if should_copy && std::fs::copy(&cand, &launcher_exe).is_ok() {
-                copied_local = true;
-            }
-        }
-        if !copied_local {
-            // Download pre-built BadWords.exe atomically to .tmp; preserve existing BadWords.exe on failure
-            let candidate_urls = build_badwords_exe_candidate_urls(version);
-            let launcher_tmp = install_dir.join("BadWords.exe.tmp");
-            let agent = ureq::builder()
-                .timeout(std::time::Duration::from_secs(10))
-                .redirects(10)
-                .build();
-            for dl_url in candidate_urls {
-                let _ = std::fs::remove_file(&launcher_tmp);
-                if let Ok(resp) = agent.get(&dl_url).call() {
-                    let mut reader = resp.into_reader();
-                    let write_ok = std::fs::File::create(&launcher_tmp)
-                        .and_then(|mut out| std::io::copy(&mut reader, &mut out))
-                        .is_ok();
-                    if write_ok && launcher_tmp.metadata().map(|m| m.len()).unwrap_or(0) > 10000 {
-                        if std::fs::rename(&launcher_tmp, &launcher_exe).is_ok() {
-                            break;
-                        }
-                    }
+            if !copied_local {
+                // Download pre-built BadWords.exe atomically to .tmp; preserve existing BadWords.exe on failure
+                let candidate_urls = build_badwords_exe_candidate_urls(version);
+                let launcher_tmp = install_dir.join("BadWords.exe.tmp");
+                let agent = ureq::builder()
+                    .timeout(std::time::Duration::from_secs(10))
+                    .redirects(10)
+                    .build();
+                for dl_url in candidate_urls {
                     let _ = std::fs::remove_file(&launcher_tmp);
+                    if let Ok(resp) = agent.get(&dl_url).call() {
+                        let mut reader = resp.into_reader();
+                        let write_ok = std::fs::File::create(&launcher_tmp)
+                            .and_then(|mut out| std::io::copy(&mut reader, &mut out))
+                            .is_ok();
+                        if write_ok && launcher_tmp.metadata().map(|m| m.len()).unwrap_or(0) > 10000 {
+                            if std::fs::rename(&launcher_tmp, &launcher_exe).is_ok() {
+                                break;
+                            }
+                        }
+                        let _ = std::fs::remove_file(&launcher_tmp);
+                    }
                 }
             }
-        }
 
-        if launcher_exe.is_file() {
-            unblock_file(&launcher_exe);
+            if launcher_exe.is_file() {
+                unblock_file(&launcher_exe);
+            }
         }
-        let (target_path, arguments, shortcut_icon) = if launcher_exe.is_file() {
+        let (target_path, arguments, shortcut_icon) = if use_native_launcher && launcher_exe.is_file() {
             (
                 launcher_exe.to_string_lossy().to_string(),
                 String::new(),
@@ -1052,13 +1106,22 @@ pub fn create_windows_shortcuts(
 }
 
 #[allow(dead_code)]
-/// Removes Desktop and Start Menu shortcuts on Windows in pure Rust without launching PowerShell
+/// Removes Desktop (including OneDrive-redirected) and Start Menu shortcuts on Windows in pure Rust
 pub fn remove_windows_shortcuts() -> std::io::Result<()> {
     #[cfg(target_os = "windows")]
     {
+        const CSIDL_PROGRAMS: i32 = 0x0002;
+        const CSIDL_DESKTOPDIRECTORY: i32 = 0x0010;
+
+        if let Some(desktop_dir) = win_shortcut_com::known_folder_path(CSIDL_DESKTOPDIRECTORY) {
+            let _ = std::fs::remove_file(desktop_dir.join("BadWords.lnk"));
+        }
         if let Some(user_home) = dirs::home_dir() {
             let desktop_lnk = user_home.join("Desktop").join("BadWords.lnk");
             let _ = std::fs::remove_file(desktop_lnk);
+        }
+        if let Some(programs_dir) = win_shortcut_com::known_folder_path(CSIDL_PROGRAMS) {
+            let _ = std::fs::remove_file(programs_dir.join("BadWords.lnk"));
         }
         if let Ok(appdata) = std::env::var("APPDATA") {
             let menu_lnk = Path::new(&appdata)

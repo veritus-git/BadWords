@@ -137,6 +137,22 @@ int main(int argc, char *argv[]) {
     char log_path[MAX_PATH_LEN];
     snprintf(log_path, sizeof(log_path), "%s/badwords_debug.log", install_dir);
     FILE *log_fp = fopen(log_path, "a");
+    if (!log_fp && home && home[0] != '\0') {
+        char fallback_dir[MAX_PATH_LEN];
+        snprintf(fallback_dir, sizeof(fallback_dir), "%s/Library/Application Support/BadWords", home);
+        char mk_buf[MAX_PATH_LEN];
+        snprintf(mk_buf, sizeof(mk_buf), "%s", fallback_dir);
+        for (char *p = mk_buf + 1; *p; p++) {
+            if (*p == '/') {
+                *p = '\0';
+                mkdir(mk_buf, 0755);
+                *p = '/';
+            }
+        }
+        mkdir(mk_buf, 0755);
+        snprintf(log_path, sizeof(log_path), "%s/badwords_debug.log", fallback_dir);
+        log_fp = fopen(log_path, "a");
+    }
     if (log_fp) {
         int log_fd = fileno(log_fp);
         dup2(log_fd, STDOUT_FILENO);
@@ -216,9 +232,9 @@ int main(int argc, char *argv[]) {
         if (venv_home[0] != '\0') {
             char base_prefix[MAX_PATH_LEN] = {0};
             strncpy(base_prefix, venv_home, sizeof(base_prefix) - 1);
-            char *bin_sub = strstr(base_prefix, "/bin");
-            if (bin_sub) {
-                *bin_sub = '\0';
+            size_t bl = strlen(base_prefix);
+            if (bl > 4 && strcmp(base_prefix + bl - 4, "/bin") == 0) {
+                base_prefix[bl - 4] = '\0';
             }
             char cand[MAX_PATH_LEN];
             snprintf(cand, sizeof(cand), "%s/Python", base_prefix);

@@ -223,7 +223,7 @@ pub fn create_linux_desktop_entry(install_dir: &Path, create_desktop: bool, crea
             let disk_launcher_c = install_dir.join("setupfiles").join("linux").join("launcher.c");
             let disk_src = std::fs::read_to_string(&disk_launcher_c).ok();
             let launcher_c_src = disk_src.as_deref().unwrap_or(include_str!("../../../setupfiles/linux/launcher.c"));
-            let temp_c = std::env::temp_dir().join("badwords_linux_launcher_tmp.c");
+            let temp_c = std::env::temp_dir().join(format!("badwords_linux_launcher_{}.c", std::process::id()));
 
             if std::fs::write(&temp_c, launcher_c_src).is_ok() {
                 for compiler in ["cc", "gcc", "clang"] {

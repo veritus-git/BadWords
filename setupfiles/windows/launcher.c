@@ -69,14 +69,18 @@ static int relaunch_safe_boot(const wchar_t *real_exe, const wchar_t *work_dir) 
     SetEnvironmentVariableW(L"QSG_RHI_BACKEND", L"software");
     SetEnvironmentVariableW(L"QT_OPENGL", L"software");
 
-    wchar_t cmdline[MAX_ENV_LEN];
-    _snwprintf(cmdline, MAX_ENV_LEN, L"\"%s\"", real_exe);
+    wchar_t cmdline[MAX_ENV_LEN] = {0};
+    _snwprintf(cmdline, MAX_ENV_LEN - 1, L"\"%s\"", real_exe);
+    cmdline[MAX_ENV_LEN - 1] = L'\0';
     int argc = 0;
     LPWSTR *argvW = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (argvW && argc > 1) {
         for (int i = 1; i < argc; i++) {
             size_t cur_len = wcslen(cmdline);
-            _snwprintf(cmdline + cur_len, MAX_ENV_LEN - cur_len, L" \"%s\"", argvW[i]);
+            if (cur_len + 4 < MAX_ENV_LEN) {
+                _snwprintf(cmdline + cur_len, MAX_ENV_LEN - 1 - cur_len, L" \"%s\"", argvW[i]);
+                cmdline[MAX_ENV_LEN - 1] = L'\0';
+            }
         }
     }
     if (argvW) {
@@ -149,7 +153,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     if (!g_log_fp) {
         wchar_t local_app[MAX_PATH_LEN] = {0};
         if (GetEnvironmentVariableW(L"LOCALAPPDATA", local_app, MAX_PATH_LEN - 1)) {
-            _snwprintf(g_log_path, MAX_PATH_LEN, L"%s\\BadWords\\badwords_debug.log", local_app);
+            wchar_t local_bw_dir[MAX_PATH_LEN] = {0};
+            _snwprintf(local_bw_dir, MAX_PATH_LEN - 1, L"%s\\BadWords", local_app);
+            local_bw_dir[MAX_PATH_LEN - 1] = L'\0';
+            CreateDirectoryW(local_bw_dir, NULL);
+            _snwprintf(g_log_path, MAX_PATH_LEN - 1, L"%s\\badwords_debug.log", local_bw_dir);
+            g_log_path[MAX_PATH_LEN - 1] = L'\0';
             g_log_fp = _wfsopen(g_log_path, L"a", _SH_DENYNO);
         }
     }
@@ -404,7 +413,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
 #endif
                 DWORD t_dur = GetTickCount() - t_start;
                 launcher_log(L"[LAUNCHER] In-process execution finished with code %d (ran for %lu ms)\n", ret, t_dur);
-                if (ret != 0 && ret != 3) {
+                // INVARIANT (Point 20): Only retry safe-boot on early startup crashes (< 15s),
+                // never relaunch after a long editing session exits non-zero.
+                if (ret != 0 && ret != 3 && t_dur < 15000) {
                     if (relaunch_safe_boot(real_exe, lp_work_dir)) {
                         return 0;
                     }
@@ -427,15 +438,19 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
 
     // 11. Strategy B: Safe Fallback to CreateProcessW (CREATE_NO_WINDOW)
     launcher_log(L"[LAUNCHER] Falling back to CreateProcessW(%s)...\n", active_py);
-    wchar_t cmdline[MAX_ENV_LEN];
-    _snwprintf(cmdline, MAX_ENV_LEN, L"\"%s\" \"%s\"", active_py, main_py);
+    wchar_t cmdline[MAX_ENV_LEN] = {0};
+    _snwprintf(cmdline, MAX_ENV_LEN - 1, L"\"%s\" \"%s\"", active_py, main_py);
+    cmdline[MAX_ENV_LEN - 1] = L'\0';
 
     int argc = 0;
     LPWSTR *argvW = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (argvW && argc > 1) {
         for (int i = 1; i < argc; i++) {
             size_t cur_len = wcslen(cmdline);
-            _snwprintf(cmdline + cur_len, MAX_ENV_LEN - cur_len, L" \"%s\"", argvW[i]);
+            if (cur_len + 4 < MAX_ENV_LEN) {
+                _snwprintf(cmdline + cur_len, MAX_ENV_LEN - 1 - cur_len, L" \"%s\"", argvW[i]);
+                cmdline[MAX_ENV_LEN - 1] = L'\0';
+            }
         }
     }
     if (argvW) {
@@ -473,7 +488,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         CloseHandle(pi.hThread);
         DWORD t_dur = GetTickCount() - t_start;
         launcher_log(L"[LAUNCHER] Child process exited with code %lu (ran for %lu ms)\n", exit_code, t_dur);
-        if (exit_code != 0 && exit_code != 3) {
+        // INVARIANT (Point 20): Only retry safe-boot on early startup crashes (< 15s),
+        // never relaunch after a long editing session exits non-zero.
+        if (exit_code != 0 && exit_code != 3 && t_dur < 15000) {
             if (relaunch_safe_boot(real_exe, lp_work_dir)) {
                 return 0;
             }

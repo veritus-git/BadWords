@@ -275,6 +275,11 @@ elif [ -f "$SCRIPT_DIR/../installer/Cargo.toml" ] && command -v cargo &>/dev/nul
 fi
 
 # 2. Remote download
+ARCH=$(uname -m)
+if [ "$ARCH" != "x86_64" ]; then
+    echo "Architecture $ARCH detected (pre-built Linux installer binary is x86_64); switching to Terminal Python Installer..."
+    invoke_python_fallback "$@"
+fi
 echo "Downloading BadWords Setup for Linux..."
 
 DOWNLOAD_URL=""

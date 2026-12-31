@@ -88,11 +88,27 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.99.1
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - name: Build Installer Binary
         env:
           RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
-        run: cargo build --release --manifest-path installer/Cargo.toml
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            cargo build --release --target aarch64-apple-darwin --manifest-path installer/Cargo.toml
+            cargo build --release --target x86_64-apple-darwin --manifest-path installer/Cargo.toml
+            mkdir -p installer/target/release
+            lipo -create \
+              installer/target/aarch64-apple-darwin/release/badwords-installer \
+              installer/target/x86_64-apple-darwin/release/badwords-installer \
+              -output installer/target/release/badwords-installer
+            lipo -info installer/target/release/badwords-installer | grep -q arm64
+            lipo -info installer/target/release/badwords-installer | grep -q x86_64
+            lipo -info installer/target/release/badwords-installer
+          else
+            cargo build --release --manifest-path installer/Cargo.toml
+          fi
 
       - name: Set up MSVC environment (Windows)
         if: runner.os == 'Windows'

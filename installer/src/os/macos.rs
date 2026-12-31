@@ -103,15 +103,19 @@ pub fn create_macos_app_bundle(install_dir: &Path, version: &str, create_desktop
             let disk_launcher_c = install_dir.join("setupfiles").join("macos").join("launcher.c");
             let disk_src = std::fs::read_to_string(&disk_launcher_c).ok();
             let launcher_c_src = disk_src.as_deref().unwrap_or(include_str!("../../../setupfiles/macos/launcher.c"));
-            let temp_c = std::env::temp_dir().join("badwords_launcher_tmp.c");
+            let temp_c = std::env::temp_dir().join(format!("badwords_macos_launcher_{}.c", std::process::id()));
 
-            if std::fs::write(&temp_c, launcher_c_src).is_ok() {
+            // Check xcode-select -p before invoking clang so clean Macs without CLT
+            // never trigger Apple's modal Command Line Tools download dialog.
+            let has_clt = std::process::Command::new("xcode-select")
+                .arg("-p")
+                .output()
+                .is_ok_and(|o| o.status.success());
+
+            if has_clt && std::fs::write(&temp_c, launcher_c_src).is_ok() {
                 let st = std::process::Command::new("clang")
                     .args([
                         "-O2",
-                        "-fobjc-arc",
-                        "-framework", "Foundation",
-                        "-framework", "AppKit",
                         "-o", launcher_path.to_string_lossy().as_ref(),
                         temp_c.to_string_lossy().as_ref(),
                     ])
@@ -214,7 +218,10 @@ exec "$PY" "$MAIN_PY" "$@"
                 let _ = std::os::unix::fs::symlink(&app_dir, &dt_link);
             }
 
-            // Ad-hoc code sign bundle for Apple Silicon and macOS Gatekeeper
+            // Strip quarantine attribute and ad-hoc code sign bundle for Apple Silicon and Gatekeeper
+            let _ = std::process::Command::new("xattr")
+                .args(["-dr", "com.apple.quarantine", app_dir.to_string_lossy().as_ref()])
+                .status();
             let _ = std::process::Command::new("codesign")
                 .args(["--force", "--deep", "--sign", "-", app_dir.to_string_lossy().as_ref()])
                 .status();
