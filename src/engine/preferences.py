@@ -81,120 +81,13 @@ class PreferencesMixin:
             return merged
         return prefs
 
-    def send_telemetry_ping(self, event_name="app_started"):
+    def send_telemetry_ping(self, event_name="app_started", allow_dev=False):
         """
         Asynchronously sends a telemetry ping to PostHog.
         Only sends with user consent and only once per version.
         """
-        try:
-            # 1. Check opt-in flag — account for string parsing from JSON
-            opt_in = self.os_doc.get_telemetry_pref("telemetry_opt_in")
-            if opt_in not in [True, "True", "true", 1, "1"]:
-                log_info("Telemetry: Oczekuje na zgode lub zgoda zostala odrzucona.")
-                return 
-            
-            last_ping = self.os_doc.get_telemetry_pref("last_pinged_version")
-            current_version = config.VERSION
-            
-            if last_ping == current_version:
-                log_info(f"Telemetry: Ping for version {current_version} already sent. Skipping.")
-                return 
-
-            if getattr(self, "_telemetry_pinging", False):
-                log_info("Telemetry: Ping attempt already in progress. Skipping duplicate thread.")
-                return
-                
-            self._telemetry_pinging = True
-            
-            # Global marker allowing identification as "Update" even after full app removal
-            _app_clean = getattr(config, "APP_NAME", "badwords").lower().replace(" ", "")
-            global_marker = os.path.join(self.os_doc.home_dir, f".{_app_clean}_installed")
-            
-            if not last_ping:
-                if os.path.exists(global_marker):
-                    install_type = "Update"
-                else:
-                    install_type = "New Install"
-                    try:
-                        with open(global_marker, "w", encoding="utf-8") as f:
-                            f.write(current_version)
-                    except Exception: pass
-            else:
-                install_type = "Update"
-                try:
-                    if not os.path.exists(global_marker):
-                        with open(global_marker, "w", encoding="utf-8") as f:
-                            f.write(current_version)
-                except Exception: pass
-                
-            uuid_str = self.os_doc.get_telemetry_pref("analytics_uuid") or "unknown"
-            allow_geo = self.os_doc.get_telemetry_pref("telemetry_allow_geo")
-            machine_id = self.os_doc.get_telemetry_pref("analytics_uuid") or ""
-            
-            def _ping_thread():
-                import ssl
-                try:
-                    # distinct_id duplicated in properties and at top level for safety (PostHog API requirement)
-                    payload = {
-                        "api_key": getattr(config, "POSTHOG_API_KEY", ""),
-                        "event": event_name,
-                        "distinct_id": uuid_str, 
-                        "properties": {
-                            "distinct_id": uuid_str,
-                            "app_name": getattr(config, "APP_NAME", "BadWords"),
-                            "$app_name": getattr(config, "APP_NAME", "BadWords"),
-                            "version": current_version,
-                            "$app_version": current_version,
-                            "os": self.os_doc.os_type,
-                            "install_type": install_type,
-                            "$lib": "urllib_python"
-                        }
-                    }
-                    if not allow_geo:
-                        payload["properties"]["$geoip_disable"] = True
-                    
-                    if machine_id == "762c22f5-0dbe-8238-43d4-31c0d0d33d5a":
-                        payload["properties"]["is_dev_env"] = True
-                        log_info("Dev environment recognized. Telemetry ping flagged as is_dev_env.")
-                    
-                    if not payload["api_key"] or "TUTAJ_WKLEISZ" in payload["api_key"]:
-                        log_info("Telemetry skip: Default/Empty API Key in config.")
-                        return
-
-                    data = json.dumps(payload).encode('utf-8')
-                    host = getattr(config, "POSTHOG_HOST", "https://eu.i.posthog.com")
-                    url = f"{host.rstrip('/')}/capture/"
-                    
-                    # Removed User-Agent, added Accept. Prevents blocking by Cloudflare.
-                    headers = {
-                        'Content-Type': 'application/json',
-                        'Accept': '*/*'
-                    }
-                    req = urllib.request.Request(url, data=data, headers=headers)
-                    
-                    # OMINIECIE PROBLEMU Z BRAKIEM CERTYFIKATOW SSL W PORTABLE PYTHON
-                    try:
-                        import certifi
-                        ctx = ssl.create_default_context(cafile=certifi.where())
-                    except Exception:
-                        ctx = ssl.create_default_context()
-                    
-                    with urllib.request.urlopen(req, timeout=10, context=ctx) as response:
-                        if response.getcode() == 200:
-                            self.os_doc.set_telemetry_pref("last_pinged_version", current_version)
-                            log_info(f"Telemetry ping sent successfully ({install_type} - {current_version}).")
-                        else:
-                            log_error(f"Telemetry ping failed with HTTP code {response.getcode()}")
-                except Exception as e:
-                    log_error(f"Telemetry ping HTTP request failed: {e}")
-                finally:
-                    self._telemetry_pinging = False
-
-            threading.Thread(target=_ping_thread, daemon=True).start()
-
-        except Exception as e:
-            self._telemetry_pinging = False
-            log_error(f"Telemetry initialization failed: {e}")
+        from engine.telemetry_service import send_telemetry_ping_async
+        return send_telemetry_ping_async(self, event_name=event_name, allow_dev=allow_dev)
 
     def save_project_state(self, file_path, data_packet):
         from engine.bws_project import atomic_write_json, prepare_project_state_for_save

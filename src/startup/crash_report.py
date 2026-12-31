@@ -115,14 +115,22 @@ def _resolve_writable_data_dir(src_dir=None, app_data_dir=None):
     base = os.path.abspath(src_dir) if src_dir else _default_src_dir()
     parent = os.path.dirname(base)
     if _is_dev_checkout(base):
-        target = os.path.join(parent, ".dev_workspace")
+        targets = [os.path.join(parent, ".dev_workspace")]
     else:
-        target = base if os.access(base, os.W_OK) else os.path.join(tempfile.gettempdir(), "BadWords_Fallback")
-    try:
-        os.makedirs(target, exist_ok=True)
-    except Exception:
-        return tempfile.gettempdir()
-    return target
+        targets = []
+        if os.access(base, os.W_OK):
+            targets.append(base)
+        else:
+            targets.append(_user_profile_fallback_dir())
+        targets.append(os.path.join(tempfile.gettempdir(), "BadWords_Fallback"))
+    for target in targets:
+        try:
+            os.makedirs(target, exist_ok=True)
+            if os.access(target, os.W_OK):
+                return target
+        except Exception:
+            continue
+    return tempfile.gettempdir()
 
 
 def get_auto_crash_report_pref(src_dir=None, app_data_dir=None):
@@ -212,15 +220,19 @@ def find_log_files(src_dir=None, app_data_dir=None):
 
 
 def primary_log_hint(src_dir=None, app_data_dir=None):
-    """Return an existing log path or the expected log path for user messages."""
+    """Return an existing log path or the expected writable log path for user messages."""
     existing = find_log_files(src_dir, app_data_dir)
     if existing:
         return existing[0]
     base = os.path.abspath(src_dir) if src_dir else _default_src_dir()
     parent = os.path.dirname(base)
+    if app_data_dir:
+        return os.path.join(os.path.abspath(app_data_dir), "badwords_debug.log")
     if _is_dev_checkout(base):
         return os.path.join(parent, ".dev_workspace", "badwords_debug.log")
-    return os.path.join(base, "badwords_debug.log")
+    if os.path.isdir(base) and os.access(base, os.W_OK):
+        return os.path.join(base, "badwords_debug.log")
+    return os.path.join(_user_profile_fallback_dir(), "badwords_debug.log")
 
 
 def sanitize_crash_text(text, src_dir=None):
@@ -277,14 +289,15 @@ def sanitize_crash_text(text, src_dir=None):
     out = _WIN_DOCS_PATH_RE.sub(r"<USER_HOME>", out)
     out = _UNIX_USER_PATH_RE.sub(r"\1<USER>", out)
 
-    # 4. Scrub remaining username / hostname occurrences
+    # 4. Scrub webhooks and email addresses BEFORE username/hostname token redaction
+    # so emails whose local-part matches a username are fully redacted (domain included).
+    out = _WEBHOOK_RE.sub("<WEBHOOK_REDACTED>", out)
+    out = _EMAIL_RE.sub("<EMAIL_REDACTED>", out)
+
+    # 5. Scrub remaining username / hostname occurrences
     for tok in sorted(tokens, key=len, reverse=True):
         if len(tok) >= 3 and tok.lower() not in ("root", "user", "admin", "linux", "windows", "python", "badwords"):
             out = re.sub(r'(?<![A-Za-z0-9_])' + re.escape(tok) + r'(?![A-Za-z0-9_])', "<REDACTED>", out, flags=re.IGNORECASE)
-
-    # 5. Scrub webhooks and email addresses
-    out = _WEBHOOK_RE.sub("<WEBHOOK_REDACTED>", out)
-    out = _EMAIL_RE.sub("<EMAIL_REDACTED>", out)
 
     return out
 

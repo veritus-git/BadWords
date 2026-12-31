@@ -13,7 +13,7 @@ new users, covering anonymous telemetry and automatic error reporting.
 """
 
 from PySide6.QtCore import Qt, QTimer, QVariantAnimation, QEasingCurve, QRect
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtGui import QColor, QGuiApplication, QPainter
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QWidget, QFrame, QSizePolicy
 )
@@ -22,7 +22,7 @@ from gui.components.mixins import FramelessWindowMixin, _BaseDialog, _HAS_QFRAME
 from gui.components.titlebar import CustomTitleBar
 from gui.widgets.buttons import ToggleSwitch, TrackSquareCheckbox
 from gui.widgets.language_selector import _LangPickerDialog
-from gui.utils import _app_icon, _txt, _center_on_screen, get_svg_icon
+from gui.utils import _app_icon, _txt, _center_on_screen, get_svg_icon, is_valid_qobj
 
 
 _CARD_BG_HEX = "#151515"
@@ -275,8 +275,13 @@ class _PrivacyConsentDialogBase(FramelessWindowMixin, _BaseDialog):
             self._tb.set_title(title_txt)
 
         dialog_w = config.S(self._dialog_width)
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            if avail.width() > 0:
+                dialog_w = min(dialog_w, max(280, avail.width() - 40))
         # Subtract inner_frame (2px) + container margins (40px) + card padding/borders (30px)
-        text_max_w = dialog_w - config.S(20 + 20 + 28 + 6)
+        text_max_w = max(120, dialog_w - config.S(20 + 20 + 28 + 6))
         for lbl in wrapped_labels:
             lbl.ensurePolished()
             lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
@@ -368,6 +373,9 @@ class TelemetryPopup(_PrivacyConsentDialogBase):
         super().__init__(engine, parent=parent, dialog_width=600)
         self._closing_anim_active = False
         self._label_color_cache = {}
+        self._disable_all_timer = QTimer(self)
+        self._disable_all_timer.setSingleShot(True)
+        self._disable_all_timer.timeout.connect(self._finish_disable_all)
         container = self._container
         content_layout = self._content_layout
 
@@ -541,6 +549,8 @@ class TelemetryPopup(_PrivacyConsentDialogBase):
         self._engine.os_doc.set_telemetry_pref("auto_crash_report", False)
 
     def _finish_disable_all(self):
+        if not is_valid_qobj(self):
+            return
         self._persist_disabled()
         try:
             self.accept()
@@ -578,13 +588,16 @@ class TelemetryPopup(_PrivacyConsentDialogBase):
                 self._tgl_telemetry.setChecked(False, animated=True)
             if self._tgl_crash_report.isChecked():
                 self._tgl_crash_report.setChecked(False, animated=True)
-            QTimer.singleShot(420, self._finish_disable_all)
+            self._disable_all_timer.start(420)
             return
 
         self._persist_disabled()
         self.accept()
 
     def closeEvent(self, event):
+        tmr = getattr(self, "_disable_all_timer", None)
+        if tmr is not None and is_valid_qobj(tmr):
+            tmr.stop()
         if not getattr(self, "_decision_saved", False):
             self._persist_disabled()
         super().closeEvent(event)

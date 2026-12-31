@@ -224,10 +224,23 @@ class SupportAboutTabsMixin:
 
         self._render_attachments_fn = _render_attachments
 
+        def _get_inflight_attachments():
+            inflight = getattr(self, "_inflight_support_attachments", None)
+            if inflight is None:
+                inflight = set()
+                self._inflight_support_attachments = inflight
+            return inflight
+
         def _remove_attachment(path_rem: str):
             if path_rem in self.support_attachments:
                 self.support_attachments.remove(path_rem)
                 _render_attachments()
+            temp_imgs = getattr(self, "_temp_clipboard_images", None)
+            if temp_imgs and path_rem in temp_imgs and path_rem not in _get_inflight_attachments():
+                from engine.support_service import cleanup_temp_files
+                cleanup_temp_files([path_rem])
+                while path_rem in temp_imgs:
+                    temp_imgs.remove(path_rem)
 
         def _preview_attachment(path_prev: str):
             dlg_prev = ScreenshotPreviewDialog(path_prev, self.txt("lbl_support_preview_title"), parent=self)
@@ -349,6 +362,10 @@ class SupportAboutTabsMixin:
             self.lbl_support_status.show()
 
             attachments = list(self.support_attachments)
+            temp_imgs_ref = getattr(self, "_temp_clipboard_images", None)
+            temp_snapshot = set(temp_imgs_ref) if temp_imgs_ref is not None else set()
+            inflight = _get_inflight_attachments()
+            inflight.update(attachments)
 
             class SendSignals(QObject):
                 finished = Signal(bool, str)
@@ -356,103 +373,47 @@ class SupportAboutTabsMixin:
             signals = SendSignals(self)
 
             def _worker():
-                import zipfile, tempfile, platform
-                from osdoc import log_info, log_error
-                from startup.crash_report import post_support_report, sanitize_crash_text, _MAX_LOG_BYTES
+                from osdoc import log_error
+                from startup.crash_report import post_support_report
+                from engine.support_service import submit_support_report, cleanup_temp_files
 
-                tmp_logs = ""
-                src_dir = getattr(self.engine.os_doc, 'install_dir', None)
+                def _resize_image_jpeg_bytes(path: str):
+                    from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+                    from PySide6.QtGui import QImage
+                    img = QImage(path)
+                    if img.isNull():
+                        return None
+                    if img.width() > 1920 or img.height() > 1080:
+                        img = img.scaled(1920, 1080, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                    ba = QByteArray()
+                    qbuf = QBuffer(ba)
+                    if not qbuf.open(QIODevice.WriteOnly):
+                        return None
+                    ok_save = img.save(qbuf, "JPG", 75)
+                    qbuf.close()
+                    if not ok_save:
+                        return None
+                    return bytes(ba.data())
+
+                upload_ok = False
                 try:
-                    fd, tmp_logs = tempfile.mkstemp(suffix='.zip', prefix='bw_logs_')
-                    os.close(fd)
-                    with zipfile.ZipFile(tmp_logs, 'w', zipfile.ZIP_DEFLATED) as zf:
-                        # Sanitized system metadata
-                        try:
-                            os_sum = f"{platform.system()} {platform.release()} ({platform.machine()})".strip()
-                            res_info = {}
-                            if hasattr(self.engine, 'os_doc') and hasattr(self.engine.os_doc, 'get_resolve_installation_info'):
-                                res_info = self.engine.os_doc.get_resolve_installation_info() or {}
-                            sys_lines = [
-                                f"Category: {cat_tag}",
-                                f"AppVersion: {getattr(config, 'VERSION', 'Unknown')}",
-                                f"OS: {os_sum}",
-                                f"Python: {sys.version.split()[0]}",
-                                f"UI Scale: {getattr(config, 'UI_SCALE_PERCENT', 100)}% ({getattr(config, 'UI_SCALE_MODE', 'auto')})",
-                                f"Resolve: {res_info.get('edition', 'Unknown')} {res_info.get('version', '')}".strip(),
-                            ]
-                            zf.writestr("system_info.txt", sanitize_crash_text("\n".join(sys_lines), src_dir=src_dir).encode("utf-8"))
-                        except Exception:
-                            pass
-
-                        # Mandatory sanitized diagnostic log (tail 256 KB, matching crash_report)
-                        l_file = getattr(self.engine.os_doc, 'log_file', '')
-                        if l_file and os.path.isfile(l_file):
-                            try:
-                                sz = os.path.getsize(l_file)
-                                with open(l_file, "rb") as lf:
-                                    if sz > _MAX_LOG_BYTES:
-                                        lf.seek(sz - _MAX_LOG_BYTES)
-                                    raw_log = lf.read().decode("utf-8", errors="replace")
-                                clean_log = sanitize_crash_text(raw_log, src_dir=src_dir)
-                                zf.writestr(os.path.basename(l_file), clean_log.encode("utf-8", errors="replace"))
-                            except Exception:
-                                pass
-
-                        # Mandatory sanitized configuration files
-                        inst_dir = getattr(self.engine.os_doc, 'install_dir', '')
-                        u_file = getattr(self.engine.os_doc, 'user_file', os.path.join(inst_dir, 'user.json'))
-                        s_file = getattr(self.engine.os_doc, 'settings_file', os.path.join(inst_dir, 'settings.json'))
-                        p_file = getattr(self.engine.os_doc, 'legacy_pref_file', os.path.join(inst_dir, 'pref.json'))
-                        for cfile, p in [('user.json', u_file), ('settings.json', s_file), ('pref.json', p_file)]:
-                            if p and os.path.isfile(p):
-                                try:
-                                    with open(p, "r", encoding="utf-8", errors="replace") as cf:
-                                        clean_cfg = sanitize_crash_text(cf.read(), src_dir=src_dir)
-                                    zf.writestr(cfile, clean_cfg.encode("utf-8", errors="replace"))
-                                except Exception:
-                                    pass
-
-                        # Resized JPEG screenshots
-                        from PySide6.QtGui import QImage
-                        for i, p in enumerate(attachments):
-                            if os.path.exists(p):
-                                img = QImage(p)
-                                if not img.isNull():
-                                    if img.width() > 1920 or img.height() > 1080:
-                                        img = img.scaled(1920, 1080, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-                                    fd_img, tmp_img = tempfile.mkstemp(suffix='.jpg')
-                                    os.close(fd_img)
-                                    img.save(tmp_img, "JPG", 75)
-                                    zf.write(tmp_img, f"screenshot_{i+1}.jpg")
-                                    try:
-                                        os.remove(tmp_img)
-                                    except Exception:
-                                        pass
-                                else:
-                                    zf.write(p, f"screenshot_{i+1}{os.path.splitext(p)[1]}")
-
                     webhook_url = getattr(config, 'SUPPORT_WEBHOOK_URL', '')
-                    if not webhook_url:
-                        import time
-                        time.sleep(0.3)
-                        log_info("Webhook URL not defined in config.py, skipping actual HTTP POST.")
-                        return True, ""
-
-                    zip_bytes = None
-                    if os.path.exists(tmp_logs):
-                        with open(tmp_logs, "rb") as f_zip:
-                            zip_bytes = f_zip.read()
-
-                    clean_body = body
-                    success, detail = post_support_report(
-                        webhook_url,
+                    success, detail = submit_support_report(
+                        webhook_url=webhook_url,
                         version=getattr(config, 'VERSION', 'Unknown'),
-                        title=tagged_title,
-                        body=clean_body,
+                        cat_tag=cat_tag,
+                        raw_title=raw_title,
+                        body=body,
                         email=email,
-                        zip_bytes=zip_bytes,
+                        os_doc=getattr(self.engine, 'os_doc', None),
+                        attachments=attachments,
+                        ui_scale_pct=getattr(config, 'UI_SCALE_PERCENT', 100),
+                        ui_scale_mode=getattr(config, 'UI_SCALE_MODE', 'auto'),
+                        image_resizer=_resize_image_jpeg_bytes,
                         timeout=30,
+                        post_fn=post_support_report,
                     )
+                    upload_ok = bool(success)
                     if not success:
                         log_error(f"Support report send failed: {detail}")
                     return success, detail
@@ -460,11 +421,16 @@ class SupportAboutTabsMixin:
                     log_error(f"Support report exception: {e}")
                     return False, str(e)
                 finally:
-                    if tmp_logs and os.path.exists(tmp_logs):
-                        try:
-                            os.remove(tmp_logs)
-                        except Exception:
-                            pass
+                    for p in attachments:
+                        inflight.discard(p)
+                    if upload_ok:
+                        sent_temps = [p for p in attachments if p in temp_snapshot]
+                        if sent_temps:
+                            cleanup_temp_files(sent_temps)
+                            if temp_imgs_ref is not None:
+                                for p in sent_temps:
+                                    while p in temp_imgs_ref:
+                                        temp_imgs_ref.remove(p)
 
             def _thread_target():
                 success, msg = _worker()
@@ -492,7 +458,9 @@ class SupportAboutTabsMixin:
                         self.input_support_body.clear()
                     if _is_valid_qobj(getattr(self, "input_support_email", None)):
                         self.input_support_email.clear()
-                    self.support_attachments.clear()
+                    for p in attachments:
+                        if p in self.support_attachments:
+                            self.support_attachments.remove(p)
                     _render_attachments()
                     QTimer.singleShot(
                         4500,

@@ -2663,6 +2663,8 @@ class BackgroundLifecycleController:
         if getattr(win, "_is_closing", False) or not _is_valid_qobj(win):
             return
         try:
+            prev_lang = getattr(win, "lang", None)
+            dialog_shown = False
             opt_in = win.engine.os_doc.get_telemetry_pref("telemetry_opt_in")
             auto_crash = win.engine.os_doc.get_telemetry_pref("auto_crash_report")
 
@@ -2671,6 +2673,7 @@ class BackgroundLifecycleController:
                     "TelemetryPopup",
                     lambda: __import__("gui.components.dialogs", fromlist=["TelemetryPopup"]).TelemetryPopup,
                 )
+                dialog_shown = True
                 tp_cls(win.engine, parent=win).exec()
             else:
                 if opt_in is True:
@@ -2680,7 +2683,23 @@ class BackgroundLifecycleController:
                         "CrashReportConsentDialog",
                         lambda: __import__("gui.components.dialogs", fromlist=["CrashReportConsentDialog"]).CrashReportConsentDialog,
                     )
+                    dialog_shown = True
                     cr_cls(win.engine, parent=win).exec()
+
+            if (
+                dialog_shown
+                and prev_lang is not None
+                and not getattr(win, "_is_closing", False)
+                and _is_valid_qobj(win)
+                and callable(getattr(win, "isVisible", None))
+                and win.isVisible()
+                and callable(getattr(win, "rebuild_ui_for_scale", None))
+            ):
+                prefs = win.engine.load_preferences() or {}
+                if isinstance(prefs, dict):
+                    new_lang = prefs.get("gui_lang")
+                    if new_lang and new_lang != prev_lang and new_lang in config.TRANS:
+                        win.rebuild_ui_for_scale()
         except Exception as exc:
             from osdoc import log_error
             log_error(f"check_telemetry failed: {exc}")

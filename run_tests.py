@@ -47,6 +47,9 @@ os.environ.setdefault("BADWORDS_DEV", "1")
 _RAN_RE = re.compile(r"Ran\s+(\d+)\s+tests?\s+in\s+([0-9.]+)s")
 
 
+# INVARIANT (Point 22): Each test module MUST run in an isolated subprocess with
+# stdin=subprocess.DEVNULL and QT_QPA_PLATFORM=offscreen so Qt state, timers, and
+# blocking stdin never leak or stall CI or local verification runs.
 def _run_module_subprocess(test_path: str, env: dict, timeout_s: int = 120) -> dict:
     t0 = time.monotonic()
     effective_timeout = timeout_s if timeout_s and timeout_s > 0 else None
@@ -169,6 +172,19 @@ def _discover_changed_test_files(all_files: list[str]) -> list[str]:
             if "test_website_release_sync.py" in by_name:
                 selected.add(by_name["test_website_release_sync.py"])
             continue
+        if rel.startswith(".github/workflows/"):
+            for k in (
+                "test_s6b_beta_channel_ci_intel_mac.py",
+                "test_point20_installer_launchers_and_setup_cleanup.py",
+                "test_point22_telemetry_support_and_ci_gate.py",
+            ):
+                if k in by_name:
+                    selected.add(by_name[k])
+            continue
+        if rel == "run_tests.py":
+            if "test_point22_telemetry_support_and_ci_gate.py" in by_name:
+                selected.add(by_name["test_point22_telemetry_support_and_ci_gate.py"])
+            continue
         if rel.endswith(".py") and (rel.startswith("src/") or rel.startswith("setupfiles/")):
             stem = os.path.splitext(base)[0]
             if stem and stem not in ("__init__", "config", "main", "main_window"):
@@ -260,6 +276,7 @@ def main():
     parser.add_argument("files", nargs="*", help="Optional explicit test file paths/names to run")
     parser.add_argument("--serial", action="store_true", help="Run all tests sequentially in one Python process")
     parser.add_argument("--changed", action="store_true", help="Run only tests related to currently git-modified files")
+    parser.add_argument("--list", action="store_true", help="List discovered test modules and exit 0")
     parser.add_argument(
         "--workers",
         type=int,
@@ -277,6 +294,11 @@ def main():
     args = parser.parse_args()
 
     all_files = sorted(glob.glob(os.path.join(TESTS_DIR, "test_*.py")))
+    if args.list:
+        matched = [p for p in all_files if fnmatch.fnmatch(os.path.basename(p), args.pattern)]
+        for fp in matched:
+            print(os.path.relpath(fp, REPO_ROOT).replace("\\", "/"))
+        sys.exit(0)
     if args.files:
         selected = []
         for raw in args.files:

@@ -1,0 +1,152 @@
+name: BadWords App CI & Release Gate
+
+on:
+  push:
+    branches:
+      - 'main'
+      - 'dev-v4'
+    paths:
+      - 'src/**'
+      - 'setupfiles/**'
+      - 'tests/**'
+      - 'scripts/**'
+      - 'docs/guide/**'
+      - 'run_tests.py'
+      - '.github/workflows/app_ci.yml'
+  pull_request:
+    branches:
+      - 'main'
+      - 'dev-v4'
+    paths:
+      - 'src/**'
+      - 'setupfiles/**'
+      - 'tests/**'
+      - 'scripts/**'
+      - 'docs/guide/**'
+      - 'run_tests.py'
+      - '.github/workflows/app_ci.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app-ci-matrix:
+    name: App CI on ${{ matrix.os_name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            os_name: Linux x64
+          - os: windows-latest
+            os_name: Windows x64
+          - os: macos-15
+            os_name: macOS arm64
+
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONIOENCODING: "utf-8"
+      QT_QPA_PLATFORM: "offscreen"
+      _BW_AUTO_HEAL_ATTEMPTED: "1"
+      BADWORDS_DEV: "1"
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install System Dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo sed -i 's|azure.archive.ubuntu.com|archive.ubuntu.com|g' /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list /etc/apt/apt-mirrors.txt 2>/dev/null || true
+          echo 'Acquire::ForceIPv4 "true";' | sudo tee /etc/apt/apt.conf.d/99force-ipv4
+          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/99retries
+          echo 'Acquire::http::Timeout "30";' | sudo tee /etc/apt/apt.conf.d/99timeout
+          if [ -f /etc/resolv.conf ]; then
+            sudo rm -f /etc/resolv.conf
+            printf "nameserver 1.1.1.1\nnameserver 8.8.8.8\n" | sudo tee /etc/resolv.conf
+          fi
+          for i in 1 2 3 4 5; do sudo apt-get update && break || sleep 4; done
+          sudo apt-get install -y --fix-missing ffmpeg libegl1 libgl1 libopengl0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xfixes0 libxcb-xinerama0 libfontconfig1
+
+      - name: Install System Dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install ffmpeg || true
+
+      - name: Install Lightweight Test Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --no-cache-dir PySide6 numpy onnxruntime anyascii num2words pypdf certifi python-docx Pillow pyyaml markdown beautifulsoup4 rich psutil
+
+      - name: 1. Bytecode Compile Check
+        run: python -m compileall -q src setupfiles
+
+      - name: 2. Python 3.8 AST Compatibility Gate
+        shell: bash
+        run: |
+          python -c "
+          import ast, glob, os
+          targets = ['src/main.py'] + sorted(glob.glob(os.path.join('src', 'startup', '*.py')))
+          assert len(targets) >= 2, f'Unexpected target count: {targets}'
+          for path in targets:
+              with open(path, 'r', encoding='utf-8') as f:
+                  ast.parse(f.read(), filename=path, feature_version=(3, 8))
+          print(f'Python 3.8 AST check passed for {len(targets)} file(s).')
+          "
+
+      - name: 3. 11-Language i18n Parity, Dash & Emoji Gate
+        shell: bash
+        run: |
+          python -c "
+          import glob, json, os, re
+          files = sorted(glob.glob(os.path.join('src', 'i18n', '*.json')))
+          assert len(files) == 11, f'Expected 11 locale files, got {len(files)}: {files}'
+          en_path = os.path.join('src', 'i18n', 'en.json')
+          with open(en_path, 'r', encoding='utf-8') as f:
+              en_keys = set(json.load(f).keys())
+          emoji_re = re.compile(
+              '['
+              '\U0001F300-\U0001FAFF'
+              '\U00002600-\U000027BF'
+              ']'
+          )
+          errors = []
+          for fp in files:
+              with open(fp, 'r', encoding='utf-8') as f:
+                  data = json.load(f)
+              keys = set(data.keys())
+              missing = sorted(en_keys - keys)
+              extra = sorted(keys - en_keys)
+              if missing:
+                  errors.append(f'{fp}: missing keys {missing[:5]} (total {len(missing)})')
+              if extra:
+                  errors.append(f'{fp}: extra keys {extra[:5]} (total {len(extra)})')
+              for k, v in data.items():
+                  if not isinstance(v, str):
+                      continue
+                  if '\u2013' in v or '\u2014' in v:
+                      errors.append(f'{fp}:{k}: contains forbidden long dash')
+                  if emoji_re.search(v):
+                      errors.append(f'{fp}:{k}: contains forbidden system emoji')
+          assert not errors, 'i18n gate failed:\n' + '\n'.join(errors)
+          print(f'i18n parity, dash, and emoji gate passed ({len(files)} locales, {len(en_keys)} keys).')
+          "
+
+      - name: 4. Offscreen GUI Import Smoke Check
+        shell: bash
+        run: |
+          PYTHONPATH=src python -c "import gui; print('GUI OK')"
+
+      - name: 5. Full Automated Test Suite
+        run: python run_tests.py --workers 4
+
+      - name: 6. Website Docs Sync Check (Linux)
+        if: runner.os == 'Linux'
+        run: python scripts/build_website_docs.py --check

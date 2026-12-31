@@ -41,6 +41,12 @@ OG_IMAGE = REPO_ROOT / "website" / "assets" / "img" / "og-image.png"
 
 _CALLOUT_PREFIX_RE = re.compile(r"^\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*", re.I)
 _CHAPTER_FILENAME_RE = re.compile(r"^\d{2}-.*\.md$", re.I)
+_ASSET_CACHE_TOKEN_RE = re.compile(r"((?:styles\.css|main\.js)\?v=)[A-Za-z0-9._-]+")
+
+
+def _normalize_asset_cache_tokens(html: str) -> str:
+    """Normalize CI-stamped CSS/JS ?v= cache-bust tokens for strict content sync checks."""
+    return _ASSET_CACHE_TOKEN_RE.sub(r"\1<CACHE_TOKEN>", html)
 
 _BADGE_MAP = {
     "1 - Red": "badge-red",
@@ -766,7 +772,11 @@ def main() -> int:
             version_override=args.version,
             dry_run=True,
         )
-        if before != res["html"] or res["images_out_of_sync"]:
+        if args.bump_cache:
+            html_mismatch = before != res["html"]
+        else:
+            html_mismatch = _normalize_asset_cache_tokens(before) != _normalize_asset_cache_tokens(res["html"])
+        if html_mismatch or res["images_out_of_sync"]:
             print("Docs HTML/images are out of sync (run without --check to update).", file=sys.stderr)
             return 1
         print(f"Docs OK ({res['sections']} sections, {res['images']} images)")

@@ -253,7 +253,9 @@ class SettingsDialog(
 
         self._search_entries = []
         self._temp_clipboard_images = []
+        self._inflight_support_attachments = set()
         self._pending_shortcuts = {}
+        self.destroyed.connect(self._make_temp_image_destroy_cleanup())
         prefs = self.engine.load_preferences() or {}
 
         self._build_dialog_chrome(prefs)
@@ -755,20 +757,14 @@ class SettingsDialog(
         QDesktopServices.openUrl(QUrl(url))
 
     def _open_local_path(self, path: str):
-        if not path:
-            return
-        try:
-            if not QDesktopServices.openUrl(QUrl.fromLocalFile(path)):
-                if getattr(self.engine.os_doc, 'is_win', False):
-                    os.startfile(path)
-                elif getattr(self.engine.os_doc, 'is_mac', False):
-                    import subprocess
-                    subprocess.Popen(['open', path])
-                else:
-                    import subprocess
-                    subprocess.Popen(['xdg-open', path])
-        except Exception:
-            pass
+        from engine.support_service import open_local_path_cross_platform
+        os_doc = getattr(getattr(self, 'engine', None), 'os_doc', None)
+        open_local_path_cross_platform(
+            path,
+            is_win=getattr(os_doc, 'is_win', None),
+            is_mac=getattr(os_doc, 'is_mac', None),
+            qt_open_fn=lambda p: bool(QDesktopServices.openUrl(QUrl.fromLocalFile(p))),
+        )
 
     def open_section(self, section_id: str):
         """Navigates cleanly to a named section or tab and highlights it when applicable."""
@@ -1510,6 +1506,28 @@ class SettingsDialog(
             self.close()
             return
         super().keyPressEvent(event)
+
+    def _make_temp_image_destroy_cleanup(self):
+        """Returns a QObject.destroyed callback cleaning non-in-flight temp screenshots on real destruction."""
+        temps = self._temp_clipboard_images
+        inflight = self._inflight_support_attachments
+
+        def _cleanup(_obj=None):
+            if not temps:
+                return
+            remaining = [p for p in list(temps) if p not in inflight]
+            if not remaining:
+                return
+            try:
+                from engine.support_service import cleanup_temp_files
+                cleanup_temp_files(remaining)
+            except Exception:
+                pass
+            for p in remaining:
+                while p in temps:
+                    temps.remove(p)
+
+        return _cleanup
 
     def _stop_background_tasks(self):
         tmr = getattr(self, '_bg_build_timer', None)

@@ -1690,7 +1690,8 @@ def _capture_view(
             app.processEvents()
 
     if view == "telemetry":
-        pop = TelemetryPopup(lang=args.lang)
+        pop = TelemetryPopup(engine, parent=None)
+        pop.setAttribute(__import__("PySide6.QtCore").QtCore.Qt.WA_DeleteOnClose, False)
         try:
             if getattr(args, "_explicit_size", False) and args.width is not None and args.height is not None:
                 pop.resize(int(args.width), int(args.height))

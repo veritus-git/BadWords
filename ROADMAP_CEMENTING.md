@@ -12,7 +12,7 @@
 
 ## Postęp prac (Checklista punktów 1-22)
 
-> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1-4 (Punkty 1-19) oraz Punkty 20-21 są zamknięte; ostatni otwarty krok to [**Punkt 22**](#punkt-22).*
+> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i archiwalnego promptu (bez przewijania całego dokumentu). Wszystkie 5 etapów i wszystkie 22 punkty (Punkty 1-22) zostały ukończone i zacementowane ✅!*
 
 - [x] [**Punkt 1**](#punkt-1) - Start aplikacji, dobór środowiska Pythona i „samoleczenie” przy uruchomieniu *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 6)*
 - [x] [**Punkt 2**](#punkt-2) - Rozdzielenie trybu roboczego (DEV) od wersji dla użytkownika oraz porządek w plikach danych *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 8)*
@@ -38,7 +38,7 @@
 - [x] [**Punkt 19**](#punkt-19) - Zapis projektu (`.bws` z polami ASR v2 i kłódkami), autozapis, odzyskiwanie po awarii i okno niezapisanych zmian *(✅ ZAKOŃCZONO 2026-12-31 -> `docs/CEMENTED.md` Sekcja 30)*
 - [x] [**Punkt 20**](#punkt-20) - Nowoczesny instalator (ASR v2, pre-download, VC++ >= 14.40, macOS Universal2), uruchamiacze i rola awaryjnego `setup.py` *(✅ ZAKOŃCZONO 2026-12-31 -> `docs/CEMENTED.md` Sekcja 31)*
 - [x] [**Punkt 21**](#punkt-21) - Jedna, spójna ścieżka aktualizacji aplikacji (dwuetapowa podmiana po zamknięciu, naprawa `#035`, domknięcie Beta/Pre-release) i usunięcie powielonych skryptów *(✅ ZAKOŃCZONO 2026-12-31 -> `docs/CEMENTED.md` Sekcja 32)*
-- [ ] [**Punkt 22**](#punkt-22) - `[BEZ ZMIAN]` Telemetria, zgłaszanie błędów z logami oraz automatyczne testy i kontrola wydań CI (z dopięciem testów ASR v2)
+- [x] [**Punkt 22**](#punkt-22) - Telemetria, zgłaszanie błędów z logami oraz automatyczne testy i kontrola wydań CI (z dopięciem testów ASR v2) *(✅ ZAKOŃCZONO 2026-12-31 -> `docs/CEMENTED.md` Sekcja 33)*
 
 ---
 
@@ -48,7 +48,7 @@
 2. [**Etap 2 (v4.2): Dźwięk, transkrypcja AI i analiza tekstu**](#etap-2) - punkty 5-9 *(ukończono: 5/5 ✅)*
 3. [**Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień**](#etap-3) - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 9/9 ✅)*
 4. [**Etap 4 (v4.4): DaVinci Resolve, montaż osi czasu, eksport i zapis projektów**](#etap-4) - punkty 16-19 *(ukończono: 4/4 ✅)*
-5. [**Etap 5 (v4.5): Instalator, aktualizacje, zgłaszanie błędów i sprzątanie**](#etap-5) - punkty 20-22 *(ukończono: 2/3)*
+5. [**Etap 5 (v4.5): Instalator, aktualizacje, zgłaszanie błędów i sprzątanie**](#etap-5) - punkty 20-22 *(ukończono: 3/3 ✅)*
 
 ---
 
@@ -1076,14 +1076,20 @@ TRYB PRACY (domyślny workflow autonomous-delivery):
 
 <a id="punkt-22"></a>
 
-### 22. `[BEZ ZMIAN]` Telemetria, zgłaszanie błędów z logami oraz automatyczne testy i kontrola wydań
+### 22. ✅ [ZAKOŃCZONO 2026-12-31] Telemetria, zgłaszanie błędów z logami oraz automatyczne testy i kontrola wydań CI
 
-- **Status po 4.2.0:** `[BEZ ZMIAN]` - Założenia bez zmian, z dopięciem pełnej bramki CI obejmującej testy aplikacji (w tym ASR v2, pre-download, blokadę prerelease) obok testów instalatora.
-- **Co obejmuje:** Okno pytania o zgodę na anonimową telemetrię, wysyłanie jednorazowego sygnału wersji i systemu, zakładka wsparcia i zgłaszania błędów (wysyłanie opisu, zrzutów i paczki logów bez zewnętrznych ciężkich bibliotek), a także główny zestaw testów automatycznych i automatyczne sprawdzanie aplikacji oraz instalatora w chmurze (GitHub Actions).
-- **Dlaczego to ważne:** Dzięki dobremu zbieraniu zgłoszeń od użytkowników i automatycznym testom na wszystkich trzech systemach od razu wyłapiesz problem po każdej zmianie, zanim trafi on do ludzi. Dodatkowo automatyczne testy instalatora i aplikacji są Twoją „polisą ubezpieczeniową” dla wszystkich zacementowanych modułów.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Formularz zgłaszania błędów leży głęboko w pliku okna Ustawień, a zasady działania telemetrii w silniku preferencji. Wydzielenie formularza kontaktu oraz pilnowanie, by automatyczne testy w chmurze obejmowały też najważniejsze testy całej aplikacji (a nie tylko instalator), domknie cały proces cementowania.
+> **Status:** ✅ **ZAKOŃCZONO I ZACEMENTOWANO (2026-12-31)**
+> **Co zostało naprawione dla użytkownika:**
+> - Wydzielono anonimową telemetrię (`src/engine/telemetry_service.py`) oraz pakowanie zgłoszeń wsparcia i otwieranie folderu logów (`src/engine/support_service.py`) z ciężkich modułów preferencji i okna Ustawień, zachowując lekką wysyłkę bez zewnętrznych bibliotek sieciowych i weryfikację certyfikatów TLS.
+> - Naprawiono wyciek prywatności w oczyszczaniu logów i raportów błędów (`sanitize_crash_text`): adresy e-mail i linki webhooków są teraz usuwane przed zamianą nazw kont systemowych, dzięki czemu domena e-mail użytkownika nigdy nie wycieka nawet gdy początek adresu pokrywa się z nazwą konta w Windows/Linux/macOS; dopracowano też podpowiedź ścieżki logu przy instalacjach tylko do odczytu (`Program Files`).
+> - Naprawiono obsługę zrzutów ekranu wklejanych przez `Ctrl+V` w **Ustawienia -> Wsparcie**: zamknięcie i ponowne otwarcie Ustawień albo nieudana wysyłka nie usuwają już roboczych zrzutów z dysku, pliki są chronione w trakcie wysyłki i bezpiecznie sprzątane dopiero po udanej wysyłce, ręcznym usunięciu lub zamknięciu aplikacji; poprawiono też otwieranie pliku/folderu logów między Windows, macOS i Linux (z bezpiecznym przejściem na folder nadrzędny, gdy log jeszcze nie powstał).
+> - Uszczelniono okna zgód prywatności (`TelemetryPopup`, `CrashReportConsentDialog`): zablokowano opóźnione wywołanie timera po szybkim zamknięciu okna `X`, dodano dopasowanie szerokości do węższych ekranów przy dużym skalowaniu oraz natychmiastowe odświeżenie języka głównego okna po zmianie języka w oknie pierwszego uruchomienia; naprawiono także telemetrię (blokada wysyłki w trybie roboczym DEV, poprawne rozpoznawanie napisów `"false"`/`"0"` dla geolokalizacji oraz zapis znacznika nowej instalacji dopiero po udanym potwierdzeniu HTTP 200).
+> - Naprawiono dawny błąd izolacji pre-downloadu Silero VAD w `setupfiles/asr_sync.py` (który wcześniej powodował jedyny błąd `test_s6a::test_08`), dzięki czemu pełny zestaw 77 modułów testowych przechodzi w **100% (77/77)**, oraz dodano pełną, wieloplatformową bramkę CI na GitHub Actions (`.github/workflows/app_ci.yml` dla Linux, Windows i macOS) pilnującą po każdym commicie składni Pythona 3.8 przy starcie, spójności 11 języków, synchronizacji dokumentacji i całego zestawu testów aplikacji wraz z ASR v2.
+> **Gdzie opisano szczegóły i testy:** `docs/CEMENTED.md` (Sekcja 33), `docs/DEV_STATE.md`, testy w `tests/test_point22_telemetry_support_and_ci_gate.py` (`16/16 PASS` w `3.07s`, R1 pełny zestaw **77/77, 733/733 PASS** + R2 zestaw 9-modułowy **114/114 PASS** + 7 sprawdzonych zrzutów PNG + weryfikacja `Gemini Neon High` **`9.4/10 PASS`**).
 
-**Prompt do wklejenia:**
+<details>
+<summary>Archiwalny prompt zrealizowanego punktu 22 (punkt zamknięty - nie uruchamiaj ponownie)</summary>
+
 ```text
 Zrealizuj autonomicznie (workflow autonomous-delivery) punkt 22 planu cementowania: Zgoda na telemetrię, wysyłanie zgłoszeń błędów, główny system testów oraz automatyczne testy na GitHubie (w tym testy aplikacji, ASR v2 i kontrola wydań).
 
@@ -1105,6 +1111,8 @@ TRYB PRACY (domyślny workflow autonomous-delivery):
 - uzupełnij testy (tests/ + run_tests.py), przetestuj na żywo pakowanie raportu i jego format wysyłki (oraz otwieranie logów), wygeneruj i obejrzyj zrzuty ekranu okna telemetrii i wsparcia, wpisz pełną dokumentację do docs/CEMENTED.md, zaktualizuj docs/DEV_STATE.md, dopisz krótkie 3-4 wyrazowe hasło w .agents/rules/architecture.md (Sekcja 3, limit < 4 000 znaków) oraz odhacz Punkt 22 jako [x] ZAKOŃCZONO w ROADMAP_CEMENTING.md.
 - Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
+
+</details>
 
 ---
 

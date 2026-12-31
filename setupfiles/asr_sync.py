@@ -516,15 +516,18 @@ def _check_silero_cached(models_dir):
     cand = os.path.join(models_dir, "aligners", "silero_vad_v6.onnx")
     if os.path.isfile(cand) and os.path.getsize(cand) > 100_000:
         return True
-    try:
-        import importlib.util
-        spec = importlib.util.find_spec("faster_whisper")
-        if spec and spec.submodule_search_locations:
-            fw_asset = os.path.join(list(spec.submodule_search_locations)[0], "assets", "silero_vad_v6.onnx")
-            if os.path.isfile(fw_asset) and os.path.getsize(fw_asset) > 100_000:
-                return True
-    except Exception:
-        pass
+    # Check only the target install_dir's own venv, never the host/installer Python environment.
+    install_dir = os.path.dirname(os.path.abspath(models_dir))
+    target_candidates = [
+        os.path.join(install_dir, "venv", "Lib", "site-packages", "faster_whisper", "assets", "silero_vad_v6.onnx"),
+    ]
+    import glob
+    target_candidates.extend(
+        glob.glob(os.path.join(install_dir, "venv", "lib", "python*", "site-packages", "faster_whisper", "assets", "silero_vad_v6.onnx"))
+    )
+    for fw_asset in target_candidates:
+        if os.path.isfile(fw_asset) and os.path.getsize(fw_asset) > 100_000:
+            return True
     return False
 
 
