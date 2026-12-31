@@ -50,12 +50,38 @@ if os.environ.get("BADWORDS_SAFE_BOOT") == "1":
     os.environ.setdefault("QT_FFMPEG_ENCODING_HW_DEVICE_TYPES", "")
 
 # --- Early startup guard (stdlib-only, Python 3.8+ parseable) ---
-from startup import EXIT_FATAL_REPORTED, crash_report, env_guard, fatal_dialog
+from startup import EXIT_FATAL_REPORTED, crash_report, env_guard, fatal_dialog, pending_update
 
 env_guard.prune_mismatched_version_paths()
 if not env_guard.check_python_version():
     fatal_dialog.show_fatal("python_version", src_dir=_SRC)
     sys.exit(EXIT_FATAL_REPORTED)
+
+# INVARIANT (Point 21): Apply any interrupted staged update BEFORE osdoc, PySide6,
+# numpy, engine, or gui are imported so no DLLs or sys.modules are held open.
+if pending_update.apply_pending_update_if_present(_SRC):
+    _exe_low = os.path.basename(sys.executable or "").lower()
+    _is_embedded_host = (
+        os.environ.get("BADWORDS_EMBEDDED") == "1"
+        or _exe_low in ("resolve", "resolve.exe", "fuscript", "fuscript.exe", "fscript", "fscript.exe")
+    )
+    if not _is_embedded_host and os.environ.get("_BW_POST_UPDATE_REEXEC") != "1":
+        _py_exe = env_guard.find_venv_python(_SRC) or sys.executable
+        _new_env = os.environ.copy()
+        _new_env["_BW_POST_UPDATE_REEXEC"] = "1"
+        _reexec_argv = [_py_exe, os.path.abspath(__file__)] + sys.argv[1:]
+        if sys.platform == "win32":
+            import subprocess as _bw_sp
+            _bw_sp.Popen(_reexec_argv, env=_new_env)
+            sys.exit(0)
+        else:
+            os.execve(_py_exe, _reexec_argv, _new_env)
+    else:
+        importlib.invalidate_caches()
+        for _mod_name in list(sys.modules.keys()):
+            if _mod_name == "startup" or _mod_name.startswith("startup."):
+                del sys.modules[_mod_name]
+        from startup import EXIT_FATAL_REPORTED, crash_report, env_guard, fatal_dialog, pending_update
 
 # Importing osdoc installs the single Windows hidden-subprocess Popen hook.
 import osdoc
@@ -262,6 +288,19 @@ class AppController:
         if self.os_doc:
             self.os_doc.cleanup_temp(close_session=True)
         crash_report.wait_for_pending_reports(timeout=2.0)
+        # INVARIANT (Point 21): Spawn detached updater.py --apply-staged strictly after
+        # cleanup so live file swap and pip upgrades execute AFTER this process exits.
+        if self.os_doc:
+            try:
+                from engine.updater_service import launch_staged_update_on_exit
+                launch_staged_update_on_exit(
+                    install_dir=self.os_doc.install_dir,
+                    is_win=bool(getattr(self.os_doc, "is_win", sys.platform == "win32")),
+                    os_doc=self.os_doc,
+                    relaunch=bool(getattr(self.main_win, "_relaunch_after_update", False)),
+                )
+            except Exception:
+                pass
         app = QApplication.instance()
         if app is not None:
             from PySide6.QtCore import QTimer

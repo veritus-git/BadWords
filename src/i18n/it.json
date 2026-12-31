@@ -883,5 +883,8 @@
     "btn_save_and_quit": "Salva ed esci",
     "btn_quit_without_saving": "Esci senza salvare",
     "msg_save_project_failed": "Impossibile salvare il progetto",
-    "lbl_untitled_project": "Progetto senza titolo"
+    "lbl_untitled_project": "Progetto senza titolo",
+    "update_notify_staged_ready": "Aggiornamento scaricato e pronto! L'installazione verrà completata automaticamente al riavvio di BadWords.",
+    "update_notify_btn_restart_now": "Riavvia e installa",
+    "update_notify_already_running": "Un aggiornamento è già in corso in background."
 }

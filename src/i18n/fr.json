@@ -883,5 +883,8 @@
     "btn_save_and_quit": "Enregistrer et quitter",
     "btn_quit_without_saving": "Quitter sans enregistrer",
     "msg_save_project_failed": "Échec de l'enregistrement du projet",
-    "lbl_untitled_project": "Projet sans titre"
+    "lbl_untitled_project": "Projet sans titre",
+    "update_notify_staged_ready": "Mise à jour téléchargée et prête ! L'installation se terminera automatiquement au redémarrage de BadWords.",
+    "update_notify_btn_restart_now": "Redémarrer et installer",
+    "update_notify_already_running": "Une mise à jour est déjà en cours en arrière-plan."
 }

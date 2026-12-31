@@ -883,5 +883,8 @@
     "btn_save_and_quit": "保存并退出",
     "btn_quit_without_saving": "不保存退出",
     "msg_save_project_failed": "保存项目失败",
-    "lbl_untitled_project": "未命名项目"
+    "lbl_untitled_project": "未命名项目",
+    "update_notify_staged_ready": "更新已下载并准备就绪！重启 BadWords 后将自动完成安装。",
+    "update_notify_btn_restart_now": "重启并安装",
+    "update_notify_already_running": "后台已有更新正在进行中。"
 }

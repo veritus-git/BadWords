@@ -883,5 +883,8 @@
     "btn_save_and_quit": "Speichern & Beenden",
     "btn_quit_without_saving": "Ohne Speichern beenden",
     "msg_save_project_failed": "Projekt konnte nicht gespeichert werden",
-    "lbl_untitled_project": "Unbenanntes Projekt"
+    "lbl_untitled_project": "Unbenanntes Projekt",
+    "update_notify_staged_ready": "Update heruntergeladen und bereit! Die Installation wird beim Neustart von BadWords automatisch abgeschlossen.",
+    "update_notify_btn_restart_now": "Neu starten & installieren",
+    "update_notify_already_running": "Im Hintergrund läuft bereits ein Update."
 }

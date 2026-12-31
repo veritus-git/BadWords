@@ -226,23 +226,26 @@ class TestS6BBetaChannelSemverAndFlows(unittest.TestCase):
             self._app.processEvents()
 
     def test_all_three_update_paths_forward_target_version_to_updater(self):
+        # Single unified update service forwards --version and --stage-only
+        svc_src = (ROOT / "src/engine/updater_service.py").read_text(encoding="utf-8")
+        ast.parse(svc_src, filename="src/engine/updater_service.py")
+        self.assertTrue("'--version'" in svc_src or '"--version"' in svc_src)
+        self.assertTrue("'--stage-only'" in svc_src or '"--stage-only"' in svc_src)
+
+        # All 3 entrypoints delegate to run_inline_updater_script with target_ver=
         for rel_path in (
             "src/gui/dialogs/update_dialog.py",
             "src/gui/controllers/background_lifecycle_controller.py",
+            "src/gui/dialogs/settings_tabs/general_tab.py",
         ):
             src = (ROOT / rel_path).read_text(encoding="utf-8")
             ast.parse(src, filename=rel_path)
-            self.assertTrue(
-                "'--version'" in src or '"--version"' in src,
-                f"Missing '--version' updater arg in {rel_path}",
-            )
+            self.assertIn("run_inline_updater_script(", src, f"Missing delegation in {rel_path}")
+            self.assertIn("target_ver=", src, f"Missing target_ver= forwarding in {rel_path}")
+
         mw_src = (ROOT / "src/gui/main_window.py").read_text(encoding="utf-8")
         ast.parse(mw_src, filename="src/gui/main_window.py")
         self.assertIn("do_silent_auto_update(", mw_src)
-        gen_src = (ROOT / "src/gui/dialogs/settings_tabs/general_tab.py").read_text(encoding="utf-8")
-        ast.parse(gen_src, filename="src/gui/dialogs/settings_tabs/general_tab.py")
-        self.assertIn("run_inline_updater_script(", gen_src)
-        self.assertIn("target_ver=target_ver", gen_src)
 
 
 class TestS6BCiWebsiteProtectionAndBootstraps(unittest.TestCase):

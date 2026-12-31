@@ -52,6 +52,7 @@ description: Architecture zones, environment isolation, cemented index, coding r
 28. Standalone export & FFmpeg cut
 29. .bws saves, autosave & recovery
 30. Rust installer, launchers & setup
+31. Unified updater & staged swap
 
 ## 4. Coding & Verification Rules
 1. **No Monoliths**: Keep subpackages focused; do not bloat `main_window.py`.

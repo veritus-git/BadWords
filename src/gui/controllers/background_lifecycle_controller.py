@@ -2827,7 +2827,12 @@ class BackgroundLifecycleController:
         """Run update script in a background daemon thread without blocking GUI or Resolve IPC."""
         win = self.win
         from osdoc import log_info, log_error
+        from engine.updater_service import is_update_in_progress, run_inline_updater_script
         from gui.utils import safe_emit
+
+        if is_update_in_progress():
+            log_info("[AutoUpdate] Skipping silent auto-update because another update is already running.")
+            return
 
         log_info(f"[AutoUpdate] Silent auto-update to {latest_ver} starting in background...")
 
@@ -2839,24 +2844,6 @@ class BackgroundLifecycleController:
         is_win = win.engine.os_doc.is_win
         urls = [upd_dlg_cls._UPDATE_SCRIPT, upd_dlg_cls._UPDATE_SCRIPT_GL]
         install_dir = getattr(win.engine.os_doc, "install_dir", "")
-        if hasattr(win.engine.os_doc, "get_venv_python_path"):
-            venv_py = win.engine.os_doc.get_venv_python_path()
-        elif is_win:
-            venv_py = os.path.join(install_dir, "venv", "Scripts", "pythonw.exe")
-            if not os.path.isfile(venv_py):
-                venv_py = os.path.join(install_dir, "venv", "Scripts", "python.exe")
-        else:
-            venv_py = os.path.join(install_dir, "venv", "bin", "python3")
-        if not os.path.isfile(venv_py):
-            venv_py = sys.executable
-
-        sp_kwargs = win.engine.os_doc.get_subprocess_kwargs() if hasattr(win.engine, "os_doc") else {}
-        if not sp_kwargs and is_win:
-            sp_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
-            si = subprocess.STARTUPINFO()
-            si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 1)
-            si.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
-            sp_kwargs["startupinfo"] = si
 
         class _Bridge(QObject):
             done = Signal(bool, str)
@@ -2899,74 +2886,33 @@ class BackgroundLifecycleController:
         _bridge.done.connect(_on_done)
 
         def _worker():
-            tmp = None
-            try:
-                try:
-                    import certifi
-                    ctx = ssl.create_default_context(cafile=certifi.where())
-                except Exception:
-                    ctx = ssl.create_default_context()
-                content = None
-                for url in urls:
-                    try:
-                        with urllib.request.urlopen(url, timeout=20, context=ctx) as r:
-                            content = r.read()
-                        break
-                    except Exception:
-                        continue
-                if not content:
-                    _notify_done(False, "Could not download update script.")
-                    return
-                fd, tmp = tempfile.mkstemp(suffix=".py", prefix="bw_autoupd_")
-                with os.fdopen(fd, "wb") as fh:
-                    fh.write(content)
-
-                cmd = [venv_py, tmp]
-                if install_dir:
-                    cmd.extend(["--install-dir", install_dir])
-                if latest_ver and str(latest_ver).strip():
-                    cmd.extend(["--version", str(latest_ver).strip()])
-
-                result = subprocess.run(
-                    cmd,
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=600,
-                    **sp_kwargs,
-                )
-                for line in (result.stdout or "").splitlines():
-                    log_info(f"[AutoUpdate] {line}")
-                _notify_done(
-                    result.returncode == 0,
-                    f"Exit code {result.returncode}" if result.returncode != 0 else "",
-                )
-            except subprocess.TimeoutExpired:
-                _notify_done(False, "Timeout (>10 min)")
-            except Exception as e:
-                _notify_done(False, str(e))
-            finally:
-                if tmp:
-                    try:
-                        os.remove(tmp)
-                    except Exception:
-                        pass
+            success, err = run_inline_updater_script(
+                install_dir=install_dir,
+                target_ver=latest_ver,
+                is_win=is_win,
+                urls=urls,
+                os_doc=getattr(win.engine, "os_doc", None),
+                stage_only=True,
+                log_prefix="[AutoUpdate]",
+            )
+            _notify_done(success, err)
 
         threading.Thread(target=_worker, daemon=True).start()
 
     def show_auto_update_done(self, latest_ver: str):
-        """Show a non-blocking notice: update applied, please restart."""
+        """Show a non-blocking notice: update staged/applied, please restart."""
         win = self.win
         if getattr(win, "_is_closing", False) or not _is_valid_qobj(win):
             return
         try:
+            from engine.updater_service import has_pending_update
             msgbox_cls = _resolve_main_window_symbol(
                 "CustomMsgBox",
                 lambda: __import__("gui.dialogs.msgbox", fromlist=["CustomMsgBox"]).CustomMsgBox,
             )
-            msgbox_cls(win, win.txt("update_notify_title"), win.txt("update_notify_success"), win.txt("btn_ok")).exec()
+            inst_dir = getattr(getattr(getattr(win, "engine", None), "os_doc", None), "install_dir", "")
+            msg_key = "update_notify_staged_ready" if (isinstance(inst_dir, str) and has_pending_update(inst_dir)) else "update_notify_success"
+            msgbox_cls(win, win.txt("update_notify_title"), win.txt(msg_key), win.txt("btn_ok")).exec()
         except Exception as e:
             from osdoc import log_error
             log_error(f"[AutoUpdate] Could not show restart notice: {e}")
@@ -2985,6 +2931,9 @@ class BackgroundLifecycleController:
             return
 
         if not is_manual:
+            from engine.updater_service import is_update_in_progress
+            if getattr(win, "_pending_update_ver", None) == latest_ver or is_update_in_progress():
+                return
             st = getattr(win, "_stack", None)
             on_loading = False
             if st is not None and hasattr(st, "currentIndex"):
@@ -3150,6 +3099,7 @@ class BackgroundLifecycleController:
             dlg.activateWindow()
             dlg.close()
             if dlg.isVisible():
+                win._relaunch_after_update = False
                 event.ignore()
                 return
 
@@ -3175,16 +3125,19 @@ class BackgroundLifecycleController:
             if res == QDialog.Accepted:
                 saved_ok = bool(win._on_export_project())
                 if not saved_ok:
+                    win._relaunch_after_update = False
                     event.ignore()
                     return
             elif res == QDialog.Rejected:
                 pass
             else:
+                win._relaunch_after_update = False
                 event.ignore()
                 return
         else:
             msg_box = msgbox_cls(win, win.txt("msg_quit_title"), win.txt("msg_quit_desc"), win.txt("btn_yes"), win.txt("btn_no"))
             if msg_box.exec() != QDialog.Accepted:
+                win._relaunch_after_update = False
                 event.ignore()
                 return
 
@@ -3571,6 +3524,21 @@ class BackgroundLifecycleController:
         event.accept()
         if getattr(win, "closeEvent_callback", None):
             win.closeEvent_callback()
+        else:
+            # INVARIANT (Point 21): Fallback exit handoff when no AppController callback is wired.
+            try:
+                os_doc_close = getattr(getattr(win, "engine", None), "os_doc", None)
+                inst_dir = getattr(os_doc_close, "install_dir", "") if os_doc_close is not None else ""
+                if isinstance(inst_dir, str) and inst_dir:
+                    from engine.updater_service import launch_staged_update_on_exit
+                    launch_staged_update_on_exit(
+                        install_dir=inst_dir,
+                        is_win=bool(getattr(os_doc_close, "is_win", os.name == "nt")),
+                        os_doc=os_doc_close,
+                        relaunch=bool(getattr(win, "_relaunch_after_update", False)),
+                    )
+            except Exception:
+                pass
 
 
 def platform_system_is_darwin() -> bool:

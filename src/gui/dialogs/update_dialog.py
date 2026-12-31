@@ -18,7 +18,7 @@ import sys
 import threading
 import subprocess
 import tempfile
-from PySide6.QtCore import Qt, QThread, QSize, Signal
+from PySide6.QtCore import Qt, QThread, QTimer, QSize, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame, QWidget, QScrollArea, QTextBrowser
@@ -376,104 +376,13 @@ def load_curated_release_notes(
     return ""
 
 
-def run_inline_updater_script(
-    install_dir: str,
-    target_ver: str,
-    is_win: bool,
-    urls: list[str],
-    os_doc=None,
-) -> tuple[bool, str]:
-    """Downloads and executes updater.py in a temporary file, returning (success, error_message)."""
-    from osdoc import log_info
-    tmp_script = None
-    try:
-        import urllib.request
-        import ssl
-        try:
-            import certifi
-            ctx = ssl.create_default_context(cafile=certifi.where())
-        except Exception:
-            ctx = ssl.create_default_context()
-
-        script_content = None
-        for url in (urls or ()):
-            try:
-                with urllib.request.urlopen(url, timeout=20, context=ctx) as resp:
-                    script_content = resp.read()
-                break
-            except Exception:
-                continue
-
-        if not script_content:
-            return (False, "Could not download update script from GitHub or GitLab.")
-
-        fd, tmp_script = tempfile.mkstemp(suffix='.py', prefix='bw_update_')
-        with os.fdopen(fd, 'wb') as f:
-            f.write(script_content)
-
-        venv_py = None
-        if os_doc is not None and callable(getattr(os_doc, 'get_venv_python_path', None)):
-            try:
-                venv_py = os_doc.get_venv_python_path()
-            except Exception:
-                venv_py = None
-        if not venv_py:
-            if is_win:
-                venv_py = os.path.join(install_dir, 'venv', 'Scripts', 'pythonw.exe')
-                if not os.path.isfile(venv_py):
-                    venv_py = os.path.join(install_dir, 'venv', 'Scripts', 'python.exe')
-            else:
-                venv_py = os.path.join(install_dir, 'venv', 'bin', 'python3')
-        if not venv_py or not os.path.isfile(venv_py):
-            venv_py = sys.executable
-
-        sp_kwargs = {}
-        if os_doc is not None and callable(getattr(os_doc, 'get_subprocess_kwargs', None)):
-            try:
-                raw_kw = os_doc.get_subprocess_kwargs()
-                if isinstance(raw_kw, dict):
-                    sp_kwargs = dict(raw_kw)
-            except Exception:
-                sp_kwargs = {}
-        if not sp_kwargs and is_win:
-            sp_kwargs['creationflags'] = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
-            si = subprocess.STARTUPINFO()
-            si.dwFlags |= getattr(subprocess, 'STARTF_USESHOWWINDOW', 1)
-            si.wShowWindow = getattr(subprocess, 'SW_HIDE', 0)
-            sp_kwargs['startupinfo'] = si
-
-        cmd = [venv_py, tmp_script, '--install-dir', install_dir]
-        if target_ver and str(target_ver).strip():
-            cmd.extend(['--version', str(target_ver).strip()])
-
-        result = subprocess.run(
-            cmd,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            encoding='utf-8',
-            errors='replace',
-            timeout=600,
-            **sp_kwargs,
-        )
-
-        for line in (result.stdout or '').splitlines():
-            log_info(f'[Updater] {line}')
-
-        if result.returncode == 0:
-            return (True, "")
-        return (False, f"Exit code {result.returncode}")
-
-    except subprocess.TimeoutExpired:
-        return (False, "Timeout (>10 min) - update may still be running.")
-    except Exception as e:
-        return (False, str(e))
-    finally:
-        if tmp_script and os.path.exists(tmp_script):
-            try:
-                os.remove(tmp_script)
-            except Exception:
-                pass
+from engine.updater_service import (
+    UPDATER_SCRIPT_GH,
+    UPDATER_SCRIPT_GL,
+    has_pending_update,
+    is_update_in_progress,
+    run_inline_updater_script,
+)
 
 
 class UpdateCheckThread(QThread):
@@ -873,8 +782,8 @@ class UpdateCheckThread(QThread):
 
 class UpdateNotifyDialog(FramelessWindowMixin, _BaseDialog):
     """Custom frameless update-notification dialog."""
-    _UPDATE_SCRIPT    = 'https://raw.githubusercontent.com/veritus-git/BadWords/main/setupfiles/updater.py'
-    _UPDATE_SCRIPT_GL = 'https://gitlab.com/badwords/BadWords/-/raw/main/setupfiles/updater.py'
+    _UPDATE_SCRIPT    = UPDATER_SCRIPT_GH
+    _UPDATE_SCRIPT_GL = UPDATER_SCRIPT_GL
 
     _update_done = Signal(bool, str)
 
@@ -1272,6 +1181,14 @@ class UpdateNotifyDialog(FramelessWindowMixin, _BaseDialog):
         self._btn_primary.clicked.connect(self._on_update_now)
 
         btn_row.addWidget(self._btn_primary)
+
+        restart_txt = _txt(lang, 'update_notify_btn_restart_now', default="Restart & Install").replace("&", "&&")
+        self._btn_restart = QPushButton(restart_txt)
+        self._btn_restart.setObjectName("btn_primary")
+        self._btn_restart.setCursor(Qt.PointingHandCursor)
+        self._btn_restart.clicked.connect(self._on_restart_and_install)
+        self._btn_restart.hide()
+        btn_row.addWidget(self._btn_restart)
         body.addLayout(btn_row)
 
         fit_dialog_to_screen(self, config.S(660), config.S(500), reference_window=self.parentWidget())
@@ -1436,6 +1353,13 @@ class UpdateNotifyDialog(FramelessWindowMixin, _BaseDialog):
         return super().eventFilter(obj, event)
 
     def _on_update_now(self):
+        if is_update_in_progress():
+            self._lbl_status.setText(_txt(self._lang, 'update_notify_already_running', default="An update is already in progress in the background."))
+            self._lbl_status.setStyleSheet(f"color: #f5b041; font-style: normal; font-size: {config.FS_PX(10)}px;")
+            self._lbl_status.show()
+            fit_dialog_to_screen(self, config.S(660), config.S(500), reference_window=self.parentWidget())
+            return
+
         self._btn_primary.setEnabled(False)
         self._btn_primary.setText(_txt(self._lang, 'update_notify_updating'))
         self._btn_dismiss.setEnabled(False)
@@ -1480,10 +1404,23 @@ class UpdateNotifyDialog(FramelessWindowMixin, _BaseDialog):
                 is_win=is_win,
                 urls=[url_primary, url_fallback],
                 os_doc=os_doc,
+                stage_only=True,
+                log_prefix="[Updater]",
             )
             _notify_done(success, err)
 
         threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_restart_and_install(self):
+        parent = self.parentWidget()
+        if parent is not None:
+            try:
+                parent._relaunch_after_update = True
+            except Exception:
+                pass
+        self.accept()
+        if parent is not None and callable(getattr(parent, 'close', None)):
+            QTimer.singleShot(0, parent.close)
 
     def _on_update_done(self, success: bool, error_msg: str):
         from osdoc import log_info, log_error
@@ -1495,9 +1432,30 @@ class UpdateNotifyDialog(FramelessWindowMixin, _BaseDialog):
             return
         if success:
             log_info("[UpdateCheck] Auto-update completed successfully.")
-            self._lbl_status.setText(_txt(self._lang, 'update_notify_success'))
+            parent = self.parentWidget()
+            if parent is not None:
+                try:
+                    parent._pending_update_ver = self._latest_ver
+                except Exception:
+                    pass
+            staged_ready = has_pending_update(self._install_dir)
+            if staged_ready:
+                self._lbl_status.setText(
+                    _txt(
+                        self._lang,
+                        'update_notify_staged_ready',
+                        default="Update downloaded and ready! It will finish installing automatically when you restart BadWords.",
+                    )
+                )
+            else:
+                self._lbl_status.setText(_txt(self._lang, 'update_notify_success'))
             self._lbl_status.setStyleSheet(f"color: #39ff7a; font-size: {config.FS_PX(10)}px; font-style: normal;")
             self._btn_primary.hide()
+            self._btn_cancel.hide()
+            if staged_ready and parent is not None and os.environ.get("BADWORDS_EMBEDDED") != "1":
+                self._btn_restart.show()
+            else:
+                self._btn_restart.hide()
             self._btn_dismiss.setText(_txt(self._lang, 'btn_close'))
             try:
                 self._btn_dismiss.clicked.disconnect()
@@ -1519,6 +1477,7 @@ class UpdateNotifyDialog(FramelessWindowMixin, _BaseDialog):
                 pass
             self._lbl_status.setText(_txt(self._lang, 'update_notify_failed'))
             self._lbl_status.setStyleSheet(f"color: #ed4245; font-size: {config.FS_PX(10)}px; font-style: normal;")
+            self._btn_restart.hide()
             self._btn_primary.setText(_txt(self._lang, 'update_notify_win_btn'))
             try:
                 self._btn_primary.clicked.disconnect()
@@ -1530,6 +1489,30 @@ class UpdateNotifyDialog(FramelessWindowMixin, _BaseDialog):
         fit_dialog_to_screen(self, config.S(660), config.S(500), reference_window=self.parentWidget())
 
     def _on_dismiss(self):
+        # INVARIANT (Point 21): "Don't notify me again" must persist disabled update notifications.
+        if self._engine is not None and callable(getattr(self._engine, 'save_preferences', None)):
+            try:
+                self._engine.save_preferences({
+                    "auto_check_updates": False,
+                    "auto_update_on_start": False,
+                })
+            except Exception:
+                pass
+        parent = self.parentWidget()
+        settings_dlg = getattr(parent, '_settings_dialog', None) if parent is not None else None
+        if settings_dlg is not None and is_valid_qobj(settings_dlg):
+            for attr in ('tgl_auto_check_updates', 'tgl_auto_update_on_start'):
+                tgl = getattr(settings_dlg, attr, None)
+                if tgl is not None and is_valid_qobj(tgl):
+                    try:
+                        tgl.setChecked(False, animated=False)
+                    except TypeError:
+                        try:
+                            tgl.setChecked(False)
+                        except Exception:
+                            pass
+                    except Exception:
+                        pass
         self.reject()
 
     def closeEvent(self, event):

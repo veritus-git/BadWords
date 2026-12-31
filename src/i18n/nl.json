@@ -883,5 +883,8 @@
     "btn_save_and_quit": "Opslaan en afsluiten",
     "btn_quit_without_saving": "Afsluiten zonder opslaan",
     "msg_save_project_failed": "Kan project niet opslaan",
-    "lbl_untitled_project": "Naamloos project"
+    "lbl_untitled_project": "Naamloos project",
+    "update_notify_staged_ready": "Update gedownload en klaar! De installatie wordt automatisch voltooid wanneer je BadWords opnieuw opstart.",
+    "update_notify_btn_restart_now": "Opnieuw opstarten en installeren",
+    "update_notify_already_running": "Er is al een update bezig op de achtergrond."
 }

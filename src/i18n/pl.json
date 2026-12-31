@@ -883,5 +883,8 @@
     "btn_save_and_quit": "Zapisz i wyjdź",
     "btn_quit_without_saving": "Wyjdź bez zapisu",
     "msg_save_project_failed": "Nie udało się zapisać projektu",
-    "lbl_untitled_project": "Projekt bez nazwy"
+    "lbl_untitled_project": "Projekt bez nazwy",
+    "update_notify_staged_ready": "Aktualizacja została pobrana i jest gotowa! Dokończy się automatycznie po ponownym uruchomieniu BadWords.",
+    "update_notify_btn_restart_now": "Uruchom ponownie i zainstaluj",
+    "update_notify_already_running": "Aktualizacja jest już uruchomiona w tle."
 }

@@ -15,6 +15,9 @@ import tempfile
 import argparse
 import subprocess
 import json
+import time
+import urllib.error
+import urllib.parse
 import urllib.request
 import ssl
 import webbrowser
@@ -65,7 +68,10 @@ def load_app_version(install_dir=None):
     return "4.0.0"
 
 UPDATER_VERSION = load_app_version()
-UPDATER_BUILD   = 2026112502
+UPDATER_BUILD   = 2026123101
+
+PENDING_UPDATE_FILENAME = "pending_update.json"
+PENDING_UPDATE_LOCK_FILENAME = "pending_update.lock"
 
 WHITELIST_APP_SUBDIRS = (
     "api", "config", "engine", "gui", "handlers", "i18n",
@@ -393,7 +399,7 @@ def err(msg): print(f"[ERROR]  {msg}", file=sys.stderr)
 
 MIGRATION_TEXTS = {
     "pl": {
-        "title": f"BadWords {UPDATER_VERSION} – Zaktualizowano pomyślnie",
+        "title": f"BadWords {UPDATER_VERSION} - Zaktualizowano pomyślnie",
         "badge": f"Wersja {UPDATER_VERSION} • Nowa era BadWords",
         "heading": f"Zaktualizowano do BadWords {UPDATER_VERSION}!",
         "body": (
@@ -407,7 +413,7 @@ MIGRATION_TEXTS = {
         "btn_close": "Rozumiem / Zamknij",
     },
     "en": {
-        "title": f"BadWords {UPDATER_VERSION} – Update Complete",
+        "title": f"BadWords {UPDATER_VERSION} - Update Complete",
         "badge": f"Version {UPDATER_VERSION} • A New Era of BadWords",
         "heading": f"Updated to BadWords {UPDATER_VERSION}!",
         "body": (
@@ -421,7 +427,7 @@ MIGRATION_TEXTS = {
         "btn_close": "Got it / Close",
     },
     "de": {
-        "title": f"BadWords {UPDATER_VERSION} – Update abgeschlossen",
+        "title": f"BadWords {UPDATER_VERSION} - Update abgeschlossen",
         "badge": f"Version {UPDATER_VERSION} • Eine neue Ära",
         "heading": f"Auf BadWords {UPDATER_VERSION} aktualisiert!",
         "body": (
@@ -435,7 +441,7 @@ MIGRATION_TEXTS = {
         "btn_close": "Verstanden / Schließen",
     },
     "es": {
-        "title": f"BadWords {UPDATER_VERSION} – Actualización completada",
+        "title": f"BadWords {UPDATER_VERSION} - Actualización completada",
         "badge": f"Versión {UPDATER_VERSION} • Nueva era de BadWords",
         "heading": f"¡Actualizado a BadWords {UPDATER_VERSION}!",
         "body": (
@@ -449,7 +455,7 @@ MIGRATION_TEXTS = {
         "btn_close": "Entendido / Cerrar",
     },
     "fr": {
-        "title": f"BadWords {UPDATER_VERSION} – Mise à jour terminée",
+        "title": f"BadWords {UPDATER_VERSION} - Mise à jour terminée",
         "badge": f"Version {UPDATER_VERSION} • Une nouvelle ère",
         "heading": f"Mis à jour vers BadWords {UPDATER_VERSION} !",
         "body": (
@@ -463,7 +469,7 @@ MIGRATION_TEXTS = {
         "btn_close": "Compris / Fermer",
     },
     "it": {
-        "title": f"BadWords {UPDATER_VERSION} – Aggiornamento completato",
+        "title": f"BadWords {UPDATER_VERSION} - Aggiornamento completato",
         "badge": f"Versione {UPDATER_VERSION} • Una nuova era",
         "heading": f"Aggiornato a BadWords {UPDATER_VERSION}!",
         "body": (
@@ -477,7 +483,7 @@ MIGRATION_TEXTS = {
         "btn_close": "Ho capito / Chiudi",
     },
     "nl": {
-        "title": f"BadWords {UPDATER_VERSION} – Update voltooid",
+        "title": f"BadWords {UPDATER_VERSION} - Update voltooid",
         "badge": f"Versie {UPDATER_VERSION} • Een nieuw tijdperk",
         "heading": f"Bijgewerkt naar BadWords {UPDATER_VERSION}!",
         "body": (
@@ -491,12 +497,12 @@ MIGRATION_TEXTS = {
         "btn_close": "Begrepen / Sluiten",
     },
     "pt": {
-        "title": f"BadWords {UPDATER_VERSION} – Atualização concluída",
+        "title": f"BadWords {UPDATER_VERSION} - Atualização concluída",
         "badge": f"Versão {UPDATER_VERSION} • Nova era do BadWords",
         "heading": f"Atualizado para BadWords {UPDATER_VERSION}!",
         "body": (
             f"Sua instalação foi atualizada com sucesso para a versão {UPDATER_VERSION}.\n\n"
-            f"A partir de la versión {UPDATER_VERSION}, o BadWords é não apenas um plugin para DaVinci Resolve, "
+            f"A partir da versão {UPDATER_VERSION}, o BadWords é não apenas um plugin para DaVinci Resolve, "
             "mas também um aplicativo desktop independente com inicializadores nativos.\n\n"
             "Recomendamos baixar o instalador oficial no GitHub Releases "
             "para configurar atalhos na área de trabalho e integração ao sistema."
@@ -505,12 +511,12 @@ MIGRATION_TEXTS = {
         "btn_close": "Entendi / Fechar",
     },
     "ru": {
-        "title": f"BadWords {UPDATER_VERSION} – Обновление завершено",
+        "title": f"BadWords {UPDATER_VERSION} - Обновление завершено",
         "badge": f"Версия {UPDATER_VERSION} • Новая эра BadWords",
         "heading": f"Обновлено до BadWords {UPDATER_VERSION}!",
         "body": (
             f"Ваша установка была успешно обновлена до версии {UPDATER_VERSION}.\n\n"
-            f"Начиная с версии {UPDATER_VERSION}, BadWords — это не только плагин для DaVinci Resolve, "
+            f"Начиная с версии {UPDATER_VERSION}, BadWords - это не только плагин для DaVinci Resolve, "
             "но и полноценное автономное приложение с нативными лаунчерами.\n\n"
             "Мы рекомендуем скачать официальный установщик со страницы GitHub Releases, "
             "чтобы настроить ярлыки на рабочем столе и интеграцию с системой."
@@ -519,18 +525,32 @@ MIGRATION_TEXTS = {
         "btn_close": "Понятно / Закрыть",
     },
     "uk": {
-        "title": f"BadWords {UPDATER_VERSION} – Оновлення завершено",
+        "title": f"BadWords {UPDATER_VERSION} - Оновлення завершено",
         "badge": f"Версія {UPDATER_VERSION} • Нова ера BadWords",
         "heading": f"Оновлено до BadWords {UPDATER_VERSION}!",
         "body": (
             f"Вашу установку успішно оновлено до версії {UPDATER_VERSION}.\n\n"
-            f"Починаючи з версії {UPDATER_VERSION}, BadWords — це не лише плагін для DaVinci Resolve, "
+            f"Починаючи з версії {UPDATER_VERSION}, BadWords - це не лише плагін для DaVinci Resolve, "
             "але й повноцінний автономний застосунок із нативними лаунчерами.\n\n"
             "Ми рекомендуємо завантажити офіційний інсталятор зі сторінки GitHub Releases, "
             "щоб налаштувати ярлики на робочому столі та інтеграцію із системою."
         ),
         "btn_github": "Завантажити новий інсталятор (GitHub)",
         "btn_close": "Зрозуміло / Закрити",
+    },
+    "zh": {
+        "title": f"BadWords {UPDATER_VERSION} - 更新完成",
+        "badge": f"版本 {UPDATER_VERSION} • BadWords 新纪元",
+        "heading": f"已更新至 BadWords {UPDATER_VERSION}！",
+        "body": (
+            f"您的安装已成功更新至版本 {UPDATER_VERSION}。\n\n"
+            f"自版本 {UPDATER_VERSION} 起，BadWords 不仅是 DaVinci Resolve 插件，"
+            "还是具备原生启动器和完整系统集成的独立桌面应用程序。\n\n"
+            "建议您从 GitHub Releases 下载并运行官方安装程序，"
+            "以设置桌面快捷方式和完整的系统集成。"
+        ),
+        "btn_github": "下载新安装程序 (GitHub)",
+        "btn_close": "知道了 / 关闭",
     },
 }
 
@@ -541,12 +561,53 @@ def md5(path):
     except Exception:
         return None
 
+
+def _build_ssl_context(allow_insecure_fallback: bool = False):
+    """Builds a verified TLS context (certifi when available), or unverified only on explicit fallback."""
+    if allow_insecure_fallback:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        return ctx
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
+def _is_ssl_cert_error(exc: BaseException) -> bool:
+    if isinstance(exc, ssl.SSLCertVerificationError):
+        return True
+    if isinstance(exc, urllib.error.URLError):
+        reason = getattr(exc, "reason", None)
+        if isinstance(reason, ssl.SSLCertVerificationError):
+            return True
+        if isinstance(reason, ssl.SSLError) and "CERTIFICATE_VERIFY_FAILED" in str(reason).upper():
+            return True
+    msg = str(exc).upper()
+    return "CERTIFICATE_VERIFY_FAILED" in msg or "SSL: CERTIFICATE" in msg
+
+
+def _urlopen_with_verified_ssl(req_or_url, timeout: int = 15):
+    """
+    Opens URL with verified TLS first. Retries ONCE with unverified context ONLY
+    if certificate verification fails (e.g. legacy OS with outdated CA store).
+    """
+    ctx = _build_ssl_context(allow_insecure_fallback=False)
+    try:
+        return urllib.request.urlopen(req_or_url, timeout=timeout, context=ctx)
+    except Exception as exc:
+        if not _is_ssl_cert_error(exc):
+            raise
+        warn(f"TLS certificate verification failed ({exc}); retrying once without verification.")
+        fallback_ctx = _build_ssl_context(allow_insecure_fallback=True)
+        return urllib.request.urlopen(req_or_url, timeout=timeout, context=fallback_ctx)
+
+
 def fetch_json(url, timeout=10):
-    ctx = ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
     req = urllib.request.Request(url, headers={"User-Agent": "BadWords-Updater/1.0"})
-    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+    with _urlopen_with_verified_ssl(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 def is_prerelease_tag(tag) -> bool:
@@ -694,16 +755,12 @@ def fetch_raw_file_from_tag(tag: str, rel_path: str):
     rel_clean = rel_path.lstrip("/").replace("\\", "/")
     gh_url = f"https://raw.githubusercontent.com/veritus-git/BadWords/{tag}/{rel_clean}"
     gl_url = f"https://gitlab.com/badwords/BadWords/-/raw/{tag}/{rel_clean}"
-
-    ctx = ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
     headers = {"User-Agent": "BadWords-Updater/1.0"}
 
     for url in (gh_url, gl_url):
         try:
             req = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(req, timeout=15, context=ctx) as resp:
+            with _urlopen_with_verified_ssl(req, timeout=15) as resp:
                 if resp.status == 200:
                     return resp.read()
         except Exception:
@@ -834,6 +891,19 @@ def self_upgrade_if_needed(tag: str, install_dir: str = None) -> bool:
     return True
 
 def download(url, dest):
+    # Handle local file:// URLs cleanly without relying on external curl/wget flags.
+    if isinstance(url, str) and url.startswith("file://"):
+        try:
+            parsed = urllib.parse.urlparse(url)
+            local_path = urllib.request.url2pathname(parsed.path)
+            if os.path.isfile(local_path):
+                shutil.copy2(local_path, dest)
+                return os.path.isfile(dest)
+            return False
+        except Exception as e:
+            err(f"Local file copy failed: {e}")
+            return False
+
     if shutil.which("curl"):
         r = subprocess.run(["curl", "-fsSL", "--retry", "3", url, "-o", dest], capture_output=True, **_sp_hidden_kwargs())
         if r.returncode == 0 and os.path.isfile(dest):
@@ -851,14 +921,11 @@ def download(url, dest):
         )
         if r.returncode == 0 and os.path.isfile(dest):
             return True
-    
-    # Python fallback
+
+    # Python fallback (verified TLS first, single unverified retry only on cert failure)
     try:
-        ctx = ssl.create_default_context()
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
         req = urllib.request.Request(url, headers={"User-Agent": "BadWords-Updater/1.0"})
-        with urllib.request.urlopen(req, timeout=30, context=ctx) as resp, open(dest, 'wb') as out:
+        with _urlopen_with_verified_ssl(req, timeout=30) as resp, open(dest, 'wb') as out:
             shutil.copyfileobj(resp, out)
         return os.path.isfile(dest)
     except Exception as e:
@@ -1080,7 +1147,7 @@ def build_migration_dialog_class():
             top_row.addWidget(badge)
             top_row.addStretch()
 
-            close_x = QPushButton("✕")
+            close_x = QPushButton("X")
             close_x.setObjectName("CloseBtn")
             close_x.setCursor(Qt.PointingHandCursor)
             close_x.clicked.connect(self._on_close)
@@ -1342,34 +1409,58 @@ def deploy_davinci_wrappers(install_dir):
             tmpl_path = cand
             break
 
-    if not tmpl_path:
-        warn("resolve_wrapper_template.py not found; DaVinci wrapper will be synced on next launch.")
-        return
-
-    try:
-        with open(tmpl_path, "r", encoding="utf-8") as f:
-            tmpl = f.read()
-        wrapper_content = tmpl.replace("__BADWORDS_INSTALL_DIR__", install_dir.replace("\\", "/"))
-    except Exception as e:
-        warn(f"Failed to read resolve_wrapper_template.py: {e}")
-        return
+    bridge_lua_path = None
+    for cand in (
+        os.path.join(install_dir, "setupfiles", "BadWords Bridge.lua"),
+        os.path.join(os.path.dirname(install_dir), "setupfiles", "BadWords Bridge.lua"),
+        os.path.join(install_dir, "BadWords Bridge.lua"),
+    ):
+        if os.path.isfile(cand):
+            bridge_lua_path = cand
+            break
 
     script_dirs = get_resolve_script_dirs()
-    count = 0
-    for sd in script_dirs:
-        w_path = os.path.join(sd, "BadWords.py")
-        if not os.path.isfile(w_path):
-            continue
+
+    if not tmpl_path:
+        warn("resolve_wrapper_template.py not found; DaVinci wrapper will be synced on next launch.")
+    else:
         try:
-            with open(w_path, "w", encoding="utf-8") as f:
-                f.write(wrapper_content)
-            if os.name != "nt":
-                os.chmod(w_path, 0o755)
-            count += 1
+            with open(tmpl_path, "r", encoding="utf-8") as f:
+                tmpl = f.read()
+            wrapper_content = tmpl.replace("__BADWORDS_INSTALL_DIR__", install_dir.replace("\\", "/"))
+            count = 0
+            for sd in script_dirs:
+                w_path = os.path.join(sd, "BadWords.py")
+                if not os.path.isfile(w_path):
+                    continue
+                try:
+                    with open(w_path, "w", encoding="utf-8") as f:
+                        f.write(wrapper_content)
+                    if os.name != "nt":
+                        os.chmod(w_path, 0o755)
+                    count += 1
+                except Exception as e:
+                    warn(f"Could not update DaVinci wrapper at {w_path}: {e}")
+            if count > 0:
+                info(f"DaVinci Resolve script wrapper updated in {count} locations.")
         except Exception as e:
-            warn(f"Could not update DaVinci wrapper at {w_path}: {e}")
-    if count > 0:
-        info(f"DaVinci Resolve script wrapper updated in {count} locations.")
+            warn(f"Failed to read resolve_wrapper_template.py: {e}")
+
+    # Refresh BadWords Bridge.lua ONLY where it already exists (DaVinci Resolve Free 21.1+);
+    # never plant it on Studio setups where it was not installed.
+    if bridge_lua_path:
+        lua_count = 0
+        for sd in script_dirs:
+            b_dest = os.path.join(sd, "BadWords Bridge.lua")
+            if not os.path.isfile(b_dest):
+                continue
+            try:
+                shutil.copy2(bridge_lua_path, b_dest)
+                lua_count += 1
+            except Exception as e:
+                warn(f"Could not update BadWords Bridge.lua at {b_dest}: {e}")
+        if lua_count > 0:
+            info(f"DaVinci Resolve BadWords Bridge.lua updated in {lua_count} locations.")
 
 def ensure_ffmpeg(bin_dir):
     ffmpeg_name = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
@@ -1539,178 +1630,317 @@ def refresh_os_launchers_and_shortcuts(install_dir, rel_tag: str = ""):
     if sys.platform.startswith("linux"):
         ensure_linux_local_bin_entry(install_dir)
 
-def main():
-    parser = argparse.ArgumentParser(description="BadWords Auto-Updater")
-    parser.add_argument("--install-dir", required=False, help="Path to BadWords installation directory")
-    parser.add_argument("--version", default="", help="Specific git tag/version to install (e.g. 4.0.0, v4.0.0)")
-    parser.add_argument("--test-screenshot", default="", help="Save migration window screenshot to file and exit")
-    parser.add_argument("--lang", default="", help="Language override for screenshot or test")
-    parser.add_argument("--no-self-upgrade", action="store_true", help="Disable automatic updater self-upgrade")
-    parser.add_argument("--skip-models", action="store_true", help="Skip pre-downloading default AI models")
-    args = parser.parse_args()
+def get_pending_update_dir(install_dir: str) -> str:
+    """Returns pending update directory inside install_dir (isolated under .dev_workspace for git repos)."""
+    base = os.path.abspath(install_dir)
+    if is_dev_git_repo(base):
+        return os.path.join(base, ".dev_workspace", "temp", "pending_update")
+    return os.path.join(base, "temp", "pending_update")
 
-    # ── Offscreen screenshot test helper ──
-    if args.test_screenshot:
-        os.environ["QT_QPA_PLATFORM"] = "offscreen"
-        from PySide6.QtWidgets import QApplication
-        app = QApplication.instance() or QApplication([sys.argv[0]])
-        lang = args.lang if args.lang in MIGRATION_TEXTS else "pl"
-        DialogClass = build_migration_dialog_class()
-        dlg = DialogClass(lang=lang)
-        dlg.show()
-        app.processEvents()
-        pix = dlg.grab()
-        os.makedirs(os.path.dirname(os.path.abspath(args.test_screenshot)), exist_ok=True)
-        ok = pix.save(args.test_screenshot)
-        if ok:
-            print(f"[TEST] Screenshot saved to: {args.test_screenshot}")
-            sys.exit(0)
-        else:
-            print(f"[ERROR] Failed to save screenshot to: {args.test_screenshot}", file=sys.stderr)
-            sys.exit(1)
 
-    if not args.install_dir:
-        err("--install-dir is required")
-        sys.exit(1)
-
-    install_dir = os.path.abspath(args.install_dir)
-    if is_dev_git_repo(install_dir):
-        err(f"Safety block: Refusing to run updater against a development .git repository: {install_dir}")
-        sys.exit(1)
-
-    if not is_verified_badwords_install_dir(install_dir):
-        err(f"Valid BadWords installation not found at: {install_dir}")
-        sys.exit(1)
-
-    info(f"Target installation directory: {install_dir}")
-
-    # 1. Updater self-upgrade check (TAGS, not releases; matches target channel)
-    req_ver = getattr(args, "version", "") or ""
-    should_self_upgrade = not is_no_self_upgrade_configured(install_dir, getattr(args, 'no_self_upgrade', False))
-    if should_self_upgrade:
-        info("Checking latest git tag from repository for updater self-upgrade...")
-        tag, _, source_repo = get_latest_tag(include_beta=is_prerelease_tag(req_ver))
-        if tag:
-            self_upgrade_if_needed(tag, install_dir=install_dir)
-            sync_auxiliary_files(tag, install_dir)
-    else:
-        info("Updater self-upgrade skipped (--no-self-upgrade or developer configuration active).")
-
-    # 2. Check target release for BadWords program update
-    if getattr(args, 'version', None) and args.version.strip():
-        rel_tag = args.version.strip()
-        zip_url = f"https://github.com/veritus-git/BadWords/archive/refs/tags/{rel_tag}.zip"
-        source_repo = "GitHub Tag"
-        info(f"Target version explicitly requested: {rel_tag}")
-    else:
-        info("Checking latest release for BadWords update...")
-        rel_tag, zip_url, source_repo = get_latest_release()
-        if not rel_tag or not zip_url:
-            warn("Could not determine latest release from GitHub/GitLab releases, falling back to latest tag...")
-            rel_tag, zip_url, source_repo = get_latest_tag()
-
-    if not rel_tag or not zip_url:
-        err("Could not determine target version from GitHub or GitLab.")
-        sys.exit(1)
-
-    log(f"Target release: {rel_tag} (source: {source_repo})")
-
-    # 3. Check installed version and 3.x -> 4.x transition
-    current_ver_str = detect_installed_version(install_dir)
-    curr_tuple = parse_version(current_ver_str)
-    target_tuple = parse_version(rel_tag)
-    info(f"Current version: {current_ver_str} -> Target version: {rel_tag}")
-
-    is_v4_migration = (curr_tuple[0] < 4 and target_tuple[0] >= 4)
-    if is_v4_migration:
-        info("Detected migration from 3.x to 4.x. Attempting native installer upgrade...")
-        tmp_inst_dir = tempfile.mkdtemp(prefix="bw_upd_inst_")
-        if os.name == "nt":
-            bin_name = "badwords-setup-windows.exe"
-        elif sys.platform == "darwin":
-            bin_name = "badwords-setup-macos"
-        else:
-            bin_name = "badwords-setup-linux"
-
-        clean_tag = rel_tag.lstrip("vV")
-        installer_candidates = [
-            f"https://github.com/veritus-git/BadWords/releases/download/{clean_tag}/{bin_name}",
-            f"https://github.com/veritus-git/BadWords/releases/download/v{clean_tag}/{bin_name}",
-            f"https://github.com/veritus-git/BadWords/releases/latest/download/{bin_name}",
-        ]
-        inst_path = os.path.join(tmp_inst_dir, bin_name)
-        inst_downloaded = False
-        for i_url in installer_candidates:
-            info(f"Downloading native installer for seamless migration: {i_url}")
-            if download(i_url, inst_path):
-                inst_downloaded = True
-                break
-
-        if inst_downloaded and os.path.isfile(inst_path):
-            if os.name != "nt":
-                os.chmod(inst_path, 0o755)
-            info(f"Executing native installer in headless mode for {install_dir}...")
-            r_inst = subprocess.run([inst_path, "--headless", "--install", install_dir], **_sp_hidden_kwargs())
-            if r_inst.returncode == 0:
-                log(f"BadWords updated to {rel_tag} successfully via native installer!")
-                log("Please restart BadWords (close and relaunch from DaVinci Resolve or Desktop shortcut).")
-                shutil.rmtree(tmp_inst_dir, ignore_errors=True)
-                sys.exit(0)
-            else:
-                warn(f"Native installer headless returned code {r_inst.returncode}. Falling back to python source sync...")
-        shutil.rmtree(tmp_inst_dir, ignore_errors=True)
-
-    # 3. Download and extract
-    tmp_dir = tempfile.mkdtemp(prefix="bw_update_")
-    zip_path = os.path.join(tmp_dir, "repo.zip")
-
-    info(f"Downloading source release from {source_repo}...")
-    dl_ok = download(zip_url, zip_path)
-    if not dl_ok:
-        for a_url in build_candidate_tag_urls(rel_tag):
-            if a_url == zip_url:
-                continue
-            info(f"Retrying download using candidate URL: {a_url}")
-            if download(a_url, zip_path):
-                dl_ok = True
-                break
-    if not dl_ok:
-        err("Download failed.")
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-        sys.exit(1)
-
-    info("Extracting...")
-    import zipfile
+def write_json_atomic(path: str, payload: dict) -> None:
+    """Atomically writes JSON using temp file + fsync + os.replace."""
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, exist_ok=True)
+    tmp_path = f"{path}.{os.getpid()}.tmp"
     try:
-        with zipfile.ZipFile(zip_path, 'r') as zf:
-            zf.extractall(tmp_dir)
-    except Exception as e:
-        err(f"Extraction failed: {e}")
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-        sys.exit(1)
+        with open(tmp_path, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, indent=2, sort_keys=True)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, path)
+        tmp_path = None
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except Exception:
+                pass
 
-    top_dirs = [d for d in os.listdir(tmp_dir) if os.path.isdir(os.path.join(tmp_dir, d)) and d not in ("__MACOSX",)]
-    extracted_root = None
-    for r in [tmp_dir] + [os.path.join(tmp_dir, d) for d in top_dirs]:
+
+def cleanup_stale_pip_temp_dirs(venv_dir: str) -> list:
+    """
+    Removes orphaned Windows/pip '~*' temp directories and files (e.g. ~umpy, ~umpy.libs
+    left behind by crash #035) inside venv site-packages before running pip upgrades.
+    """
+    removed = []
+    if not venv_dir or not os.path.isdir(venv_dir):
+        return removed
+
+    site_pkg_dirs = []
+    win_sp = os.path.join(venv_dir, "Lib", "site-packages")
+    if os.path.isdir(win_sp):
+        site_pkg_dirs.append(win_sp)
+    posix_lib = os.path.join(venv_dir, "lib")
+    if os.path.isdir(posix_lib):
+        try:
+            for entry in os.listdir(posix_lib):
+                if entry.startswith("python"):
+                    cand = os.path.join(posix_lib, entry, "site-packages")
+                    if os.path.isdir(cand):
+                        site_pkg_dirs.append(cand)
+        except Exception:
+            pass
+
+    for sp_dir in site_pkg_dirs:
+        try:
+            entries = list(os.listdir(sp_dir))
+        except Exception:
+            continue
+        for name in entries:
+            if not name.startswith("~"):
+                continue
+            target = os.path.join(sp_dir, name)
+            try:
+                if os.path.islink(target) or os.path.isfile(target):
+                    os.remove(target)
+                    removed.append(target)
+                elif os.path.isdir(target):
+                    shutil.rmtree(target, ignore_errors=False)
+                    removed.append(target)
+            except Exception as exc:
+                warn(f"Could not remove stale pip temp entry {target}: {exc}")
+    if removed:
+        info(f"Cleaned {len(removed)} orphaned pip temp entries (e.g. ~umpy) from site-packages.")
+    return removed
+
+
+def is_pid_alive(pid: int) -> bool:
+    """Cross-platform check whether process PID is currently alive."""
+    try:
+        pid = int(pid)
+    except Exception:
+        return False
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            STILL_ACTIVE = 259
+            kernel32 = ctypes.windll.kernel32
+            handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+            if not handle:
+                return False
+            try:
+                exit_code = ctypes.c_ulong(0)
+                if kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                    return int(exit_code.value) == STILL_ACTIVE
+                return False
+            finally:
+                kernel32.CloseHandle(handle)
+        except Exception:
+            return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except Exception:
+        return False
+    # Treat Linux zombie/dead processes (not yet reaped by parent) as exited.
+    stat_path = f"/proc/{pid}/stat"
+    if os.path.isfile(stat_path):
+        try:
+            with open(stat_path, "r", encoding="utf-8", errors="ignore") as sf:
+                raw = sf.read()
+            rparen = raw.rfind(")")
+            if rparen != -1:
+                rest = raw[rparen + 1:].lstrip()
+                if rest and rest[0] in ("Z", "X"):
+                    return False
+        except Exception:
+            pass
+    return True
+
+
+def wait_for_pid_exit(pid: int, timeout_s: float = 30.0) -> bool:
+    """
+    Waits until process `pid` exits, returning True once exited or False on timeout.
+    # INVARIANT (Point 21): Never swap live files or run pip while main BadWords PID is alive.
+    """
+    try:
+        pid = int(pid)
+    except Exception:
+        return True
+    if pid <= 0 or pid == os.getpid():
+        return True
+
+    timeout_f = max(0.0, float(timeout_s))
+    if os.name == "nt":
+        try:
+            import ctypes
+            SYNCHRONIZE = 0x00100000
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            WAIT_OBJECT_0 = 0
+            STILL_ACTIVE = 259
+            kernel32 = ctypes.windll.kernel32
+            handle = kernel32.OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+            if not handle:
+                return True
+            try:
+                rc = kernel32.WaitForSingleObject(handle, int(timeout_f * 1000))
+                if rc == WAIT_OBJECT_0:
+                    return True
+                exit_code = ctypes.c_ulong(0)
+                if kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                    return int(exit_code.value) != STILL_ACTIVE
+                return False
+            finally:
+                kernel32.CloseHandle(handle)
+        except Exception:
+            pass
+
+    deadline = time.monotonic() + timeout_f
+    while True:
+        if not is_pid_alive(pid):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+
+
+def acquire_update_lock(pending_dir: str):
+    """Acquires an exclusive PID-aware lockfile inside pending_dir; returns lock_path or None."""
+    os.makedirs(pending_dir, exist_ok=True)
+    lock_path = os.path.join(pending_dir, PENDING_UPDATE_LOCK_FILENAME)
+    payload = json.dumps({"pid": os.getpid(), "created_at": time.time()}).encode("utf-8")
+
+    for _ in range(2):
+        try:
+            fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            try:
+                os.write(fd, payload)
+            finally:
+                os.close(fd)
+            return lock_path
+        except FileExistsError:
+            holder_pid = 0
+            try:
+                with open(lock_path, "r", encoding="utf-8") as fh:
+                    data = json.load(fh)
+                if isinstance(data, dict):
+                    holder_pid = int(data.get("pid") or 0)
+            except Exception:
+                holder_pid = 0
+            if holder_pid > 0 and holder_pid != os.getpid() and is_pid_alive(holder_pid):
+                return None
+            # Stale lock from a dead process; remove and retry once.
+            try:
+                os.remove(lock_path)
+            except Exception:
+                return None
+        except Exception:
+            return None
+    return None
+
+
+def release_update_lock(lock_path: str) -> None:
+    if lock_path and os.path.isfile(lock_path):
+        try:
+            os.remove(lock_path)
+        except Exception:
+            pass
+
+
+def backup_whitelisted_code(install_dir: str, backup_dir: str) -> list:
+    """
+    Copies existing whitelisted BadWords code/asset entries into backup_dir before
+    cleaning/replacing live files so failures can roll back cleanly.
+    """
+    abs_dir = os.path.abspath(install_dir)
+    if os.path.isdir(backup_dir):
+        shutil.rmtree(backup_dir, ignore_errors=True)
+    os.makedirs(backup_dir, exist_ok=True)
+    backed_up = []
+
+    for subdir in WHITELIST_APP_SUBDIRS:
+        if subdir == "__pycache__":
+            continue
+        src_p = os.path.join(abs_dir, subdir)
+        if os.path.isdir(src_p) and not os.path.islink(src_p):
+            dst_p = os.path.join(backup_dir, subdir)
+            shutil.copytree(
+                src_p,
+                dst_p,
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"),
+                dirs_exist_ok=True,
+            )
+            backed_up.append(("dir", subdir))
+
+    for fname in WHITELIST_APP_ROOT_FILES:
+        src_p = os.path.join(abs_dir, fname)
+        if os.path.isfile(src_p) and not os.path.islink(src_p):
+            shutil.copy2(src_p, os.path.join(backup_dir, fname))
+            backed_up.append(("file", fname))
+
+    return backed_up
+
+
+def restore_whitelisted_code(install_dir: str, backup_dir: str, backed_up: list) -> bool:
+    """Restores previously backed-up whitelisted dirs/files into install_dir on rollback."""
+    # INVARIANT (Point 21): Best-effort rollback restores every backed-up entry so a failed
+    # deploy never leaves the user with a half-deleted BadWords installation.
+    abs_dir = os.path.abspath(install_dir)
+    if not backup_dir or not os.path.isdir(backup_dir):
+        return False
+    ok = True
+    for kind, rel_name in (backed_up or ()):
+        bak_p = os.path.join(backup_dir, rel_name)
+        dst_p = os.path.join(abs_dir, rel_name)
+        try:
+            if kind == "dir" and os.path.isdir(bak_p):
+                if os.path.isdir(dst_p) and not os.path.islink(dst_p):
+                    shutil.rmtree(dst_p, ignore_errors=True)
+                shutil.copytree(bak_p, dst_p, dirs_exist_ok=True)
+            elif kind == "file" and os.path.isfile(bak_p):
+                shutil.copy2(bak_p, dst_p)
+        except Exception as exc:
+            warn(f"Rollback notice for {rel_name}: {exc}")
+            ok = False
+    return ok
+
+
+def _find_extracted_root(extract_dir: str):
+    if not extract_dir or not os.path.isdir(extract_dir):
+        return None
+    top_dirs = [
+        d for d in os.listdir(extract_dir)
+        if os.path.isdir(os.path.join(extract_dir, d)) and d not in ("__MACOSX",)
+    ]
+    for r in [extract_dir] + [os.path.join(extract_dir, d) for d in top_dirs]:
         if os.path.isdir(os.path.join(r, "src")) and os.path.isfile(os.path.join(r, "src", "main.py")):
-            extracted_root = r
-            break
+            return r
+    return None
 
-    if not extracted_root:
-        err("Extraction failed — src/main.py not found in archive.")
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-        sys.exit(1)
 
+def _deploy_extracted_tree(install_dir: str, extracted_root: str, cur_script: str, backup_dir: str = None):
+    """
+    Cleans whitelisted live code and deploys src/, assets/, setupfiles/ from extracted_root.
+    If backup_dir is provided, backs up existing code first and rolls back automatically on error.
+    Returns (ok, error_message).
+    """
     source_path = os.path.join(extracted_root, "src")
     assets_path = os.path.join(extracted_root, "assets")
     setupfiles_path = os.path.join(extracted_root, "setupfiles")
 
+    if not os.path.isfile(os.path.join(source_path, "main.py")):
+        return (False, "src/main.py not found in extracted update payload.")
+
+    backed_up = []
+    if backup_dir:
+        try:
+            backed_up = backup_whitelisted_code(install_dir, backup_dir)
+        except Exception as exc:
+            return (False, f"Backup before deploy failed: {exc}")
+
     info("Cleaning whitelisted application code (preserving launchers, settings, models, saves, temp & user files)...")
-    clean_res = clean_badwords_code_whitelist(install_dir, cur_script=os.path.abspath(__file__))
+    clean_res = clean_badwords_code_whitelist(install_dir, cur_script=cur_script)
     if not clean_res.get("cleaned"):
-        err(f"Safety abort during cleanup ({clean_res.get('reason')}); preserving existing files.")
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-        sys.exit(1)
+        if backup_dir and backed_up:
+            restore_whitelisted_code(install_dir, backup_dir, backed_up)
+        return (False, f"Safety abort during cleanup ({clean_res.get('reason')}); preserving existing files.")
 
     # Clean previous logs on every update so logs start fresh (gracefully ignore locked open logs on Windows)
     for _log_name in ["badwords_debug.log", "badwords.log", "badwords_setup.log", "setup.log"]:
@@ -1724,24 +1954,143 @@ def main():
                 pass
 
     info("Deploying fresh application files...")
-    if os.path.isdir(source_path):
-        shutil.copytree(source_path, install_dir, dirs_exist_ok=True)
-    if os.path.isdir(assets_path):
-        dest_assets = os.path.join(install_dir, "assets")
-        shutil.copytree(assets_path, dest_assets, dirs_exist_ok=True)
-    if os.path.isdir(setupfiles_path):
-        dst_setupfiles = os.path.join(install_dir, "setupfiles")
-        shutil.copytree(setupfiles_path, dst_setupfiles, dirs_exist_ok=True)
-        up_py = os.path.join(setupfiles_path, "updater.py")
-        if os.path.isfile(up_py):
-            try:
-                shutil.copy2(up_py, os.path.join(install_dir, "updater.py"))
-            except Exception as e:
-                warn(f"Could not overwrite root updater.py while running: {e}")
+    try:
+        if os.path.isdir(source_path):
+            shutil.copytree(source_path, install_dir, dirs_exist_ok=True)
+        if os.path.isdir(assets_path):
+            dest_assets = os.path.join(install_dir, "assets")
+            shutil.copytree(assets_path, dest_assets, dirs_exist_ok=True)
+        if os.path.isdir(setupfiles_path):
+            dst_setupfiles = os.path.join(install_dir, "setupfiles")
+            shutil.copytree(setupfiles_path, dst_setupfiles, dirs_exist_ok=True)
+            up_py = os.path.join(setupfiles_path, "updater.py")
+            if os.path.isfile(up_py):
+                try:
+                    shutil.copy2(up_py, os.path.join(install_dir, "updater.py"))
+                except Exception as e:
+                    warn(f"Could not overwrite root updater.py while running: {e}")
+    except Exception as exc:
+        err(f"Deployment failed ({exc}); rolling back previous application files...")
+        if backup_dir and backed_up:
+            restore_whitelisted_code(install_dir, backup_dir, backed_up)
+        return (False, str(exc))
 
     log("Application files deployed cleanly.")
+    return (True, "")
 
-    # Stamp .version file and sync app_constants
+
+def _relaunch_badwords(install_dir: str) -> bool:
+    """Spawns BadWords standalone detached after --apply-staged completes."""
+    if os.environ.get("BADWORDS_EMBEDDED") == "1":
+        return False
+    abs_dir = os.path.abspath(install_dir)
+    main_py = os.path.join(abs_dir, "main.py")
+    if not os.path.isfile(main_py):
+        main_py = os.path.join(abs_dir, "src", "main.py")
+
+    popen_kwargs = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+        "close_fds": True,
+        "cwd": abs_dir,
+    }
+    cmd = None
+    if os.name == "nt":
+        exe_path = os.path.join(abs_dir, "BadWords.exe")
+        if os.path.isfile(exe_path) and not _is_windows_smart_app_control_enabled():
+            cmd = [exe_path]
+        else:
+            pyw = os.path.join(abs_dir, "venv", "Scripts", "pythonw.exe")
+            if not os.path.isfile(pyw):
+                pyw = os.path.join(abs_dir, "venv", "Scripts", "python.exe")
+            if os.path.isfile(pyw) and os.path.isfile(main_py):
+                cmd = [pyw, main_py]
+        detached_flag = getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+        new_group_flag = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+        no_win_flag = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        popen_kwargs["creationflags"] = detached_flag | new_group_flag | no_win_flag
+    elif sys.platform == "darwin":
+        app_bundle = os.path.join(abs_dir, "BadWords.app")
+        if os.path.isdir(app_bundle):
+            cmd = ["open", "-n", app_bundle]
+        else:
+            py_bin = os.path.join(abs_dir, "venv", "bin", "python3")
+            if os.path.isfile(py_bin) and os.path.isfile(main_py):
+                cmd = [py_bin, main_py]
+        popen_kwargs["start_new_session"] = True
+    else:
+        launcher_bin = os.path.join(abs_dir, "BadWords")
+        if os.path.isfile(launcher_bin) and os.access(launcher_bin, os.X_OK):
+            cmd = [launcher_bin]
+        else:
+            py_bin = os.path.join(abs_dir, "venv", "bin", "python3")
+            if not os.path.isfile(py_bin):
+                py_bin = os.path.join(abs_dir, "venv", "bin", "python")
+            if os.path.isfile(py_bin) and os.path.isfile(main_py):
+                cmd = [py_bin, main_py]
+        popen_kwargs["start_new_session"] = True
+
+    if not cmd:
+        return False
+    try:
+        subprocess.Popen(cmd, **popen_kwargs)
+        info(f"Relaunched BadWords: {cmd[0]}")
+        return True
+    except Exception as exc:
+        warn(f"Could not relaunch BadWords automatically: {exc}")
+        return False
+
+
+def _resolve_target_release(args):
+    if getattr(args, "version", None) and args.version.strip():
+        rel_tag = args.version.strip()
+        zip_url = f"https://github.com/veritus-git/BadWords/archive/refs/tags/{rel_tag}.zip"
+        source_repo = "GitHub Tag"
+        info(f"Target version explicitly requested: {rel_tag}")
+        return rel_tag, zip_url, source_repo
+    info("Checking latest release for BadWords update...")
+    rel_tag, zip_url, source_repo = get_latest_release()
+    if not rel_tag or not zip_url:
+        warn("Could not determine latest release from GitHub/GitLab releases, falling back to latest tag...")
+        rel_tag, zip_url, source_repo = get_latest_tag()
+    return rel_tag, zip_url, source_repo
+
+
+def _download_and_extract_release(rel_tag: str, zip_url: str, source_repo: str, extract_dir: str):
+    os.makedirs(extract_dir, exist_ok=True)
+    zip_path = os.path.join(extract_dir, "repo.zip")
+    info(f"Downloading source release from {source_repo}...")
+    dl_ok = download(zip_url, zip_path)
+    if not dl_ok:
+        for a_url in build_candidate_tag_urls(rel_tag):
+            if a_url == zip_url:
+                continue
+            info(f"Retrying download using candidate URL: {a_url}")
+            if download(a_url, zip_path):
+                dl_ok = True
+                break
+    if not dl_ok:
+        err("Download failed.")
+        return None
+
+    info("Extracting...")
+    import zipfile
+    try:
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            zf.extractall(extract_dir)
+    except Exception as e:
+        err(f"Extraction failed: {e}")
+        return None
+
+    extracted_root = _find_extracted_root(extract_dir)
+    if not extracted_root:
+        err("Extraction failed - src/main.py not found in archive.")
+        return None
+    return extracted_root
+
+
+def _run_post_deploy_tasks(install_dir: str, rel_tag: str, current_ver_str: str, curr_tuple, target_tuple, args) -> None:
     clean_tag = rel_tag.lstrip("vV")
     try:
         with open(os.path.join(install_dir, ".version"), "w", encoding="utf-8") as f:
@@ -1760,8 +2109,10 @@ def main():
                 dirs.remove(d)
         for f in files:
             if f.endswith(".pyc") or f.endswith(".pyo"):
-                try: os.remove(os.path.join(root, f))
-                except Exception: pass
+                try:
+                    os.remove(os.path.join(root, f))
+                except Exception:
+                    pass
 
     # Clean legacy v3 root files
     legacy_v3_files = [
@@ -1773,10 +2124,12 @@ def main():
     for leg in legacy_v3_files:
         leg_p = os.path.join(install_dir, leg)
         if os.path.isfile(leg_p):
-            try: os.remove(leg_p)
-            except Exception: pass
+            try:
+                os.remove(leg_p)
+            except Exception:
+                pass
 
-    # 4. Pip upgrades & venv integrity check
+    # Pip upgrades & venv integrity check
     venv_dir = os.path.join(install_dir, "venv")
     if os.name == "nt":
         venv_py = os.path.join(venv_dir, "Scripts", "python.exe")
@@ -1784,6 +2137,9 @@ def main():
         venv_py = os.path.join(venv_dir, "bin", "python3")
         if not os.path.isfile(venv_py):
             venv_py = os.path.join(venv_dir, "bin", "python")
+
+    # Clean orphaned Windows pip ~* temp dirs (e.g. ~umpy, ~umpy.libs from #035) before pip runs
+    cleanup_stale_pip_temp_dirs(venv_dir)
 
     is_apple_silicon = is_apple_silicon_host()
     has_nvidia_cuda = is_nvidia_cuda_capable()
@@ -1830,9 +2186,7 @@ def main():
             if un.returncode != 0 and un.stderr:
                 warn(f"Non-fatal cleanup notice while removing legacy packages: {un.stderr.strip()[-240:]}")
 
-        if not (is_v4_to_v4 and pyside_already_ok):
-            pass
-        else:
+        if is_v4_to_v4 and pyside_already_ok:
             info("PySide6 is already working in venv; skipping live PySide6 upgrade to prevent Windows DLL locks.")
 
         info(f"Checking/upgrading ASR v2 and core dependencies ({', '.join(upgrade_pkgs)})...")
@@ -1849,13 +2203,11 @@ def main():
                 elif "WARNING" in line or "ERROR" in line:
                     warn(line)
 
-        # Hardware acceleration packages (NVIDIA CUDA 12)
         if has_nvidia_cuda:
             info("NVIDIA CUDA-capable GPU detected. Installing/upgrading CUDA 12 packages...")
             subprocess.run([venv_py, "-m", "pip", "install", "--upgrade", "nvidia-cublas-cu12", "nvidia-cudnn-cu12"], capture_output=True, **_sp_hidden_kwargs())
             info("CUDA 12 acceleration libraries ready.")
 
-        # Apple Silicon GPU engine (mlx-whisper), without PyTorch (only its model converter needs torch)
         if is_apple_silicon:
             info("Apple Silicon detected. Installing/upgrading the Apple GPU engine (MLX)...")
             r1 = subprocess.run([venv_py, "-m", "pip", "install", "--upgrade", "--no-deps", "mlx-whisper"], capture_output=True, **_sp_hidden_kwargs())
@@ -1866,7 +2218,6 @@ def main():
             else:
                 warn("Apple GPU engine could not be installed. Transcription will use the CPU.")
 
-        # Verify environment integrity without blindly force-reinstalling locked PySide6
         info("Verifying Python packages integrity...")
         probe_after = (
             _probe_venv_imports(venv_py, include_nvidia=has_nvidia_cuda, include_faster_whisper=include_fw)
@@ -1877,7 +2228,6 @@ def main():
         if failed_pkgs:
             warn(f"Integrity check notice for {failed_pkgs}. Attempting targeted repair...")
             if "PySide6" in failed_pkgs and sys.platform == "darwin":
-                # Check if existing PySide6 failed due to macOS < 14.4 symbol error (#014)
                 qt_probe = subprocess.run(
                     [venv_py, "-c", "import PySide6.QtCore, PySide6.QtWidgets"],
                     capture_output=True, text=True, encoding="utf-8", errors="replace", **_sp_hidden_kwargs()
@@ -1908,7 +2258,7 @@ def main():
     else:
         warn("venv pip not found - skipping package upgrade.")
 
-    # 5. FFmpeg + external whisper.cpp Vulkan runtime (VulkanGpu ONLY, NEVER StandardCpu)
+    # FFmpeg + external whisper.cpp Vulkan runtime (VulkanGpu ONLY, NEVER StandardCpu)
     bin_dir = os.path.join(install_dir, "bin")
     os.makedirs(bin_dir, exist_ok=True)
     ensure_ffmpeg(bin_dir)
@@ -1937,7 +2287,7 @@ def main():
               else ("VulkanGpu" if has_vulkan else "StandardCpu"))
     )
 
-    # 6. Refresh libs link
+    # Refresh libs symlink
     info("Refreshing libs symlink...")
     libs_link = os.path.join(install_dir, "libs")
     lib_root = os.path.join(venv_dir, "Lib" if os.name == "nt" else "lib")
@@ -1950,19 +2300,23 @@ def main():
 
     if site_pkgs:
         if os.path.islink(libs_link) or os.path.isdir(libs_link):
-            try: os.remove(libs_link)
-            except Exception: shutil.rmtree(libs_link, ignore_errors=True)
+            try:
+                os.remove(libs_link)
+            except Exception:
+                shutil.rmtree(libs_link, ignore_errors=True)
 
         if os.name == "nt":
             subprocess.run(f'mklink /J "{libs_link}" "{site_pkgs}"', shell=True, capture_output=True, **_sp_hidden_kwargs())
         else:
-            try: os.symlink(site_pkgs, libs_link, target_is_directory=True)
-            except Exception: pass
+            try:
+                os.symlink(site_pkgs, libs_link, target_is_directory=True)
+            except Exception:
+                pass
 
-    # 7. Update DaVinci Resolve wrappers
+    # Update DaVinci Resolve wrappers (BadWords.py + existing BadWords Bridge.lua)
     deploy_davinci_wrappers(install_dir)
 
-    # 7b. ASR v2 orphaned model cleanup (Decision 2A) & pre-download (Decision 3A)
+    # ASR v2 orphaned model cleanup & pre-download
     asr_sync_py = os.path.join(install_dir, "setupfiles", "asr_sync.py")
     if os.path.isfile(asr_sync_py) and os.path.isfile(venv_py):
         sync_env = os.environ.copy()
@@ -1998,15 +2352,306 @@ def main():
             except Exception as exc:
                 warn(f"Non-fatal AI model pre-download notice: {exc}")
 
-    # 8. Refresh OS launchers and shortcuts
+    # Refresh OS launchers and shortcuts
     refresh_os_launchers_and_shortcuts(install_dir, rel_tag=rel_tag)
 
-    # Cleanup
-    shutil.rmtree(tmp_dir, ignore_errors=True)
+
+def _stage_update(install_dir: str, args) -> int:
+    """
+    Phase 1 (Point 21): Downloads and extracts target release into a staging folder
+    and atomically writes pending_update.json WITHOUT modifying any live file or venv.
+    """
+    rel_tag, zip_url, source_repo = _resolve_target_release(args)
+    if not rel_tag or not zip_url:
+        err("Could not determine target version from GitHub or GitLab.")
+        return 1
+
+    clean_tag = rel_tag.lstrip("vV")
+    current_ver_str = detect_installed_version(install_dir)
+    pending_dir = get_pending_update_dir(install_dir)
+    os.makedirs(pending_dir, exist_ok=True)
+
+    stage_dir = os.path.abspath(args.stage_dir) if getattr(args, "stage_dir", "") else os.path.join(pending_dir, f"stage_{clean_tag}")
+    if os.path.isdir(stage_dir):
+        shutil.rmtree(stage_dir, ignore_errors=True)
+    extract_dir = os.path.join(stage_dir, "extracted")
+    os.makedirs(extract_dir, exist_ok=True)
+
+    log(f"Staging release {rel_tag} into {stage_dir} (zero live files modified)...")
+    extracted_root = _download_and_extract_release(rel_tag, zip_url, source_repo, extract_dir)
+    if not extracted_root:
+        shutil.rmtree(stage_dir, ignore_errors=True)
+        return 1
+
+    staged_updater_path = os.path.join(stage_dir, "updater.py")
+    ext_updater = os.path.join(extracted_root, "setupfiles", "updater.py")
+    ext_updater_ok = False
+    if os.path.isfile(ext_updater):
+        try:
+            with open(ext_updater, "rb") as _ufh:
+                ext_updater_ok = b"--apply-staged" in _ufh.read()
+        except Exception:
+            ext_updater_ok = False
+    try:
+        if ext_updater_ok:
+            shutil.copy2(ext_updater, staged_updater_path)
+        else:
+            shutil.copy2(os.path.abspath(__file__), staged_updater_path)
+    except Exception as exc:
+        err(f"Could not stage updater.py: {exc}")
+        shutil.rmtree(stage_dir, ignore_errors=True)
+        return 1
+
+    manifest_path = os.path.join(pending_dir, PENDING_UPDATE_FILENAME)
+    manifest = {
+        "version": clean_tag,
+        "rel_tag": rel_tag,
+        "prev_version": current_ver_str,
+        "install_dir": install_dir,
+        "stage_dir": stage_dir,
+        "extracted_root": extracted_root,
+        "updater_script": staged_updater_path,
+        "created_at": time.time(),
+    }
+    write_json_atomic(manifest_path, manifest)
+    log(f"Update {clean_tag} staged cleanly! Manifest: {manifest_path}")
+    log("It will finish installing automatically on exit/restart.")
+    return 0
+
+
+def _apply_staged_update(install_dir: str, args) -> int:
+    """
+    Phase 2 (Point 21): Waits for main BadWords PID to exit, acquires lockfile,
+    backs up live code, deploys staged files (rolling back on error), cleans ~* pip dirs,
+    runs post-deploy tasks, removes pending_update.json, and optionally relaunches.
+    """
+    manifest_path = os.path.abspath(args.apply_staged)
+    if not os.path.isfile(manifest_path):
+        err(f"Staged update manifest not found: {manifest_path}")
+        return 1
+
+    pending_dir = os.path.dirname(manifest_path)
+    lock_path = acquire_update_lock(pending_dir)
+    if not lock_path:
+        err("Another staged update apply process is already running.")
+        return 1
+
+    try:
+        wait_pid = int(getattr(args, "wait_pid", 0) or 0)
+        wait_timeout = float(getattr(args, "wait_timeout", 30.0) or 30.0)
+        if wait_pid > 0:
+            info(f"Waiting for BadWords process (PID {wait_pid}) to exit (timeout {wait_timeout:.1f}s)...")
+            exited = wait_for_pid_exit(wait_pid, timeout_s=wait_timeout)
+            if not exited:
+                warn(
+                    f"Process PID {wait_pid} is still alive after {wait_timeout:.1f}s; "
+                    "aborting apply and keeping pending_update.json for next cold start."
+                )
+                return 2
+
+        try:
+            with open(manifest_path, "r", encoding="utf-8") as fh:
+                manifest = json.load(fh)
+        except Exception as exc:
+            err(f"Failed to read staged update manifest: {exc}")
+            return 1
+
+        rel_tag = str(manifest.get("rel_tag") or manifest.get("version") or "").strip()
+        clean_tag = str(manifest.get("version") or rel_tag).lstrip("vV")
+        prev_ver = str(manifest.get("prev_version") or detect_installed_version(install_dir)).strip()
+        stage_dir = str(manifest.get("stage_dir") or "").strip()
+        extracted_root = str(manifest.get("extracted_root") or "").strip()
+
+        if not extracted_root or not os.path.isdir(extracted_root):
+            extracted_root = _find_extracted_root(os.path.join(stage_dir, "extracted")) if stage_dir else None
+        if not extracted_root or not os.path.isfile(os.path.join(extracted_root, "src", "main.py")):
+            err("Staged update payload is missing src/main.py.")
+            return 1
+
+        backup_dir = os.path.join(stage_dir, "rollback_backup") if stage_dir else tempfile.mkdtemp(prefix="bw_bak_")
+        ok, deploy_err = _deploy_extracted_tree(
+            install_dir,
+            extracted_root,
+            cur_script=os.path.abspath(__file__),
+            backup_dir=backup_dir,
+        )
+        if not ok:
+            err(f"Staged update deployment failed: {deploy_err}")
+            return 1
+
+        curr_tuple = parse_version(prev_ver)
+        target_tuple = parse_version(rel_tag or clean_tag)
+        _run_post_deploy_tasks(install_dir, rel_tag or clean_tag, prev_ver, curr_tuple, target_tuple, args)
+
+        # Remove manifest and stage directory on success
+        try:
+            if os.path.isfile(manifest_path):
+                os.remove(manifest_path)
+        except Exception:
+            pass
+        if stage_dir and os.path.isdir(stage_dir):
+            abs_pending = os.path.abspath(pending_dir)
+            abs_stage = os.path.abspath(stage_dir)
+            # INVARIANT (Point 21): Strict containment inside pending_dir before shutil.rmtree;
+            # never delete arbitrary external --stage-dir paths.
+            if abs_stage and abs_stage != abs_pending and abs_stage.startswith(abs_pending + os.sep):
+                shutil.rmtree(abs_stage, ignore_errors=True)
+
+        log(f"BadWords updated to {rel_tag or clean_tag} successfully (two-phase staged apply)!")
+
+        if getattr(args, "relaunch", False):
+            _relaunch_badwords(install_dir)
+        return 0
+    finally:
+        release_update_lock(lock_path)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="BadWords Auto-Updater")
+    parser.add_argument("--install-dir", required=False, help="Path to BadWords installation directory")
+    parser.add_argument("--version", default="", help="Specific git tag/version to install (e.g. 4.0.0, v4.0.0)")
+    parser.add_argument("--test-screenshot", default="", help="Save migration window screenshot to file and exit")
+    parser.add_argument("--lang", default="", help="Language override for screenshot or test")
+    parser.add_argument("--no-self-upgrade", action="store_true", help="Disable automatic updater self-upgrade")
+    parser.add_argument("--skip-models", action="store_true", help="Skip pre-downloading default AI models")
+    parser.add_argument("--stage-only", action="store_true", help="Download and stage update without modifying live files")
+    parser.add_argument("--stage-dir", default="", help="Optional custom staging directory for --stage-only")
+    parser.add_argument("--apply-staged", default="", help="Path to pending_update.json manifest to apply")
+    parser.add_argument("--wait-pid", type=int, default=0, help="Wait for this PID to exit before applying staged update")
+    parser.add_argument("--wait-timeout", type=float, default=30.0, help="Seconds to wait for --wait-pid before aborting safely")
+    parser.add_argument("--relaunch", action="store_true", help="Relaunch BadWords standalone after --apply-staged succeeds")
+    args = parser.parse_args()
+
+    # Offscreen screenshot test helper
+    if args.test_screenshot:
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance() or QApplication([sys.argv[0]])
+        lang = args.lang if args.lang in MIGRATION_TEXTS else "pl"
+        DialogClass = build_migration_dialog_class()
+        dlg = DialogClass(lang=lang)
+        dlg.show()
+        app.processEvents()
+        pix = dlg.grab()
+        os.makedirs(os.path.dirname(os.path.abspath(args.test_screenshot)), exist_ok=True)
+        ok = pix.save(args.test_screenshot)
+        if ok:
+            print(f"[TEST] Screenshot saved to: {args.test_screenshot}")
+            sys.exit(0)
+        else:
+            print(f"[ERROR] Failed to save screenshot to: {args.test_screenshot}", file=sys.stderr)
+            sys.exit(1)
+
+    if not args.install_dir:
+        err("--install-dir is required")
+        sys.exit(1)
+
+    install_dir = os.path.abspath(args.install_dir)
+    if is_dev_git_repo(install_dir):
+        err(f"Safety block: Refusing to run updater against a development .git repository: {install_dir}")
+        sys.exit(1)
+
+    if not is_verified_badwords_install_dir(install_dir):
+        err(f"Valid BadWords installation not found at: {install_dir}")
+        sys.exit(1)
+
+    info(f"Target installation directory: {install_dir}")
+
+    # Phase 2: Apply a previously staged update manifest
+    if getattr(args, "apply_staged", ""):
+        sys.exit(_apply_staged_update(install_dir, args))
+
+    # Phase 1: Stage update without touching live code/DLLs/venv
+    if getattr(args, "stage_only", False):
+        sys.exit(_stage_update(install_dir, args))
+
+    # Direct CLI mode (headless / manual): still hardened with verified SSL, backup/rollback, ~* cleanup, Bridge.lua sync
+    req_ver = getattr(args, "version", "") or ""
+    should_self_upgrade = not is_no_self_upgrade_configured(install_dir, getattr(args, 'no_self_upgrade', False))
+    if should_self_upgrade:
+        info("Checking latest git tag from repository for updater self-upgrade...")
+        tag, _, source_repo = get_latest_tag(include_beta=is_prerelease_tag(req_ver))
+        if tag:
+            self_upgrade_if_needed(tag, install_dir=install_dir)
+            sync_auxiliary_files(tag, install_dir)
+    else:
+        info("Updater self-upgrade skipped (--no-self-upgrade or developer configuration active).")
+
+    rel_tag, zip_url, source_repo = _resolve_target_release(args)
+    if not rel_tag or not zip_url:
+        err("Could not determine target version from GitHub or GitLab.")
+        sys.exit(1)
+
+    log(f"Target release: {rel_tag} (source: {source_repo})")
+
+    current_ver_str = detect_installed_version(install_dir)
+    curr_tuple = parse_version(current_ver_str)
+    target_tuple = parse_version(rel_tag)
+    info(f"Current version: {current_ver_str} -> Target version: {rel_tag}")
+
+    is_v4_migration = (curr_tuple[0] < 4 and target_tuple[0] >= 4)
+    if is_v4_migration:
+        info("Detected migration from 3.x to 4.x. Attempting native installer upgrade...")
+        tmp_inst_dir = tempfile.mkdtemp(prefix="bw_upd_inst_")
+        if os.name == "nt":
+            bin_name = "badwords-setup-windows.exe"
+        elif sys.platform == "darwin":
+            bin_name = "badwords-setup-macos"
+        else:
+            bin_name = "badwords-setup-linux"
+
+        clean_tag = rel_tag.lstrip("vV")
+        installer_candidates = [
+            f"https://github.com/veritus-git/BadWords/releases/download/{clean_tag}/{bin_name}",
+            f"https://github.com/veritus-git/BadWords/releases/download/v{clean_tag}/{bin_name}",
+            f"https://github.com/veritus-git/BadWords/releases/latest/download/{bin_name}",
+        ]
+        inst_path = os.path.join(tmp_inst_dir, bin_name)
+        inst_downloaded = False
+        for i_url in installer_candidates:
+            info(f"Downloading native installer for seamless migration: {i_url}")
+            if download(i_url, inst_path):
+                inst_downloaded = True
+                break
+
+        if inst_downloaded and os.path.isfile(inst_path):
+            if os.name != "nt":
+                os.chmod(inst_path, 0o755)
+            info(f"Executing native installer in headless mode for {install_dir}...")
+            r_inst = subprocess.run([inst_path, "--headless", "--install", install_dir], **_sp_hidden_kwargs())
+            if r_inst.returncode == 0:
+                log(f"BadWords updated to {rel_tag} successfully via native installer!")
+                log("Please restart BadWords (close and relaunch from DaVinci Resolve or Desktop shortcut).")
+                shutil.rmtree(tmp_inst_dir, ignore_errors=True)
+                sys.exit(0)
+            else:
+                warn(f"Native installer headless returned code {r_inst.returncode}. Falling back to python source sync...")
+        shutil.rmtree(tmp_inst_dir, ignore_errors=True)
+
+    tmp_dir = tempfile.mkdtemp(prefix="bw_update_")
+    backup_dir = os.path.join(tmp_dir, "rollback_backup")
+    try:
+        extracted_root = _download_and_extract_release(rel_tag, zip_url, source_repo, tmp_dir)
+        if not extracted_root:
+            sys.exit(1)
+
+        ok, deploy_err = _deploy_extracted_tree(
+            install_dir,
+            extracted_root,
+            cur_script=os.path.abspath(__file__),
+            backup_dir=backup_dir,
+        )
+        if not ok:
+            err(deploy_err)
+            sys.exit(1)
+
+        _run_post_deploy_tasks(install_dir, rel_tag, current_ver_str, curr_tuple, target_tuple, args)
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
     log(f"BadWords updated to {rel_tag} successfully!")
     log("Please restart BadWords (close and relaunch from DaVinci Resolve or Desktop shortcut).")
 
-    # 9. Milestone notice for 3.x -> 4.x migration (post-update)
     if is_v4_migration and not is_v4_migration_already_notified(install_dir):
         user_lang = args.lang or get_ui_language(install_dir)
         info(f"Migration from 3.x to 4.x complete. Displaying milestone notice ({user_lang})...")

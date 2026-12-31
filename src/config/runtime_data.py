@@ -701,6 +701,9 @@ class SessionTempManager:
                 include_self=not close_session,
                 extra_dirs=extra_dirs,
             )
+            # INVARIANT (Point 21): Never sweep staged update artifacts in temp/pending_update
+            # during session temp cleanup; updater.py cleans them after apply.
+            protected_paths.add(os.path.abspath(os.path.join(self.temp_dir, "pending_update")))
 
             # Immediately remove any session-owned proxies (including those stored in external dirs)
             # unless still protected by another live BadWords session.

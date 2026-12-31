@@ -85,7 +85,8 @@ AVAILABLE_VIEWS: Dict[str, str] = {
     "settings_ai_engine": "Settings dialog - AI Engine tab",
     "settings_support": "Settings dialog - Support tab",
     "settings_about": "Settings dialog - About tab",
-    "update_dialog": "UpdateNotifyDialog (supports --beta, --multi-version, --update-markdown)",
+    "update_dialog": "UpdateNotifyDialog (supports --beta, --multi-version, --update-markdown, --update-staged)",
+    "v4_migration_dialog": "V4MigrationDialog milestone update notice",
     "telemetry": "TelemetryPopup consent dialog",
 }
 
@@ -1578,7 +1579,14 @@ def _capture_view(
         is_multi = bool(getattr(args, "multi_version", False))
         cur_ver = "4.2.0" if is_multi else config.VERSION
         is_beta = bool(getattr(args, "beta", False))
-        latest_ver = "4.3.0-beta.1" if is_beta else "4.2.3"
+        if is_beta:
+            latest_ver = "4.3.0-beta.1"
+        elif is_multi:
+            latest_ver = "4.2.3"
+        else:
+            import re as _re
+            _m = _re.match(r"^(\d+)\.(\d+)\.(\d+)", str(cur_ver or "").strip().lstrip("vV"))
+            latest_ver = f"{_m.group(1)}.{_m.group(2)}.{int(_m.group(3)) + 1}" if _m else "4.2.6"
         md_notes = ""
         if getattr(args, "update_markdown", None) and os.path.isfile(args.update_markdown):
             md_notes = open(args.update_markdown, "r", encoding="utf-8").read()
@@ -1612,6 +1620,27 @@ def _capture_view(
         )
         dlg.setAttribute(__import__("PySide6.QtCore").QtCore.Qt.WA_DeleteOnClose, False)
         try:
+            if getattr(args, "update_staged", False):
+                from gui.utils import _txt, fit_dialog_to_screen
+                import config as _cfg
+                dlg._lbl_status.setText(
+                    _txt(
+                        args.lang,
+                        "update_notify_staged_ready",
+                        default="Update downloaded and ready! It will finish installing automatically when you restart BadWords.",
+                    )
+                )
+                dlg._lbl_status.setStyleSheet(
+                    f"color: #39ff7a; font-size: {_cfg.FS_PX(10)}px; font-style: normal;"
+                )
+                dlg._lbl_status.show()
+                dlg._btn_primary.hide()
+                dlg._btn_cancel.hide()
+                dlg._btn_restart.show()
+                dlg._btn_dismiss.setText(_txt(args.lang, "btn_close"))
+                dlg._btn_dismiss.setEnabled(True)
+                fit_dialog_to_screen(dlg, _cfg.S(660), _cfg.S(500))
+                app.processEvents()
             if getattr(args, "_explicit_size", False) and args.width is not None and args.height is not None:
                 dlg.resize(int(args.width), int(args.height))
             dlg.show()
@@ -1630,6 +1659,32 @@ def _capture_view(
             )
         finally:
             dlg.closeEvent = lambda e: e.accept()
+            dlg.close()
+            dlg.deleteLater()
+            app.processEvents()
+
+    if view == "v4_migration_dialog":
+        from gui.dialogs.v4_migration_dialog import V4MigrationDialog
+
+        dlg = V4MigrationDialog(lang=args.lang, parent=None)
+        try:
+            if getattr(args, "_explicit_size", False) and args.width is not None and args.height is not None:
+                dlg.resize(int(args.width), int(args.height))
+            dlg.show()
+            app.processEvents()
+            return _save_final_capture(
+                app,
+                dlg,
+                out_path,
+                element=getattr(args, "element", None),
+                pad=int(getattr(args, "pad", 0) or 0),
+                crop=crop,
+                mode=args.mode,
+                radius=int(args.radius),
+                shadow_pad=int(args.shadow_pad),
+                inspect=do_inspect,
+            )
+        finally:
             dlg.close()
             dlg.deleteLater()
             app.processEvents()
@@ -1779,6 +1834,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--beta", action="store_true", help="Show BETA badge in UpdateNotifyDialog.")
     parser.add_argument("--multi-version", action="store_true", help="Show < vX.Y.Z > version switcher in UpdateNotifyDialog.")
     parser.add_argument("--update-markdown", default=None, help="Markdown file for UpdateNotifyDialog body.")
+    parser.add_argument("--update-staged", action="store_true", help="Show staged Restart & Install state in UpdateNotifyDialog.")
 
     parser.add_argument("--element", default=None, help="Capture isolated widget by alias, activity name, attr.path, or objectName[#idx].")
     parser.add_argument("--pad", type=int, default=0, help="Context padding in px around --element inside parent window.")

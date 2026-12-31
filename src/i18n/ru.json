@@ -883,5 +883,8 @@
     "btn_save_and_quit": "Сохранить и выйти",
     "btn_quit_without_saving": "Выйти без сохранения",
     "msg_save_project_failed": "Не удалось сохранить проект",
-    "lbl_untitled_project": "Проект без названия"
+    "lbl_untitled_project": "Проект без названия",
+    "update_notify_staged_ready": "Обновление загружено и готово! Установка завершится автоматически при перезапуске BadWords.",
+    "update_notify_btn_restart_now": "Перезапустить и установить",
+    "update_notify_already_running": "Обновление уже выполняется в фоновом режиме."
 }

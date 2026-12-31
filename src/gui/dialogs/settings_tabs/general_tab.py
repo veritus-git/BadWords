@@ -260,12 +260,25 @@ class GeneralTabMixin:
                 import threading
                 from osdoc import log_info, log_error
                 from gui import UpdateNotifyDialog as _UND
-                from gui.dialogs.update_dialog import run_inline_updater_script
+                from engine.updater_service import (
+                    has_pending_update,
+                    is_update_in_progress,
+                    run_inline_updater_script,
+                )
                 is_win = _card_engine.os_doc.is_win
                 urls = [_UND._UPDATE_SCRIPT, _UND._UPDATE_SCRIPT_GL]
                 target_ver = latest_ver
                 target_gh_url = gh_url
                 install_dir = getattr(_card_engine.os_doc, 'install_dir', '')
+
+                if is_update_in_progress():
+                    self._lbl_ver_status.setText(
+                        _txt(_card_lang(), 'update_notify_already_running', default="An update is already in progress in the background.")
+                    )
+                    self._lbl_ver_status.setStyleSheet(
+                        f"color: #f4a641; font-size: {config.FS_PX(9)}px; background: transparent;"
+                    )
+                    return
 
                 self._btn_ver_update.setEnabled(False)
                 self._btn_ver_update.setText(_txt(_card_lang(), 'update_notify_updating'))
@@ -304,9 +317,31 @@ class GeneralTabMixin:
                     btn_update = getattr(self, "_btn_ver_update", None)
                     if success:
                         log_info("[Updater] Card update succeeded.")
+                        mw_done = self._get_main_window()
+                        if mw_done is not None:
+                            try:
+                                mw_done._pending_update_ver = target_ver
+                            except Exception:
+                                pass
                         if _is_valid_qobj(lbl_status):
-                            lbl_status.setText(_txt(_card_lang(), 'update_notify_success'))
-                            lbl_status.setStyleSheet(f"color: #39ff7a; font-size: {config.FS_PX(9)}px; background: transparent;")
+                            if has_pending_update(install_dir):
+                                staged_msg = _txt(_card_lang(), 'update_notify_staged_ready')
+                                lbl_status.setText(self.txt('lbl_ver_pending_restart'))
+                                lbl_status.setStyleSheet(
+                                    f"color: #f4a641; font-size: {config.FS_PX(9)}px; font-weight: bold; background: transparent;"
+                                )
+                                lbl_status.setProperty("bw_staged_tooltip", staged_msg)
+                                if getattr(self, "_ver_status_tt_filter", None) is None:
+                                    self._ver_status_tt_filter = _IdeHoverTooltipFilter(
+                                        self,
+                                        lambda l=lbl_status: l.property("bw_staged_tooltip") or "" if _is_valid_qobj(l) else "",
+                                        anchor_widget=lbl_status,
+                                    )
+                                    lbl_status.installEventFilter(self._ver_status_tt_filter)
+                            else:
+                                lbl_status.setText(_txt(_card_lang(), 'update_notify_success'))
+                                lbl_status.setStyleSheet(f"color: #39ff7a; font-size: {config.FS_PX(9)}px; background: transparent;")
+                                lbl_status.setProperty("bw_staged_tooltip", "")
                         if _is_valid_qobj(btn_update):
                             btn_update.hide()
                     else:
@@ -344,6 +379,8 @@ class GeneralTabMixin:
                         is_win=is_win,
                         urls=urls,
                         os_doc=getattr(_card_engine, 'os_doc', None),
+                        stage_only=True,
+                        log_prefix="[Updater]",
                     )
                     _notify_done(success, err)
 
@@ -397,8 +434,10 @@ class GeneralTabMixin:
         )
 
         def _sync_ver_card_state(auto_enabled: bool):
+            from engine.updater_service import has_pending_update
             mw = self._get_main_window()
-            p_ver = getattr(mw, '_pending_update_ver', None)
+            inst_dir = getattr(getattr(_card_engine, 'os_doc', None), 'install_dir', '')
+            p_ver = getattr(mw, '_pending_update_ver', None) or (has_pending_update(inst_dir) if isinstance(inst_dir, str) else False)
             if p_ver:
                 self._lbl_ver_status.setText(self.txt('lbl_ver_pending_restart'))
                 self._lbl_ver_status.setStyleSheet(

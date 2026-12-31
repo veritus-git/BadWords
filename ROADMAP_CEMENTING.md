@@ -12,7 +12,7 @@
 
 ## Postęp prac (Checklista punktów 1-22)
 
-> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1-4 (Punkty 1-19) oraz Punkt 20 są zamknięte; kolejny otwarty krok to [**Punkt 21**](#punkt-21).*
+> *Kliknij dowolny punkt z poniższej checklisty, aby przeskoczyć bezpośrednio do jego opisu i gotowego promptu (bez przewijania całego dokumentu). Etapy 1-4 (Punkty 1-19) oraz Punkty 20-21 są zamknięte; ostatni otwarty krok to [**Punkt 22**](#punkt-22).*
 
 - [x] [**Punkt 1**](#punkt-1) - Start aplikacji, dobór środowiska Pythona i „samoleczenie” przy uruchomieniu *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 6)*
 - [x] [**Punkt 2**](#punkt-2) - Rozdzielenie trybu roboczego (DEV) od wersji dla użytkownika oraz porządek w plikach danych *(✅ ZAKOŃCZONO 2026-11-23 → `docs/CEMENTED.md` Sekcja 8)*
@@ -37,7 +37,7 @@
 - [x] [**Punkt 18**](#punkt-18) - Eksport dla innych programów montażowych w trybie niezależnym (XML, FCPXML 1.8, OTIO, EDL, auto-konwersja audio i cięcie pliku FFmpeg) *(✅ ZAKOŃCZONO 2026-12-30 -> `docs/CEMENTED.md` Sekcja 29)*
 - [x] [**Punkt 19**](#punkt-19) - Zapis projektu (`.bws` z polami ASR v2 i kłódkami), autozapis, odzyskiwanie po awarii i okno niezapisanych zmian *(✅ ZAKOŃCZONO 2026-12-31 -> `docs/CEMENTED.md` Sekcja 30)*
 - [x] [**Punkt 20**](#punkt-20) - Nowoczesny instalator (ASR v2, pre-download, VC++ >= 14.40, macOS Universal2), uruchamiacze i rola awaryjnego `setup.py` *(✅ ZAKOŃCZONO 2026-12-31 -> `docs/CEMENTED.md` Sekcja 31)*
-- [ ] [**Punkt 21**](#punkt-21) - `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Jedna, spójna ścieżka aktualizacji aplikacji (w tym domknięcie po Beta/Pre-release z S6B) i usunięcie powielonych skryptów
+- [x] [**Punkt 21**](#punkt-21) - Jedna, spójna ścieżka aktualizacji aplikacji (dwuetapowa podmiana po zamknięciu, naprawa `#035`, domknięcie Beta/Pre-release) i usunięcie powielonych skryptów *(✅ ZAKOŃCZONO 2026-12-31 -> `docs/CEMENTED.md` Sekcja 32)*
 - [ ] [**Punkt 22**](#punkt-22) - `[BEZ ZMIAN]` Telemetria, zgłaszanie błędów z logami oraz automatyczne testy i kontrola wydań CI (z dopięciem testów ASR v2)
 
 ---
@@ -48,7 +48,7 @@
 2. [**Etap 2 (v4.2): Dźwięk, transkrypcja AI i analiza tekstu**](#etap-2) - punkty 5-9 *(ukończono: 5/5 ✅)*
 3. [**Etap 3 (v4.3): Ekran powitalny, edytor, podgląd audio/wideo i okna ustawień**](#etap-3) - punkty 10A-10C, 11, 12A-12B, 13-15 *(ukończono: 9/9 ✅)*
 4. [**Etap 4 (v4.4): DaVinci Resolve, montaż osi czasu, eksport i zapis projektów**](#etap-4) - punkty 16-19 *(ukończono: 4/4 ✅)*
-5. [**Etap 5 (v4.5): Instalator, aktualizacje, zgłaszanie błędów i sprzątanie**](#etap-5) - punkty 20-22 *(ukończono: 1/3)*
+5. [**Etap 5 (v4.5): Instalator, aktualizacje, zgłaszanie błędów i sprzątanie**](#etap-5) - punkty 20-22 *(ukończono: 2/3)*
 
 ---
 
@@ -1034,15 +1034,19 @@ TRYB PRACY (domyślny workflow autonomous-delivery):
 
 <a id="punkt-21"></a>
 
-### 21. `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` Jedna, spójna ścieżka aktualizacji aplikacji i usunięcie powielonych skryptów
+### 21. ✅ [ZAKOŃCZONO 2026-12-31] Jedna, spójna ścieżka aktualizacji aplikacji i usunięcie powielonych skryptów
 
-- **Status po 4.2.0:** `[CZĘŚCIOWO ZROBIONE W STABILIZACJI]` `[WYMAGA ADAPTACJI]` - Cały blok obsługi wersji **Beta / Pre-release** (punkty a-e: opt-in w Ustawieniach, osobne okno bety, etykiety w instalatorze Rust/CLI, sortowanie wersji, blokada prerelease w GitHub Actions i `sync-website.yml`) oraz migracja ASR v2/pre-download w `updater.py` zostały wdrożone w Sesjach `S6A`/`S6B`. Punkt 21 domyka scalenie 5 rozproszonych ścieżek aktualizacji w aplikacji w jeden wspólny mechanizm, usunięcie martwych skryptów (`updaters/`, `setupfiles/legacy/`, `setupfiles/update-*.{bat,sh}`) oraz całkowite wyeliminowanie ryzyka podmiany plików w locie na działającym Windows.
-- **Co obejmuje:** Ujednolicenie sprawdzania nowych wersji i aktualizowania BadWords (ciche aktualizacje w tle, okno powiadomienia, przycisk w Ustawieniach, migracja 3.x -> 4.x) oraz posprzątanie powielonych historycznych skryptów aktualizujących.
-- **Dlaczego to ważne:** Jedna wspólna ścieżka aktualizacji eliminuje ryzyko, że aktualizacja z Ustawień zadziała inaczej niż okienko przy starcie lub przerwie podmianę plików przy zamknięciu okna.
-- **Powiązane otwarte zgłoszenie:** `raport/open/2026-12-12_032_b3beaac8_win11` (`#032`: Windows 11 `update_dialog.py:788` `RuntimeError: Signal source has been deleted` w wątku tła po zamknięciu okna aktualizacji) - do naprawienia i zamknięcia w ramach tego punktu.
-- **Porządki „pod spodem” pod przyszłe funkcje:** **Tak.** Sprowadzenie pobierania i odpalania aktualizacji do jednego modułu oraz usunięcie `updaters/` i `setupfiles/legacy/`.
+> **Status:** ✅ **ZAKOŃCZONO I ZACEMENTOWANO (2026-12-31)**
+> **Co zostało naprawione dla użytkownika:**
+> - Scalono wszystkie 3 ścieżki aktualizacji w aplikacji (okno powiadomienia o nowej wersji, karta wersji w **Ustawienia -> Ogólne** oraz cicha autoaktualizacja przy starcie) w jedną wspólną usługę (`src/engine/updater_service.py`) z ochroną przed równoczesnym uruchomieniem dwóch aktualizacji, weryfikacją certyfikatów SSL oraz sprawdzaniem składni pobranego skryptu przed uruchomieniem.
+> - Wyeliminowano krytyczny błąd nadpisywania plików i pakietów Pythona w trakcie działania programu na Windowsie (zamknięto otwarte zgłoszenie `#035`, zniknęły osierocone foldery `~umpy` i konflikty DLL): aktualizacja najpierw bezpiecznie pobiera i rozpakowuje nową wersję do poczekalni (`--stage-only`) bez dotykania działającej aplikacji, a właściwa podmiana (`--apply-staged --wait-pid`) z kopią bezpieczeństwa i automatycznym wycofaniem w razie błędu wykonuje się dopiero po zamknięciu BadWords (oraz awaryjnie na samym starcie przed załadowaniem bibliotek, w tym z poprawnym wyborem Pythona z `venv` w trybie wbudowanym DaVinci Resolve).
+> - Dodano przycisk **Uruchom ponownie i zainstaluj** w oknie aktualizacji (bez dublowania `Anuluj` i `Zamknij`, z poszanowaniem okna niezapisanych zmian projektu), naprawiono przycisk **Nie powiadamiaj mnie więcej** (faktycznie zapisuje wyłączenie powiadomień zamiast działać jak zwykłe Anuluj), skrócono status gotowej aktualizacji na karcie w Ustawieniach (zero ucinania tekstu) oraz dopisano odświeżanie `BadWords Bridge.lua` dla darmowego DaVinci Resolve 21.1+ i tłumaczenie chińskie (`zh`) w dialogu migracji v4.
+> - Usunięto wszystkie 6 martwych, powielonych skryptów aktualizujących (`updaters/`, `setupfiles/legacy/`, `setupfiles/update-*.{bat,sh}`) oraz ochroniono poczekalnię aktualizacji przed 24-godzinnym sprzątaniem folderu `temp/`.
+> **Gdzie opisano szczegóły i testy:** `docs/CEMENTED.md` (Sekcja 32), `docs/DEV_STATE.md`, testy regresyjne i pełny przebieg dwuetapowy w `tests/test_point21_unified_updater_and_staged_handoff.py` (`16/16 PASS` w `1.97s`, R1 pełny zestaw 76 modułów + R2 zestaw 9-modułowy `121/121 PASS` + 6 sprawdzonych zrzutów PNG + weryfikacja `Gemini Neon High` `9.3/10 PASS`).
 
-**Prompt do wklejenia:**
+<details>
+<summary>Archiwalny prompt zrealizowanego punktu 21 (punkt zamknięty - nie uruchamiaj ponownie)</summary>
+
 ```text
 Zrealizuj autonomicznie (workflow autonomous-delivery) punkt 21 planu cementowania (przekalibrowany po stabilizacji S6A/S6B, w której wdrożono już obsługę Beta/Pre-release i migrację ASR v2): Ujednolicenie całego systemu aktualizacji aplikacji w jeden mechanizm, bezpieczna podmiana plików na działającym Windows oraz posprzątanie powielonych skryptów aktualizujących.
 
@@ -1066,6 +1070,8 @@ TRYB PRACY (domyślny workflow autonomous-delivery):
 - Zakończ chłodnym, realistycznym raportem po polsku (co udowodniono w liczbach, czego NIE dało się przetestować, dokładna checklista manualna krok po kroku dla PO oraz - TYLKO jeśli realnie wzmocni testy - opcjonalna prośba o materiał od PO).
 ```
 
+
+</details>
 ---
 
 <a id="punkt-22"></a>
